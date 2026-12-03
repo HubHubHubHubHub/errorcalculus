@@ -5,6 +5,33 @@ signatures, and says so below.
 
 ## Unreleased
 
+## 0.1.2 — 2026-12-03
+
+No change in the computations: tests, documentation and publication.
+
+### Tests
+
+- `linalg.solve` with a right-hand side that shares the error sources of `a`: `solve(a, aᵀ)`, whose bias holds a
+  non-zero covariation term g (it is 0 in `solve(a, a)`), against differences of a⁻¹aᵀ at 100 digits; matrix and vector
+  right-hand sides, and the split of the bias by source. The bound on the bias of `solve(a, a)` is now relative to the
+  terms that cancel.
+- `linalg.solve` and `linalg.det` of matrices that are themselves non-linear functions of the inputs: the split of the
+  bias by source was only tested on inputs.
+- The factor L that the oracles of G1, G14 and G15 (folx) take from the sharps of the inputs is checked against the
+  declared covariance, L Lᵀ = C.
+- G20: the scale of an entry is the sum of the absolute values of the terms of the chain rule on the expression as
+  written, and no longer depends on the simplifications of sympy; a case whose derivatives cancel up to rounding.
+- `docs/api.md` is compared with the public names, and its list of exceptions with `errors.__all__`.
+- No comparison relies any more on the default tolerances of `numpy.allclose`.
+
+### Documentation and publication
+
+- The `release` workflow runs the whole `ci` workflow on the tagged commit, and publishes only if it succeeds.
+- The documentation builds when docs.python.org or numpy.org does not answer (the references it needs are
+  kept in `docs/_inventories/`).
+- `CONTRIBUTING.md`: `inspect.getsource` does not find the source of the exceptions, an accepted consequence of their
+  public module name.
+
 ## 0.1.1 — 2026-12-03
 
 ### Fixed
