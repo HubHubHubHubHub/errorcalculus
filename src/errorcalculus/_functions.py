@@ -180,8 +180,8 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
 
     The wrapped function accepts numbers (it then calls ``func`` directly) or quantities. ``gradient(*floats)``
     returns (n,) or (m, n), ``hessian(*floats)`` (n, n) or (m, n, n); at order 1 the Hessian is neither requested nor
-    computed. Missing derivatives are computed by central differences: step ε^(1/3)·max(|x_i|, 1) for the gradient,
-    differences of the gradient (exact if given) with step ε^(1/4)·max(|x_i|, 1) for the Hessian; ``step`` (a number
+    computed. Missing derivatives are computed by central differences: step ``ε^(1/3)·max(|x_i|, 1)`` for the gradient,
+    differences of the gradient (exact if given) with step ``ε^(1/4)·max(|x_i|, 1)`` for the Hessian; ``step`` (a number
     or an array of n steps) replaces both. Each numerical derivative is recomputed with half the step: if the
     relative gap (max norm) exceeds ``gradient_rtol`` / ``hessian_rtol``, a :class:`NumericalDerivativeWarning` is
     issued (``check=True``), or a :class:`NumericalDerivativeError` raised (``strict=True``).

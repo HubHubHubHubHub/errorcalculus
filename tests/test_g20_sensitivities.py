@@ -1,7 +1,7 @@
 """G20: sensitivities gives the exact gradient and Hessian (paired mode of the engine), against sympy.
 
 The Hessian is tested through every contraction site that feeds A (scalar engine, arrays, matmul, linalg.solve,
-linalg.det, wrap): a site left in the ordinary mode would give a wrong Hessian silently (decision of 03/12/2026).
+linalg.det, wrap): a site left in the ordinary mode would give a wrong Hessian silently.
 """
 
 import random
@@ -78,7 +78,7 @@ def test_g20_number_of_passes():
 
 
 @pytest.mark.parametrize("haa, hbb, hab", [
-    (5e10, 5e10, 1e-3),        # decision of 03/12: coupling 1e-3 against diagonals 5e10, to 1e-12
+    (5e10, 5e10, 1e-3),        # coupling 1e-3 against diagonals 5e10, to 1e-12
     (2e8 / 3, 2e8 / 3, 0.1),   # a scaled polarisation loses ~1e-8 here
     (1e8, 1e-8, 1.0),
     (1e10, 1e-6, 0.5),

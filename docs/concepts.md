@@ -1,0 +1,105 @@
+# Concepts
+
+## Error variance, bias, sharp
+
+In Bouleau's error calculus a quantity X is known up to a small error ΔX. Its *error variance* (or quadratic error)
+Γ[X] and its *bias* A[X] describe that error at a gauge ε:
+
+$$
+\operatorname{var}[\Delta X \mid X] = \Gamma[X]\, \varepsilon^2, \qquad
+\mathbb{E}[\Delta X \mid X] = A[X]\, \varepsilon^2
+$$
+
+([Bouleau 2003](references.md), chap. I § 2.1, p. 3). Γ[F] is the variance **of the error** committed on F, never the
+variance of F itself; the documentation says "error variance" throughout.
+
+Γ is a bilinear form: Γ[X, Y] is the covariance of the errors of X and Y. The library represents it through the
+**sharp** X♯ of each quantity, a vector of coefficients on independent error sources of unit variance:
+Γ[X, Y] = ⟨X♯, Y♯⟩. The sharp is a finite-dimensional realisation of Bouleau's sharp ([Bouleau 2003](references.md),
+chap. V § 2, p. 78–80), and `q.sharp` gives it as a mapping from source names to coefficients.
+
+For a C² function F the three objects propagate by the chain rule, at the nominal values:
+
+$$
+F(X)^\sharp = \sum_i \partial_i F\, X_i^\sharp, \qquad
+A[F(X)] = \sum_i \partial_i F\, A[X_i] + \tfrac12 \sum_{i,j} \partial_{ij} F\, \Gamma[X_i, X_j].
+$$
+
+The second formula is why biases matter: a curved function creates a bias even from unbiased inputs.
+
+## The order of the calculus
+
+`Model(order=1)` propagates sharps only, hence error variances: this is the first-order calculus of Gauss, in which
+errors have no systematic part. `Model(order=2)` propagates sharps and biases. The order is a mandatory argument, so
+that every program states which calculus it uses. At order 1, a bias is **refused**
+({class}`~errorcalculus.FirstOrderError`), not reported as zero: 0 would be a wrong value, and `None` would spread
+silently through arithmetic. The value and the sharp are the same at both orders, bit for bit (guarantee G7).
+
+The four cells of Bouleau's classification of error calculi (infinitesimal or finite errors, deterministic or
+probabilistic; [Bouleau 2003](references.md), preface and chap. V § 1.2) correspond to the methods of
+{doc}`comparison`.
+
+## Inputs, sources and groups
+
+- `m.input(value, std=..., bias=...)` declares an independent input: one **group** with one **source**.
+- `m.input_array(values, std=..., bias=...)` declares n independent inputs at once.
+- `m.correlated(values, cov=...)` (or `std=` and `corr=`) declares inputs that share one group; their sharps are the
+  rows of a factor L of the covariance, C = L Lᵀ (Cholesky, or a spectral factorisation of the correlation matrix when
+  C is singular).
+
+The split of Γ by group (`contributions(q, by="group")`) does not depend on the factorisation; the split by source
+does when a group has several sources.
+
+## Biases assumed zero
+
+At order 2, an input declared without `bias=` has a bias taken as zero, and its group is marked. Every result that
+depends on a marked group lists it in `summary().assumed_zero_bias` and in its printed summary. The dependency is
+structural: `x − x` still depends on the group of x. Declare `bias=0.0` to state that a bias is known to be zero, or
+use `Model(order=2, require_bias=True)` to make declarations mandatory.
+
+## The scale
+
+Inputs are declared in physical units at gauge 1: `std=σ` and `bias=b` mean Γ[X] = σ² and A[X] = b.
+`q.summary(scale=s)` returns the variance s·Γ, the standard deviation √(s·Γ), the bias s·A and the corrected value
+value + s·A. The scale is s = ε², so that variance and bias are of the same order in s.
+
+## Comparisons, conversions, branches
+
+- `float(q)` and `int(q)` raise {class}`~errorcalculus.UnsupportedOperationError`: nothing drops an error in silence.
+- `<`, `<=`, `>`, `>=` compare nominal values: a branch is chosen at the nominal value.
+- `q == r` is true when `q − r` is an exact zero (value 0, empty sharp, and zero bias at order 2); quantities are
+  therefore not hashable.
+
+## Domains
+
+Outside the domain of a function the library raises {class}`~errorcalculus.DomainError`. Where a function is defined
+but not C² (`sqrt` at 0, `abs` at 0, `asin` at ±1, …) and the argument carries an error,
+{class}`~errorcalculus.NonDifferentiableError` is raised; with an exact argument the result is exact. A result that
+overflows raises {class}`~errorcalculus.NonFiniteError`. No nan or inf is ever returned in silence (guarantee G17).
+
+## Models and processes
+
+Quantities of two models never combine ({class}`~errorcalculus.ModelMismatchError`). A model and its quantities
+pickle together; two separate loads give two distinct models, so results computed in other processes do not recombine
+with the model of the parent process.
+
+## The bias operator
+
+{class}`~errorcalculus.BiasOperator` represents the bias as an operator on functions of m variables,
+
+$$
+(L\varphi)(w) = \sum_k b_k\, \partial_k \varphi + \tfrac12 \sum_{k,l} D_{kl}\, \partial_{kl} \varphi,
+\qquad \Gamma(\varphi, \psi) = L(\varphi\psi) - \varphi L(\psi) - \psi L(\varphi),
+$$
+
+with a drift b and a diffusion D that may depend on the point. In the language of [Bouleau 2003](references.md)
+(chap. II–III), L is the generator A of an error structure restricted to C² functions; the quadratic form
+Γ[f] = A[f²] − 2 f A[f] is chap. II, eq. (13), p. 27. Its transport by a diffeomorphism u,
+θ_u(L)φ = L(φ ∘ u) ∘ u⁻¹, is coherent: θ_{v∘u}(L) = θ_v(θ_u(L)) (guarantee G5).
+
+## The engine
+
+The propagation is a forward recursion of value, sharp and bias. It is the recursion of value, gradient and Laplacian
+known as the *Forward Laplacian* ([Li et al. 2024](references.md)), applied here to error variances and biases; the
+library cites it and does not claim it. The cost of an elementary operation grows linearly with the number of error
+sources carried by its operands.

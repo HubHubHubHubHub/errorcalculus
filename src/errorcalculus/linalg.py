@@ -6,20 +6,22 @@
 * ``det``: d = det a; d♯_s = d · tr(a⁻¹ a♯_s); at order 2,
   A[d] = d · [tr(a⁻¹ A[a]) + ½ Σ_s ((tr a⁻¹ a♯_s)² − tr(a⁻¹ a♯_s a⁻¹ a♯_s))].
 
-**Singular matrices**. The nominal matrix is first equilibrated by
-powers of 2, which is exact in floating point: S = D₁ a D₂, with D₁ from the maxima of the rows of a, then D₂ from
-the maxima of the columns of D₁ a. ``solve``, ``inv`` and ``det`` raise :class:`DomainError` if a row or a column of
-a is zero, if S cannot be factorised, or if the scaled condition number
+**Singular matrices.** The nominal matrix is first equilibrated by powers of 2, which is exact in floating point:
+S = D₁ a D₂, with D₁ from the maxima of the rows of a, then D₂ from the maxima of the columns of D₁ a. ``solve``,
+``inv`` and ``det`` raise :class:`DomainError` if a row or a column of a is zero, if S cannot be factorised, or if
+the scaled condition number ::
 
     κ_s(a) = ρ(|a⁻¹| |a|) = ρ(|S⁻¹| |S|)
 
 exceeds 1/(100 ε_mach) ≈ 4.5e13 (the message gives κ_s). κ_s does not depend on the units of the rows or columns
-(|(D₁aD₂)⁻¹||D₁aD₂| = D₂⁻¹ |a⁻¹||a| D₂ is similar to |a⁻¹||a|), and it is a lower bound of κ_∞(D₁ a D₂) for all
-diagonal D₁, D₂ (ρ(N) ≤ ‖N‖_∞ ≤ ‖S⁻¹‖_∞ ‖S‖_∞): an exactly invertible matrix in badly chosen units, such as
+(``|(D₁aD₂)⁻¹| |D₁aD₂| = D₂⁻¹ |a⁻¹| |a| D₂`` is similar to ``|a⁻¹| |a|``), and it is a lower bound of
+κ_∞(D₁ a D₂) for all diagonal D₁, D₂ (ρ(N) ≤ ‖N‖_∞ ≤ ‖S⁻¹‖_∞ ‖S‖_∞), indeed their minimum (F. L. Bauer, Optimally
+scaled matrices, Numer. Math. 5, 1963, Theorem Ia): an exactly invertible matrix in badly chosen units, such as
 diag(1e9, 1e-9), is accepted (κ_s = 1). Below the threshold nothing is refused: as for any linear solve, the error
-of each component of a result is of order n ε (|a⁻¹||a||x|)_i (Skeel's componentwise bound), that is, about log₁₀ κ_s
-digits for a component of the size of the others, and more for a component much smaller than (|a⁻¹||a||x|)_i. Near the threshold the decision can depend on the BLAS library (κ_s is
-computed in floating point). Every computation (value, sharp, bias) is done on S and scaled back
+of each component of a result is of order ``n ε (|a⁻¹| |a| |x|)_i`` (componentwise bound), that is, about
+log₁₀ κ_s digits for a component of the size of the others, and more for a much smaller component. Near the
+threshold the decision can depend on the BLAS library (κ_s is computed in floating point). Every computation
+(value, sharp, bias) is done on S and scaled back
 (a⁻¹R = D₂ S⁻¹ D₁ R; det through the exponents): without that, a = [[1, 1e20], [1, 1]] (κ_s = 1) would be solved
 wrongly by a direct elimination. A non-finite result raises :class:`NonFiniteError`.
 

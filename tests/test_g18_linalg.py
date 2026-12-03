@@ -136,7 +136,7 @@ def test_g18_singular():
         np.linalg.det(a)
 
 
-# --- singularity criterion κ_s = ρ(|a⁻¹||a|) > 1/(100 ε) and computations on the equilibrated matrix (03/12/2026) -----
+# --- singularity criterion κ_s = ρ(|a⁻¹||a|) > 1/(100 ε) and computations on the equilibrated matrix ----------------
 def mp_oracle(av, a_sd, a_b, bv, b_sd, b_b):
     """x = a⁻¹b, its sharp on the n² + n independent sources and A[x], by the rules of errorcalculus.linalg evaluated in mpmath at
     50 digits (checks the floating-point computation, not the formula, which test_g18_sympy checks)."""

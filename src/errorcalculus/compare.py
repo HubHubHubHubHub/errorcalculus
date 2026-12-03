@@ -8,7 +8,7 @@ variances and biases side by side:
 * ``"sensitivity"``: the gradient (Bouleau's "deterministic infinitesimal" case);
 * ``"sigma_points"``: 2k + 1 deterministic evaluations at finite scale s (error O(s));
 * ``"monte_carlo"``: sampling at finite scale s (antithetic pairs for the symmetric laws "normal" and "uniform",
-  independent draws for a user law), standard errors by batches (JCGM 101);
+  independent draws for a user law), centred variance (JCGM 101, 7.6), standard errors by batches;
 * ``"taylor2"``: mean and variance of the quadratic Taylor polynomial under normal inputs (the "second-order
   variance" of soerp and R propagate).
 
@@ -99,7 +99,7 @@ class Comparison:
         return "\n".join(lines)
 
     def discrepancy(self, *, reference: str = "calculus") -> dict:
-        """Relative gaps (est − ref)/|ref| of Γ and A estimates, method by method, against ``reference``.
+        """Relative gaps ``(est − ref)/|ref|`` of Γ and A estimates, method by method, against ``reference``.
 
         A key is omitted when the reference or the method does not give that quantity (never nan); a zero reference
         gives 0 for an equal estimate and ±inf otherwise. The reference itself and the methods without variance
@@ -502,7 +502,8 @@ def sigma_points(func, inputs, *, scale=1.0, vectorized=True) -> MethodResult:
 
     Â = mean_j[(F(x_j⁺) + F(x_j⁻))/2 − F(x)] / s and Γ̂ = mean_j[((F(x_j⁺) − F(x_j⁻))/2)²] / s. For a quadratic F of
     Hessian H: Â − A = ½ s bᵀHb and Γ̂ − Γ = 2s ∇FᵀCHb + s² bᵀHCHb, so the estimates are exact only if b = 0; for a
-    general F the error is O(s). A relative of the unscented transform (Julier and Uhlmann 2004), without its weight κ.
+    general F the error is O(s). A relative of the unscented transform
+    (Julier and Uhlmann 2004), without a weight on the central point.
     """
     return _sigma_points(func, _Inputs(inputs), _check_scale(scale), vectorized)
 

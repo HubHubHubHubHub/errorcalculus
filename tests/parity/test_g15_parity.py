@@ -6,7 +6,7 @@
 * soerp 1.0.1: mean = corrected value (zero input biases), variance = taylor2_variance at s = 1; 1e-12 / 1e-10;
 * folx (JAX, float64): Γ = J·J and A = ∇F·b + ½ Laplacian, with g(z) = F(x + L z) at z = 0; 1e-12;
 * second-order mean correction ½ Σ f_ij u(x_i, x_j) in closed form (sympy); 1e-14.
-R ``propagate`` is not installed (checked on 03/12/2026): no test.
+R ``propagate`` is not compared (R is not part of the test environment).
 """
 
 import math

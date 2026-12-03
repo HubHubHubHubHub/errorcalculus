@@ -1,0 +1,84 @@
+# API reference
+
+All names below are exported at the root of the package (`import errorcalculus as ec`), except those of
+`errorcalculus.linalg` and the elementary functions of `errorcalculus.compare`.
+
+## Models and quantities
+
+```{eval-rst}
+.. autoclass:: errorcalculus.Model
+
+.. autoclass:: errorcalculus.Quantity
+
+.. autoclass:: errorcalculus.QuantityArray
+
+.. autoclass:: errorcalculus.ErrorSummary
+   :no-members:
+
+.. autofunction:: errorcalculus.array
+```
+
+## Readings
+
+```{eval-rst}
+.. autofunction:: errorcalculus.gamma
+.. autofunction:: errorcalculus.gamma_via_bias
+.. autofunction:: errorcalculus.covariance_matrix
+.. autofunction:: errorcalculus.correlation_matrix
+.. autofunction:: errorcalculus.contributions
+```
+
+## Elementary functions
+
+`exp`, `expm1`, `log`, `log1p`, `log2`, `log10`, `sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`,
+`sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `hypot`, `erf`, `erfc`. Each accepts a number, a NumPy array, a
+`Quantity` or a `QuantityArray`; on numbers and arrays it returns the ordinary NumPy result. The corresponding NumPy
+ufuncs (`np.exp`, …, `np.arctan2`, `np.hypot`, and the arithmetic ufuncs) are routed to the same rules.
+
+```{eval-rst}
+.. autofunction:: errorcalculus.exp
+.. autofunction:: errorcalculus.atan2
+.. autofunction:: errorcalculus.hypot
+```
+
+## User functions
+
+```{eval-rst}
+.. autofunction:: errorcalculus.wrap
+.. autofunction:: errorcalculus.sensitivities
+```
+
+## Linear algebra
+
+```{eval-rst}
+.. automodule:: errorcalculus.linalg
+   :members: solve, inv, det
+```
+
+## The bias operator
+
+```{eval-rst}
+.. autoclass:: errorcalculus.BiasOperator
+```
+
+## Comparing methods
+
+```{eval-rst}
+.. autofunction:: errorcalculus.compare_methods
+
+.. autoclass:: errorcalculus.Comparison
+
+.. autoclass:: errorcalculus.MethodResult
+   :no-members:
+
+.. autofunction:: errorcalculus.compare.sigma_points
+.. autofunction:: errorcalculus.compare.monte_carlo
+.. autofunction:: errorcalculus.compare.taylor2_variance
+```
+
+## Exceptions and warnings
+
+```{eval-rst}
+.. automodule:: errorcalculus.errors
+   :members:
+```

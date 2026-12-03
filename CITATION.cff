@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use errorcalculus, please cite it as below."
+title: "errorcalculus: Bouleau's error calculus for Python"
+type: software
+version: 0.1.0
+date-released: 2026-12-03
+authors:
+  - family-names: Rabiet
+    given-names: Victor
+    orcid: "https://orcid.org/0009-0003-3678-3457"
+license: BSD-3-Clause
+repository-code: "https://github.com/HubHubHubHubHub/errorcalculus"
+url: "https://errorcalculus.readthedocs.io"
+abstract: >-
+  errorcalculus propagates error variances (the quadratic error Γ) and, at second
+  order, biases (A) through computations, following the error calculus of
+  N. Bouleau: explicit first- or second-order models, correlated inputs, NumPy
+  arrays, linear algebra, user functions, the bias operator and its transport,
+  and a comparison with sigma points, Monte Carlo and second-order Taylor moments.
+keywords:
+  - error calculus
+  - uncertainty propagation
+  - bias
+  - second order
+  - Dirichlet forms
