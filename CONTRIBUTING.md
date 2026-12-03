@@ -47,10 +47,12 @@ installed:
 
 ```sh
 .venv/bin/python -m pip install -e '.[docs]'
-.venv/bin/python -m sphinx -W --keep-going -b html docs docs/_build/html
+.venv/bin/python -m sphinx -n -W --keep-going -b html docs docs/_build/html
 ```
 
 ## Versions
 
 The 0.x series has no stable API. Versions follow `MAJOR.MINOR.PATCH`; each release is tagged `vX.Y.Z` and listed in
-the changelog.
+the changelog. A tag is pushed only once the `ci` workflow has passed on the commit it points to; the `release`
+workflow then builds the distributions from the tag, tests the wheel and publishes them to PyPI by trusted
+publishing (no token).

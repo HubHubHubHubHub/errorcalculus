@@ -1,0 +1,76 @@
+name: release
+
+# Publication to PyPI by trusted publishing (OpenID Connect, no token), when a tag vX.Y.Z is pushed. A tag is pushed
+# only after the ci workflow has passed on the commit it points to; this workflow builds the distributions from the
+# tag, checks that the tag is the package version, tests the built wheel once more, then publishes.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: build and test the distributions
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Build the source archive and the wheel
+        run: |
+          python -m pip install build twine
+          python -m build
+          python -m twine check --strict dist/*
+          ls -l dist
+      - name: Check that the tag is the package version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          test -f "dist/errorcalculus-${VERSION}.tar.gz" || { echo "no source archive for version ${VERSION}"; exit 1; }
+          test -f "dist/errorcalculus-${VERSION}-py3-none-any.whl" || { echo "no wheel for version ${VERSION}"; exit 1; }
+          test "$(ls dist | wc -l)" -eq 2 || { echo "dist/ must hold exactly two files"; exit 1; }
+      - name: Install the wheel and run the test suite against it
+        run: |
+          python -m pip install "$(ls dist/errorcalculus-*.whl)[test]"
+          python -m pip check
+          python tools/check_installed.py
+          python -m pytest
+      - uses: actions/upload-artifact@v7
+        with:
+          name: distributions
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: publish to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The name of this workflow file (release.yml) and of this environment (pypi) are those registered as the trusted
+    # publisher of the project on PyPI: renaming either breaks the publication.
+    environment:
+      name: pypi
+      url: https://pypi.org/project/errorcalculus/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: distributions
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
