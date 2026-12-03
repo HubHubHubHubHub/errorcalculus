@@ -8,7 +8,7 @@
 
 **Singular matrices.** The nominal matrix is first equilibrated by powers of 2, which is exact in floating point:
 S = D₁ a D₂, with D₁ from the maxima of the rows of a, then D₂ from the maxima of the columns of D₁ a. ``solve``,
-``inv`` and ``det`` raise :class:`DomainError` if a row or a column of a is zero, if S cannot be factorised, or if
+``inv`` and ``det`` raise :class:`~errorcalculus.DomainError` if a row or a column of a is zero, if S cannot be factorised, or if
 the scaled condition number ::
 
     κ_s(a) = ρ(|a⁻¹| |a|) = ρ(|S⁻¹| |S|)
@@ -24,13 +24,15 @@ factorisation with partial pivoting holds with ``|L| |U|`` in place of ``|a|``, 
 threshold the decision can depend on the BLAS library (κ_s is computed in floating point). Every computation
 (value, sharp, bias) is done on S and scaled back
 (a⁻¹R = D₂ S⁻¹ D₁ R; det through the exponents): without that, a = [[1, 1e20], [1, 1]] (κ_s = 1) would be solved
-wrongly by a direct elimination. A non-finite result raises :class:`NonFiniteError`.
+wrongly by a direct elimination. A non-finite result raises :class:`~errorcalculus.NonFiniteError`.
 
-For ``det``, refusing a singular matrix is a limitation of version 0.1.0 (det is C² everywhere; a cofactor version
+For ``det``, refusing a singular matrix is a limitation of version 0.1 (det is C² everywhere; a cofactor version
 valid at d = 0 will come later).
 """
 
 from __future__ import annotations
+
+import functools
 
 import numpy as np
 
@@ -121,16 +123,33 @@ class _Equilibrated:
 
     def lsolve(self, R: np.ndarray) -> np.ndarray:
         """a⁻¹ R = D₂ S⁻¹ D₁ R, R of shape (n, ...), solved on S."""
-        n = self.n
-        if R.size == 0:
-            return np.zeros(R.shape)
-        Y = np.linalg.solve(self.S, self.row(R).reshape(n, -1)).reshape(R.shape)
-        return np.ldexp(Y, self.ec.reshape((-1,) + (1,) * (R.ndim - 1)))
+        return self.lsolve_rows(self.row(R))
+
+    def lsolve_rows(self, R1: np.ndarray) -> np.ndarray:
+        """a⁻¹ R from R1 = D₁ R already scaled by rows: D₂ S⁻¹ R1. A right-hand side built from products (a♯x,
+        A[a]x, …) is formed from the row-scaled factors, so that a row of a in subnormal units does not make the
+        products lose bits before the scaling."""
+        if R1.size == 0:
+            return np.zeros(R1.shape)
+        Y = np.linalg.solve(self.S, R1.reshape(self.n, -1)).reshape(R1.shape)
+        return np.ldexp(Y, self.ec.reshape((-1,) + (1,) * (R1.ndim - 1)))
 
     def scaled(self, M: np.ndarray) -> np.ndarray:
         """D₁ M D₂ on the first two axes of M (n, n, ...)."""
         tail = (1,) * (M.ndim - 2)
         return np.ldexp(M, (self.er[:, None] + self.ec[None, :]).reshape((self.n, self.n) + tail))
+
+
+def _row_scaled_products(er: np.ndarray, M: np.ndarray, V: np.ndarray, spec: str, axes: tuple) -> np.ndarray:
+    """D₁ (Σ M ⋆ V): the products M_i… V_… of ``spec`` (an einsum that keeps every index, i first), each formed with a
+    single scaling by 2^(e_M + e_V + er_i) of the product of the mantissas, then summed over ``axes``. The product of
+    the mantissas lies in [1/4, 1), so a product is lost only if the row-scaled product itself is not representable."""
+    mM, eM = np.frexp(M)
+    mV, eV = np.frexp(V)
+    mant = np.einsum(spec, mM, mV)
+    expo = np.einsum(spec, eM, np.ones_like(eV)) + np.einsum(spec, np.ones_like(eM), eV)
+    expo += er.reshape((-1,) + (1,) * (expo.ndim - 1)).astype(expo.dtype)
+    return np.ldexp(mant, expo).sum(axis=axes)
 
 
 def solve(a, b):
@@ -154,25 +173,30 @@ def solve(a, b):
     vec = B_.ndim == 1
     sup = _union(A_._sup, B_._sup)
     k = len(sup)
-    Sa = _expand(A_._S, A_._sup, sup)                     # (n, n, k)
-    Sb = _expand(B_._S, B_._sup, sup)                     # (n, [p,] k)
+    # Every right-hand side is D₁ R, with D₁ R = D₁ (r − Σ_j M_ij v_j): the terms of b are scaled by their row, and each
+    # product M_ij v_j is formed with ONE scaling (mantissas multiplied, exponents of both factors and of the row
+    # added), so that it cannot underflow or overflow before its row scaling, whether the row is in tiny units (the
+    # product of two small factors) or in huge units (a small factor times a large one).
+    row, lsolve1 = eq.row, eq.lsolve_rows
+    prod = functools.partial(_row_scaled_products, eq.er)
+    Sa = _expand(A_._S, A_._sup, sup)                     # a♯ (n, n, k)
+    Sb = row(_expand(B_._S, B_._sup, sup))                # D₁ b♯ (n, [p,] k)
 
     if vec:
-        Xs = lsolve(Sb - np.einsum("ijk,j->ik", Sa, x))
+        Xs = lsolve1(Sb - prod(Sa, x, "ijk,j->ijk", (1,)))
     else:
-        Xs = lsolve(Sb - np.einsum("ijk,jp->ipk", Sa, x))
+        Xs = lsolve1(Sb - prod(Sa, x, "ijk,jp->ijpk", (1,)))
     A = Z = B = K = None
     zg = bg = _EMPTY_IDX
     if m._order == 1:
         Z = np.zeros(x.shape + (0,), dtype=bool)
         return QuantityArray._make(m, x, Xs, sup, None, Z, zg, None, bg, None)
     Px = _partner(m, Xs, sup)                              # Γ[a_ij, x_j] (or the paired form)
+    Ab = row(B_._A)                                        # D₁ A[b]
     if vec:
-        g = np.einsum("ijk,jk->i", Sa, Px)
-        Ax = lsolve(B_._A - A_._A @ x - g)
+        Ax = lsolve1(Ab - prod(A_._A, x, "ij,j->ij", (1,)) - prod(Sa, Px, "ijk,jk->ijk", (1, 2)))
     else:
-        g = np.einsum("ijk,jpk->ip", Sa, Px)
-        Ax = lsolve(B_._A - A_._A @ x - g)
+        Ax = lsolve1(Ab - prod(A_._A, x, "ij,jp->ijp", (1,)) - prod(Sa, Px, "ijk,jpk->ijpk", (1, 3)))
     zg = _union(A_._zg, B_._zg)
     dep = (_expand(A_._Z, A_._zg, zg, bool).reshape(A_.size, len(zg)).any(axis=0)
            | _expand(B_._Z, B_._zg, zg, bool).reshape(B_.size, len(zg)).any(axis=0))
@@ -180,15 +204,15 @@ def solve(a, b):
     if m._bb:
         bg = _union(A_._bg, B_._bg)
         Ba = _expand(A_._B, A_._bg, bg)
-        Bb = _expand(B_._B, B_._bg, bg)
+        Bb = row(_expand(B_._B, B_._bg, bg))
         Ka = _expand(A_._K, A_._sup, sup)
-        Kb = _expand(B_._K, B_._sup, sup)
+        Kb = row(_expand(B_._K, B_._sup, sup))
         if vec:
-            B = lsolve(Bb - np.einsum("ijg,j->ig", Ba, x))
-            K = lsolve(Kb - np.einsum("ijk,j->ik", Ka, x) - np.einsum("ijk,jk->ik", Sa, Xs))
+            B = lsolve1(Bb - prod(Ba, x, "ijg,j->ijg", (1,)))
+            K = lsolve1(Kb - prod(Ka, x, "ijk,j->ijk", (1,)) - prod(Sa, Xs, "ijk,jk->ijk", (1,)))
         else:
-            B = lsolve(Bb - np.einsum("ijg,jp->ipg", Ba, x))
-            K = lsolve(Kb - np.einsum("ijk,jp->ipk", Ka, x) - np.einsum("ijk,jpk->ipk", Sa, Xs))
+            B = lsolve1(Bb - prod(Ba, x, "ijg,jp->ijpg", (1,)))
+            K = lsolve1(Kb - prod(Ka, x, "ijk,jp->ijpk", (1,)) - prod(Sa, Xs, "ijk,jpk->ijpk", (1,)))
     return QuantityArray._make(m, x, Xs, sup, Ax, Z, zg, B, bg, K)
 
 
@@ -203,7 +227,7 @@ def inv(a):
 
 
 def det(a):
-    """Determinant of a square matrix (a :class:`Quantity`), with the rules of the module documentation."""
+    """Determinant of a square matrix (a :class:`~errorcalculus.Quantity`), with the rules of the module documentation."""
     a = _lift(a)
     m = _model_of((a,))
     if m is None:

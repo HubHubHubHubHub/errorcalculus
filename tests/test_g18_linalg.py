@@ -100,11 +100,28 @@ def close_q(q1, q2, m, tol=1e-10):
     assert abs(q1.bias - q2.bias) <= tol * max(abs(q2.bias), np.max(np.abs(s2)) ** 2, 1e-300)
 
 
+def identity_bias_term_scale(av, a_sd, a_b):
+    """X = a⁻¹a = I does not depend on a: X♯ = 0 and A[X] = 0 exactly. The rule computes A[X] = a⁻¹(A[a] − A[a]X − g)
+    with g_ip = Σ_j σ_ij X♯_jp(source a_ij) and X♯(source a_ij) = a⁻¹ σ_ij (E_ij − E_ij X); with X = I the scale of
+    those terms is |a⁻¹| (2|A[a]| + G), G_rp = 2 σ_rp² |a⁻¹|_pr. Evaluated in mpmath at 50 digits."""
+    mpmath.mp.dps = 50
+    n = av.shape[0]
+    ai = mpmath.matrix([[mpmath.mpf(float(t)) for t in r] for r in av]) ** -1
+    inner = mpmath.matrix(n, n)
+    for r in range(n):
+        for p in range(n):
+            inner[r, p] = (2 * abs(mpmath.mpf(float(a_b[r, p])))
+                           + 2 * mpmath.mpf(float(a_sd[r, p])) ** 2 * abs(ai[p, r]))
+    absai = mpmath.matrix([[abs(ai[i, j]) for j in range(n)] for i in range(n)])
+    scale = absai * inner
+    return np.array([[float(scale[i, j]) for j in range(n)] for i in range(n)])
+
+
 @pytest.mark.parametrize("bb", [False, True])
 @pytest.mark.parametrize("n", [4, 5])
 @pytest.mark.parametrize("seed", range(3))
 def test_g18_gauss(seed, n, bb):
-    m, a, b, *_ = make(100 + seed, n, bb)
+    m, a, b, av, a_sd, a_b, *_ = make(100 + seed, n, bb)
     xs, det = gauss_solve(a.tolist(), b.tolist())
     x = ec.linalg.solve(a, b)
     for i in range(n):
@@ -117,10 +134,11 @@ def test_g18_gauss(seed, n, bb):
             d2 = ec.contributions(q2, kind="bias", by="source")
             scale = max(abs(v) for v in list(d2.values()))
             assert all(abs(d1.get(k, 0.0) - d2.get(k, 0.0)) <= 1e-10 * scale for k in set(d1) | set(d2))
-    # matrix right-hand side
+    # matrix right-hand side sharing the sources of a: X = a⁻¹a = I exactly, without error and without bias
     X = ec.linalg.solve(a, a)
     assert np.allclose(X.values, np.eye(n), atol=1e-12)
     assert np.max(np.abs(X.std)) <= 1e-12
+    assert np.all(np.abs(X.bias) <= 1e-12 * identity_bias_term_scale(av, a_sd, a_b))
 
 
 def test_g18_singular():
@@ -294,36 +312,54 @@ def test_g18_tiny_column_with_a_zero_accepted_and_exact(order):
     a = m.input_array([[1.0, t, 0.0], [1.0, 0.0, 1.0], [0.0, t, 1.0]], std=0.0, name="a")
     u = 1.0 + 2.0 ** -47
     x = ec.linalg.solve(a, np.array([u, 2.0, u]))
-    assert x.values[0] == pytest.approx(1.0, rel=1e-15)
+    assert x.values[0] == pytest.approx(1.0, rel=1e-15, abs=0.0)
     assert x.values[1] == pytest.approx(2.0 ** 1023, rel=1e-15)
-    assert x.values[2] == pytest.approx(1.0, rel=1e-15)
+    assert x.values[2] == pytest.approx(1.0, rel=1e-15, abs=0.0)
     s = 2.0 ** -1000
     bv = np.array([[1.0, s, 0.0], [1.0, 0.0, 1.0], [0.0, s, 1.0]])
     d = ec.linalg.det(m.input_array(bv, std=0.01 * bv, name="b"))     # relative errors of 1 %
-    assert d.value == pytest.approx(-2.0 * s, rel=1e-15)
-    # cofactor expansion: C_ij a_ij = −s for five entries, 0 for a_23, hence std = 0.01 s √5
-    assert d.std == pytest.approx(0.01 * s * 5.0 ** 0.5, rel=1e-12)
+    assert d.value == pytest.approx(-2.0 * s, rel=1e-15, abs=0.0)
+    # cofactor expansion: C_ij a_ij = −s for the six entries a_11, a_12, a_21, a_23, a_32, a_33 and 0 for the three
+    # zero entries, hence std = 0.01 s √6 (abs=0: the default absolute tolerance of approx would accept any value here)
+    assert d.std == pytest.approx(0.01 * s * 6.0 ** 0.5, rel=1e-12, abs=0.0)
 
 
 def hilbert(n):
     return np.array([[1.0 / (i + j + 1) for j in range(n)] for i in range(n)])
 
 
+@pytest.mark.parametrize("order", [1, 2])
 @pytest.mark.parametrize("seed", range(3))
-def test_g18_refusal_invariant_by_units(seed):
+def test_g18_refusal_invariant_by_units(seed, order):
+    """Hilbert 8 (κ_s ≈ 1e10) is accepted and Hilbert 13 (κ_s above 1/(100 ε)) refused, in any units of rows and
+    columns, by solve, inv and det, at both orders (with biases at order 2)."""
     rs = np.random.default_rng(seed)
-    m = ec.Model(order=1)
+    m = ec.Model(order=order)
+
+    def quantity(av):
+        bias = 1e-4 * av if order == 2 else None
+        return m.input_array(av, std=1e-3 * np.abs(av), bias=bias)
+
     for n, refused in [(8, False), (13, True)]:
         d1 = 2.0 ** rs.integers(-300, 300, n) * rs.uniform(1, 2, n)
         d2 = 2.0 ** rs.integers(-300, 300, n) * rs.uniform(1, 2, n)
-        for av in (hilbert(n), d1[:, None] * hilbert(n) * d2[None, :]):
-            a = m.input_array(av, std=1e-3 * np.abs(av))
-            if refused:
-                with pytest.raises(ec.DomainError, match="scaled condition number"):
-                    ec.linalg.solve(a, np.ones(n))
+        # det in milder units, so that det(D₁aD₂) = Π d1 Π d2 det a stays a normal number when a is accepted
+        e1 = 2.0 ** rs.integers(-15, 15, n) * rs.uniform(1, 2, n)
+        e2 = 2.0 ** rs.integers(-15, 15, n) * rs.uniform(1, 2, n)
+        H = hilbert(n)
+        for av, av_det in ((H, H), (d1[:, None] * H * d2[None, :], e1[:, None] * H * e2[None, :])):
+            a, a_det = quantity(av), quantity(av_det)
+            if refused:   # the refusal comes before any result is formed: det is refused in the wide units too
+                for call in (lambda: ec.linalg.solve(a, np.ones(n)), lambda: ec.linalg.inv(a),
+                             lambda: ec.linalg.det(a), lambda: ec.linalg.det(a_det)):
+                    with pytest.raises(ec.DomainError, match="scaled condition number"):
+                        call()
             else:
-                ec.linalg.solve(a, np.ones(n))
-                ec.linalg.det(a)
+                for r in (ec.linalg.solve(a, np.ones(n)), ec.linalg.inv(a)):
+                    assert np.all(np.isfinite(r.values)) and np.all(np.isfinite(r.std))
+                    assert order == 1 or np.all(np.isfinite(r.bias))
+                d = ec.linalg.det(a_det)
+                assert np.isfinite(d.value) and np.isfinite(d.std) and (order == 1 or np.isfinite(d.bias))
 
 
 def test_g18_rounded_singular_refused():
@@ -360,6 +396,163 @@ def test_g18_entries_far_below_row_maximum(ratio):
     assert np.all(np.abs(ai - exact) <= 1e-14 * np.abs(exact))
 
 
+# --- entries whose ratio max/min exceeds the largest float --------------------------------------------------------
+# a0 has small integer entries and the errors are powers of 2 times a0, so that every scaling by powers of 2 below is
+# exact, subnormal entries included: the scaled problem is the unscaled one in other units, exactly.
+A0 = np.array([[4.0, 1.0, 2.0], [1.0, 4.0, 1.0], [2.0, -1.0, 4.0]])
+B0 = np.array([3.0, 1.0, -2.0])
+
+
+def scaled_system(order, e1, e2):
+    """(model, a, b) for D₁ a0 D₂ and D₁ b0, D = diag(2^e); with e = 0 the unscaled system."""
+    d1, d2 = 2.0 ** np.asarray(e1, dtype=float), 2.0 ** np.asarray(e2, dtype=float)
+    D = d1[:, None] * d2[None, :]
+    m = ec.Model(order=order)
+    two = order == 2
+    a = m.input_array(D * A0, std=D * 2.0**-8 * np.abs(A0), bias=D * 2.0**-10 * A0 if two else None, name="a")
+    b = m.input_array(d1 * B0, std=d1 * 2.0**-6 * np.abs(B0), bias=d1 * 2.0**-9 * B0 if two else None, name="b")
+    return m, a, b
+
+
+def sharps_of(m, q):
+    return np.array([[e.sharp.get(s, 0.0) for s in m.sources] for e in q.tolist()])
+
+
+E1_WIDE, E2_WIDE = [500, 0, -500], [400, -100, -400]     # entries from 2^-900 to 2^902: max/min ≈ 4e541
+
+
+@pytest.mark.parametrize("order", [1, 2])
+def test_g18_scale_ratio_beyond_float_range_accepted_and_exact(order):
+    """Entries from about 1e-271 to 1e271 in one matrix (κ_s that of a0): accepted, and solve, inv, det are those of
+    the unscaled problem, scaled back, bit for bit (the equilibrated matrix is the same); at order 2 also against
+    mpmath at 50 digits on the scaled matrix itself."""
+    d1, d2 = 2.0 ** np.array(E1_WIDE, dtype=float), 2.0 ** np.array(E2_WIDE, dtype=float)
+    m0, a0, b0 = scaled_system(order, [0, 0, 0], [0, 0, 0])
+    m1, a1, b1 = scaled_system(order, E1_WIDE, E2_WIDE)
+    nz = np.abs(a1.values)
+    assert nz.max() / 1e308 > nz.min()                   # the ratio max/min exceeds the largest float
+    x0, x1 = ec.linalg.solve(a0, b0), ec.linalg.solve(a1, b1)
+    assert np.array_equal(x1.values * d2, x0.values)
+    assert np.array_equal(sharps_of(m1, x1) * d2[:, None], sharps_of(m0, x0))
+    i0, i1 = ec.linalg.inv(a0), ec.linalg.inv(a1)
+    back = d2[:, None] * d1[None, :]                      # inv(D₁aD₂) = D₂⁻¹ inv(a) D₁⁻¹
+    assert np.array_equal(i1.values * back, i0.values)
+    assert np.array_equal(i1.std * back, i0.std)
+    q0, q1 = ec.linalg.det(a0), ec.linalg.det(a1)
+    f = float(np.prod(d1) * np.prod(d2))
+    assert q1.value == f * q0.value and q1.std == f * q0.std
+    # exact determinant (sympy, rationals): the entries are exactly a0_ij 2^(e1_i + e2_j); mpmath's LU has an absolute
+    # pivot tolerance and returns 0 here
+    det_exact = sp.Matrix(A0.astype(int).tolist()).det() * sp.Integer(2) ** (sum(E1_WIDE) + sum(E2_WIDE))
+    assert abs(q1.value - float(det_exact)) <= 1e-14 * abs(float(det_exact))
+    if order == 1:
+        return
+    assert np.array_equal(x1.bias * d2, x0.bias)
+    assert np.array_equal(i1.bias * back, i0.bias)
+    assert q1.bias == f * q0.bias
+    check_against_mp(a1.values, a1.std, a1.bias, b1.values, b1.std, b1.bias)
+    # inv against mpmath, column by column: inv(a) e_j = solve(a, e_j) with an exact right-hand side (a model holding
+    # the sources of a only, as the oracle)
+    m2 = ec.Model(order=2)
+    i2 = ec.linalg.inv(m2.input_array(a1.values, std=a1.std, bias=a1.bias, name="a"))
+    for j in range(3):
+        xv, S, Ax, A_scale = mp_oracle(a1.values, a1.std, a1.bias, np.eye(3)[j], np.zeros(3), np.zeros(3))
+        col = i2[:, j]
+        assert np.all(np.abs(col.values - xv) <= 1e-12 * np.abs(xv))
+        assert np.all(np.abs(sharps_of(m2, col) - S) <= 1e-12 * np.max(np.abs(S), axis=1, keepdims=True))
+        assert np.all(np.abs(col.bias - Ax) <= 1e-12 * A_scale)
+
+
+E1_SUB = [0, -1060, 0]      # the middle row in units 2^-1060: subnormal entries next to normal ones (ratio ≈ 1e320)
+
+
+@pytest.mark.parametrize("order", [1, 2])
+def test_g18_subnormal_row_accepted_or_refused_by_name(order):
+    """A row of subnormal entries: the solution of solve is exact (the unscaled one, bit for bit); inv, whose middle
+    column would be 2^1060 times that of the unscaled inverse, and det, which would be subnormal, are refused with
+    NonFiniteError, never returned as inf, nan or a subnormal without digits."""
+    m0, a0, b0 = scaled_system(order, [0, 0, 0], [0, 0, 0])
+    m1, a1, b1 = scaled_system(order, E1_SUB, [0, 0, 0])
+    nz = np.abs(a1.values)
+    assert nz.min() < np.finfo(float).tiny and nz.max() / 1e308 > nz.min()
+    assert np.array_equal(np.ldexp(a1.values[1], 1060), A0[1])   # the subnormal entries are exact
+    x0, x1 = ec.linalg.solve(a0, b0), ec.linalg.solve(a1, b1)
+    assert np.array_equal(x1.values, x0.values)
+    with pytest.raises(ec.NonFiniteError, match="not finite"):
+        ec.linalg.inv(a1)
+    with pytest.raises(ec.NonFiniteError, match="subnormal"):
+        ec.linalg.det(a1)
+
+
+@pytest.mark.parametrize("order", [1, 2])
+def test_g18_subnormal_row_sharp_and_bias_exact(order):
+    """Regression: solve formed a♯x and A[a]x before the row scaling D₁; with a row of a in subnormal units these
+    products underflowed and the sharp and the bias of the solution lost digits (0.4 % and 1 % here), silently.
+    Minimal case: a = [[2, 1], [s, 3s]], s = 2^-1060, one error source on a_10 (σ = 2^-6 s, bias 2^-7 s, exact
+    subnormals), b = (1, s). x = (0.4, 0.2) and x♯ = (0.00125, −0.0025) are normal numbers; the same system with the
+    second row in units 1 is exact."""
+    s = 2.0**-1060
+    av = np.array([[2.0, 1.0], [s, 3.0 * s]])
+    a_sd = np.array([[0.0, 0.0], [2.0**-6 * s, 0.0]])
+    a_b = np.array([[0.0, 0.0], [2.0**-7 * s, 0.0]])
+    bv = np.array([1.0, s])
+    m = ec.Model(order=order)
+    a = m.input_array(av, std=a_sd, bias=a_b if order == 2 else None, name="a")
+    x = ec.linalg.solve(a, bv)
+    xv, S, Ax, A_scale = mp_oracle(av, a_sd, a_b, bv, np.zeros(2), np.zeros(2))
+    assert np.all(np.abs(x.values - xv) <= 1e-12 * np.abs(xv))
+    assert np.all(np.abs(sharps_of(m, x) - S) <= 1e-12 * np.max(np.abs(S), axis=1, keepdims=True))
+    if order == 2:
+        assert np.all(np.abs(x.bias - Ax) <= 1e-12 * A_scale)
+
+
+@pytest.mark.parametrize("sigma", [2.0**-80, 0.3 * 2.0**-50])
+@pytest.mark.parametrize("order", [1, 2])
+def test_g18_huge_row_small_sharp_large_solution_exact(order, sigma):
+    """Mirror of the subnormal row: a row in huge units (scaled down by D₁) whose sharp is small, multiplied by a large
+    x_j. Scaling the sharp by its row before the product underflows (x♯ flushed to 0, or digits lost); forming the
+    product first underflows in the subnormal case above: each product is formed with a single scaling.
+    a = [[2^1000, 1], [0, 1]], one source on a_01 (σ, bias σ), b = (2^1001, 2^1000): x = (1, 2^1000), and
+    x♯_0 = −σ x_1 / a_00 = −σ, A[x]_0 = −A[a_01] x_1 / a_00 = −σ exactly (powers of 2)."""
+    m = ec.Model(order=order)
+    sd = np.array([[0.0, sigma], [0.0, 0.0]])
+    a = m.input_array(np.array([[2.0**1000, 1.0], [0.0, 1.0]]), std=sd, bias=sd if order == 2 else None, name="a")
+    x = ec.linalg.solve(a, np.array([2.0**1001, 2.0**1000]))
+    assert np.array_equal(x.values, [1.0, 2.0**1000])
+    s0 = x.tolist()[0].sharp
+    assert list(s0) == ["a[0,1]"] and s0["a[0,1]"] == pytest.approx(-sigma, rel=1e-15, abs=0.0)
+    if order == 2:
+        assert x.bias[0] == pytest.approx(-sigma, rel=1e-15, abs=0.0)
+
+
+# NumPy warns about the overflow of the intermediate solve; the contract is the exception
+@pytest.mark.filterwarnings("ignore:overflow encountered:RuntimeWarning")
+def test_g18_unrepresentable_results_refused_by_name():
+    """A value, a sharp or a bias that is not representable raises NonFiniteError (never an inf or a nan returned)."""
+    m = ec.Model(order=2)
+    tiny_big = m.input_array(np.diag([1e-200, 1e200]), std=np.diag([1e-203, 1e197]), name="a")
+    with pytest.raises(ec.NonFiniteError, match="solution is not finite"):       # x₀ = 1e400
+        ec.linalg.solve(tiny_big, np.array([1e200, 1.0]))
+    with pytest.raises(ec.NonFiniteError, match="solution is not finite"):       # inverse entry 1e310
+        ec.linalg.inv(m.input_array(np.diag([1e-310, 1.0]), std=0.0, name="c"))
+    for order in (1, 2):                                                          # x = (1, 1), x♯ ≈ 1e310
+        mo = ec.Model(order=order)
+        a = mo.input_array(np.diag([1e-300, 1.0]), std=np.diag([1e10, 0.1]), name="a")
+        with pytest.raises(ec.NonFiniteError, match="sharp"):
+            ec.linalg.solve(a, np.array([1e-300, 1.0]))
+    # x = (1, 1) and x♯ ≈ 1e160 representable, A[x] ≈ σ² x / a² ≈ 1e320 is not
+    a = m.input_array(np.diag([1e-200, 1.0]), std=np.diag([1e-40, 0.1]), name="d")
+    with pytest.raises(ec.NonFiniteError, match="bias"):
+        ec.linalg.solve(a, np.array([1e-200, 1.0]))
+    # det = 1 representable; d♯ = d (a⁻¹)₀₀ σ₀₀ = 1e310
+    with pytest.raises(ec.NonFiniteError, match="sharp"):
+        ec.linalg.det(m.input_array(np.diag([1e-200, 1e200]), std=np.diag([1e110, 0.0]), name="e"))
+    # det = 1 + 1e-400 representable; A[d] = d tr(a⁻¹ A[a]) = 1e308 + 1e308
+    e = 1e-200
+    with pytest.raises(ec.NonFiniteError, match="bias"):
+        ec.linalg.det(m.input_array([[e, 1.0], [-1.0, e]], std=0.0, bias=[[0.0, 1e308], [-1e308, 0.0]], name="f"))
+
+
 def test_g18_lists_of_quantities():
     """Regression: lists holding quantities went to NumPy (UFuncTypeError); now taken as arrays."""
     m = ec.Model(order=2)
@@ -370,8 +563,8 @@ def test_g18_lists_of_quantities():
     assert np.array_equal(r1.values, r2.values) and np.array_equal(r1.bias, r2.bias)
     d1 = ec.linalg.det([[x, 1.0], [1.0, y]])
     d2 = x * y - 1.0
-    assert d1.value == pytest.approx(d2.value, rel=1e-15)
-    assert d1.bias == pytest.approx(d2.bias, rel=1e-13)
+    assert d1.value == pytest.approx(d2.value, rel=1e-15, abs=0.0)
+    assert d1.bias == pytest.approx(d2.bias, rel=1e-13, abs=0.0)
     assert ec.linalg.inv([[x, 1.0], [1.0, y]]).shape == (2, 2)
 
 

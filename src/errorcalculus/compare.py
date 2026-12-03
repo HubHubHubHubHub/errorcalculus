@@ -227,7 +227,7 @@ def _check_scale(scale) -> float:
 
 def _scalar_output(F, method: str, model: Model | None = None):
     if isinstance(F, QuantityArray) or (isinstance(F, np.ndarray) and F.ndim > 0):
-        raise ComparisonError(f"{method}: func must return a scalar (a vector output is not supported in 0.1.0)")
+        raise ComparisonError(f"{method}: func must return a scalar (a vector output is not supported in version 0.1)")
     if isinstance(F, Quantity):
         if model is not None and F._m is not model:
             # a quantity captured from outside the arguments: its sharp is indexed by the sources of another model
@@ -272,7 +272,7 @@ def _eval_points_raw(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method
             if r.shape != (stop - start,):
                 raise ComparisonError(f"{method}: with vectorized=True, func must return one value per sample (shape "
                                       f"({stop - start},), got {r.shape}); a vector output is not supported in "
-                                      "0.1.0, or pass vectorized=False")
+                                      "version 0.1, or pass vectorized=False")
             out[start:stop] = r
     else:
         for t in range(N):
@@ -396,6 +396,25 @@ def _draw(rng, distribution, shape) -> np.ndarray:
                                        "(rng, shape) -> z")
 
 
+def _paired_variance(Fp: np.ndarray, Fm: np.ndarray) -> float:
+    """Unbiased estimate of the variance of F(x̃) from P ≥ 2 antithetic pairs (Fp[i], Fm[i]).
+
+    The two members of a pair are correlated (coefficient ρ), so the usual Σ(v − v̄)²/(2P − 1) over the 2P values has
+    expectation σ²(2P − 1 − ρ)/(2P − 1): relative bias −ρ/(2P − 1), an overestimate by 1/(2P − 1) for a linear F
+    (ρ = −1). The P pair means m_i are independent, of variance Var m, and E Σ(v − v̄)² = 2Pσ² − 2 Var m, hence the
+    unbiased estimate Σ(v − v̄)²/(2P) + s²_m/P, with s²_m the empirical variance (ddof = 1) of the pair means.
+    """
+    allv = np.concatenate([Fp, Fm])
+    P = Fp.size
+    m = 0.5 * (Fp + Fm)
+    return float(np.sum((allv - np.mean(allv)) ** 2) / (2 * P) + np.var(m, ddof=1) / P)
+
+
+def _sample_variance(v: np.ndarray) -> float:
+    """Unbiased variance of independent draws (ddof = 1)."""
+    return float(np.sum((v - np.mean(v)) ** 2) / (v.size - 1))
+
+
 def _monte_carlo(func, inp: _Inputs, s: float, distribution, n_samples, seed, vectorized: bool) -> MethodResult:
     n_min = 2 * _BATCHES * _MIN_PAIRS
     if isinstance(n_samples, bool) or not isinstance(n_samples, numbers.Integral) or n_samples < n_min:
@@ -428,10 +447,12 @@ def _monte_carlo(func, inp: _Inputs, s: float, distribution, n_samples, seed, ve
             Dp, Dm = D[:, :P], D[:, P:]
     Fp = _eval_points(func, inp, Dp, vectorized, "monte_carlo")
     Fm = _eval_points(func, inp, Dm, vectorized, "monte_carlo")
+    # variance: unbiased under the correlation of the members of a pair (antithetic pairs), or of independent draws
+    variance_of = _paired_variance if antithetic else (lambda a, b: _sample_variance(np.concatenate([a, b])))
     with np.errstate(all="ignore"):
         allv = np.concatenate([Fp, Fm])
         mean = float(np.mean(allv))
-        var = float(np.sum((allv - mean) ** 2) / (allv.size - 1))
+        var = variance_of(Fp, Fm)
         bias = mean - F0
         # standard error of the bias: from the P pair means, which are independent (antithetic pairs), or from the
         # 2P independent draws (user law)
@@ -444,14 +465,14 @@ def _monte_carlo(func, inp: _Inputs, s: float, distribution, n_samples, seed, ve
         edges = np.linspace(0, P, B + 1).astype(int)
         bv = []
         for lo, hi in zip(edges[:-1], edges[1:]):
-            v = np.concatenate([Fp[lo:hi], Fm[lo:hi]])
-            bv.append(float(np.sum((v - np.mean(v)) ** 2) / (v.size - 1)))
+            bv.append(variance_of(Fp[lo:hi], Fm[lo:hi]))
         var_se = float(np.std(bv, ddof=1) / math.sqrt(B))
     dname = distribution if isinstance(distribution, str) else "user callable"
     kind = f"{P} antithetic pairs" if antithetic else "independent draws, no antithetic pairs (user law)"
     notes.append(f"Monte Carlo: {2 * P} samples ({kind}), distribution {dname}; standard error of the bias from the "
                  f"{'pair means' if antithetic else 'draws'}, of the variance from {B} batches; centred variance "
-                 "Var F(x̃) (JCGM 101)")
+                 "Var F(x̃) (JCGM 101), estimated without bias"
+                 f"{' (correlation within pairs accounted for)' if antithetic else ''}")
     return _checked("monte_carlo", s, value=F0, variance=var, bias=bias, gamma_estimate=var / s,
                     bias_estimate=bias / s, variance_stderr=var_se, bias_stderr=bias_se, n_eval=2 * P + 1,
                     notes=notes)
@@ -554,7 +575,7 @@ def compare_methods(func, inputs, *, methods=("calculus", "sigma_points", "monte
         raise ComparisonError("a method is requested twice")
     if "taylor2" in methods and distribution != "normal":
         raise UnsupportedDistributionError("taylor2 assumes normal inputs: the terms of skewness and kurtosis need "
-                                           "input moments (not in 0.1.0)")
+                                           "input moments (not in version 0.1)")
     inp = _Inputs(inputs)
     s = _check_scale(scale)
     out = {}

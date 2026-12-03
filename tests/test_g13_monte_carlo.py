@@ -28,7 +28,7 @@ def test_g13_seed_reproducible_and_loop_equals_vectorized():
     r2 = ec.compare.monte_carlo(f, list(xs), scale=1e-3, n_samples=400, seed=7)
     r3 = ec.compare.monte_carlo(f, list(xs), scale=1e-3, n_samples=400, seed=7, vectorized=False)
     assert r1 == r2 or (r1.variance == r2.variance and r1.bias == r2.bias)
-    assert r3.variance == pytest.approx(r1.variance, rel=1e-12)
+    assert r3.variance == pytest.approx(r1.variance, rel=1e-12, abs=0.0)
     assert r3.bias == pytest.approx(r1.bias, rel=1e-9, abs=1e-15)
 
 
@@ -86,12 +86,49 @@ def test_g13_smallest_n_samples_calibrated(law):
         assert 0.85 <= float(np.std(z)) <= 1.25 and abs(float(np.mean(z))) <= 0.25
 
 
+@pytest.mark.parametrize("a", [0.0, 1.0])
+def test_g13_paired_variance_unbiased(a):
+    """Regression: under antithetic pairs the variance was Σ(v − v̄)²/(2P − 1) over the 2P values, of expectation
+    σ²(2P − 1 − ρ)/(2P − 1) since the members of a pair are correlated (ρ). Checked at P = 2, where the bias of that
+    estimator is −ρ/3, on F(z) = z + a z², z standard normal, pairs (F(z), F(−z)): σ² = 1 + 2a², ρ = (2a² − 1)/(1 + 2a²)
+    (ρ = −1 for a = 0, ρ = 1/3 for a = 1). Over 40 000 replicates the new estimate is within 4 standard errors of σ², the
+    old one more than 10 standard errors away."""
+    from errorcalculus.compare import _paired_variance
+
+    rng = np.random.default_rng(2026)
+    sigma2 = 1.0 + 2.0 * a * a
+    new, old = [], []
+    for z in rng.standard_normal((40_000, 2)):
+        Fp, Fm = z + a * z * z, -z + a * z * z
+        new.append(_paired_variance(Fp, Fm))
+        v = np.concatenate([Fp, Fm])
+        old.append(float(np.sum((v - v.mean()) ** 2) / 3.0))
+    for est, near in ((new, True), (old, False)):
+        se = float(np.std(est, ddof=1)) / np.sqrt(len(est))
+        dev = abs(float(np.mean(est)) - sigma2)
+        assert (dev <= 4 * se) if near else (dev >= 10 * se)
+
+
+def test_g13_linear_variance_is_mean_square_half_difference():
+    """For a linear F under antithetic pairs, the variance returned is the mean of ((F(c + D_i) − F(c − D_i))/2)² over
+    the P pairs, an unbiased estimate (not that mean times 2P/(2P − 1)). The draws are reproduced from the seed: the
+    first draw of numpy.random.default_rng(seed) is the (k, P) array of z."""
+    m = ec.Model(order=2)
+    x = m.input(1.0, std=0.2, bias=0.0)
+    s, P, seed = 1e-2, 200, 5
+    r = ec.compare.monte_carlo(lambda x: 3 * x + 1, [x], scale=s, n_samples=2 * P, seed=seed)
+    z = np.random.default_rng(seed).standard_normal((1, P))[0]
+    expected = float(np.mean((3 * np.sqrt(s) * 0.2 * z) ** 2))
+    assert r.variance == pytest.approx(expected, rel=1e-12, abs=0.0)
+    assert any("correlation within pairs accounted for" in n for n in r.notes)
+
+
 def test_g13_no_source():
     m = ec.Model(order=2)
     x = m.input(2.0, std=0.0, bias=0.3)
     r = ec.compare.monte_carlo(lambda x: x * x, [x], scale=0.01, seed=0)
     assert r.variance == 0.0 and r.variance_stderr == 0.0 and r.bias_stderr == 0.0 and r.n_evaluations == 2
-    assert r.bias == pytest.approx((2.003) ** 2 - 4.0, rel=1e-12)
+    assert r.bias == pytest.approx((2.003) ** 2 - 4.0, rel=1e-12, abs=0.0)
 
 
 def test_g13_errors():
