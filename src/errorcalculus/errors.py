@@ -1,0 +1,111 @@
+"""Exceptions and warnings of errorcalculus.
+
+Every exception derives from :class:`ErrorCalculusError` and, where it makes sense, from the standard exception that
+Python code already catches (``ValueError``, ``ArithmeticError``, ``TypeError``), so that ``except ValueError`` keeps
+working.
+"""
+
+from __future__ import annotations
+
+__all__ = [
+    "ErrorCalculusError",
+    "ModelError",
+    "ModelMismatchError",
+    "DuplicateNameError",
+    "NotAnInputError",
+    "OrderError",
+    "FirstOrderError",
+    "InputError",
+    "CovarianceError",
+    "MissingBiasError",
+    "DomainError",
+    "NonDifferentiableError",
+    "NonFiniteError",
+    "UnsupportedOperationError",
+    "NotTrackedError",
+    "NumericalDerivativeError",
+    "TransportError",
+    "ComparisonError",
+    "UnsupportedDistributionError",
+    "NumericalDerivativeWarning",
+]
+
+
+class ErrorCalculusError(Exception):
+    """Base class of every exception raised by errorcalculus."""
+
+
+class ModelError(ErrorCalculusError, ValueError):
+    """Invalid model, or invalid use of a model (``order`` not in {1, 2}, ...)."""
+
+
+class ModelMismatchError(ModelError):
+    """Quantities that belong to two different models were combined."""
+
+
+class DuplicateNameError(ModelError):
+    """A name (input, group or source) is already taken in the model."""
+
+
+class NotAnInputError(ModelError):
+    """A declared input was expected, and a derived quantity was given."""
+
+
+class OrderError(ErrorCalculusError):
+    """The requested quantity does not exist at the order of the model."""
+
+
+class FirstOrderError(OrderError):
+    """Biases (the operator A) are refused in a first-order model."""
+
+
+class InputError(ErrorCalculusError, ValueError):
+    """Invalid declaration of an input or invalid argument."""
+
+
+class CovarianceError(InputError):
+    """Covariance matrix of wrong shape, not symmetric, or not positive semidefinite."""
+
+
+class MissingBiasError(InputError):
+    """``require_bias=True`` and an input of a second-order model declares no bias."""
+
+
+class DomainError(ErrorCalculusError, ValueError, ArithmeticError):
+    """Argument outside the domain of a function, division by zero, singular matrix."""
+
+
+class NonDifferentiableError(DomainError):
+    """The function is not C² (or has an infinite derivative) at the point, and the error there is not zero."""
+
+
+class NonFiniteError(ErrorCalculusError, ArithmeticError):
+    """A value, a coefficient of the sharp or a bias is not finite (overflow)."""
+
+
+class UnsupportedOperationError(ErrorCalculusError, TypeError):
+    """Operation not supported on quantities with errors (``float(q)``, ``floor``, an unsupported NumPy function...)."""
+
+
+class NotTrackedError(ErrorCalculusError):
+    """The bias breakdown was requested from a model built without ``bias_breakdown=True``."""
+
+
+class NumericalDerivativeError(ErrorCalculusError, ArithmeticError):
+    """A numerical derivative failed its step-halving check (``strict=True``)."""
+
+
+class TransportError(ErrorCalculusError, ValueError):
+    """Transport of an operator by a map that is not a diffeomorphism of R^m, or an inconsistent inverse."""
+
+
+class ComparisonError(ErrorCalculusError, ValueError):
+    """Unknown comparison method, or unsupported output."""
+
+
+class UnsupportedDistributionError(ComparisonError):
+    """The comparison method does not support the requested error distribution."""
+
+
+class NumericalDerivativeWarning(UserWarning):
+    """A numerical derivative failed its step-halving check (``check=True``)."""

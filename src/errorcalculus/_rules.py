@@ -1,0 +1,256 @@
+"""Derivative tables of the supported functions (private).
+
+Each table entry computes, at the nominal values, the value f and the first and second partial derivatives needed by
+the propagation rules. Every formula is written with NumPy operations, so that the same code serves the
+scalar engine (Python floats) and the array engine (``ndarray``): this is what makes the dense and the sparse storage
+agree (guarantee G16). Domain predicates return ``True`` where the argument is outside the domain (``DomainError``);
+``nondiff`` predicates return ``True`` where the function is defined but not C², or has an infinite derivative
+(``NonDifferentiableError`` unless the error there is exactly zero).
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+try:  # SciPy is optional
+    from scipy import special as _special
+
+    _erf_np = _special.erf
+    _erfc_np = _special.erfc
+    ERF_UFUNCS = (_special.erf, _special.erfc)
+except ImportError:  # pragma: no cover - exercised only without SciPy
+    _erf_np = np.vectorize(math.erf, otypes=[float])
+    _erfc_np = np.vectorize(math.erfc, otypes=[float])
+    ERF_UFUNCS = ()
+
+_LN2 = math.log(2.0)
+_LN10 = math.log(10.0)
+_TWO_OVER_SQRT_PI = 2.0 / math.sqrt(math.pi)
+
+
+# --- one argument: name -> (derivs(x) -> (f, f1, f2), domain(x), nondiff(x)) --------------------------------------
+def _exp(x):
+    e = np.exp(x)
+    return e, e, e
+
+
+def _expm1(x):
+    e = np.exp(x)
+    return np.expm1(x), e, e
+
+
+# Formulas are written so that no intermediate overflows or underflows when the result is representable
+# (1/x then squared, rather than 1/(x·x); hypot rather than 1 + x²).
+def _log(x):
+    inv = 1.0 / x
+    return np.log(x), inv, -inv * inv
+
+
+def _log1p(x):
+    inv = 1.0 / (1.0 + x)
+    return np.log1p(x), inv, -inv * inv
+
+
+def _log2(x):
+    inv = 1.0 / x
+    return np.log2(x), inv / _LN2, -inv * inv / _LN2
+
+
+def _log10(x):
+    inv = 1.0 / x
+    return np.log10(x), inv / _LN10, -inv * inv / _LN10
+
+
+def _sqrt(x):
+    r = np.sqrt(x)
+    return r, 0.5 / r, -0.25 / (r * x)
+
+
+def _sin(x):
+    s = np.sin(x)
+    c = np.cos(x)
+    return s, c, -s
+
+
+def _cos(x):
+    s = np.sin(x)
+    c = np.cos(x)
+    return c, -s, -c
+
+
+def _tan(x):
+    t = np.tan(x)
+    sec2 = 1.0 + t * t
+    return t, sec2, 2.0 * t * sec2
+
+
+def _asin(x):
+    w = (1.0 - x) * (1.0 + x)
+    r = np.sqrt(w)
+    return np.arcsin(x), 1.0 / r, x / (w * r)
+
+
+def _acos(x):
+    w = (1.0 - x) * (1.0 + x)
+    r = np.sqrt(w)
+    return np.arccos(x), -1.0 / r, -x / (w * r)
+
+
+def _atan(x):
+    ir = 1.0 / np.hypot(1.0, x)          # 1/√(1 + x²)
+    return np.arctan(x), ir * ir, -2.0 * (x * ir) * ir * ir * ir
+
+
+def _sinh(x):
+    return np.sinh(x), np.cosh(x), np.sinh(x)
+
+
+def _cosh(x):
+    return np.cosh(x), np.sinh(x), np.cosh(x)
+
+
+def _tanh(x):
+    t = np.tanh(x)
+    c = np.cosh(x)
+    sech2 = 1.0 / (c * c)
+    return t, sech2, -2.0 * t * sech2
+
+
+def _asinh(x):
+    ir = 1.0 / np.hypot(1.0, x)          # 1/√(1 + x²)
+    return np.arcsinh(x), ir, -(x * ir) * ir * ir
+
+
+def _acosh(x):
+    ir = 1.0 / (np.sqrt(x - 1.0) * np.sqrt(x + 1.0))   # 1/√(x² − 1)
+    return np.arccosh(x), ir, -(x * ir) * ir * ir
+
+
+def _atanh(x):
+    w = (1.0 - x) * (1.0 + x)
+    return np.arctanh(x), 1.0 / w, 2.0 * x / (w * w)
+
+
+def _erf(x):
+    g = _TWO_OVER_SQRT_PI * np.exp(-x * x)
+    return _erf_np(x), g, -2.0 * x * g
+
+
+def _erfc(x):
+    g = _TWO_OVER_SQRT_PI * np.exp(-x * x)
+    return _erfc_np(x), -g, 2.0 * x * g
+
+
+def _abs(x):
+    return np.abs(x), np.sign(x), np.zeros_like(np.asarray(x, dtype=float))
+
+
+def _pos(x):
+    return x <= 0.0
+
+
+def _ge_minus_one(x):
+    return x <= -1.0
+
+
+UNARY = {
+    # name: (derivs, domain, nondiff)
+    "exp": (_exp, None, None),
+    "expm1": (_expm1, None, None),
+    "log": (_log, _pos, None),
+    "log1p": (_log1p, _ge_minus_one, None),
+    "log2": (_log2, _pos, None),
+    "log10": (_log10, _pos, None),
+    "sqrt": (_sqrt, lambda x: x < 0.0, lambda x: x == 0.0),
+    "sin": (_sin, None, None),
+    "cos": (_cos, None, None),
+    "tan": (_tan, None, None),
+    "asin": (_asin, lambda x: np.abs(x) > 1.0, lambda x: np.abs(x) == 1.0),
+    "acos": (_acos, lambda x: np.abs(x) > 1.0, lambda x: np.abs(x) == 1.0),
+    "atan": (_atan, None, None),
+    "sinh": (_sinh, None, None),
+    "cosh": (_cosh, None, None),
+    "tanh": (_tanh, None, None),
+    "asinh": (_asinh, None, None),
+    "acosh": (_acosh, lambda x: x < 1.0, lambda x: x == 1.0),
+    "atanh": (_atanh, lambda x: np.abs(x) >= 1.0, None),
+    "erf": (_erf, None, None),
+    "erfc": (_erfc, None, None),
+    "abs": (_abs, None, lambda x: x == 0.0),
+}
+
+# Plain value of each function (used for exact operands and for numbers).
+VALUE = {
+    "exp": np.exp, "expm1": np.expm1, "log": np.log, "log1p": np.log1p, "log2": np.log2, "log10": np.log10,
+    "sqrt": np.sqrt, "sin": np.sin, "cos": np.cos, "tan": np.tan, "asin": np.arcsin, "acos": np.arccos,
+    "atan": np.arctan, "sinh": np.sinh, "cosh": np.cosh, "tanh": np.tanh, "asinh": np.arcsinh,
+    "acosh": np.arccosh, "atanh": np.arctanh, "erf": _erf_np, "erfc": _erfc_np, "abs": np.abs,
+    "atan2": np.arctan2, "hypot": np.hypot,
+}
+
+
+# --- two arguments: derivs(x, y) -> (f, fx, fy, fxx, fxy, fyy) ------------------------------------------------------
+def mul(x, y):
+    return x * y, y, x, 0.0, 1.0, 0.0
+
+
+def div(x, y):
+    f = x / y
+    inv = 1.0 / y
+    return f, inv, -f * inv, 0.0, -inv * inv, 2.0 * f * inv * inv
+
+
+def pow_qq(x, y):
+    """x ** y with both arguments carrying errors (x > 0)."""
+    f = np.power(x, y)
+    lx = np.log(x)
+    fx = y * f / x
+    return f, fx, f * lx, (y - 1.0) * fx / x, f / x * (1.0 + y * lx), f * lx * lx
+
+
+def atan2(y, x):
+    """atan2(y, x): the first argument is y (NumPy and math order)."""
+    ir = 1.0 / np.hypot(x, y)
+    c, s = x * ir, y * ir                # cos and sin of the angle
+    ir2 = ir * ir
+    f = np.arctan2(y, x)
+    return f, c * ir, -s * ir, -2.0 * c * s * ir2, (s * s - c * c) * ir2, 2.0 * c * s * ir2
+
+
+def hypot(x, y):
+    r = np.hypot(x, y)
+    c, s = x / r, y / r
+    return r, c, s, s * s / r, -c * s / r, c * c / r
+
+
+BINARY = {"atan2": atan2, "hypot": hypot}
+
+
+def pow_number(x, p):
+    """x ** p for a number p (array-compatible). Returns (f, f1, f2); the caller has applied the domain rules."""
+    p = np.asarray(p, dtype=float)
+    x = np.asarray(x, dtype=float)
+    p0 = p == 0.0
+    p1 = p == 1.0
+    f = np.where(p0, 1.0, np.power(x, p))
+    f1 = np.where(p0, 0.0, np.where(p1, 1.0, p * np.power(x, p - 1.0)))
+    f2 = np.where(p0 | p1, 0.0, p * (p - 1.0) * np.power(x, p - 2.0))
+    return f, f1, f2
+
+
+def pow_number_masks(x, p):
+    """Classification of x ** p.
+
+    Returns (domain, nondiff, exact_zero_ok): ``domain`` where the operation is refused whatever the error;
+    ``nondiff`` where it is refused if the operand carries an error (otherwise the result is exactly 0 when
+    ``exact_zero_ok``, and a DomainError otherwise).
+    """
+    p = np.asarray(p, dtype=float)
+    x = np.asarray(x, dtype=float)
+    integer = p == np.floor(p)
+    domain = (integer & (p < 0.0) & (x == 0.0)) | (~integer & (x < 0.0))
+    nondiff = ~integer & (x == 0.0)
+    exact_zero_ok = p > 0.0
+    return domain, nondiff, exact_zero_ok

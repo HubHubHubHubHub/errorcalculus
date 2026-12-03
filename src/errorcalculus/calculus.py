@@ -1,0 +1,90 @@
+"""Layer 1 of errorcalculus: the error calculus in finite dimension (public names, also exported at the root).
+
+Propagation of the error variance Γ and, in a second-order model, of the bias A, through compositions of C²
+functions evaluated at the nominal values (Bouleau's error calculus). The engine is
+the Forward Laplacian recursion (Li et al. 2023), cited, not claimed.
+"""
+
+from __future__ import annotations
+
+from ._array import QuantityArray, array
+from ._core import (
+    ErrorSummary,
+    Model,
+    Quantity,
+    contributions,
+    correlation_matrix,
+    covariance_matrix,
+    gamma,
+    gamma_via_bias,
+)
+from .compare import Comparison, MethodResult, compare_methods
+from ._functions import (
+    acos,
+    acosh,
+    asin,
+    asinh,
+    atan,
+    atan2,
+    atanh,
+    cos,
+    cosh,
+    erf,
+    erfc,
+    exp,
+    expm1,
+    hypot,
+    log,
+    log1p,
+    log2,
+    log10,
+    sensitivities,
+    sin,
+    sinh,
+    sqrt,
+    tan,
+    tanh,
+    wrap,
+)
+from .errors import (
+    ComparisonError,
+    CovarianceError,
+    DomainError,
+    DuplicateNameError,
+    ErrorCalculusError,
+    FirstOrderError,
+    InputError,
+    MissingBiasError,
+    ModelError,
+    ModelMismatchError,
+    NonDifferentiableError,
+    NonFiniteError,
+    NotAnInputError,
+    NotTrackedError,
+    NumericalDerivativeError,
+    NumericalDerivativeWarning,
+    OrderError,
+    TransportError,
+    UnsupportedDistributionError,
+    UnsupportedOperationError,
+)
+from .operators import BiasOperator
+
+__all__ = [
+    # classes
+    "Model", "Quantity", "QuantityArray", "ErrorSummary", "BiasOperator", "Comparison", "MethodResult",
+    # readings and tools
+    "gamma", "gamma_via_bias", "covariance_matrix", "correlation_matrix", "contributions", "sensitivities", "array",
+    # elementary functions (23)
+    "exp", "expm1", "log", "log1p", "log2", "log10", "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+    "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "hypot", "erf", "erfc",
+    # user functions
+    "wrap",
+    # comparison of methods (module errorcalculus.compare)
+    "compare_methods",
+    # exceptions and warning (20)
+    "ErrorCalculusError", "ModelError", "ModelMismatchError", "DuplicateNameError", "NotAnInputError", "OrderError",
+    "FirstOrderError", "InputError", "CovarianceError", "MissingBiasError", "DomainError", "NonDifferentiableError",
+    "NonFiniteError", "UnsupportedOperationError", "NotTrackedError", "NumericalDerivativeError", "TransportError",
+    "ComparisonError", "UnsupportedDistributionError", "NumericalDerivativeWarning",
+]

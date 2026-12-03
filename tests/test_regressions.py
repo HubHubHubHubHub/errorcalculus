@@ -1,0 +1,224 @@
+"""Regression tests for the defects found by an independent code review, each attached to its guarantee:
+G9 / G23 (scale-mixed covariances), G16 / G17 (tiny and huge arguments), G7 / G17 (refusals identical at both
+orders), G19 (step-halving check at stationary points), G21 (models), comparisons (==, complex, None) and the
+exception classes."""
+
+import math
+import pickle
+
+import numpy as np
+import pytest
+
+import errorcalculus as ec
+
+
+# --- G9, G23: covariances with variables in different units ----------------------------------------------------------
+@pytest.mark.parametrize("C", [
+    [[1e3, 0.0], [0.0, 1e-12]],
+    [[1e4, 1e-5], [1e-5, 1e-12]],                     # correlation 0.1
+    [[1e20, 0.0, 0.0], [0.0, 1.0, 0.5e-10], [0.0, 0.5e-10, 1e-20]],
+])
+def test_g09_scale_mixed_covariance(C):
+    C = np.array(C)
+    m = ec.Model(order=2)
+    xs = m.correlated(np.ones(len(C)), cov=C)
+    got = ec.covariance_matrix(list(xs))
+    d = np.sqrt(np.diag(C))
+    assert np.allclose(got / np.outer(d, d), C / np.outer(d, d), rtol=0, atol=1e-14 * len(C))
+
+
+def test_g09_scale_mixed_singular():
+    # rank one in correlation (perfectly correlated) at very different scales: one source
+    s = np.array([1e5, 1e-7])
+    C = np.outer(s, s)
+    m = ec.Model(order=1)
+    xs = m.correlated([0.0, 0.0], cov=C)
+    assert len(m.sources) == 1
+    assert ec.covariance_matrix(list(xs)) == pytest.approx(C, rel=1e-14)
+
+
+def test_g09_zero_variance_rows():
+    m = ec.Model(order=1)
+    xs = m.correlated([1.0, 2.0, 3.0], cov=np.diag([0.0, 4.0, 0.0]))
+    assert [q.std for q in xs] == [0.0, 2.0, 0.0]
+    with pytest.raises(ec.CovarianceError):
+        m.correlated([1.0, 2.0], cov=[[0.0, 1e-3], [1e-3, 1.0]])
+
+
+def test_g23_operator_scale_mixed_diffusion():
+    op = ec.BiasOperator(drift=[0.0, 0.0], diffusion=np.diag([1e3, 1e-12]), dimension=2)
+    assert op.gamma(lambda a, b: b, at=[0.0, 0.0]) == pytest.approx(1e-12, rel=1e-14)
+
+
+# --- G16, G17: tiny and huge arguments (no overflow / underflow of intermediates) ------------------------------------
+_D1 = {"log": lambda v: 1 / v, "log10": lambda v: 1 / v / math.log(10), "log2": lambda v: 1 / v / math.log(2),
+       "asinh": lambda v: 1 / math.hypot(1, v), "atan": lambda v: (1 / math.hypot(1, v)) ** 2,
+       "acosh": lambda v: 1 / (math.sqrt(v - 1) * math.sqrt(v + 1))}
+
+
+@pytest.mark.parametrize("name, v, s", [
+    ("log", 1e-200, 1e-202), ("log10", 1e-170, 1e-172), ("log2", 1e-180, 1e-182), ("log", 1e-140, 1e-142),
+    ("asinh", 1e200, 1e190), ("asinh", 1e-200, 1e-202), ("asinh", 1e140, 1e138), ("atan", 1e150, 1e140),
+    ("atan", 1e-170, 1e-172), ("acosh", 1e200, 1e190), ("acosh", 1e140, 1e138),
+])
+@pytest.mark.parametrize("order", [1, 2])
+def test_g17_extreme_arguments(name, v, s, order):
+    """Never a foreign exception nor a silently wrong value: the right value, or NonFiniteError in both engines
+    (A = ½ f″ Γ needs f″ representable: f″(1e-200) = −1e400 is not)."""
+    fn = getattr(ec, name)
+    m = ec.Model(order=order)
+    try:
+        q = fn(m.input(v, std=s))
+    except ec.NonFiniteError:
+        assert order == 2
+        with pytest.raises(ec.NonFiniteError):
+            fn(m.input_array([v], std=[s]))
+        return
+    arr = fn(m.input_array([v], std=[s]))
+    assert q.std == pytest.approx(abs(_D1[name](v)) * s, rel=1e-13)
+    assert arr.std[0] == pytest.approx(q.std, rel=1e-14)
+    if order == 2:
+        assert arr.bias[0] == pytest.approx(q.bias, rel=1e-14, abs=1e-300)
+
+
+def test_g17_atan2_hypot_extreme():
+    m = ec.Model(order=2)
+    a, b = m.input(1e-90, std=1e-92), m.input(1e-90, std=1e-92)
+    t = ec.atan2(a, b)
+    assert t.std == pytest.approx(math.hypot(1e-92, 1e-92) / (2e-90), rel=1e-13)
+    h = ec.hypot(m.input(1e105, std=1e100), m.input(1e105, std=1e100))
+    # A = ½(h_xx σ² + h_yy σ²) with h_xx = h_yy = y²/r³ = 1/(2√2 · 1e105)
+    assert h.bias == pytest.approx(1e200 / (2 * math.sqrt(2) * 1e105), rel=1e-13)
+    h2 = ec.hypot(m.input(1e200, std=1e150), m.input(1e200, std=1e150))
+    assert math.isfinite(h2.bias) and h2.bias > 0
+    h3 = ec.hypot(m.input(1e-110, std=1e-112), m.input(1e-110, std=1e-112))
+    assert math.isfinite(h3.bias) and h3.bias > 0
+    t2 = ec.atan2(1.0, m.input(1e160, std=1e150))   # Γ = 1e-340 underflows; std (scaled norm) does not
+    assert t2.std == pytest.approx(1e-170, rel=1e-4)  # derivative 1e-320 is subnormal: few significant bits
+
+
+def test_g17_gamma_overflow_is_nonfinite_error():
+    m = ec.Model(order=1)
+    x = m.input(1.0, std=1e200)
+    with pytest.raises(ec.NonFiniteError):
+        x.gamma
+    with pytest.raises(ec.NonFiniteError):
+        ec.covariance_matrix([x])
+    y = m.input(0.0, std=1e154) + m.input(0.0, std=1e154)
+    with pytest.raises(ec.NonFiniteError):
+        y.gamma
+    with pytest.raises(ec.NonFiniteError):
+        m.input(1.0, std=1e100).summary(scale=1e200)
+
+
+# --- G7, G17: refusals identical at both orders (empty sharp is the criterion; a lone bias gives NonFiniteError) ----
+@pytest.mark.parametrize("op", [abs, ec.sqrt, lambda w: w ** 0.5, lambda w: ec.hypot(w, 0.0),
+                                lambda w: ec.atan2(w, 0.0)])
+def test_g17_refusal_same_at_both_orders(op):
+    """The domain rule depends on the sharp only, identical at both orders: no NonDifferentiableError at either
+    order for an operand without sharp. At order 2 the bias 0.01 of w cannot be carried through the singular point:
+    NonFiniteError, a failure of A (which order 1 does not compute), not a domain refusal."""
+    m1, m2 = ec.Model(order=1), ec.Model(order=2)
+    w1 = (lambda x: x ** 2 - 2 * x + 1)(m1.input(1.0, std=0.1))
+    w2 = (lambda x: x ** 2 - 2 * x + 1)(m2.input(1.0, std=0.1))
+    assert not w1.sharp and not w2.sharp and w2.bias == pytest.approx(0.01)
+    assert op(w1).sharp == {}
+    with pytest.raises(ec.NonFiniteError):
+        op(w2)
+    # the same operand without bias passes at order 2, with the value of order 1
+    z2 = m2.input(0.0, std=0.0)
+    assert op(z2).value == op(w1).value
+
+
+def test_g17_lone_bias_at_singular_point():
+    m = ec.Model(order=2)
+    s = m.input(0.0, std=0.0, bias=0.5)
+    for op in (abs, ec.sqrt, lambda w: w ** 0.5, lambda w: ec.hypot(w, 0.0), lambda w: ec.atan2(w, 0.0),
+               lambda w: ec.atan2(w, -1.0)):
+        with pytest.raises(ec.NonFiniteError):
+            op(s)
+    sa = m.input_array([0.0, 1.0], std=0.0, bias=[0.5, 0.0])
+    with pytest.raises(ec.NonFiniteError):
+        ec.sqrt(sa)
+    # without bias: exact result, at both engines
+    z = m.input(0.0, std=0.0)
+    assert ec.sqrt(z).value == 0.0
+    assert ec.sqrt(m.input_array([0.0, 4.0], std=0.0)).values.tolist() == [0.0, 2.0]
+
+
+# --- G19: step-halving check beyond the rounding noise ---------------------------------------------------------------
+@pytest.mark.parametrize("order", [1, 2])
+def test_g19_no_false_alarm(order):
+    m = ec.Model(order=order)
+    f = ec.wrap(lambda t: math.exp(t) - t)          # stationary point at 0
+    q = f(m.input(0.0, std=0.1))
+    assert q.std == pytest.approx(0.0, abs=1e-8)
+    g = ec.wrap(lambda a, b: 3.1 * a + 2.7 * b)      # linear: zero Hessian
+    r = g(m.input(1.0, std=0.1), m.input(-2.0, std=0.2))
+    if order == 2:
+        assert abs(r.bias) < 1e-6
+
+
+def test_g19_still_alarms_on_a_kink():
+    m = ec.Model(order=1)
+    f = ec.wrap(lambda t: abs(t - 1e-7), strict=True)
+    with pytest.raises(ec.NumericalDerivativeError):
+        f(m.input(0.0, std=0.1))
+
+
+# --- G21: models in atan2 / hypot ------------------------------------------------------------------------------------
+def test_g21_binary_functions_check_models():
+    m1, m2 = ec.Model(order=2), ec.Model(order=2)
+    for a, b in ((m1.input(0.0, std=0.0), m2.input(0.0, std=0.0)),
+                 (m1.input(0.0, std=0.1), m2.input(0.0, std=0.1)),
+                 (m1.input(0.0, std=0.1), m2.input(-1.0, std=0.1))):
+        for fn in (ec.hypot, ec.atan2):
+            with pytest.raises(ec.ModelMismatchError):
+                fn(a, b)
+
+
+# --- ==, complex and None -----------------------------------------------------------------------------------------
+def test_eq_never_raises():
+    m = ec.Model(order=2)
+    x = m.input(1e308, std=1.0)
+    assert (x == -x) is False
+    assert (x == -1e308) is False
+    y = m.input(1e308, std=1e308)
+    z = m.input(1e308, std=1e308)
+    assert (y == -z) is False
+    qa = m.input_array([1.0, 2.0], std=0.1)
+    assert (qa == None).tolist() == [False, False]  # noqa: E711
+    assert (qa != None).tolist() == [True, True]  # noqa: E711
+    assert (x == None) is False  # noqa: E711
+
+
+def test_complex_and_none_operands_refused():
+    m = ec.Model(order=2)
+    x = m.input(1.0, std=0.1)
+    qa = m.input_array([1.0, 2.0], std=0.1)
+    for bad in (np.complex128(1 + 2j), np.array([1 + 2j, 3.0])):
+        with pytest.raises((ec.UnsupportedOperationError, TypeError)):
+            x * bad
+        with pytest.raises((ec.UnsupportedOperationError, TypeError)):
+            qa * bad
+    with pytest.raises(TypeError):
+        qa + None
+    with pytest.raises(TypeError):
+        np.round(x)
+    with pytest.raises(TypeError):
+        round(x)
+
+
+# --- exception classes -----------------------------------------------------------------------------------------------
+def test_input_array_errors_in_hierarchy():
+    m = ec.Model(order=2)
+    with pytest.raises(ec.InputError):
+        m.input_array([1.0, 2.0], std=[0.1, 0.2, 0.3])
+    with pytest.raises(ec.InputError):
+        m.input_array([1.0, 2.0], std=0.1, bias=[0.1, 0.2, 0.3])
+    with pytest.raises(ec.InputError):
+        m.input_array(["a", "b"], std=0.1)
+    q0 = m.input_array(1.0, std=0.1, name="z0")
+    assert m.inputs[-1] is q0[()]
+    assert "z0[()]" in [str(k) for k in m.groups]
+    assert pickle.loads(pickle.dumps(q0)).values == 1.0

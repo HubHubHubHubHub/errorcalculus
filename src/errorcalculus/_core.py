@@ -1,0 +1,1338 @@
+"""Models, scalar quantities and the sparse propagation engine (private; the public names live in ``calculus``).
+
+A quantity carries its nominal value, its *sharp* (a sparse vector: source -> coefficient) and, in a second-order
+model, its bias A. With Γ[x, y] = <x♯, y♯>, the rule for a C² function f of two arguments, at the nominal values, is
+
+    (f(x, y))♯ = f_x x♯ + f_y y♯
+    A[f(x, y)] = f_x A[x] + f_y A[y] + ½ (f_xx Γ[x] + 2 f_xy Γ[x, y] + f_yy Γ[y]),
+
+and functions of one argument are the case f_y = 0 (Bouleau 2003, *Error Calculus for Finance and Physics*, chap. I
+for the second-order rule; chap. V § 2, p. 78-80, for the gradient and the sharp). The recursion is the one of the
+Forward Laplacian (Li et al. 2023): it is cited here, not claimed.
+
+The sharp of a quantity is the finite-dimensional realisation of Bouleau's sharp (2003, V.2.2, p. 80): each source s
+is an element ĝ_s of L²(P̂) and these elements are orthonormal, so that q♯ = Σ_s q.sharp[s] ĝ_s and
+Γ[q] = Σ_s q.sharp[s]². It is a gradient with values in H = R^k (V.2.1), isometrically embedded in L²(P̂).
+"""
+
+from __future__ import annotations
+
+import math
+import numbers
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Literal, Mapping
+
+import numpy as np
+
+from . import _rules
+from .errors import (
+    CovarianceError,
+    DomainError,
+    DuplicateNameError,
+    FirstOrderError,
+    InputError,
+    MissingBiasError,
+    ModelError,
+    ModelMismatchError,
+    NonDifferentiableError,
+    NonFiniteError,
+    NotTrackedError,
+    UnsupportedOperationError,
+)
+
+_EMPTY = frozenset()
+_isfinite = math.isfinite
+
+
+# ======================================================================================================================
+# Sparse helpers
+# ======================================================================================================================
+def _scale(c: float, d: dict) -> dict:
+    """c·d, with exact zeros pruned. The dict is shared when c == 1 (quantities are immutable)."""
+    if c == 1.0:
+        return d
+    if not c or not d:
+        return {}
+    out = {}
+    for k, v in d.items():
+        w = c * v
+        if w:
+            out[k] = w
+    return out
+
+
+def _comb(a: float, da: dict, b: float, db: dict) -> dict:
+    """a·da + b·db, with exact zeros pruned."""
+    if not b or not db:
+        return _scale(a, da)
+    if not a or not da:
+        return _scale(b, db)
+    out = {}
+    for k, v in da.items():
+        w = a * v
+        if w:
+            out[k] = w
+    for k, v in db.items():
+        w = out.get(k, 0.0) + b * v
+        if w:
+            out[k] = w
+        else:
+            out.pop(k, None)
+    return out
+
+
+def _dot(da: dict, db: dict) -> float:
+    """<da, db>, exactly rounded (math.fsum over the intersection of the supports): exactly symmetric."""
+    if len(da) > len(db):
+        da, db = db, da
+    try:
+        r = math.fsum([v * db[k] for k, v in da.items() if k in db])
+    except (OverflowError, ValueError) as exc:
+        raise NonFiniteError("Γ is not finite (overflow)") from exc
+    if not _isfinite(r):
+        raise NonFiniteError("Γ is not finite (overflow)")
+    return r
+
+
+def _sq(d: dict) -> float:
+    """<d, d>, exactly rounded: exactly non-negative."""
+    try:
+        r = math.fsum([v * v for v in d.values()])
+    except (OverflowError, ValueError) as exc:
+        raise NonFiniteError("Γ is not finite (overflow)") from exc
+    if not _isfinite(r):
+        raise NonFiniteError("Γ is not finite (overflow)")
+    return r
+
+
+def _form_sq(m: Model, d: dict) -> float:
+    """The form that feeds A, on a sharp with itself: Γ = <d, d>, or 2 d_u d_v in the paired mode (see _pdot)."""
+    if m._pair is None:
+        return _sq(d)
+    u, v = m._pair
+    return 2.0 * d.get(u, 0.0) * d.get(v, 0.0)
+
+
+def _form_dot(m: Model, da: dict, db: dict) -> float:
+    """The form that feeds A: Γ[x, y] = <x♯, y♯>, or, in the private paired mode of a model with two sources u, v,
+    the indefinite form <s, t>_P = s_u t_v + s_v t_u (used by ``sensitivities`` and ``compare``: with inputs of
+    sharps (u_i, v_i) and zero biases, A[F] = uᵀ ∇²F v, without subtraction between diagonal terms). Every contraction of sharps that feeds A goes through this function (sparse engine)
+    or through ``_array._partner`` (dense engine, linalg)."""
+    if m._pair is None:
+        return _dot(da, db)
+    u, v = m._pair
+    return da.get(u, 0.0) * db.get(v, 0.0) + da.get(v, 0.0) * db.get(u, 0.0)
+
+
+def _add_curvature(kappa: dict, sx: dict, sy: dict | None, hxx: float, hxy: float, hyy: float) -> dict:
+    """κ + ½(f_xx (x♯_s)² + 2 f_xy x♯_s y♯_s + f_yy (y♯_s)²) source by source; hxx = ½ f_xx, ..."""
+    out = dict(kappa)
+    if sy is None:
+        if hxx:
+            for k, v in sx.items():
+                out[k] = out.get(k, 0.0) + hxx * v * v
+    else:
+        for k in sx.keys() | sy.keys():
+            u = sx.get(k, 0.0)
+            w = sy.get(k, 0.0)
+            out[k] = out.get(k, 0.0) + (hxx * u * u + 2.0 * hxy * u * w + hyy * w * w)
+    return {k: v for k, v in out.items() if v}
+
+
+# ======================================================================================================================
+# Validation helpers
+# ======================================================================================================================
+def _finite_real(x, what: str) -> float:
+    if isinstance(x, (Quantity, bool)) or not (isinstance(x, numbers.Real) or (isinstance(x, np.ndarray)
+                                                                               and x.ndim == 0)):
+        raise InputError(f"{what} must be a real number, got {type(x).__name__}")
+    try:
+        v = float(x)
+    except (TypeError, ValueError) as exc:
+        raise InputError(f"{what} must be a real number") from exc
+    if not _isfinite(v):
+        raise InputError(f"{what} must be finite, got {v!r}")
+    return v
+
+
+def _check_name(name) -> str:
+    if not isinstance(name, str) or not name:
+        raise InputError("a name must be a non-empty string")
+    if ":" in name:
+        raise InputError("a name may not contain ':' (reserved for the keys '<group>:bias' of contributions)")
+    return name
+
+
+def _is_number(o) -> bool:
+    if isinstance(o, numbers.Real):
+        return not isinstance(o, Quantity)
+    return isinstance(o, np.ndarray) and o.ndim == 0 and o.dtype.kind in "biuf"
+
+
+def _is_arraylike(o) -> bool:
+    from ._array import QuantityArray
+
+    return isinstance(o, (np.ndarray, QuantityArray))
+
+
+# ======================================================================================================================
+# Model
+# ======================================================================================================================
+class Model:
+    """A registry of error sources, and the order of the calculus.
+
+    ``order=1``: first order, error variances only (Gauss). ``order=2``: second order, error variances and biases
+    (Γ and A). The argument is mandatory. Quantities of two different models never combine
+    (:class:`ModelMismatchError`).
+
+    Parameters
+    ----------
+    order : 1 or 2
+    require_bias : bool
+        Second order only: every input must declare ``bias=`` (otherwise :class:`MissingBiasError`). By default an
+        undeclared bias is taken as 0 and the input's group is marked "assumed zero bias", which every result that
+        depends on it reports (:attr:`ErrorSummary.assumed_zero_bias`).
+    bias_breakdown : bool
+        Second order only: track the decomposition of A by group and by source (``contributions(kind="bias")``);
+        about twice the cost.
+    name : str, optional
+        A label for the model.
+    """
+
+    # Private paired mode: None, or the two source ids (u, v) whose indefinite form replaces Γ in the
+    # contractions that feed A. Only internal models of sensitivities and compare set it (never with bias_breakdown).
+    _pair = None
+
+    def __init__(self, *, order: Literal[1, 2], require_bias: bool = False, bias_breakdown: bool = False,
+                 name: str | None = None) -> None:
+        if isinstance(order, bool) or not isinstance(order, numbers.Integral) or order not in (1, 2):
+            raise ModelError(f"order must be 1 or 2, got {order!r}")
+        order = int(order)
+        if order == 1 and require_bias:
+            raise FirstOrderError("require_bias concerns biases, which a first-order model does not propagate; "
+                                  "declare the model with order=2")
+        if order == 1 and bias_breakdown:
+            raise FirstOrderError("bias_breakdown concerns biases, which a first-order model does not propagate; "
+                                  "declare the model with order=2")
+        self._order = order
+        self._require_bias = bool(require_bias)
+        self._bb = bool(bias_breakdown)
+        self._name = name
+        self._names: set[str] = set()
+        self._inputs: list[Quantity] = []
+        self._src_names: list[str] = []
+        self._src_group: list[int] = []
+        self._grp_names: list[str] = []
+        self._grp_sources: list[tuple[int, ...]] = []
+        self._grp_factor: list[np.ndarray] = []
+        self._grp_assumed: list[bool] = []
+
+    # --- read-only attributes -----------------------------------------------------------------------------------
+    @property
+    def order(self) -> int:
+        return self._order
+
+    @property
+    def require_bias(self) -> bool:
+        return self._require_bias
+
+    @property
+    def bias_breakdown(self) -> bool:
+        return self._bb
+
+    @property
+    def name(self) -> str | None:
+        return self._name
+
+    @property
+    def inputs(self) -> tuple:
+        """Declared inputs, scalar, in order of creation (an input array is flattened)."""
+        return tuple(self._inputs)
+
+    @property
+    def sources(self) -> tuple:
+        """Names of the error sources (the columns of the sharp)."""
+        return tuple(self._src_names)
+
+    @property
+    def groups(self) -> Mapping[str, tuple]:
+        """Group -> names of its sources. An independent input is a group of one source."""
+        return MappingProxyType({g: tuple(self._src_names[s] for s in srcs)
+                                 for g, srcs in zip(self._grp_names, self._grp_sources)})
+
+    def factor(self, group: str) -> np.ndarray:
+        """The factor L (n × r) of a group: the covariance of its inputs is L Lᵀ."""
+        try:
+            gid = self._grp_names.index(group)
+        except ValueError:
+            raise InputError(f"unknown group {group!r}") from None
+        return self._grp_factor[gid].copy()
+
+    def __repr__(self) -> str:
+        label = f", name={self._name!r}" if self._name is not None else ""
+        return (f"Model(order={self._order}{label}, inputs={len(self._inputs)}, sources={len(self._src_names)}, "
+                f"groups={len(self._grp_names)})")
+
+    # --- registry -----------------------------------------------------------------------------------------------
+    def _new_name(self, prefix: str) -> str:
+        i = 0
+        while f"{prefix}{i}" in self._names:
+            i += 1
+        return f"{prefix}{i}"
+
+    def _reserve(self, names: list[str]) -> None:
+        seen = set()
+        for n in names:
+            if n in self._names or n in seen:
+                raise DuplicateNameError(f"the name {n!r} is already used in this model")
+            seen.add(n)
+
+    def _add_group(self, gname: str, factor: np.ndarray, src_names: list[str], assumed: bool) -> tuple[int, list[int]]:
+        gid = len(self._grp_names)
+        first = len(self._src_names)
+        ids = list(range(first, first + len(src_names)))
+        self._src_names.extend(src_names)
+        self._src_group.extend([gid] * len(src_names))
+        self._grp_names.append(gname)
+        self._grp_sources.append(tuple(ids))
+        f = np.array(factor, dtype=float)
+        f.setflags(write=False)
+        self._grp_factor.append(f)
+        self._grp_assumed.append(assumed)
+        self._names.add(gname)
+        self._names.update(src_names)
+        return gid, ids
+
+    def _bias_arg(self, bias, n: int | None):
+        """Returns (biases, declared). ``n`` is None for a scalar input."""
+        if self._order == 1:
+            if bias is not None:
+                raise FirstOrderError("a first-order model does not propagate biases; declare the model with order=2 "
+                                      "to give an input a bias")
+            return (None if n is None else [None] * n), False
+        if bias is None:
+            if self._require_bias:
+                raise MissingBiasError("this model was built with require_bias=True: declare bias= for every input")
+            return (0.0 if n is None else [0.0] * n), False
+        if n is None:
+            return _finite_real(bias, "bias"), True
+        b = np.asarray(bias, dtype=float)
+        if b.ndim == 0:
+            b = np.full(n, float(b))
+        if b.shape != (n,):
+            raise InputError(f"bias must be a number or have {n} elements")
+        if not np.all(np.isfinite(b)):
+            raise InputError("bias must be finite")
+        return [float(v) for v in b], True
+
+    # --- inputs -------------------------------------------------------------------------------------------------
+    def input(self, value, *, std=None, variance=None, bias=None, name=None) -> Quantity:
+        """Declare an independent input: its own group, with one source of coefficient ``std``.
+
+        Exactly one of ``std`` (≥ 0) and ``variance`` (≥ 0) is given; quantities are declared in physical units,
+        at gauge 1 (Γ[X] = std², A[X] = bias; see :meth:`Quantity.summary` for the scale). With ``std == 0`` and no
+        (or a zero) bias, the input is an exact constant; with ``std == 0`` and a non-zero bias, a group without
+        source (a purely systematic error).
+        """
+        v = _finite_real(value, "value")
+        sigma = _std_arg(std, variance)
+        b, declared = self._bias_arg(bias, None)
+        name = self._new_name("x") if name is None else _check_name(name)
+        self._reserve([name])
+        return self._make_input(v, sigma, b, declared, name)
+
+    def _make_input(self, v: float, sigma: float, b, declared: bool, name: str) -> Quantity:
+        bb = {} if self._bb else None
+        if sigma == 0.0 and not b:
+            self._names.add(name)
+            q = _new_input(self, v, {}, b, _EMPTY, bb, {} if self._bb else None)
+        elif sigma == 0.0:
+            gid, _ = self._add_group(name, np.zeros((1, 0)), [], assumed=False)
+            q = _new_input(self, v, {}, b, _EMPTY, {gid: b} if self._bb else None, {} if self._bb else None)
+        else:
+            assumed = self._order == 2 and not declared
+            gid, ids = self._add_group(name, np.array([[sigma]]), [name], assumed=assumed)
+            beta = ({gid: b} if b else {}) if self._bb else None
+            q = _new_input(self, v, {ids[0]: sigma}, b, frozenset((gid,)) if assumed else _EMPTY, beta,
+                           {} if self._bb else None)
+        self._inputs.append(q)
+        return q
+
+    def input_array(self, values, *, std=None, variance=None, bias=None, name=None):
+        """Declare an array of independent inputs (n groups of one source each, named ``name[i]``).
+
+        ``std`` / ``variance`` / ``bias`` are numbers or arrays of the shape of ``values``. The elements of the
+        returned :class:`QuantityArray` are the registered inputs themselves.
+        """
+        from ._array import QuantityArray
+
+        vals = _real_array(values, "values")
+        if not np.all(np.isfinite(vals)):
+            raise InputError("values must be finite")
+        if (std is None) == (variance is None):
+            raise InputError("give exactly one of std= and variance=")
+        spread = _real_array(std if std is not None else variance, "std / variance", vals.shape)
+        if not np.all(np.isfinite(spread)) or np.any(spread < 0):
+            raise InputError("std / variance must be finite and non-negative")
+        sig = spread if std is not None else np.sqrt(spread)
+        if self._order == 1:
+            if bias is not None:
+                raise FirstOrderError("a first-order model does not propagate biases; declare the model with "
+                                      "order=2 to give an input a bias")
+            bs, declared = np.zeros(vals.shape), False
+        elif bias is None:
+            if self._require_bias:
+                raise MissingBiasError("this model was built with require_bias=True: declare bias= for every input")
+            bs, declared = np.zeros(vals.shape), False
+        else:
+            bs = _real_array(bias, "bias", vals.shape)
+            if not np.all(np.isfinite(bs)):
+                raise InputError("bias must be finite")
+            declared = True
+        base = self._new_name("x") if name is None else _check_name(name)
+        idxs = list(np.ndindex(vals.shape))
+        names = [f"{base}[{','.join(str(i) for i in ix)}]" if ix else f"{base}[()]" for ix in idxs]
+        self._reserve([base, *names])
+        self._names.add(base)  # the base name of the array is reserved too
+        objs = np.empty(vals.shape, dtype=object)
+        for ix, nm in zip(idxs, names):
+            b = None if self._order == 1 else float(bs[ix])
+            objs[ix] = self._make_input(float(vals[ix]), float(sig[ix]), b, declared, nm)
+        return QuantityArray._from_quantities(objs, self)
+
+    def correlated(self, values, *, cov=None, std=None, corr=None, bias=None, names=None, group=None,
+                   as_array=False):
+        """Declare correlated inputs: one group, whose sources are the columns of a factor L, cov = L Lᵀ.
+
+        Give either ``cov`` (n × n), or ``std`` (n) and ``corr`` (n × n). The matrix must be symmetric (to 1e-12
+        relative) and positive semidefinite; it is symmetrised, then factorised by Cholesky (the sparsest sharps),
+        with a fallback on the spectral decomposition for singular matrices (rank r ≤ n; eigenvalues
+        > n·1e-15·max(diag) are kept). The sources are named ``group[0]``, ..., ``group[r-1]``.
+        """
+        from ._array import QuantityArray
+
+        vals = np.asarray(values, dtype=float)
+        if vals.ndim != 1:
+            raise InputError("values must be one-dimensional")
+        n = vals.shape[0]
+        if not np.all(np.isfinite(vals)):
+            raise InputError("values must be finite")
+        if cov is not None:
+            if std is not None or corr is not None:
+                raise InputError("give either cov=, or std= and corr=, not both")
+            C = np.array(cov, dtype=float)
+            if C.shape != (n, n):
+                raise CovarianceError(f"cov must have shape ({n}, {n}), got {C.shape}")
+        else:
+            if std is None or corr is None:
+                raise InputError("give either cov=, or std= and corr=")
+            sd = np.asarray(std, dtype=float)
+            R = np.asarray(corr, dtype=float)
+            if sd.shape != (n,):
+                raise InputError(f"std must have {n} elements")
+            if not np.all(np.isfinite(sd)) or np.any(sd < 0):
+                raise InputError("std must be finite and non-negative")
+            if R.shape != (n, n):
+                raise CovarianceError(f"corr must have shape ({n}, {n}), got {R.shape}")
+            if not np.all(np.isfinite(R)):
+                raise CovarianceError("corr must be finite")
+            if np.any(np.abs(np.diag(R) - 1.0) > 1e-12):
+                raise CovarianceError("the diagonal of corr must be 1")
+            C = sd[:, None] * R * sd[None, :]
+        if not np.all(np.isfinite(C)):
+            raise CovarianceError("the covariance matrix must be finite")
+        scale = np.max(np.abs(C)) if C.size else 0.0
+        if np.max(np.abs(C - C.T), initial=0.0) > 1e-12 * scale:
+            raise CovarianceError("the covariance matrix is not symmetric (tolerance 1e-12 relative)")
+        C = 0.5 * (C + C.T)
+        L = _factorize(C)
+        bs, declared = self._bias_arg(bias, n)
+        gname = self._new_name("c") if group is None else _check_name(group)
+        if names is None:
+            inames = []
+            for _ in range(n):
+                i = 0
+                while f"x{i}" in self._names or f"x{i}" in inames:
+                    i += 1
+                inames.append(f"x{i}")
+        else:
+            inames = [_check_name(nm) for nm in names]
+            if len(inames) != n:
+                raise InputError(f"names must have {n} elements")
+        r = L.shape[1]
+        snames = [f"{gname}[{j}]" for j in range(r)]
+        self._reserve([gname, *snames, *inames])
+        assumed = self._order == 2 and not declared and r > 0
+        gid, ids = self._add_group(gname, L, snames, assumed=assumed)
+        out = []
+        for i in range(n):
+            s = {ids[j]: float(L[i, j]) for j in range(r) if L[i, j] != 0.0}
+            b = bs[i]
+            z = frozenset((gid,)) if (assumed and s) else _EMPTY
+            beta = ({gid: b} if b else {}) if self._bb else None
+            q = _new_input(self, float(vals[i]), s, b, z, beta, {} if self._bb else None)
+            self._names.add(inames[i])
+            self._inputs.append(q)
+            out.append(q)
+        if as_array:
+            objs = np.empty(n, dtype=object)
+            for i, q in enumerate(out):
+                objs[i] = q
+            return QuantityArray._from_quantities(objs, self)
+        return out
+
+    def _from_factor(self, values, L, bias) -> list:
+        """Private: inputs with prescribed sharps (rows of L) and declared biases, in a fresh group.
+
+        Used by :func:`sensitivities`, :class:`BiasOperator` and ``compare``.
+        """
+        L = np.asarray(L, dtype=float)
+        n, r = L.shape
+        gname = self._new_name("_g")
+        snames = [f"{gname}[{j}]" for j in range(r)]
+        gid, ids = self._add_group(gname, L, snames, assumed=False)
+        out = []
+        for i in range(n):
+            s = {ids[j]: float(L[i, j]) for j in range(r) if L[i, j] != 0.0}
+            b = None if self._order == 1 else float(bias[i])
+            beta = ({gid: b} if b else {}) if self._bb else None
+            q = _new_input(self, float(values[i]), s, b, _EMPTY, beta, {} if self._bb else None)
+            self._inputs.append(q)
+            out.append(q)
+        return out
+
+
+def _std_arg(std, variance) -> float:
+    if (std is None) == (variance is None):
+        raise InputError("give exactly one of std= and variance=")
+    if std is not None:
+        s = _finite_real(std, "std")
+        if s < 0:
+            raise InputError("std must be non-negative")
+        return s
+    v = _finite_real(variance, "variance")
+    if v < 0:
+        raise InputError("variance must be non-negative")
+    return math.sqrt(v)
+
+
+def _real_array(o, what: str, shape=None) -> np.ndarray:
+    """Real array (optionally broadcast to ``shape``); InputError otherwise (never a bare ValueError)."""
+    try:
+        raw = np.asarray(o)
+        if raw.dtype.kind not in "biuf":
+            raise TypeError
+        a = raw.astype(float)
+        return a if shape is None else np.broadcast_to(a, shape)
+    except (TypeError, ValueError) as exc:
+        target = "" if shape is None else f" of a shape compatible with {shape}"
+        raise InputError(f"{what} must be an array of real numbers{target}") from exc
+
+
+def _factorize(C: np.ndarray) -> np.ndarray:
+    """L with C = L Lᵀ: Cholesky, or the spectral decomposition for a singular matrix.
+
+    The factorisation is done on the correlation matrix R = D^-1/2 C D^-1/2 (D = diag C), then rescaled:
+    L = D^1/2 L_R. The tolerances are therefore relative to each variance, not to the largest one, and inputs in
+    different units (ratio of standard deviations below 1e-8) keep their errors.
+    """
+    n = C.shape[0]
+    if n == 0:
+        return np.zeros((0, 0))
+    diag = np.diag(C)
+    if np.any(diag < 0):
+        raise CovarianceError("the covariance matrix has a negative variance")
+    pos = diag > 0
+    if np.any(C[~pos][:, pos] != 0.0) or np.any(C[~pos][:, ~pos] != 0.0):
+        raise CovarianceError("the covariance matrix is not positive semidefinite (a zero variance with a non-zero "
+                              "covariance)")
+    out = np.zeros((n, 0))
+    if not np.any(pos):
+        return out
+    d = np.sqrt(diag[pos])
+    R = C[np.ix_(pos, pos)] / np.outer(d, d)
+    m = R.shape[0]
+    tol = m * 1e-15
+    LR = None
+    try:
+        L = np.linalg.cholesky(R)
+        # Cholesky "succeeds" in floating point on some singular matrices, with tiny pivots: it is then taken as a
+        # failure (pivot² ≤ tol, the tolerance of the spectral fallback), so that the rank is the numerical rank.
+        if np.all(np.isfinite(L)) and np.min(np.diag(L)) ** 2 > tol:
+            LR = L
+    except np.linalg.LinAlgError:
+        pass
+    if LR is None:
+        w, V = np.linalg.eigh(R)
+        if np.any(w < -tol):
+            raise CovarianceError("the covariance matrix is not positive semidefinite (eigenvalue "
+                                  f"{w.min():.3g} of the correlation matrix)")
+        keep = w > tol
+        LR = V[:, keep] * np.sqrt(w[keep])
+    L = np.zeros((n, LR.shape[1]))
+    L[pos] = d[:, None] * LR
+    return L
+
+
+# ======================================================================================================================
+# Quantity
+# ======================================================================================================================
+_set = object.__setattr__
+
+
+def _new(m: Model, v, s: dict, a, z: frozenset, beta, kappa) -> Quantity:
+    """Create a quantity, after checking that everything is finite (never return nan or inf silently)."""
+    v = float(v)
+    if not _isfinite(v):
+        raise NonFiniteError(f"the value is not finite ({v!r})")
+    for c in s.values():
+        if not _isfinite(c):
+            raise NonFiniteError("a coefficient of the sharp is not finite (overflow)")
+    if a is not None:
+        a = float(a)
+        if not _isfinite(a):
+            raise NonFiniteError("the bias is not finite (overflow)")
+    if beta is not None:
+        for c in beta.values():
+            if not _isfinite(c):
+                raise NonFiniteError("a term of the bias breakdown is not finite (overflow)")
+        for c in kappa.values():
+            if not _isfinite(c):
+                raise NonFiniteError("a term of the bias breakdown is not finite (overflow)")
+    q = object.__new__(Quantity)
+    _set(q, "_m", m)
+    _set(q, "_v", v)
+    _set(q, "_s", s)
+    _set(q, "_a", a)
+    _set(q, "_z", z)
+    _set(q, "_beta", beta)
+    _set(q, "_kappa", kappa)
+    _set(q, "_inp", False)
+    return q
+
+
+def _new_input(m, v, s, b, z, beta, kappa) -> Quantity:
+    q = _new(m, v, s, b, z, beta, kappa)
+    _set(q, "_inp", True)
+    return q
+
+
+def _const(m: Model, v, z: frozenset) -> Quantity:
+    """An exact result (empty sharp, A = 0), still carrying the structural dependency z."""
+    bb = m._bb
+    return _new(m, v, {}, None if m._order == 1 else 0.0, z, {} if bb else None, {} if bb else None)
+
+
+def _is_exact(x: Quantity) -> bool:
+    """Exact zero error: empty sharp and, at order 2, zero bias (the rule of == and bool)."""
+    return not x._s and not x._a
+
+
+def _errorless(x) -> bool:
+    """Empty sharp (numbers included): the criterion of the domain rules, identical at both orders."""
+    return not isinstance(x, Quantity) or not x._s
+
+
+def _singular_exact(name: str, m: Model, value, z: frozenset, *operands) -> Quantity:
+    """Exact result at a point where the function is not C², for operands with an empty sharp.
+
+    At order 2, an operand with an empty sharp but a non-zero bias (a purely systematic error) cannot be
+    propagated there (infinite or undefined derivative): NonFiniteError. The refusal concerns A only, so the domain
+    refusals stay identical at both orders.
+    """
+    if any(isinstance(o, Quantity) and o._a for o in operands):
+        raise NonFiniteError(f"{name}: the bias of the argument cannot be propagated at this point (the derivative "
+                             "is infinite or undefined there)")
+    return _const(m, value, z)
+
+
+def _zunion(x: Quantity, y: Quantity) -> frozenset:
+    if not y._z:
+        return x._z
+    if not x._z:
+        return y._z
+    return x._z | y._z
+
+
+def _unary(x: Quantity, f, f1, f2) -> Quantity:
+    """f(x), with f1 = f′(x), f2 = f″(x) at the nominal value (f2 unused at order 1)."""
+    m = x._m
+    f1 = float(f1)
+    s = _scale(f1, x._s)
+    if m._order == 1:
+        return _new(m, f, s, None, _EMPTY, None, None)
+    f2 = float(f2)
+    a = f1 * x._a if x._a else 0.0
+    if f2 and x._s:
+        a += 0.5 * f2 * _form_sq(m, x._s)
+    beta = kappa = None
+    if m._bb:
+        beta = _scale(f1, x._beta)
+        kappa = _scale(f1, x._kappa)
+        if f2 and x._s:
+            kappa = _add_curvature(kappa, x._s, None, 0.5 * f2, 0.0, 0.0)
+    return _new(m, f, s, a, x._z, beta, kappa)
+
+
+def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy) -> Quantity:
+    """f(x, y) for two quantities of the same model."""
+    m = x._m
+    if y._m is not m:
+        raise ModelMismatchError("these quantities belong to two different models")
+    fx = float(fx)
+    fy = float(fy)
+    s = _comb(fx, x._s, fy, y._s)
+    if m._order == 1:
+        return _new(m, f, s, None, _EMPTY, None, None)
+    fxx, fxy, fyy = float(fxx), float(fxy), float(fyy)
+    a = 0.0
+    if x._a:
+        a += fx * x._a
+    if y._a:
+        a += fy * y._a
+    curv = 0.0
+    if fxx and x._s:
+        curv += fxx * _form_sq(m, x._s)
+    if fxy and x._s and y._s:
+        curv += 2.0 * fxy * _form_dot(m, x._s, y._s)
+    if fyy and y._s:
+        curv += fyy * _form_sq(m, y._s)
+    a += 0.5 * curv
+    beta = kappa = None
+    if m._bb:
+        beta = _comb(fx, x._beta, fy, y._beta)
+        kappa = _comb(fx, x._kappa, fy, y._kappa)
+        if (fxx and x._s) or (fxy and x._s and y._s) or (fyy and y._s):
+            kappa = _add_curvature(kappa, x._s, y._s, 0.5 * fxx, 0.5 * fxy, 0.5 * fyy)
+    return _new(m, f, s, a, _zunion(x, y), beta, kappa)
+
+
+def _linear(x: Quantity, y: Quantity, sign: float) -> Quantity:
+    """x + sign·y (sign = ±1): exact, no curvature."""
+    m = x._m
+    if y._m is not m:
+        raise ModelMismatchError("these quantities belong to two different models")
+    s = _comb(1.0, x._s, sign, y._s)
+    if m._order == 1:
+        return _new(m, x._v + sign * y._v, s, None, _EMPTY, None, None)
+    beta = kappa = None
+    if m._bb:
+        beta = _comb(1.0, x._beta, sign, y._beta)
+        kappa = _comb(1.0, x._kappa, sign, y._kappa)
+    return _new(m, x._v + sign * y._v, s, x._a + sign * y._a, _zunion(x, y), beta, kappa)
+
+
+def _shift(x: Quantity, c: float) -> Quantity:
+    """x + c, c a number."""
+    return _new(x._m, x._v + c, x._s, x._a, x._z, x._beta, x._kappa)
+
+
+def _times(x: Quantity, c: float) -> Quantity:
+    """c·x, c a number: exact, no curvature."""
+    m = x._m
+    s = _scale(c, x._s)
+    if m._order == 1:
+        return _new(m, c * x._v, s, None, _EMPTY, None, None)
+    beta = kappa = None
+    if m._bb:
+        beta = _scale(c, x._beta)
+        kappa = _scale(c, x._kappa)
+    return _new(m, c * x._v, s, c * x._a if x._a else 0.0, x._z, beta, kappa)
+
+
+def _apply_unary(name: str, x: Quantity) -> Quantity:
+    """One-argument elementary function of a scalar quantity, with its domain rules."""
+    derivs, domain, nondiff = _rules.UNARY[name]
+    v = x._v
+    if domain is not None and domain(v):
+        raise DomainError(f"{name}({v!r}): the argument is outside the domain of the function")
+    if nondiff is not None and nondiff(v):
+        if _errorless(x):
+            return _singular_exact(name, x._m, float(_rules.VALUE[name](v)), x._z, x)
+        raise NonDifferentiableError(f"{name} is not twice differentiable at {v!r} (or has an infinite derivative) "
+                                     "and the argument carries an error there")
+    with np.errstate(all="ignore"):  # NumPy floats: an overflow gives inf, caught by _new (never ZeroDivisionError)
+        f, f1, f2 = derivs(np.float64(v))
+    return _unary(x, f, f1, f2)
+
+
+def _apply_binary(name: str, x, y) -> Quantity:
+    """atan2(x, y) or hypot(x, y) with at least one scalar quantity."""
+    xq, yq = isinstance(x, Quantity), isinstance(y, Quantity)
+    if xq and yq and x._m is not y._m:
+        raise ModelMismatchError("these quantities belong to two different models")
+    xv = x._v if xq else float(x)
+    yv = y._v if yq else float(y)
+    ex = _errorless(x)
+    ey = _errorless(y)
+    if name == "atan2":  # x is the ordinate, y the abscissa
+        at_origin = xv == 0.0 and yv == 0.0
+        singular = (at_origin and not (ex and ey)) or (xv == 0.0 and yv < 0.0 and not ex)
+    else:
+        singular = xv == 0.0 and yv == 0.0 and not (ex and ey)
+    if singular:
+        raise NonDifferentiableError(f"{name} is not differentiable at ({xv!r}, {yv!r}) and the arguments carry an "
+                                     "error there")
+    q = x if xq else y
+    if ex and ey and xv == 0.0 and yv == 0.0:
+        z = _zunion(x, y) if (xq and yq) else q._z
+        return _singular_exact(name, q._m, float(_rules.VALUE[name](xv, yv)), z, x, y)
+    if name == "atan2" and xv == 0.0 and yv < 0.0 and xq and x._a:
+        raise NonFiniteError("atan2: the bias of the ordinate cannot be propagated on the cut (the function is "
+                             "discontinuous there)")
+    with np.errstate(all="ignore"):
+        f, fx, fy, fxx, fxy, fyy = _rules.BINARY[name](np.float64(xv), np.float64(yv))
+    if xq and yq:
+        return _binary(x, y, f, fx, fy, fxx, fxy, fyy)
+    if xq:
+        return _unary(x, f, fx, fxx)
+    return _unary(y, f, fy, fyy)
+
+
+def _pow_number(x: Quantity, p: float) -> Quantity:
+    if not _isfinite(p):
+        raise DomainError("the exponent must be finite")
+    if p == 0.0:
+        return _const(x._m, 1.0, x._z)
+    if p == 1.0:
+        return x
+    domain, nondiff, zero_ok = (bool(t) for t in _rules.pow_number_masks(x._v, p))
+    if domain:
+        raise DomainError(f"{x._v!r} ** {p!r} is outside the domain of the power function")
+    if nondiff:
+        if _errorless(x):
+            if zero_ok:
+                return _singular_exact("pow", x._m, 0.0, x._z, x)
+            raise DomainError(f"0 ** {p!r} is not defined")
+        raise NonDifferentiableError(f"x ** {p!r} is not differentiable at x = 0 (boundary of the domain [0, ∞)) and "
+                                     "the argument carries an error there")
+    with np.errstate(all="ignore"):
+        f, f1, f2 = _rules.pow_number(x._v, p)
+    return _unary(x, f, f1, f2)
+
+
+def _unsupported(what: str):
+    def method(self, *args, **kwargs):
+        raise UnsupportedOperationError(f"{what} is not supported on quantities with errors: it is not "
+                                        "differentiable, or would lose the error silently (use .value for the "
+                                        "nominal value)")
+    method.__name__ = what
+    return method
+
+
+class Quantity:
+    """A scalar quantity with errors: nominal value, sharp, and (second order) bias.
+
+    Quantities are immutable, created by a :class:`Model` or by operations, never by hand.
+
+    Attributes
+    ----------
+    model : Model
+    value : float
+        Nominal value.
+    gamma : float
+        Γ[q] = <q♯, q♯>: the error variance (quadratic error) of q, at gauge 1. This is the variance of the *error*
+        made on q, never the variance of q.
+    std : float
+        √Γ[q].
+    bias : float
+        A[q] (second order only; :class:`FirstOrderError` at order 1).
+    sharp : Mapping[str, float]
+        Source name -> coefficient of q♯ (sparse support). See the module documentation for the link with
+        Bouleau's sharp (2003, V.2.2).
+    """
+
+    __slots__ = ("_m", "_v", "_s", "_a", "_z", "_beta", "_kappa", "_inp")
+    __hash__ = None  # == is the exact-zero rule of uncertainties: not hashable
+    __array_priority__ = 1000
+
+    def __init__(self, *args, **kwargs):
+        raise TypeError("Quantity objects are created by a Model (Model.input, Model.correlated, ...) or by "
+                        "operations, never by hand")
+
+    def __setattr__(self, name, value):
+        raise AttributeError("Quantity objects are immutable")
+
+    def __delattr__(self, name):
+        raise AttributeError("Quantity objects are immutable")
+
+    def __getstate__(self):
+        return (self._m, self._v, self._s, self._a, self._z, self._beta, self._kappa, self._inp)
+
+    def __setstate__(self, state):
+        for k, v in zip(Quantity.__slots__, state):
+            _set(self, k, v)
+
+    # --- readings -----------------------------------------------------------------------------------------------
+    @property
+    def model(self) -> Model:
+        return self._m
+
+    @property
+    def value(self) -> float:
+        return self._v
+
+    @property
+    def gamma(self) -> float:
+        return _sq(self._s)
+
+    @property
+    def std(self) -> float:
+        """√Γ, as a scaled norm: representable even where Γ over- or underflows."""
+        if not self._s:
+            return 0.0
+        M = max(abs(c) for c in self._s.values())
+        return M * math.sqrt(math.fsum([(c / M) ** 2 for c in self._s.values()]))
+
+    @property
+    def bias(self) -> float:
+        if self._a is None:
+            raise FirstOrderError("a first-order model does not propagate biases: declare the model with order=2 "
+                                  "to obtain A")
+        return self._a
+
+    @property
+    def sharp(self) -> Mapping[str, float]:
+        names = self._m._src_names
+        return MappingProxyType({names[k]: c for k, c in sorted(self._s.items())})
+
+    def summary(self, *, scale: float = 1.0) -> ErrorSummary:
+        """The error at scale s = ε² (Bouleau's gauge): variance s·Γ, std √(s·Γ), bias s·A, value + s·A."""
+        s = _finite_real(scale, "scale")
+        if s < 0:
+            raise InputError("scale must be non-negative")
+        g = _sq(self._s)
+        var = s * g
+        b = None if self._a is None else s * self._a
+        if not _isfinite(var) or (b is not None and not (_isfinite(b) and _isfinite(self._v + b))):
+            raise NonFiniteError(f"summary at scale {s!r} overflows")
+        if self._a is None:
+            return ErrorSummary(self._v, s, 1, var, math.sqrt(var), None, None, ())
+        names = self._m._grp_names
+        return ErrorSummary(self._v, s, 2, var, math.sqrt(var), b, self._v + b,
+                            tuple(names[g] for g in sorted(self._z)))
+
+    def __repr__(self) -> str:
+        if self._a is None:
+            return f"Quantity(value={self._v!r}, std={self.std!r})"
+        return f"Quantity(value={self._v!r}, std={self.std!r}, bias={self._a!r})"
+
+    def __str__(self) -> str:
+        if self._a is None:
+            return f"{self._v!r} ± {self.std!r}"
+        return f"{self._v!r} ± {self.std!r} [bias {self._a!r}]"
+
+    # --- arithmetic ---------------------------------------------------------------------------------------------
+    def _delegate(self, ufunc, *operands):
+        from ._array import apply_ufunc
+
+        return apply_ufunc(ufunc, operands)
+
+    def __add__(self, o):
+        if isinstance(o, Quantity):
+            return _linear(self, o, 1.0)
+        if _is_number(o):
+            return _shift(self, float(o))
+        if _is_arraylike(o):
+            return self._delegate(np.add, self, o)
+        return NotImplemented
+
+    def __radd__(self, o):
+        if _is_number(o):
+            return _shift(self, float(o))
+        if _is_arraylike(o):
+            return self._delegate(np.add, o, self)
+        return NotImplemented
+
+    def __sub__(self, o):
+        if isinstance(o, Quantity):
+            return _linear(self, o, -1.0)
+        if _is_number(o):
+            return _shift(self, -float(o))
+        if _is_arraylike(o):
+            return self._delegate(np.subtract, self, o)
+        return NotImplemented
+
+    def __rsub__(self, o):
+        if _is_number(o):
+            return _shift(_times(self, -1.0), float(o))
+        if _is_arraylike(o):
+            return self._delegate(np.subtract, o, self)
+        return NotImplemented
+
+    def __mul__(self, o):
+        if isinstance(o, Quantity):
+            if o._m is not self._m:
+                raise ModelMismatchError("these quantities belong to two different models")
+            f, fx, fy, fxx, fxy, fyy = _rules.mul(self._v, o._v)
+            return _binary(self, o, f, fx, fy, fxx, fxy, fyy)
+        if _is_number(o):
+            return _times(self, float(o))
+        if _is_arraylike(o):
+            return self._delegate(np.multiply, self, o)
+        return NotImplemented
+
+    def __rmul__(self, o):
+        if _is_number(o):
+            return _times(self, float(o))
+        if _is_arraylike(o):
+            return self._delegate(np.multiply, o, self)
+        return NotImplemented
+
+    def __truediv__(self, o):
+        if isinstance(o, Quantity):
+            if o._m is not self._m:
+                raise ModelMismatchError("these quantities belong to two different models")
+            if o._v == 0.0:
+                raise DomainError("division by a quantity of nominal value 0")
+            with np.errstate(all="ignore"):
+                d = _rules.div(self._v, o._v)
+            return _binary(self, o, *d)
+        if _is_number(o):
+            c = float(o)
+            if c == 0.0:
+                raise DomainError("division by zero")
+            return _new_div_number(self, c)
+        if _is_arraylike(o):
+            return self._delegate(np.true_divide, self, o)
+        return NotImplemented
+
+    def __rtruediv__(self, o):
+        if _is_number(o):
+            if self._v == 0.0:
+                raise DomainError("division by a quantity of nominal value 0")
+            c = float(o)
+            with np.errstate(all="ignore"):
+                f, _, fy, _, _, fyy = _rules.div(c, self._v)
+            return _unary(self, f, fy, fyy)
+        if _is_arraylike(o):
+            return self._delegate(np.true_divide, o, self)
+        return NotImplemented
+
+    def __pow__(self, o, mod=None):
+        if mod is not None:
+            raise UnsupportedOperationError("pow with a modulus is not supported on quantities")
+        if isinstance(o, Quantity):
+            if o._m is not self._m:
+                raise ModelMismatchError("these quantities belong to two different models")
+            if not self._v > 0.0:
+                raise DomainError("x ** y with an exponent carrying errors requires x > 0")
+            with np.errstate(all="ignore"):
+                d = _rules.pow_qq(self._v, o._v)
+            return _binary(self, o, *d)
+        if _is_number(o):
+            return _pow_number(self, float(o))
+        if _is_arraylike(o):
+            return self._delegate(np.power, self, o)
+        return NotImplemented
+
+    def __rpow__(self, o):
+        if _is_number(o):
+            b = float(o)
+            if not b > 0.0 or not _isfinite(b):
+                raise DomainError("b ** y with an exponent carrying errors requires b > 0")
+            lb = math.log(b)
+            with np.errstate(all="ignore"):
+                f = np.power(b, self._v)
+            return _unary(self, f, f * lb, f * lb * lb)
+        if _is_arraylike(o):
+            return self._delegate(np.power, o, self)
+        return NotImplemented
+
+    def __neg__(self):
+        return _times(self, -1.0)
+
+    def __pos__(self):
+        return self
+
+    def __abs__(self):
+        return _apply_unary("abs", self)
+
+    # --- comparisons --------------------------------------------------------------------------------------------
+    def __eq__(self, o):
+        # Values are compared first, so that == never overflows; then the difference must
+        # carry exactly zero error.
+        if isinstance(o, Quantity):
+            if o._m is not self._m or o._v != self._v:
+                return False
+            try:
+                d = _linear(self, o, -1.0)
+            except NonFiniteError:
+                return False
+        elif _is_number(o):
+            c = float(o)
+            if not _isfinite(c) or c != self._v:
+                return False
+            return _is_exact(self)
+        elif _is_arraylike(o):
+            return self._delegate(np.equal, self, o)
+        else:
+            return NotImplemented
+        return _is_exact(d)
+
+    def __ne__(self, o):
+        r = self.__eq__(o)
+        if r is NotImplemented:
+            return r
+        if isinstance(r, np.ndarray):
+            return ~r
+        return not r
+
+    def _cmp_value(self, o, op):
+        if isinstance(o, Quantity):
+            if o._m is not self._m:
+                raise ModelMismatchError("these quantities belong to two different models")
+            return op(self._v, o._v)
+        if _is_number(o):
+            return op(self._v, float(o))
+        if _is_arraylike(o):
+            from ._array import QuantityArray
+
+            other = o.values if isinstance(o, QuantityArray) else o
+            if isinstance(o, QuantityArray) and o._m is not self._m:
+                raise ModelMismatchError("these quantities belong to two different models")
+            return op(self._v, other)
+        return NotImplemented
+
+    def __lt__(self, o):
+        return self._cmp_value(o, lambda a, b: a < b)
+
+    def __le__(self, o):
+        return self._cmp_value(o, lambda a, b: a <= b)
+
+    def __gt__(self, o):
+        return self._cmp_value(o, lambda a, b: a > b)
+
+    def __ge__(self, o):
+        return self._cmp_value(o, lambda a, b: a >= b)
+
+    def __bool__(self):
+        return not (self._v == 0.0 and _is_exact(self))
+
+    # --- refused conversions and non-differentiable operations --------------------------------------------------
+    __float__ = _unsupported("float()")
+    __int__ = _unsupported("int()")
+    __index__ = _unsupported("index conversion")
+    __complex__ = _unsupported("complex()")
+    __round__ = _unsupported("round()")
+    round = _unsupported("round()")  # np.round(q) calls q.round(...)
+    __round__ = _unsupported("round()")
+    __floor__ = _unsupported("floor()")
+    __ceil__ = _unsupported("ceil()")
+    __trunc__ = _unsupported("trunc()")
+    __mod__ = _unsupported("%")
+    __rmod__ = _unsupported("%")
+    __floordiv__ = _unsupported("//")
+    __rfloordiv__ = _unsupported("//")
+    __divmod__ = _unsupported("divmod()")
+    __rdivmod__ = _unsupported("divmod()")
+
+    def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+        from ._array import array_ufunc
+
+        return array_ufunc(ufunc, method, inputs, kwargs)
+
+
+def _new_div_number(x: Quantity, c: float) -> Quantity:
+    """x / c, c a non-zero number: exact, no curvature. The value is computed as x.value / c (not x.value·(1/c))."""
+    m = x._m
+    inv = 1.0 / c
+    s = _scale(inv, x._s)
+    if m._order == 1:
+        return _new(m, x._v / c, s, None, _EMPTY, None, None)
+    beta = kappa = None
+    if m._bb:
+        beta = _scale(inv, x._beta)
+        kappa = _scale(inv, x._kappa)
+    return _new(m, x._v / c, s, inv * x._a if x._a else 0.0, x._z, beta, kappa)
+
+
+# ======================================================================================================================
+# Error summary
+# ======================================================================================================================
+@dataclass(frozen=True)
+class ErrorSummary:
+    """The error of a quantity at a given scale s = ε² (a record, not a computation).
+
+    ``variance`` = s·Γ, ``std`` = √(s·Γ), ``bias`` = s·A and ``corrected_value`` = value + s·A (the "mean" of soerp
+    and R propagate); ``bias`` and ``corrected_value`` are ``None`` at order 1. ``assumed_zero_bias`` lists
+    the groups on which the quantity depends and whose bias was assumed to be zero.
+    """
+
+    value: float
+    scale: float
+    order: int
+    variance: float
+    std: float
+    bias: float | None
+    corrected_value: float | None
+    assumed_zero_bias: tuple
+
+    def __str__(self) -> str:
+        text = f"{self.value!r} ± {self.std!r}"
+        if self.scale != 1.0:
+            text += f" (scale {self.scale!r})"
+        if self.bias is not None:
+            text += f" [bias {self.bias!r}, corrected value {self.corrected_value!r}]"
+        if self.assumed_zero_bias:
+            text += f" (bias assumed zero for: {', '.join(self.assumed_zero_bias)})"
+        return text
+
+
+# ======================================================================================================================
+# Readings
+# ======================================================================================================================
+def gamma(f, g=None):
+    """Γ[f] (``g`` omitted) or Γ[f, g]: the error variance, or error covariance, at gauge 1.
+
+    Numbers are exact (Γ = 0). Quantity arrays are read element by element.
+    """
+    from ._array import QuantityArray, elementwise_gamma
+
+    if isinstance(f, QuantityArray) or isinstance(g, QuantityArray):
+        return elementwise_gamma(f, g)
+    if g is None:
+        if isinstance(f, Quantity):
+            return _sq(f._s)
+        if _is_number(f):
+            return 0.0
+        raise InputError("gamma expects quantities or numbers")
+    if isinstance(f, Quantity) and isinstance(g, Quantity):
+        if f._m is not g._m:
+            raise ModelMismatchError("these quantities belong to two different models")
+        return _dot(f._s, g._s)
+    for q in (f, g):
+        if not (isinstance(q, Quantity) or _is_number(q)):
+            raise InputError("gamma expects quantities or numbers")
+    return 0.0
+
+
+def gamma_via_bias(f, g=None) -> float:
+    """A[f·g] − f·A[g] − g·A[f], which is Γ[f, g] by the product rule (second order only).
+
+    This exposes the identity Γ(F, G) = L(FG) − F L(G) − G L(F) (the carré du champ formula); with
+    ``g=None``, Γ[f] = A[f²] − 2 f A[f].
+    """
+    if g is None:
+        g = f
+    for q in (f, g):
+        if isinstance(q, Quantity):
+            if q._m._order == 1:
+                raise FirstOrderError("gamma_via_bias uses the bias operator A, which a first-order model does not "
+                                      "propagate: declare the model with order=2")
+        elif not _is_number(q):
+            raise InputError("gamma_via_bias expects scalar quantities or numbers")
+    if not isinstance(f, Quantity) and not isinstance(g, Quantity):
+        return 0.0
+    p = f * g
+    fv, fa = (f._v, f._a) if isinstance(f, Quantity) else (float(f), 0.0)
+    gv, ga = (g._v, g._a) if isinstance(g, Quantity) else (float(g), 0.0)
+    return p._a - fv * ga - gv * fa
+
+
+def _collect(seq) -> tuple[Model | None, list]:
+    from ._array import QuantityArray
+
+    if isinstance(seq, QuantityArray):
+        seq = seq._tolist_flat()
+    items = list(seq)
+    model = None
+    sharps = []
+    for q in items:
+        if isinstance(q, Quantity):
+            if model is None:
+                model = q._m
+            elif q._m is not model:
+                raise ModelMismatchError("these quantities belong to two different models")
+            sharps.append(q._s)
+        elif _is_number(q):
+            sharps.append({})
+        else:
+            raise InputError("expected a sequence of quantities (or numbers)")
+    return model, sharps
+
+
+def _sharp_matrix(sharps: list) -> np.ndarray:
+    support = sorted(set().union(*sharps)) if sharps else []
+    col = {k: j for j, k in enumerate(support)}
+    S = np.zeros((len(sharps), len(support)))
+    for i, s in enumerate(sharps):
+        for k, c in s.items():
+            S[i, col[k]] = c
+    return S
+
+
+def covariance_matrix(seq) -> np.ndarray:
+    """Matrix of Γ[q_i, q_j] (the covariance of the errors), symmetrised explicitly."""
+    _, sharps = _collect(seq)
+    S = _sharp_matrix(sharps)
+    with np.errstate(all="ignore"):
+        M = S @ S.T
+        M = 0.5 * (M + M.T)
+    if not np.all(np.isfinite(M)):
+        raise NonFiniteError("the covariance matrix is not finite (overflow)")
+    return M
+
+
+def correlation_matrix(seq) -> np.ndarray:
+    """Matrix of correlations of the errors. A quantity without error gives nan on its row (NumPy RuntimeWarning)."""
+    C = covariance_matrix(seq)
+    d = np.sqrt(np.diag(C))
+    R = C / np.outer(d, d)
+    idx = np.flatnonzero(d > 0)
+    R[idx, idx] = 1.0
+    return R
+
+
+def contributions(q, *, by: Literal["group", "source"] = "group",
+                  kind: Literal["variance", "bias"] = "variance") -> dict:
+    """Breakdown of Γ[q] (``kind="variance"``) or of A[q] (``kind="bias"``) by group or by source.
+
+    Variance: by source s, (q♯_s)²; by group g, Σ_{s∈g} (q♯_s)² = ∇Fᵀ C_g ∇F. The sum is Γ[q]. The split by group
+    does not depend on the factorisation of a correlated group; the split by source does.
+
+    Bias (second order, ``bias_breakdown=True``): the keys ``"<group>:bias"`` carry the input-bias terms β_g, the
+    other keys (``"<group>"`` by group, the source names by source) the curvature terms κ. The sum is A[q].
+    """
+    from ._array import QuantityArray, elementwise_contributions
+
+    if by not in ("group", "source"):
+        raise InputError("by must be 'group' or 'source'")
+    if kind not in ("variance", "bias"):
+        raise InputError("kind must be 'variance' or 'bias'")
+    if isinstance(q, QuantityArray):
+        return elementwise_contributions(q, by=by, kind=kind)
+    if _is_number(q):
+        return {}
+    if not isinstance(q, Quantity):
+        raise InputError("contributions expects a quantity")
+    m = q._m
+    if kind == "bias":
+        if m._order == 1:
+            raise FirstOrderError("a first-order model does not propagate biases: declare the model with order=2")
+        if not m._bb:
+            raise NotTrackedError("the bias breakdown is tracked only in a model built with bias_breakdown=True")
+        return _bias_breakdown(m, q._beta, q._kappa, by)
+    return _variance_breakdown(m, q._s, by)
+
+
+def _variance_breakdown(m: Model, s: dict, by: str) -> dict:
+    if by == "source":
+        return {m._src_names[k]: c * c for k, c in sorted(s.items())}
+    per: dict[int, list] = {}
+    for k, c in s.items():
+        per.setdefault(m._src_group[k], []).append(c * c)
+    return {m._grp_names[g]: math.fsum(v) for g, v in sorted(per.items())}
+
+
+def _bias_breakdown(m: Model, beta: dict, kappa: dict, by: str) -> dict:
+    out = {f"{m._grp_names[g]}:bias": c for g, c in sorted(beta.items())}
+    if by == "source":
+        out.update({m._src_names[k]: c for k, c in sorted(kappa.items())})
+        return out
+    per: dict[int, list] = {}
+    for k, c in kappa.items():
+        per.setdefault(m._src_group[k], []).append(c)
+    out.update({m._grp_names[g]: math.fsum(v) for g, v in sorted(per.items())})
+    return out

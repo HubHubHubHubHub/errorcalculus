@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "errorcalculus"
+version = "0.1.0.dev0"
+description = "Bouleau's error calculus for Python: error variances (Γ) and biases (A) propagated through computations"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+authors = [{name = "Victor Rabiet"}]
+dependencies = ["numpy>=1.24"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Topic :: Scientific/Engineering :: Physics",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+keywords = ["error calculus", "uncertainty propagation", "error propagation", "bias", "second order",
+            "Dirichlet forms", "measurement uncertainty"]
+
+[project.urls]
+"Documentation" = "https://errorcalculus.readthedocs.io"
+"Repository" = "https://github.com/HubHubHubHubHub/errorcalculus"
+"Issues" = "https://github.com/HubHubHubHubHub/errorcalculus/issues"
+"Changelog" = "https://github.com/HubHubHubHubHub/errorcalculus/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+scipy = ["scipy"]
+test = ["pytest>=7", "hypothesis", "sympy", "mpmath", "scipy"]
+parity = ["uncertainties>=3.2", "soerp>=1.0.1", "GTC>=1.5", "folx>=0.2", "jax"]
+docs = ["sphinx>=8", "furo", "myst-parser>=4"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "parity: comparison with another library (runs only if it is installed)",
+]
+filterwarnings = ["error::errorcalculus.NumericalDerivativeWarning"]

@@ -1,0 +1,573 @@
+"""The other cells of Bouleau's table: one model, several calculi.
+
+:func:`compare_methods` evaluates the same function of the same inputs by several methods and reports their error
+variances and biases side by side:
+
+* ``"calculus"``: the error calculus of the model (Γ, and A at order 2), one pass;
+* ``"gauss"``: the first-order calculus (Γ only), on a clone of the inputs in a first-order model;
+* ``"sensitivity"``: the gradient (Bouleau's "deterministic infinitesimal" case);
+* ``"sigma_points"``: 2k + 1 deterministic evaluations at finite scale s (error O(s));
+* ``"monte_carlo"``: sampling at finite scale s (antithetic pairs for the symmetric laws "normal" and "uniform",
+  independent draws for a user law), standard errors by batches (JCGM 101);
+* ``"taylor2"``: mean and variance of the quadratic Taylor polynomial under normal inputs (the "second-order
+  variance" of soerp and R propagate).
+
+The finite-scale methods perturb the inputs as x̃ = x + s·b + √s·L z, where x are the nominal values, b the input
+biases (0 at order 1), L the sharps of the inputs (n × k, on the k sources they carry), s = ε² the scale (Bouleau's
+gauge, see :meth:`Quantity.summary`) and z has independent, centred, reduced components. Their variances and biases
+are at scale s; ``gamma_estimate`` and ``bias_estimate`` divide them by s, for comparison with Γ and A.
+"""
+
+from __future__ import annotations
+
+import math
+import numbers
+import warnings
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Mapping
+
+import numpy as np
+
+from ._array import QuantityArray
+from ._core import Model, Quantity, _is_number
+from ._functions import _paired_form
+from .errors import (
+    ComparisonError,
+    InputError,
+    ModelMismatchError,
+    NonFiniteError,
+    NotAnInputError,
+    UnsupportedDistributionError,
+)
+
+__all__ = ["compare_methods", "Comparison", "MethodResult", "sigma_points", "monte_carlo", "taylor2_variance"]
+
+METHODS = ("calculus", "gauss", "sensitivity", "sigma_points", "monte_carlo", "taylor2")
+_BATCHES = 20
+_MIN_PAIRS = 10  # pairs per batch, at least (Monte Carlo standard errors)
+_TAYLOR2_WARN = 200  # directions beyond which taylor2 warns of its cost (as sensitivities beyond n = 200)
+_CHUNK = 1 << 18  # samples per vectorised call of func (bounds the memory of the Monte Carlo method)
+
+
+# ======================================================================================================================
+# Results
+# ======================================================================================================================
+@dataclass(frozen=True)
+class MethodResult:
+    """The result of one method. Variances and biases are at scale s; the estimates divide them by s."""
+
+    method: str
+    scale: float
+    value: float                        # F(x), at the nominal values
+    variance: float | None              # at scale s
+    bias: float | None                  # at scale s; None if the method does not give it
+    gamma_estimate: float | None        # variance / s
+    bias_estimate: float | None         # bias / s
+    variance_stderr: float | None       # Monte Carlo only (at scale s)
+    bias_stderr: float | None
+    gradient: np.ndarray | None         # "sensitivity" only: ∂F/∂x_i, in the order of the flattened inputs
+    n_evaluations: int
+    notes: tuple = ()
+
+
+class Comparison:
+    """Results of :func:`compare_methods`, by method name (in the order requested)."""
+
+    def __init__(self, results: dict):
+        self._results = dict(results)
+
+    @property
+    def results(self) -> Mapping[str, MethodResult]:
+        return MappingProxyType(self._results)
+
+    def __repr__(self) -> str:
+        return f"Comparison({', '.join(self._results)})"
+
+    def table(self) -> str:
+        """One line per method: value, variance, std, bias (at scale s) and the number of evaluations of func."""
+
+        def fmt(v):
+            return "-" if v is None else f"{v:.6g}"
+
+        head = f"{'method':<13} {'value':>13} {'variance':>13} {'std':>13} {'bias':>13} {'evaluations':>11}"
+        lines = [head, "-" * len(head)]
+        for name, r in self._results.items():
+            std = None if r.variance is None else math.sqrt(r.variance)
+            lines.append(f"{name:<13} {fmt(r.value):>13} {fmt(r.variance):>13} {fmt(std):>13} {fmt(r.bias):>13} "
+                         f"{r.n_evaluations:>11}")
+        return "\n".join(lines)
+
+    def discrepancy(self, *, reference: str = "calculus") -> dict:
+        """Relative gaps (est − ref)/|ref| of Γ and A estimates, method by method, against ``reference``.
+
+        A key is omitted when the reference or the method does not give that quantity (never nan); a zero reference
+        gives 0 for an equal estimate and ±inf otherwise. The reference itself and the methods without variance
+        (``"sensitivity"``) are omitted.
+        """
+        if reference not in self._results:
+            raise ComparisonError(f"the reference method {reference!r} is not among the results "
+                                  f"({', '.join(self._results)})")
+        ref = self._results[reference]
+        out = {}
+        for name, r in self._results.items():
+            if name == reference or r.gamma_estimate is None:
+                continue
+            d = {}
+            if ref.gamma_estimate is not None:
+                d["gamma"] = _rel(r.gamma_estimate, ref.gamma_estimate)
+            if ref.bias_estimate is not None and r.bias_estimate is not None:
+                d["bias"] = _rel(r.bias_estimate, ref.bias_estimate)
+            out[name] = d
+        return out
+
+
+def _rel(est: float, ref: float) -> float:
+    if ref == 0.0:
+        return 0.0 if est == 0.0 else math.copysign(math.inf, est)
+    return (est - ref) / abs(ref)
+
+
+# ======================================================================================================================
+# Inputs: x, b, L, and the structure of the arguments of func
+# ======================================================================================================================
+class _Inputs:
+    """The inputs of a comparison: n distinct scalar inputs (values x, biases b, sharps L on k sources) and the
+    structure of the arguments of func (a scalar input, or an array of inputs, per argument)."""
+
+    def __init__(self, inputs):
+        if isinstance(inputs, (Quantity, QuantityArray)) or not isinstance(inputs, (list, tuple)):
+            raise InputError("inputs must be a list (or tuple) of arguments, each an input or an array of inputs; "
+                             "for a single argument write [x]")
+        model = None
+        uniq: list = []
+        pos: dict = {}
+        structure = []
+        for arg in inputs:
+            if isinstance(arg, Quantity):
+                elems, shape = [arg], None
+            elif isinstance(arg, QuantityArray):
+                if arg._objs is None:
+                    raise NotAnInputError("an array argument must be made of inputs (Model.input_array, "
+                                          "Model.correlated(as_array=True), or errorcalculus.array of inputs)")
+                elems, shape = list(arg._objs.ravel()), arg.shape
+            else:
+                raise NotAnInputError(f"an argument of type {type(arg).__name__} is not an input of a model")
+            idx = []
+            for q in elems:
+                if model is None:
+                    model = q._m
+                elif q._m is not model:
+                    raise ModelMismatchError("these quantities belong to two different models")
+                if not q._inp:
+                    raise NotAnInputError("compare_methods takes the inputs of a model (as declared), not derived "
+                                          "quantities")
+                key = id(q)
+                if key not in pos:
+                    pos[key] = len(uniq)
+                    uniq.append(q)
+                idx.append(pos[key])
+            structure.append(idx[0] if shape is None else np.array(idx, dtype=np.intp).reshape(shape))
+        if model is None:
+            raise InputError("inputs is empty")
+        self.model = model
+        self.quantities = uniq
+        self.structure = structure
+        n = len(uniq)
+        self.n = n
+        self.x = np.array([q._v for q in uniq])
+        self.b = np.array([q._a for q in uniq]) if model._order == 2 else np.zeros(n)
+        support = sorted(set().union(*[q._s.keys() for q in uniq]))
+        col = {s: j for j, s in enumerate(support)}
+        L = np.zeros((n, len(support)))
+        for i, q in enumerate(uniq):
+            for s, c in q._s.items():
+                L[i, col[s]] = c
+        self.L = L
+        self.k = len(support)
+        groups = sorted(set().union(*[q._z for q in uniq]))
+        self.assumed = tuple(model._grp_names[g] for g in groups)
+
+    # --- arguments of func ----------------------------------------------------------------------------------------
+    def args_from_quantities(self, qs: list) -> list:
+        """Arguments of func from n scalar quantities (in the order of the distinct inputs)."""
+        out = []
+        for st in self.structure:
+            if isinstance(st, np.ndarray):
+                objs = np.empty(st.shape, dtype=object)
+                for ix in np.ndindex(st.shape):
+                    objs[ix] = qs[int(st[ix])]
+                out.append(QuantityArray._from_quantities(objs, qs[0]._m if qs else None))
+            else:
+                out.append(qs[st])
+        return out
+
+    def args_from_values(self, X: np.ndarray) -> list:
+        """Arguments of func from values X (n, ...): a scalar argument gets X[i], an array argument of shape S an
+        ndarray of shape S + X.shape[1:] (the axis of samples last)."""
+        return [X[st] for st in self.structure]
+
+    def notes(self) -> tuple:
+        out = []
+        if self.model._order == 1:
+            out.append("first-order model: the input biases are not declared (b = 0)")
+        elif self.assumed:
+            out.append(f"bias assumed zero for: {', '.join(self.assumed)}")
+        return tuple(out)
+
+
+def _check_scale(scale) -> float:
+    if isinstance(scale, bool) or not isinstance(scale, numbers.Real):
+        raise InputError("scale must be a positive number")
+    s = float(scale)
+    if not (math.isfinite(s) and s > 0.0):
+        raise InputError("scale must be positive and finite (the methods at finite scale divide by it)")
+    return s
+
+
+def _scalar_output(F, method: str, model: Model | None = None):
+    if isinstance(F, QuantityArray) or (isinstance(F, np.ndarray) and F.ndim > 0):
+        raise ComparisonError(f"{method}: func must return a scalar (a vector output is not supported in 0.1.0)")
+    if isinstance(F, Quantity):
+        if model is not None and F._m is not model:
+            # a quantity captured from outside the arguments: its sharp is indexed by the sources of another model
+            raise ModelMismatchError(f"{method}: func returned a quantity of another model (computed from "
+                                     "quantities outside its arguments)")
+        return F
+    if _is_number(F):
+        return F
+    raise ComparisonError(f"{method}: func must return a scalar, got {type(F).__name__}")
+
+
+def _eval_points(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method: str) -> np.ndarray:
+    """F at the points X (n, N): one vectorised call per chunk, or a Python loop. NumPy's floating-point warnings
+    are silenced: a non-finite value raises NonFiniteError below, with an explicit message."""
+    with np.errstate(all="ignore"):
+        return _eval_points_raw(func, inp, X, vectorized, method)
+
+
+def _eval_points_raw(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method: str) -> np.ndarray:
+    N = X.shape[1]
+    out = np.empty(N)
+    if vectorized:
+        for start in range(0, N, _CHUNK):
+            stop = min(start + _CHUNK, N)
+            r = func(*inp.args_from_values(X[:, start:stop]))
+            if isinstance(r, (Quantity, QuantityArray)):
+                raise ComparisonError(f"{method}: func returned a quantity on plain numbers (it must be written "
+                                      "with the functions of errorcalculus, which return plain NumPy results on "
+                                      "numbers)")
+            try:
+                r = np.asarray(r, dtype=float)
+            except (TypeError, ValueError) as exc:
+                raise ComparisonError(f"{method}: func must return real numbers") from exc
+            if r.ndim == 0 and stop - start == 1:
+                r = r.reshape(1)
+            elif r.ndim == 0:
+                # a reduction over all axes (np.sum, np.linalg.norm, ... without axis=) also sums the axis of samples
+                # and returns one number: copying it to every sample gave silently wrong results
+                raise ComparisonError(f"{method}: with vectorized=True, func returned a single number for "
+                                      f"{stop - start} samples; it must keep the axis of samples (the last one): "
+                                      "reduce with axis=0 (or the axes of the argument), or pass vectorized=False")
+            if r.shape != (stop - start,):
+                raise ComparisonError(f"{method}: with vectorized=True, func must return one value per sample (shape "
+                                      f"({stop - start},), got {r.shape}); a vector output is not supported in "
+                                      "0.1.0, or pass vectorized=False")
+            out[start:stop] = r
+    else:
+        for t in range(N):
+            r = func(*[(float(a) if np.ndim(a) == 0 else a) for a in inp.args_from_values(X[:, t])])
+            r = _scalar_output(r, method)
+            if isinstance(r, Quantity):
+                raise ComparisonError(f"{method}: func returned a quantity on plain numbers")
+            out[t] = float(r)
+    if not np.all(np.isfinite(out)):
+        raise NonFiniteError(f"{method}: func is not finite at some of the perturbed inputs (they may leave its "
+                             "domain): reduce the scale")
+    return out
+
+
+# ======================================================================================================================
+# The methods
+# ======================================================================================================================
+_FLOAT_FIELDS = ("value", "variance", "bias", "gamma_estimate", "bias_estimate", "variance_stderr", "bias_stderr")
+
+
+def _checked(method, s, *, notes=(), n_eval=1, gradient=None, **fields) -> MethodResult:
+    """A MethodResult whose numbers are Python floats, all finite: an overflow raises NonFiniteError, never an inf
+    returned silently (G17). ``s`` = scale."""
+    out = {}
+    for name in _FLOAT_FIELDS:
+        v = fields.get(name)
+        if v is not None:
+            v = float(v)
+            if not math.isfinite(v):
+                raise NonFiniteError(f"{method}: the {name.replace('_', ' ')} is not finite (overflow); reduce the "
+                                     "scale, or rescale the problem")
+        out[name] = v
+    if gradient is not None and not np.all(np.isfinite(gradient)):
+        raise NonFiniteError(f"{method}: the gradient is not finite (overflow)")
+    return MethodResult(method=method, scale=s, gradient=gradient, n_evaluations=int(n_eval), notes=tuple(notes),
+                        **out)
+
+
+def _result(method, s, value, gamma=None, a=None, *, var_se=None, bias_se=None, gradient=None, n_eval=1, notes=()):
+    """Result from estimates of Γ and A (gauge 1): variance = s·Γ, bias = s·A."""
+    with np.errstate(all="ignore"):
+        var = None if gamma is None else s * gamma
+        bias = None if a is None else s * a
+    return _checked(method, s, value=value, variance=var,
+                    bias=bias, gamma_estimate=gamma, bias_estimate=a, variance_stderr=var_se,
+                    bias_stderr=bias_se, gradient=gradient, n_eval=n_eval, notes=notes)
+
+
+def _calculus(func, inp: _Inputs, s: float) -> MethodResult:
+    F = _scalar_output(func(*inp.args_from_quantities(inp.quantities)), "calculus", inp.model)
+    if not isinstance(F, Quantity):
+        return _result("calculus", s, float(F), 0.0, None if inp.model._order == 1 else 0.0, notes=inp.notes())
+    notes = list(inp.notes())
+    return _result("calculus", s, F._v, F.gamma, F._a, notes=notes)
+
+
+def _gauss(func, inp: _Inputs, s: float) -> MethodResult:
+    m1 = Model(order=1)
+    qs = m1._from_factor(inp.x, inp.L, None)
+    F = _scalar_output(func(*inp.args_from_quantities(qs)), "gauss", m1)
+    gamma = F.gamma if isinstance(F, Quantity) else 0.0
+    value = F._v if isinstance(F, Quantity) else float(F)
+    return _result("gauss", s, value, gamma, None, notes=("first-order calculus (Gauss): error variances only",))
+
+
+def _sensitivity(func, inp: _Inputs, s: float) -> MethodResult:
+    m1 = Model(order=1)
+    qs = m1._from_factor(inp.x, np.eye(inp.n), None)
+    ids = m1._grp_sources[-1]
+    F = _scalar_output(func(*inp.args_from_quantities(qs)), "sensitivity", m1)
+    if isinstance(F, Quantity):
+        grad, value = np.array([F._s.get(k, 0.0) for k in ids]), F._v
+    else:
+        grad, value = np.zeros(inp.n), float(F)
+    return _result("sensitivity", s, value, gradient=grad,
+                   notes=("gradient with respect to the distinct inputs, in the order of the arguments",))
+
+
+def _sigma_points(func, inp: _Inputs, s: float, vectorized: bool) -> MethodResult:
+    x, b, L, k = inp.x, inp.b, inp.L, inp.k
+    c = x + s * b
+    if k == 0:
+        X = np.stack([x, c], axis=1)
+    else:
+        D = math.sqrt(k * s) * L                         # x_j^± = x + s·b ± √(k s)·L e_j
+        X = np.concatenate([x[:, None], c[:, None] + D, c[:, None] - D], axis=1)
+    Fv = _eval_points(func, inp, X, vectorized, "sigma_points")
+    F0 = Fv[0]
+    notes = list(inp.notes())
+    if k == 0:
+        return _result("sigma_points", s, F0, 0.0, (Fv[1] - F0) / s, n_eval=2, notes=notes)
+    Fp, Fm = Fv[1:k + 1], Fv[k + 1:]
+    with np.errstate(all="ignore"):
+        a_hat = _fsum(0.5 * (Fp + Fm) - F0) / k / s
+        g_hat = _fsum((0.5 * (Fp - Fm)) ** 2) / k / s
+    notes.append("deterministic sigma points x + s·b ± √(k s)·L e_j: error O(s); exact for a quadratic F only if "
+                 "b = 0")
+    return _result("sigma_points", s, F0, g_hat, a_hat, n_eval=2 * k + 1, notes=notes)
+
+
+def _fsum(a) -> float:
+    """math.fsum, with inf instead of OverflowError (the result is then refused by _checked)."""
+    try:
+        return math.fsum(np.ravel(a))
+    except OverflowError:
+        return math.inf
+
+
+def _draw(rng, distribution, shape) -> np.ndarray:
+    if callable(distribution):
+        z = np.asarray(distribution(rng, shape), dtype=float)
+        if z.shape != shape or not np.all(np.isfinite(z)):
+            raise InputError(f"the distribution callable must return finite values of shape {shape}")
+        return z
+    if distribution == "normal":
+        return rng.standard_normal(shape)
+    if distribution == "uniform":
+        r = math.sqrt(3.0)
+        return rng.uniform(-r, r, shape)
+    raise UnsupportedDistributionError(f"unknown distribution {distribution!r}: 'normal', 'uniform' or a callable "
+                                       "(rng, shape) -> z")
+
+
+def _monte_carlo(func, inp: _Inputs, s: float, distribution, n_samples, seed, vectorized: bool) -> MethodResult:
+    n_min = 2 * _BATCHES * _MIN_PAIRS
+    if isinstance(n_samples, bool) or not isinstance(n_samples, numbers.Integral) or n_samples < n_min:
+        raise InputError(f"n_samples must be an integer ≥ {n_min} ({_BATCHES} batches of {_MIN_PAIRS} pairs at "
+                         "least, for the standard error of the variance)")
+    if not (callable(distribution) or distribution in ("normal", "uniform")):
+        _draw(None, distribution, (0,))
+    x, b, L, k = inp.x, inp.b, inp.L, inp.k
+    c = x + s * b
+    notes = list(inp.notes())
+    F0 = _eval_points(func, inp, x[:, None], vectorized, "monte_carlo")[0]
+    if k == 0:  # no source: deterministic
+        F1 = _eval_points(func, inp, c[:, None], vectorized, "monte_carlo")[0]
+        notes.append("no error source: deterministic shift by s·b (n_samples ignored)")
+        return _result("monte_carlo", s, F0, 0.0, (F1 - F0) / s, var_se=0.0, bias_se=0.0, n_eval=2, notes=notes)
+    rng = np.random.default_rng(seed)
+    P = int(n_samples) // 2
+    # Antithetic pairs (z, −z) only for the symmetric laws of the library: for a user law, which may be asymmetric,
+    # the pairs would simulate the symmetrised law (its odd moments lost, silently), so the 2P
+    # samples are then independent.
+    antithetic = not callable(distribution)
+    with np.errstate(all="ignore"):
+        if antithetic:
+            z = _draw(rng, distribution, (k, P))
+            D = math.sqrt(s) * (L @ z)                   # (n, P)
+            Dp, Dm = c[:, None] + D, c[:, None] - D
+        else:
+            z = _draw(rng, distribution, (k, 2 * P))
+            D = c[:, None] + math.sqrt(s) * (L @ z)      # (n, 2P)
+            Dp, Dm = D[:, :P], D[:, P:]
+    Fp = _eval_points(func, inp, Dp, vectorized, "monte_carlo")
+    Fm = _eval_points(func, inp, Dm, vectorized, "monte_carlo")
+    with np.errstate(all="ignore"):
+        allv = np.concatenate([Fp, Fm])
+        mean = float(np.mean(allv))
+        var = float(np.sum((allv - mean) ** 2) / (allv.size - 1))
+        bias = mean - F0
+        # standard error of the bias: from the P pair means, which are independent (antithetic pairs), or from the
+        # 2P independent draws (user law)
+        units = 0.5 * (Fp + Fm) if antithetic else allv
+        bias_se = float(np.std(units, ddof=1) / math.sqrt(units.size))
+        # standard error of the variance: by _BATCHES batches of pairs (the two members of a pair are not
+        # independent), each of ≥ _MIN_PAIRS pairs (batches of one pair gave z-scores of
+        # standard deviation 1.5)
+        B = _BATCHES
+        edges = np.linspace(0, P, B + 1).astype(int)
+        bv = []
+        for lo, hi in zip(edges[:-1], edges[1:]):
+            v = np.concatenate([Fp[lo:hi], Fm[lo:hi]])
+            bv.append(float(np.sum((v - np.mean(v)) ** 2) / (v.size - 1)))
+        var_se = float(np.std(bv, ddof=1) / math.sqrt(B))
+    dname = distribution if isinstance(distribution, str) else "user callable"
+    kind = f"{P} antithetic pairs" if antithetic else "independent draws, no antithetic pairs (user law)"
+    notes.append(f"Monte Carlo: {2 * P} samples ({kind}), distribution {dname}; standard error of the bias from the "
+                 f"{'pair means' if antithetic else 'draws'}, of the variance from {B} batches; centred variance "
+                 "Var F(x̃) (JCGM 101)")
+    return _checked("monte_carlo", s, value=F0, variance=var, bias=bias, gamma_estimate=var / s,
+                    bias_estimate=bias / s, variance_stderr=var_se, bias_stderr=bias_se, n_eval=2 * P + 1,
+                    notes=notes)
+
+
+def _taylor2(func, inp: _Inputs, s: float) -> MethodResult:
+    x, b, L, k, n = inp.x, inp.b, inp.L, inp.k, inp.n
+    with_b = bool(np.any(b != 0.0))
+    D = np.concatenate([L, b[:, None]], axis=1) if with_b else L       # directions (n × p)
+    p = D.shape[1]
+    if p > _TAYLOR2_WARN:
+        warnings.warn(f"taylor2: {p} directions, hence {p * (p + 1) // 2} evaluations of func (cost O(p³))",
+                      RuntimeWarning, stacklevel=3)
+    call = lambda qs: func(*inp.args_from_quantities(qs))  # noqa: E731
+    # gradient along the directions: a first-order pass with the directions as sharps
+    m1 = Model(order=1)
+    qs = m1._from_factor(x, D, None)
+    ids = m1._grp_sources[-1]
+    F = _scalar_output(call(qs), "taylor2", m1)
+    value = F._v if isinstance(F, Quantity) else float(F)
+    gD = np.array([F._s.get(i, 0.0) for i in ids]) if isinstance(F, Quantity) else np.zeros(p)
+    M = _paired_form(call, x, D) if p else np.zeros((0, 0))            # Dᵀ ∇²F D, paired mode
+    g = gD[:k]                                                          # Lᵀ ∇F
+    Mk = M[:k, :k]                                                      # Lᵀ H L
+    with np.errstate(all="ignore"):
+        gamma = _fsum(g * g)
+        gb = gD[k] if with_b else 0.0                                   # ∇F · b
+        a = gb + 0.5 * _fsum(np.diag(Mk))
+        w = M[:k, k] if with_b else np.zeros(k)                         # Lᵀ H b
+        beta = M[k, k] if with_b else 0.0                               # bᵀ H b
+        s3 = s * s * s                                                  # (not s ** 3: OverflowError on floats)
+        variance = (s * gamma + s * s * (0.5 * _fsum(Mk * Mk) + 2.0 * _fsum(g * w)) + s3 * _fsum(w * w))
+        bias = s * a + 0.5 * s * s * beta
+    notes = list(inp.notes())
+    notes.append("mean and variance of the quadratic Taylor polynomial under normal inputs (as soerp and R propagate "
+                 "when b = 0); not the s² term of the true variance, which needs third derivatives (GUM 5.1.2)")
+    with np.errstate(all="ignore"):
+        g_est, a_est = variance / s, bias / s
+    return _checked("taylor2", s, value=value, variance=variance, bias=bias, gamma_estimate=g_est,
+                    bias_estimate=a_est, n_eval=1 + p * (p + 1) // 2, notes=notes)
+
+
+# ======================================================================================================================
+# Public functions
+# ======================================================================================================================
+def sigma_points(func, inputs, *, scale=1.0, vectorized=True) -> MethodResult:
+    """Deterministic sigma points at scale s: x_j^± = x + s·b ± √(k s)·L e_j, j = 1…k (2k + 1 evaluations).
+
+    Â = mean_j[(F(x_j⁺) + F(x_j⁻))/2 − F(x)] / s and Γ̂ = mean_j[((F(x_j⁺) − F(x_j⁻))/2)²] / s. For a quadratic F of
+    Hessian H: Â − A = ½ s bᵀHb and Γ̂ − Γ = 2s ∇FᵀCHb + s² bᵀHCHb, so the estimates are exact only if b = 0; for a
+    general F the error is O(s). A relative of the unscented transform (Julier and Uhlmann 2004), without its weight κ.
+    """
+    return _sigma_points(func, _Inputs(inputs), _check_scale(scale), vectorized)
+
+
+def monte_carlo(func, inputs, *, scale=1.0, distribution="normal", n_samples=1_000_000, seed=None,
+                vectorized=True) -> MethodResult:
+    """Monte Carlo at scale s: x̃ = x + s·b + √s·L z; centred variance Var F(x̃) (JCGM 101) and bias mean F(x̃) − F(x).
+
+    ``distribution``: ``"normal"`` or ``"uniform"`` (on [−√3, √3]), sampled in antithetic pairs (z, −z), or a callable
+    ``(rng, shape) -> z`` of centred, reduced values, sampled by independent draws (pairs would symmetrise an
+    asymmetric law). Standard error of the bias from the pair means (or the draws), of the variance from 20 batches
+    of pairs; ``n_samples`` ≥ 400. ``seed`` goes to :func:`numpy.random.default_rng`. With ``vectorized=True`` func
+    receives arrays with the axis of samples last and must keep it (a total reduction raises ComparisonError)."""
+    return _monte_carlo(func, _Inputs(inputs), _check_scale(scale), distribution, n_samples, seed, vectorized)
+
+
+def taylor2_variance(func, inputs, *, scale=1.0) -> MethodResult:
+    """Exact mean and variance of the quadratic Taylor polynomial of F under normal inputs x̃ = x + s·b + √s·L z.
+
+    variance = s Γ + s² [½ tr((HC)²) + 2 ∇Fᵀ C H b] + s³ bᵀHCHb, bias = s A + ½ s² bᵀHb (C = L Lᵀ). With b = 0 this
+    is the "second-order variance" of soerp and R propagate, s Γ + ½ s² tr((HC)²); it is not the s² term of the true
+    variance, which needs the third derivatives (GUM 5.1.2). The Hessian is computed by the paired mode of the engine
+    in the basis of the directions {L e_1, …, L e_k} (and b if b ≠ 0): 1 + p(p+1)/2 evaluations, p = k or k + 1.
+    """
+    return _taylor2(func, _Inputs(inputs), _check_scale(scale))
+
+
+def compare_methods(func, inputs, *, methods=("calculus", "sigma_points", "monte_carlo"), scale=1.0,
+                    distribution="normal", n_samples=1_000_000, seed=None, vectorized=True) -> Comparison:
+    """Evaluate ``func`` of the same inputs by several methods (the cells of Bouleau's table) and compare them.
+
+    ``inputs`` is a list of arguments, each an input of the model or an array of inputs (as declared: a derived
+    quantity raises :class:`NotAnInputError`), all of the same model; ``func`` receives one argument per element of
+    ``inputs``, in order, as quantities (analytic methods) or as numbers / arrays of samples, the axis of samples last
+    (numerical methods), and returns a scalar. ``methods`` is an ordered subset of ``"calculus"``, ``"gauss"``,
+    ``"sensitivity"``, ``"sigma_points"``, ``"monte_carlo"``, ``"taylor2"``. In a first-order model, ``"calculus"``
+    gives no bias, and the bias given by the other methods is the curvature only (b = 0), which their notes say.
+    """
+    if isinstance(methods, str):
+        methods = (methods,)
+    methods = tuple(methods)
+    if not methods:
+        raise ComparisonError("no method requested")
+    for name in methods:
+        if name not in METHODS:
+            raise ComparisonError(f"unknown method {name!r}: choose among {', '.join(METHODS)}")
+    if len(set(methods)) != len(methods):
+        raise ComparisonError("a method is requested twice")
+    if "taylor2" in methods and distribution != "normal":
+        raise UnsupportedDistributionError("taylor2 assumes normal inputs: the terms of skewness and kurtosis need "
+                                           "input moments (not in 0.1.0)")
+    inp = _Inputs(inputs)
+    s = _check_scale(scale)
+    out = {}
+    for name in methods:
+        if name == "calculus":
+            out[name] = _calculus(func, inp, s)
+        elif name == "gauss":
+            out[name] = _gauss(func, inp, s)
+        elif name == "sensitivity":
+            out[name] = _sensitivity(func, inp, s)
+        elif name == "sigma_points":
+            out[name] = _sigma_points(func, inp, s, vectorized)
+        elif name == "monte_carlo":
+            out[name] = _monte_carlo(func, inp, s, distribution, n_samples, seed, vectorized)
+        else:
+            out[name] = _taylor2(func, inp, s)
+    return Comparison(out)
