@@ -1,8 +1,8 @@
 name: release
 
-# Publication to PyPI by trusted publishing (OpenID Connect, no token), when a tag vX.Y.Z is pushed. A tag is pushed
-# only after the ci workflow has passed on the commit it points to; this workflow builds the distributions from the
-# tag, checks that the tag is the package version, tests the built wheel once more, then publishes.
+# Publication to PyPI by trusted publishing (OpenID Connect, no token), when a tag vX.Y.Z is pushed. This workflow runs
+# the whole ci workflow on the tagged commit, builds the distributions from the tag, checks that the tag is the package
+# version and tests the built wheel; it publishes only if all of that succeeds.
 
 on:
   push:
@@ -20,6 +20,12 @@ defaults:
     shell: bash
 
 jobs:
+  ci:
+    name: ci
+    uses: ./.github/workflows/ci.yml
+    secrets:
+      FORBIDDEN_WORDS: ${{ secrets.FORBIDDEN_WORDS }}
+
   build:
     name: build and test the distributions
     runs-on: ubuntu-latest
@@ -60,7 +66,7 @@ jobs:
 
   publish:
     name: publish to PyPI
-    needs: build
+    needs: [ci, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # The name of this workflow file (release.yml) and of this environment (pypi) are those registered as the trusted

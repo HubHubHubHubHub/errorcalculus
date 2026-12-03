@@ -50,9 +50,20 @@ installed:
 .venv/bin/python -m sphinx -n -W --keep-going -b html docs docs/_build/html
 ```
 
+References to Python and NumPy are resolved with the inventories of their sites (`objects.inv`), or with the files of
+`docs/_inventories/` when a site does not answer. Those files are plain text and list only the references that the build
+needs: a new reference to NumPy needs a line there (name, type, page).
+
+## Exceptions
+
+The exceptions are defined in `src/errorcalculus/errors.py` and carry the module name `errorcalculus`, their public
+path. The consequence is accepted: `inspect.getsource(errorcalculus.DomainError)` raises `OSError` (read the file
+instead). A new exception is added to `errors.__all__`, to [docs/api.md](docs/api.md) and to `tests/test_api_names.py`,
+which compares the three lists.
+
 ## Versions
 
 The 0.x series has no stable API. Versions follow `MAJOR.MINOR.PATCH`; each release is tagged `vX.Y.Z` and listed in
-the changelog. A tag is pushed only once the `ci` workflow has passed on the commit it points to; the `release`
-workflow then builds the distributions from the tag, tests the wheel and publishes them to PyPI by trusted
-publishing (no token).
+the changelog. When a tag is pushed, the `release` workflow runs the whole `ci` workflow on the tagged commit, builds
+the distributions from the tag and tests the wheel, and publishes to PyPI by trusted publishing (no token) only if all
+of that succeeds. A tag is still pushed only once `ci` has passed on `main`: a published tag does not move.
