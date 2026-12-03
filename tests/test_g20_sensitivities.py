@@ -1,7 +1,8 @@
 """G20: sensitivities gives the exact gradient and Hessian (paired mode of the engine), against sympy.
 
 The Hessian is tested through every contraction site that feeds A (scalar engine, arrays, matmul, linalg.solve,
-linalg.det, wrap): a site left in the ordinary mode would give a wrong Hessian silently.
+linalg.det, wrap): a site left in the ordinary mode would give a wrong Hessian silently. Through those sites, each
+entry is checked at the scale of its own symbolic terms.
 """
 
 import random
@@ -88,7 +89,7 @@ def test_g20_dominant_diagonal(haa, hbb, hab):
     _, H = ec.sensitivities(f, at=(0.3, -0.2), hessian=True)
     assert abs(H[0, 1] - hab) <= 1e-12 * abs(hab)
     assert H[0, 0] == pytest.approx(haa, rel=1e-14)
-    assert H[1, 1] == pytest.approx(hbb, rel=1e-14)
+    assert H[1, 1] == pytest.approx(hbb, rel=1e-14, abs=0.0)
 
 
 def test_g20_review_example():
@@ -180,10 +181,37 @@ SITES = [
 ]
 
 
+def sym_derivatives_with_term_scales(expr, syms, at):
+    """∇F, ∇²F and, for each entry, the scale of its terms: the sum of the absolute values of the additive terms of
+    the symbolic derivative as sympy writes it (product and chain rules, not expanded), all at 40 digits. The scale is
+    at least the absolute value of the entry, and it is 0 only for an entry that is identically zero."""
+    subs = {s: sp.Float(float(v), 40) for s, v in zip(syms, at)}
+
+    def value_and_scale(d):
+        terms = [t.evalf(40, subs=subs) for t in sp.Add.make_args(d)]
+        return float(sum(terms)), float(sum(abs(t) for t in terms))
+
+    n = len(syms)
+    g, g_scale = np.zeros(n), np.zeros(n)
+    H, H_scale = np.zeros((n, n)), np.zeros((n, n))
+    for i, s in enumerate(syms):
+        d = sp.diff(expr, s)
+        g[i], g_scale[i] = value_and_scale(d)
+        for j, t in enumerate(syms):
+            H[i, j], H_scale[i, j] = value_and_scale(sp.diff(d, t))
+    return g, g_scale, H, H_scale
+
+
 @pytest.mark.parametrize("name, func, expr", SITES, ids=[s[0] for s in SITES])
 def test_g20_through_sites(name, func, expr):
+    """Each entry to 1e-12 of the scale of its own terms (no floor at the largest entry): a small entry next to large
+    ones is checked at its own scale, and an identically zero entry (the coupling b-c of the dense site) must be 0.
+    The bound relative to the largest entry is kept as well: where the terms of an entry cancel, their scale can
+    exceed the largest entry, and the per-entry bound alone would then be the looser one."""
     g, H = ec.sensitivities(func, at=AT, hessian=True)
-    g_exp, H_exp = sym_hessian(expr, (A, B, C), AT)
+    g_exp, g_scale, H_exp, H_scale = sym_derivatives_with_term_scales(expr, (A, B, C), AT)
+    assert np.all(np.abs(g - g_exp) <= 1e-12 * g_scale), (g, g_exp)
+    assert np.all(np.abs(H - H_exp) <= 1e-12 * H_scale), (H, H_exp)
     assert np.max(np.abs(g - g_exp)) <= 1e-12 * np.max(np.abs(g_exp))
     assert np.max(np.abs(H - H_exp)) <= 1e-12 * np.max(np.abs(H_exp)), (H, H_exp)
 

@@ -30,7 +30,7 @@ def test_all_methods_order2():
     cal = c.results["calculus"]
     assert cal.gamma_estimate == F.gamma and cal.bias_estimate == F.bias and cal.n_evaluations == 1
     assert cal.variance == 1e-4 * F.gamma and cal.bias == 1e-4 * F.bias
-    assert c.results["gauss"].gamma_estimate == pytest.approx(F.gamma, rel=1e-15)
+    assert c.results["gauss"].gamma_estimate == pytest.approx(F.gamma, rel=1e-15, abs=0.0)
     assert c.results["gauss"].bias is None
     g = c.results["sensitivity"]
     assert g.variance is None and g.gamma_estimate is None
@@ -109,7 +109,7 @@ def test_reduction_over_all_axes_refused():
     # the same functions are right with vectorized=False
     r = ec.compare.sigma_points(f, [v], scale=1e-6, vectorized=False)
     cal = ec.compare_methods(f, [v], methods=("calculus",)).results["calculus"]
-    assert r.value == pytest.approx(math.sqrt(14.0), rel=1e-15)
+    assert r.value == pytest.approx(math.sqrt(14.0), rel=1e-15, abs=0.0)
     assert r.gamma_estimate == pytest.approx(cal.gamma_estimate, rel=1e-4)
     # k = 0: the two points x and x + s·b are evaluated together, so a total reduction is refused there too
     w = m.input(2.0, std=0.0, bias=0.3)
@@ -168,8 +168,8 @@ def test_duplicate_input_is_one_input():
     x = m.input(1.0, std=0.1, bias=0.0)
     r = ec.compare.taylor2_variance(lambda a, b: a * b, [x, x], scale=1.0)
     # F = x²: Γ = 4·0.01, A = 0.01; the two arguments are the same input (not two independent ones)
-    assert r.gamma_estimate == pytest.approx(0.04 + 0.5 * (2 * 0.01) ** 2 * 1.0, rel=1e-14)
-    assert r.bias_estimate == pytest.approx(0.01, rel=1e-14)
+    assert r.gamma_estimate == pytest.approx(0.04 + 0.5 * (2 * 0.01) ** 2 * 1.0, rel=1e-14, abs=0.0)
+    assert r.bias_estimate == pytest.approx(0.01, rel=1e-14, abs=0.0)
 
 
 def test_refusals():

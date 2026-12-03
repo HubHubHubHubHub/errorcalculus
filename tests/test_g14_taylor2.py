@@ -2,7 +2,8 @@
 
 Oracle: the polynomial Q(z) = ∇F·δ + ½ δᵀHδ, δ = √s L z + s b, is built in sympy with exact rationals (∇F and H from
 sympy at 40 digits), and its moments are computed monomial by monomial with E[z^m] = (m − 1)!! (independent
-standard normals), without retyping the formula; plus a Monte Carlo on the polynomial itself. 1e-10."""
+standard normals), without retyping the formula; plus a Monte Carlo on the polynomial itself. 1e-10.
+No oracle here takes a derivative, a variance or a bias from the library."""
 
 import math
 import random
@@ -62,7 +63,7 @@ def test_g14_random_compositions(k, s):
     L = sharp_matrix(m, xs)
     mean, var, _, _ = moments(grad, H, L, b, s)
     r = ec.compare.taylor2_variance(func, list(xs), scale=float(s))
-    scale_var = abs(var) + float(s) * F.gamma
+    scale_var = abs(var) + float(s) * float(np.abs(grad) @ np.abs(C) @ np.abs(grad))
     assert abs(r.variance - var) <= 1e-10 * scale_var, (r.variance, var)
     scale_mean = abs(mean) + float(s) * (abs(grad) @ np.abs(b) + 0.5 * np.sum(np.abs(H) * np.abs(L @ L.T)))
     assert abs(r.bias - mean) <= 1e-10 * scale_mean, (r.bias, mean)
@@ -92,17 +93,23 @@ def test_g14_monte_carlo_on_the_polynomial(k):
 
 
 def test_g14_first_order_and_reduction_to_soerp():
-    """Order 1 (b = 0): variance = sΓ + ½ s² tr((HC)²), bias = ½ s tr(HC) (curvature only)."""
+    """Order 1 (b = 0): variance = s ∇FᵀC∇F + ½ s² tr((HC)²), bias = ½ s tr(HC) (curvature only).
+
+    ∇F and H come from sympy (real symbols, 40 digits), not from the library, and the first-order variance is
+    ∇FᵀC∇F computed here, not the Γ of the engine."""
     m = ec.Model(order=1)
     x, y = m.correlated([1.0, 2.0], cov=[[0.04, 0.01], [0.01, 0.09]])
     f = lambda x, y: x * x * y + ec.exp(y)  # noqa: E731
-    _, H = ec.sensitivities(f, at=[1.0, 2.0], hessian=True)
+    X, Y = sp.symbols("x y", real=True)
+    expr = X * X * Y + sp.exp(Y)
+    at = {X: sp.Float(1.0, 40), Y: sp.Float(2.0, 40)}
+    grad = np.array([float(sp.diff(expr, v).evalf(40, subs=at)) for v in (X, Y)])
+    H = np.array([[float(sp.diff(expr, u, v).evalf(40, subs=at)) for v in (X, Y)] for u in (X, Y)])
     C = np.array([[0.04, 0.01], [0.01, 0.09]])
     s = 0.5
     r = ec.compare.taylor2_variance(f, [x, y], scale=s)
-    G = f(x, y).gamma
-    assert r.variance == pytest.approx(s * G + 0.5 * s * s * np.trace(H @ C @ H @ C), rel=1e-13)
-    assert r.bias == pytest.approx(0.5 * s * np.trace(H @ C), rel=1e-13)
+    assert r.variance == pytest.approx(s * grad @ C @ grad + 0.5 * s * s * np.trace(H @ C @ H @ C), rel=1e-13)
+    assert r.bias == pytest.approx(0.5 * s * np.trace(H @ C), rel=1e-13, abs=0.0)
     assert any("first-order" in note for note in r.notes)
 
 
@@ -115,5 +122,5 @@ def test_g14_array_argument():
     g = lambda a, b_, c, w: ec.sin(a) * w + ec.sin(b_) * w + ec.sin(c) * w + a * a + b_ * b_ + c * c  # noqa: E731
     r1 = ec.compare.taylor2_variance(f, [v, w], scale=0.1)
     r2 = ec.compare.taylor2_variance(g, [v[0], v[1], v[2], w], scale=0.1)
-    assert r1.variance == pytest.approx(r2.variance, rel=1e-13)
-    assert r1.bias == pytest.approx(r2.bias, rel=1e-13)
+    assert r1.variance == pytest.approx(r2.variance, rel=1e-13, abs=0.0)
+    assert r1.bias == pytest.approx(r2.bias, rel=1e-13, abs=0.0)

@@ -47,7 +47,7 @@ def test_g09_zero_variance_rows():
 
 def test_g23_operator_scale_mixed_diffusion():
     op = ec.BiasOperator(drift=[0.0, 0.0], diffusion=np.diag([1e3, 1e-12]), dimension=2)
-    assert op.gamma(lambda a, b: b, at=[0.0, 0.0]) == pytest.approx(1e-12, rel=1e-14)
+    assert op.gamma(lambda a, b: b, at=[0.0, 0.0]) == pytest.approx(1e-12, rel=1e-14, abs=0.0)
 
 
 @pytest.mark.parametrize("order", [1, 2])
@@ -104,8 +104,8 @@ def test_g17_extreme_arguments(name, v, s, order):
             fn(m.input_array([v], std=[s]))
         return
     arr = fn(m.input_array([v], std=[s]))
-    assert q.std == pytest.approx(abs(_D1[name](v)) * s, rel=1e-13)
-    assert arr.std[0] == pytest.approx(q.std, rel=1e-14)
+    assert q.std == pytest.approx(abs(_D1[name](v)) * s, rel=1e-13, abs=0.0)
+    assert arr.std[0] == pytest.approx(q.std, rel=1e-14, abs=0.0)
     if order == 2:
         assert arr.bias[0] == pytest.approx(q.bias, rel=1e-14, abs=1e-300)
 
@@ -114,7 +114,7 @@ def test_g17_atan2_hypot_extreme():
     m = ec.Model(order=2)
     a, b = m.input(1e-90, std=1e-92), m.input(1e-90, std=1e-92)
     t = ec.atan2(a, b)
-    assert t.std == pytest.approx(math.hypot(1e-92, 1e-92) / (2e-90), rel=1e-13)
+    assert t.std == pytest.approx(math.hypot(1e-92, 1e-92) / (2e-90), rel=1e-13, abs=0.0)
     h = ec.hypot(m.input(1e105, std=1e100), m.input(1e105, std=1e100))
     # A = ½(h_xx σ² + h_yy σ²) with h_xx = h_yy = y²/r³ = 1/(2√2 · 1e105)
     assert h.bias == pytest.approx(1e200 / (2 * math.sqrt(2) * 1e105), rel=1e-13)
@@ -123,7 +123,7 @@ def test_g17_atan2_hypot_extreme():
     h3 = ec.hypot(m.input(1e-110, std=1e-112), m.input(1e-110, std=1e-112))
     assert math.isfinite(h3.bias) and h3.bias > 0
     t2 = ec.atan2(1.0, m.input(1e160, std=1e150))   # Γ = 1e-340 underflows; std (scaled norm) does not
-    assert t2.std == pytest.approx(1e-170, rel=1e-4)  # derivative 1e-320 is subnormal: few significant bits
+    assert t2.std == pytest.approx(1e-170, rel=1e-4, abs=0.0)  # derivative 1e-320 is subnormal: few significant bits
 
 
 def test_g17_gamma_overflow_is_nonfinite_error():

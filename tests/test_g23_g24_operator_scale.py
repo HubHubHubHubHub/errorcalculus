@@ -45,8 +45,8 @@ def test_g23_callable_coefficients():
     L = ec.BiasOperator(drift=lambda w: np.array([w[0], 0.0]), diffusion=lambda w: np.diag([1.0, w[1] ** 2]),
                         dimension=2)
     # L(x y) at (2, 3): drift·∇ + ½ tr(D H) = 2·3 + 0 + ½·(0) = 6
-    assert L.apply(lambda a, b: a * b, at=[2.0, 3.0]) == pytest.approx(6.0, rel=1e-15)
-    assert L.gamma(lambda a, b: a + b, at=[2.0, 3.0]) == pytest.approx(1.0 + 9.0, rel=1e-15)
+    assert L.apply(lambda a, b: a * b, at=[2.0, 3.0]) == pytest.approx(6.0, rel=1e-15, abs=0.0)
+    assert L.gamma(lambda a, b: a + b, at=[2.0, 3.0]) == pytest.approx(1.0 + 9.0, rel=1e-15, abs=0.0)
     with pytest.raises(ec.CovarianceError):
         ec.BiasOperator(drift=[0.0, 0.0], diffusion=[[1.0, 2.0], [2.0, 1.0]], dimension=2)
 
@@ -73,4 +73,4 @@ def test_g24_array_summary():
     m = ec.Model(order=1)
     a = m.input_array([1.0, 2.0], std=[0.1, 0.2])
     s = a.summary(scale=4.0)
-    assert [t.std for t in s] == pytest.approx([0.2, 0.4], rel=1e-15)
+    assert [t.std for t in s] == pytest.approx([0.2, 0.4], rel=1e-15, abs=0.0)

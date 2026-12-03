@@ -91,5 +91,5 @@ def test_g12_no_source_and_first_order():
     m1 = ec.Model(order=1)
     y = m1.input(2.0, std=0.1)
     r = ec.compare.sigma_points(lambda y: y * y, [y], scale=1.0)
-    assert r.bias_estimate == pytest.approx(0.01, rel=1e-12)   # curvature only: ½·2·0.01
+    assert r.bias_estimate == pytest.approx(0.01, rel=1e-12, abs=0.0)   # curvature only: ½·2·0.01
     assert any("first-order" in note for note in r.notes)

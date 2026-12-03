@@ -4,7 +4,7 @@
 * GTC 1.5: value, u, signed components u_component (independent inputs), correlated inputs (set_correlation on
   inputs declared independent=False); mul2(estimated=False) = taylor2_variance of x·y; 1e-12;
 * soerp 1.0.1: mean = corrected value (zero input biases), variance = taylor2_variance at s = 1; 1e-12 / 1e-10;
-* folx (JAX, float64): Γ = J·J and A = ∇F·b + ½ Laplacian, with g(z) = F(x + L z) at z = 0; 1e-12;
+* folx (JAX, float64): Γ = J·J and A = ∇F·b + ½ Laplacian, with g(z) = F(x + L z) at z = 0 (∇F from sympy); 1e-12;
 * second-order mean correction ½ Σ f_ij u(x_i, x_j) in closed form (sympy); 1e-14.
 R ``propagate`` is not compared (R is not part of the test environment).
 """
@@ -35,6 +35,17 @@ FUNCS = {
     "gauss_bump": lambda M, x, y, z: M.exp(-x * x) * M.sin(y) + z ** 2 * x,
 }
 EC = types.SimpleNamespace(exp=ec.exp, sin=ec.sin, cos=ec.cos, sqrt=ec.sqrt, log=ec.log, atan=ec.atan, tanh=ec.tanh)
+SP = types.SimpleNamespace(exp=sp.exp, sin=sp.sin, cos=sp.cos, sqrt=sp.sqrt, log=sp.log, atan=sp.atan, tanh=sp.tanh)
+
+
+def sym_derivatives(name):
+    """∇F and ∇²F at X0 from sympy (real symbols, 40 digits): an oracle that does not use the library."""
+    syms = sp.symbols("x y z", real=True)
+    expr = FUNCS[name](SP, *syms)
+    at = {s: sp.Float(float(v), 40) for s, v in zip(syms, X0)}
+    grad = np.array([float(sp.diff(expr, s).evalf(40, subs=at)) for s in syms])
+    H = np.array([[float(sp.diff(expr, s, t).evalf(40, subs=at)) for t in syms] for s in syms])
+    return grad, H
 
 
 def ours(name, order=2, correlated=True, bias=None):
@@ -120,8 +131,8 @@ def test_g15_soerp(name):
     xs_s = [soerp.N(v, s) for v, s in zip(X0, SD)]
     fs = FUNCS[name](um, *xs_s)
     m, xs, F = ours(name, order=2, correlated=False, bias=[0.0, 0.0, 0.0])
-    s_mean = abs(F.value) + 0.5 * float(np.sum(np.abs(ec.sensitivities(lambda *a: FUNCS[name](EC, *a), at=X0,
-                                                                         hessian=True)[1]) * np.diag(SD**2)))
+    _, H = sym_derivatives(name)
+    s_mean = abs(fs.mean) + 0.5 * float(np.sum(np.abs(H) * np.diag(SD**2)))
     assert abs(F.summary().corrected_value - fs.mean) <= 1e-12 * s_mean
     r = ec.compare.taylor2_variance(lambda *a: FUNCS[name](EC, *a), xs, scale=1.0)
     assert rel(r.variance, fs.var) <= 1e-10
@@ -146,7 +157,7 @@ def test_g15_folx(name):
     g = lambda z: FUNCS[name](M, *(x0 + Lj @ z))  # noqa: E731
     out = folx.forward_laplacian(g, sparsity_threshold=0)(jnp.zeros(L.shape[1]))
     J = np.asarray(out.jacobian.dense_array).ravel()
-    grad = ec.sensitivities(lambda *a: FUNCS[name](EC, *a), at=X0)
+    grad, _ = sym_derivatives(name)   # ∇F·b: folx gives derivatives along z only, so ∇F comes from sympy
     assert rel(F.gamma, float(J @ J)) <= 1e-12
     A_folx = float(grad @ b + 0.5 * out.laplacian)
     scale_A = float(np.abs(grad) @ np.abs(b)) + 0.5 * abs(float(out.laplacian)) + 1e-300

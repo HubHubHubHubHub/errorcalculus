@@ -59,7 +59,7 @@ def test_g10_not_tracked_and_keys():
     d = ec.contributions(q, kind="bias")
     assert set(d) == {"sys:bias"}  # y has a zero bias and no curvature in s·y: no key (exact zeros are pruned)
     assert d["sys:bias"] == pytest.approx(0.5 * 1.0)
-    assert math.fsum(d.values()) == pytest.approx(q.bias, rel=1e-14)
+    assert math.fsum(d.values()) == pytest.approx(q.bias, rel=1e-14, abs=0.0)
 
 
 def test_g10_array_elementwise():
