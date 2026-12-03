@@ -32,7 +32,10 @@ The variance returned is the centred variance Var F(x̃), as in [JCGM 101](refer
 s·Γ by terms of order s² for the symmetric laws `"normal"` and `"uniform"`, and of order s^{3/2} for a law
 with a non-zero third moment. For the laws `"normal"` and `"uniform"` (on [−√3, √3]) the samples are drawn in antithetic
 pairs (z, −z); for a law supplied as a callable `(rng, shape) -> z`, they are drawn independently, so that an
-asymmetric law keeps its odd moments. Standard errors are computed by batches; `n_samples` is at least 400.
+asymmetric law keeps its odd moments. The variance is estimated without bias: the two members of an antithetic
+pair are correlated, and the estimate accounts for it (the usual Σ(v − v̄)²/(2P − 1) over the 2P samples would
+overestimate the variance of a linear F by the factor 2P/(2P − 1)). Standard errors are computed by batches;
+`n_samples` is at least 400.
 
 ## Second-order Taylor moments
 
@@ -42,7 +45,7 @@ variance = s Γ + s² [½ tr((HC)²) + 2 ∇FᵀCHb] + s³ bᵀHCHb,   bias = s 
 
 With b = 0 this is the "second-order variance" s Γ + ½ s² tr((HC)²) computed by soerp and by R `propagate`. It is not
 the s² term of the true variance, which also needs third derivatives ([GUM](references.md), 5.1.2, note). Laws other
-than normal raise {class}`~errorcalculus.UnsupportedDistributionError` in 0.1.0.
+than normal raise {class}`~errorcalculus.UnsupportedDistributionError` in version 0.1.
 
 ## Readings
 
@@ -58,6 +61,6 @@ and `discrepancy(reference="calculus")` gives the relative gaps on Γ and A.
 | soerp | mean, second-order variance |
 | folx | Γ and A, from the Jacobian and the Laplacian |
 
-What these libraries do and errorcalculus 0.1.0 does not: formatting and parsing of strings (`uncertainties`);
+What these libraries do and errorcalculus 0.1 does not: formatting and parsing of strings (`uncertainties`);
 degrees of freedom and complex quantities (GTC); skewness, kurtosis and non-normal inputs for the second-order
 variance (soerp); coverage intervals and copulas (R `propagate`); the adaptive Monte Carlo procedure of JCGM 101.

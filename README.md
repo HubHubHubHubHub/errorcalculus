@@ -12,7 +12,7 @@ F♯   = Σᵢ ∂ᵢF · xᵢ♯                                    (the "sharp
 A[F] = Σᵢ ∂ᵢF A[xᵢ] + ½ Σᵢⱼ ∂ᵢⱼF Γ[xᵢ, xⱼ]
 ```
 
-> **Status: 0.1.0, alpha.** This is the first layer of the library (finite dimension). The API of the 0.x series is
+> **Status: 0.1.1, alpha.** This is the first layer of the library (finite dimension). The API of the 0.x series is
 > not stable: names and signatures may still change, and every change is listed in the [changelog](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/CHANGELOG.md).
 
 ## Install
@@ -46,7 +46,7 @@ print(f.summary(scale=1.0))         # ... (bias assumed zero for: y)
 In a first-order model, asking for a bias raises `FirstOrderError` instead of returning 0 or `None`: Gauss's calculus
 excludes biases by construction, and the library says so.
 
-## What is in 0.1.0
+## What is in 0.1
 
 - `Model`, `Quantity`, `QuantityArray`: independent and correlated inputs (Cholesky, or a spectral factorisation for
   singular covariances), NumPy arrays of quantities, 23 elementary functions with their domain rules, linear algebra
