@@ -45,7 +45,7 @@ probabilistic; [Bouleau 2003](references.md), preface and chap. V § 1.2) corres
 - `m.input_array(values, std=..., bias=...)` declares n independent inputs at once.
 - `m.correlated(values, cov=...)` (or `std=` and `corr=`) declares inputs that share one group; their sharps are the
   rows of a factor L of the covariance, C = L Lᵀ (Cholesky, or a spectral factorisation of the correlation matrix when
-  C is singular).
+  C is singular or nearly so; the rank is then determined by the eigenvalues, never by the Cholesky pivots).
 
 The split of Γ by group (`contributions(q, by="group")`) does not depend on the factorisation; the split by source
 does when a group has several sources.

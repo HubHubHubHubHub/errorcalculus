@@ -406,9 +406,10 @@ class Model:
         """Declare correlated inputs: one group, whose sources are the columns of a factor L, cov = L Lᵀ.
 
         Give either ``cov`` (n × n), or ``std`` (n) and ``corr`` (n × n). The matrix must be symmetric (to 1e-12
-        relative) and positive semidefinite; it is symmetrised, then factorised by Cholesky (the sparsest sharps),
-        with a fallback on the spectral decomposition for singular matrices (rank r ≤ n; the eigenvalues of the
-        correlation matrix greater than m·1e-15 are kept, m inputs of non-zero variance). The sources are named ``group[0]``, ..., ``group[r-1]``.
+        relative) and positive semidefinite; it is symmetrised, then factorised on its correlation matrix: by
+        Cholesky (the sparsest sharps) when every pivot² exceeds 1e-8, otherwise by the spectral decomposition, which
+        decides the rank r ≤ n (the eigenvalues greater than m·1e-15 are kept, m inputs of non-zero variance). The
+        sources are named ``group[0]``, ..., ``group[r-1]``.
         """
         from ._array import QuantityArray
 
@@ -530,6 +531,9 @@ def _real_array(o, what: str, shape=None) -> np.ndarray:
         raise InputError(f"{what} must be an array of real numbers{target}") from exc
 
 
+_CHOL_MIN = 1e-8      # smallest Cholesky pivot² of the correlation matrix for the Cholesky factor to be kept
+
+
 def _factorize(C: np.ndarray) -> np.ndarray:
     """L with C = L Lᵀ: Cholesky, or the spectral decomposition for a singular matrix.
 
@@ -557,9 +561,11 @@ def _factorize(C: np.ndarray) -> np.ndarray:
     LR = None
     try:
         L = np.linalg.cholesky(R)
-        # Cholesky "succeeds" in floating point on some singular matrices, with tiny pivots: it is then taken as a
-        # failure (pivot² ≤ tol, the tolerance of the spectral fallback), so that the rank is the numerical rank.
-        if np.all(np.isfinite(L)) and np.min(np.diag(L)) ** 2 > tol:
+        # Cholesky "succeeds" in floating point on some singular matrices, with tiny pivots. A pivot² bounds the
+        # smallest eigenvalue from above only (it was found 50 times larger, and on either side of tol depending on
+        # the BLAS library), so the rank is never decided on the pivots: Cholesky is kept only when its smallest
+        # pivot² is far above the rounding (> _CHOL_MIN), and the spectral decomposition decides otherwise.
+        if np.all(np.isfinite(L)) and np.min(np.diag(L)) ** 2 > _CHOL_MIN:
             LR = L
     except np.linalg.LinAlgError:
         pass

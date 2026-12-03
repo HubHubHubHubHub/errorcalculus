@@ -39,6 +39,25 @@ def test_g09_rank_deficient(seed):
     assert np.max(np.abs(M - C)) <= 1e-12 * np.max(np.abs(C))
 
 
+def test_g09_rank_not_decided_by_cholesky_pivots(monkeypatch):
+    """Regression: the rank was determined by the smallest Cholesky pivot², which only bounds the smallest eigenvalue
+    from above. On a rank-5 covariance of size 6, one BLAS library returned pivot² = 5.6e-15 (below the tolerance
+    6e-15, rank 5) and another a value above it (rank 6). A Cholesky that succeeds with tiny pivots is simulated here
+    (factor of R + 2e-14 I), so that the test does not depend on the BLAS library."""
+    rs = np.random.default_rng(100)
+    n = int(rs.integers(3, 7))
+    r = int(rs.integers(1, n))
+    assert (n, r) == (6, 5)
+    C = random_cov(rs, n, r)
+    real = np.linalg.cholesky
+    monkeypatch.setattr(np.linalg, "cholesky", lambda R: real(R + 2e-14 * np.eye(len(R))))
+    m = ec.Model(order=2)
+    xs = m.correlated(rs.normal(size=n), cov=C, bias=np.zeros(n), group="g")
+    assert len(m.groups["g"]) == r
+    M = ec.covariance_matrix(xs)
+    assert np.max(np.abs(M - C)) <= 1e-12 * np.max(np.abs(C))
+
+
 @pytest.mark.parametrize("seed", range(20))
 def test_g09_group_split_independent_of_factorisation(seed):
     rs = np.random.default_rng(200 + seed)
