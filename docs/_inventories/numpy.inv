@@ -1,0 +1,5 @@
+# Sphinx inventory version 1
+# Project: NumPy
+# Version: 2.5
+numpy.ndarray class reference/generated/numpy.ndarray.html
+numpy.random.default_rng function reference/random/generator.html

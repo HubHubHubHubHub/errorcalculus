@@ -112,7 +112,7 @@ class NumericalDerivativeWarning(UserWarning):
 
 
 # The public name of every exception is at the root of the package (``errorcalculus.DomainError``): tracebacks, the
-# documentation and pickle use it.
+# documentation and pickle use it. Consequence: inspect.getsource does not find their source, and raises OSError.
 for _name in __all__:
     globals()[_name].__module__ = "errorcalculus"
 del _name
