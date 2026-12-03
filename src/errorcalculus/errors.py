@@ -1,6 +1,6 @@
 """Exceptions and warnings of errorcalculus.
 
-Every exception derives from :class:`ErrorCalculusError` and, where it makes sense, from the standard exception that
+Every exception derives from :class:`~errorcalculus.ErrorCalculusError` and, where it makes sense, from the standard exception that
 Python code already catches (``ValueError``, ``ArithmeticError``, ``TypeError``), so that ``except ValueError`` keeps
 working.
 """
@@ -109,3 +109,10 @@ class UnsupportedDistributionError(ComparisonError):
 
 class NumericalDerivativeWarning(UserWarning):
     """A numerical derivative failed its step-halving check (``check=True``)."""
+
+
+# The public name of every exception is at the root of the package (``errorcalculus.DomainError``): tracebacks, the
+# documentation and pickle use it.
+for _name in __all__:
+    globals()[_name].__module__ = "errorcalculus"
+del _name

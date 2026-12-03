@@ -192,7 +192,7 @@ class Model:
     require_bias : bool
         Second order only: every input must declare ``bias=`` (otherwise :class:`MissingBiasError`). By default an
         undeclared bias is taken as 0 and the input's group is marked "assumed zero bias", which every result that
-        depends on it reports (:attr:`ErrorSummary.assumed_zero_bias`).
+        depends on it reports (the field ``assumed_zero_bias`` of :class:`ErrorSummary`).
     bias_breakdown : bool
         Second order only: track the decomposition of A by group and by source (``contributions(kind="bias")``);
         about twice the cost.
@@ -885,7 +885,7 @@ class Quantity:
 
     @property
     def std(self) -> float:
-        """√Γ, as a scaled norm: representable even where Γ over- or underflows."""
+        """The square root of Γ, computed as a scaled norm, hence representable even where Γ over- or underflows."""
         if not self._s:
             return 0.0
         M = max(abs(c) for c in self._s.values())

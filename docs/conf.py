@@ -17,8 +17,16 @@ extensions = [
     "sphinx.ext.autodoc",
     "sphinx.ext.napoleon",
     "sphinx.ext.mathjax",
+    "sphinx.ext.intersphinx",
     "myst_parser",
 ]
+intersphinx_mapping = {
+    "python": ("https://docs.python.org/3", None),
+    "numpy": ("https://numpy.org/doc/stable", None),
+}
+nitpicky = True
+# words of NumPy-style type fields ("order : 1 or 2", "name : str, optional"), not classes
+nitpick_ignore = [("py:class", "1"), ("py:class", "2"), ("py:class", "optional")]
 source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
 myst_enable_extensions = ["dollarmath"]
 myst_heading_anchors = 3

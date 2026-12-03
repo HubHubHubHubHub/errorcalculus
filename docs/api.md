@@ -81,5 +81,27 @@ ufuncs (`np.exp`, …, `np.arctan2`, `np.hypot`, and the arithmetic ufuncs) are 
 
 ```{eval-rst}
 .. automodule:: errorcalculus.errors
-   :members:
+   :no-members:
+
+.. autoexception:: errorcalculus.ErrorCalculusError
+.. autoexception:: errorcalculus.ModelError
+.. autoexception:: errorcalculus.ModelMismatchError
+.. autoexception:: errorcalculus.DuplicateNameError
+.. autoexception:: errorcalculus.NotAnInputError
+.. autoexception:: errorcalculus.OrderError
+.. autoexception:: errorcalculus.FirstOrderError
+.. autoexception:: errorcalculus.InputError
+.. autoexception:: errorcalculus.CovarianceError
+.. autoexception:: errorcalculus.MissingBiasError
+.. autoexception:: errorcalculus.DomainError
+.. autoexception:: errorcalculus.NonDifferentiableError
+.. autoexception:: errorcalculus.NonFiniteError
+.. autoexception:: errorcalculus.UnsupportedOperationError
+.. autoexception:: errorcalculus.NotTrackedError
+.. autoexception:: errorcalculus.NumericalDerivativeError
+.. autoexception:: errorcalculus.TransportError
+.. autoexception:: errorcalculus.ComparisonError
+.. autoexception:: errorcalculus.UnsupportedDistributionError
+
+.. autoclass:: errorcalculus.NumericalDerivativeWarning
 ```

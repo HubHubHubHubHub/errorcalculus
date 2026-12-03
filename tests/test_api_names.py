@@ -48,6 +48,17 @@ def test_hierarchy():
         assert issubclass(getattr(ec, n), ec.ErrorCalculusError)
 
 
+def test_exceptions_carry_their_public_name():
+    """Tracebacks, the documentation and pickle name an exception by its public path, errorcalculus.<Name>."""
+    import pickle
+
+    for n in EXCEPTIONS:
+        cls = getattr(ec, n)
+        assert cls.__module__ == "errorcalculus" and cls.__qualname__ == n
+        e = pickle.loads(pickle.dumps(cls("message")))
+        assert type(e) is cls and e.args == ("message",)
+
+
 def test_quantity_not_constructible():
     import pytest
 
