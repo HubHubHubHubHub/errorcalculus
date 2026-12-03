@@ -5,6 +5,33 @@ signatures, and says so below.
 
 ## Unreleased
 
+## 0.1.3 — 2026-12-03
+
+### Fixed
+
+- `linalg.det`: the determinant of the equilibrated matrix was formed as a number before its exponent was restored. When
+  it fell in the subnormal range, the result (value, sharp, bias) was wrong without an error, by up to several per cent
+  near the bottom of the range; below that range, or above the largest float, a representable determinant was refused
+  with `NonFiniteError` (the identity of order 1100). This happens when the rows and columns of the matrix span a
+  wide range of scales (a 4 × 4 matrix with κ_s = 1 and entries from 1 to 2^534 returned 1.25 instead of 1.21), in
+  large matrices (the identity of order 1100), or in matrices made of many ill-conditioned blocks (n = 50). The other
+  results are unchanged.
+
+### Known limitations
+
+- A determinant within a rounding error of the smallest normal number, or of the largest float, may be refused with
+  `NonFiniteError`, as before; one such case accepted by 0.1.2 is now refused.
+- At extreme scales, an intermediate result that underflows or overflows can still make a result wrong without an
+  error: a sharp or a bias about 2^1000 times smaller than the value it belongs to (`linalg.solve`, `linalg.det`), or
+  derivatives and squared sharps beyond the floating-point range (`sqrt`, `log`, `hypot`, `tanh`, `atan` with standard
+  deviations near 2^±500). This was already the case in 0.1.2; a check of the intermediate results will come in a
+  later version.
+
+### Tests
+
+- The split of the bias by source through `matmul`, `wrap`, `sum`, `mean`, `stack`, `concatenate` and `linalg.inv`, of
+  quantities that already carry a curvature: it was only tested on inputs.
+
 ## 0.1.2 — 2026-12-03
 
 No change in the computations: tests, documentation and publication.

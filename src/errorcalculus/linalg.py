@@ -152,6 +152,23 @@ def _row_scaled_products(er: np.ndarray, M: np.ndarray, V: np.ndarray, spec: str
     return np.ldexp(mant, expo).sum(axis=axes)
 
 
+def _det_rescaled(S: np.ndarray) -> tuple[float, int]:
+    """(δ, p) with det S = δ 2^p and δ of order 1, when det S itself is not a normal number although det a can be one:
+    each factor of an equilibrated matrix of size n can be 1/2 or less, so that det S goes down to 2^-n and below
+    (subnormal, hence without its digits, or 0), or up beyond the largest float for a large dense matrix. The columns
+    of S are scaled by powers of 2 whose exponents sum to −p, and the pivots of the factorisation are the same. The
+    scaling is exact except for subnormal entries of S, far below the rounding of their row."""
+    n = S.shape[0]
+    sign, logdet = np.linalg.slogdet(S)
+    if sign == 0.0 or not np.isfinite(logdet):  # pragma: no cover - S was inverted and its κ_s checked
+        raise DomainError("the matrix is singular (its determinant is zero)")
+    p = int(round(float(logdet) / float(np.log(2.0))))
+    q, r = divmod(-p, n)
+    cols = np.full(n, q)
+    cols[:r] += 1
+    return float(np.linalg.det(np.ldexp(S, cols[None, :]))), p
+
+
 def solve(a, b):
     """Solution x of a x = b (a: n × n; b: n or n × p), with the rules of the module documentation."""
     a, b = _lift(a), _lift(b)
@@ -236,14 +253,19 @@ def det(a):
     _square(A_)
     eq = _Equilibrated(A_._v)
     # det a = det S · 2^-(Σ er + Σ ec); tr(a⁻¹ X) = tr(S⁻¹ D₁ X D₂): everything on the scaled matrix
+    shift = -int(eq.er.sum() + eq.ec.sum())
     try:
-        dS = float(np.linalg.det(eq.S))
+        with np.errstate(all="ignore"):
+            dS = float(np.linalg.det(eq.S))
+            if not np.finfo(float).tiny <= abs(dS) < np.inf:
+                dS, p = _det_rescaled(eq.S)
+                shift += p
     except np.linalg.LinAlgError as exc:  # pragma: no cover - S was inverted above
         raise DomainError("the matrix is singular") from exc
     with np.errstate(all="ignore"):
-        d = float(np.ldexp(dS, -int(eq.er.sum() + eq.ec.sum())))
+        d = float(np.ldexp(dS, shift))
     if not np.isfinite(d) or abs(d) < np.finfo(float).tiny:
-        e2 = int(np.frexp(dS)[1]) - int(eq.er.sum() + eq.ec.sum())
+        e2 = int(np.frexp(dS)[1]) + shift
         raise NonFiniteError(f"the determinant overflows or is subnormal (|det| ≈ 2^{e2}): a subnormal determinant "
                              "would lose its digits silently; rescale the matrix")
     M = eq.Si

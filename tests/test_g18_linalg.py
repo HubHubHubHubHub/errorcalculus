@@ -3,6 +3,8 @@ elimination written with scalar quantities, a code path independent of linalg); 
 Tolerance 1e-10; 1e-12 against mpmath (50 digits), 1e-13 against differences at 100 digits (right-hand sides and
 matrices that share or transform the error sources of a)."""
 
+from fractions import Fraction
+
 import mpmath
 import numpy as np
 import pytest
@@ -660,6 +662,65 @@ def test_g18_subnormal_determinant_refused_with_its_size():
     a = m.input_array(0.01 * np.eye(160), std=0.0001)
     with pytest.raises(ec.NonFiniteError, match="subnormal"):
         ec.linalg.det(a)
+
+
+def block_case(k):
+    """25 blocks of determinant 1.1 to rounding, κ_s ≈ 2^42, and k entries 1.1: det S ≈ 2^(−1046.6 − 0.86 k)."""
+    b = 2.0**20
+    a = np.diag(np.full(50 + k, 1.1))
+    a[:50, :50] = np.kron(np.eye(25), np.array([[b, b], [b, b + 1.1 / b]]))
+    return a
+
+
+def exact_det(a):
+    """Exact determinant (rationals) of a matrix made of 2×2 diagonal blocks and diagonal entries."""
+    d, i, n = Fraction(1), 0, len(a)
+    while i < n:
+        if i + 1 < n and a[i, i + 1] != 0.0:
+            p, q, r, s = (Fraction(float(t)) for t in a[i:i + 2, i:i + 2].ravel())
+            d, i = d * (p * s - q * r), i + 2
+        else:
+            d, i = d * Fraction(float(a[i, i])), i + 1
+    return d
+
+
+@pytest.mark.parametrize("case, order, sign", [("subnormal", 1, 1), ("subnormal", 2, -1), ("zero", 1, -1), ("zero", 2, 1),
+                                               ("identity", 1, -1)])
+def test_g18_det_whose_equilibrated_determinant_is_not_normal(case, order, sign):
+    """Regression: det S was formed as a number before its exponent was restored. In the subnormal range the determinant
+    was wrong in silence (1 % for the first case), and below it was refused, although det a is an ordinary number. One source, on the last entry, alone in its row and column: d♯ = d σ / a, and
+    A[d] = d b / a."""
+    av = {"subnormal": lambda: block_case(27), "zero": lambda: block_case(60), "identity": lambda: np.eye(1100)}[case]()
+    av[-1, -1] *= sign
+    n = len(av)
+    m = ec.Model(order=order)
+    sd, b = np.zeros((n, n)), np.zeros((n, n))
+    sd[-1, -1], b[-1, -1] = 0.01, 0.02
+    d = ec.linalg.det(m.input_array(av, std=sd, bias=b if order == 2 else None, name="a"))
+    exact = exact_det(av)
+    assert (exact < 0) == (sign < 0)
+    assert abs(Fraction(d.value) / exact - 1) <= Fraction(1, 10**10)
+    e = float(exact) / av[-1, -1]
+    assert d.std == pytest.approx(0.01 * abs(e), rel=1e-10, abs=0.0)
+    if order == 2:
+        assert d.bias == pytest.approx(0.02 * e, rel=1e-10, abs=0.0)
+
+
+def test_g18_det_whose_equilibrated_determinant_overflows():
+    """Mirror: a Sylvester–Hadamard matrix H of order 512 times 2^-4: S = H/2, det S = 2^(2304 − 512) overflows,
+    det a = 2^(2304 − 2048) does not."""
+    h = np.ones((1, 1))
+    while len(h) < 512:
+        h = np.block([[h, h], [h, -h]])
+    m = ec.Model(order=1)
+    sd = np.zeros_like(h)
+    sd[0, 0] = 2.0**-10
+    d = ec.linalg.det(m.input_array(h * 2.0**-4, std=sd, name="a"))
+    assert d.value == pytest.approx(2.0**256, rel=1e-10)            # det of a Sylvester matrix of order 2^k ≥ 4: > 0
+    h[0] *= -1
+    assert ec.linalg.det(m.input_array(h * 2.0**-4, std=0.0)).value == pytest.approx(-(2.0**256), rel=1e-10)
+    # (a⁻¹)₀₀ = 2^4 / 512 = 2^-5
+    assert d.std == pytest.approx(2.0**256 * 2.0**-5 * 2.0**-10, rel=1e-10)
 
 
 def test_g18_numpy_routing():
