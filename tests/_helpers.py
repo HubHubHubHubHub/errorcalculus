@@ -135,6 +135,15 @@ def sharp_matrix(m: ec.Model, xs) -> np.ndarray:
     return np.array([[q.sharp.get(s, 0.0) for s in names] for q in xs])
 
 
+def checked_factor(m: ec.Model, xs, C) -> np.ndarray:
+    """sharp_matrix(m, xs), after checking L Lᵀ = C, the DECLARED covariance: an oracle that takes L from the library
+    would otherwise follow a wrong factorisation of the inputs."""
+    L = sharp_matrix(m, xs)
+    sd = np.sqrt(np.diag(C))
+    assert np.all(np.abs(L @ L.T - C) <= 1e-14 * np.outer(sd, sd)), (L @ L.T, C)
+    return L
+
+
 def sharp_vector(m: ec.Model, q) -> np.ndarray:
     if not isinstance(q, ec.Quantity):
         return np.zeros(len(m.sources))

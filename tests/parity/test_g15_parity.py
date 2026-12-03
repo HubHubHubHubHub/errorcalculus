@@ -152,6 +152,7 @@ def test_g15_folx(name):
     b = np.array([0.01, -0.02, 0.005])
     m, xs, F = ours(name, order=2, correlated=True, bias=b)
     L = np.array([[q.sharp.get(s, 0.0) for s in m.sources] for q in xs])
+    assert np.all(np.abs(L @ L.T - COV) <= 1e-14 * np.outer(SD, SD))   # L is a factor of the declared covariance
     x0 = jnp.array(X0)
     Lj = jnp.array(L)
     g = lambda z: FUNCS[name](M, *(x0 + Lj @ z))  # noqa: E731

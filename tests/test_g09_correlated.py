@@ -23,7 +23,7 @@ def test_g09_full_rank(seed):
     M = ec.covariance_matrix(xs)
     assert np.max(np.abs(M - C)) <= 1e-14 * np.max(np.abs(C)) * n
     L = m.factor("c0")
-    assert L.shape == (n, n) and np.allclose(np.triu(L, 1), 0.0)  # Cholesky
+    assert L.shape == (n, n) and np.all(np.triu(L, 1) == 0.0)  # Cholesky
 
 
 @pytest.mark.parametrize("seed", range(20))

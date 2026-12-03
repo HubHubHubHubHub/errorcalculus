@@ -2,7 +2,7 @@
 
 The Hessian is tested through every contraction site that feeds A (scalar engine, arrays, matmul, linalg.solve,
 linalg.det, wrap): a site left in the ordinary mode would give a wrong Hessian silently. Through those sites, each
-entry is checked at the scale of its own symbolic terms.
+entry is checked at the scale of its own terms, those that the chain rule adds up node by node.
 """
 
 import random
@@ -157,6 +157,10 @@ def _site_wrap_numeric(a, b, c):
     return f(a, b * c)
 
 
+def _site_cancelling(a, b, c):
+    return ec.exp(a + b) * ec.exp(-a / 3) * ec.exp(-2 * a / 3) + c * c
+
+
 def _site_dense_unary_binary(a, b, c):
     v = ec.array([a, b])
     w = ec.array([c, a])
@@ -175,41 +179,62 @@ SITES = [
     ("det", _site_det,
      sp.Matrix([[A + 2, B * C, sp.Rational(1, 2)], [sp.sin(A), C + 3, B], [A * B, 1, C * C + 2]]).det()),
     ("wrap", _site_wrap, (A * C) ** 2 * sp.sin(B) + sp.sin(B) ** 3 + A),
+    # = exp(b) + c²: the derivatives in a are 0, sums of terms that cancel up to rounding, and sympy would simplify
+    # the product as soon as it is built
+    ("cancelling", _site_cancelling,
+     sp.Mul(sp.exp(A + B), sp.exp(-A / 3), sp.exp(-2 * A / 3), evaluate=False) + C**2),
     ("dense_unary_binary", _site_dense_unary_binary,
      sum(sp.atan(p / (2 + q**2)) + sp.sqrt(p**2 + q**2) + (p**2 + 1)**qv + (p**2 + 1)**q
          for p, q, qv in [(A, C, sp.Float(AT[2], 40)), (B, A, sp.Float(AT[0], 40))])),
 ]
 
 
-def sym_derivatives_with_term_scales(expr, syms, at):
-    """∇F, ∇²F and, for each entry, the scale of its terms: the sum of the absolute values of the additive terms of
-    the symbolic derivative as sympy writes it (product and chain rules, not expanded), all at 40 digits. The scale is
-    at least the absolute value of the entry, and it is 0 only for an entry that is identically zero."""
-    subs = {s: sp.Float(float(v), 40) for s, v in zip(syms, at)}
-
-    def value_and_scale(d):
-        terms = [t.evalf(40, subs=subs) for t in sp.Add.make_args(d)]
-        return float(sum(terms)), float(sum(abs(t) for t in terms))
-
+def chain_rule_scales(expr, syms, at):
+    """For each entry of ∇F and ∇²F, the sum of the absolute values of the terms that the chain rule adds up, node by
+    node on the tree of ``expr`` as it is written: for a node f(u₁, …, u_r),
+    G = Σ|f_k| G_k and 𝓗 = Σ|f_k| 𝓗_k + Σ|f_kl| G_k G_lᵀ. The derivative is never formed as a symbolic expression, so
+    that sympy cannot merge terms which a computation adds separately. The scale bounds the entry from above, and it
+    is 0 only if every term of the entry is 0 at the point."""
     n = len(syms)
-    g, g_scale = np.zeros(n), np.zeros(n)
-    H, H_scale = np.zeros((n, n)), np.zeros((n, n))
-    for i, s in enumerate(syms):
-        d = sp.diff(expr, s)
-        g[i], g_scale[i] = value_and_scale(d)
-        for j, t in enumerate(syms):
-            H[i, j], H_scale[i, j] = value_and_scale(sp.diff(d, t))
-    return g, g_scale, H, H_scale
+    subs = {s: sp.Float(float(v), 40) for s, v in zip(syms, at)}
+    index = {s: i for i, s in enumerate(syms)}
+
+    def visit(node):
+        if node in index:
+            return np.eye(n)[index[node]], np.zeros((n, n))
+        if not node.free_symbols:
+            return np.zeros(n), np.zeros((n, n))
+        # the arguments that depend on the variables become dummies; the others (exponents, coefficients) stay numbers
+        pos = [k for k, u in enumerate(node.args) if u.free_symbols]
+        dummies = sp.symbols(f"u0:{len(pos)}", real=True)
+        args = list(node.args)
+        for d, k in zip(dummies, pos):
+            args[k] = d
+        f = node.func(*args)
+        here = {d: node.args[k].evalf(40, subs=subs) for d, k in zip(dummies, pos)}
+        children = [visit(node.args[k]) for k in pos]
+        g, H = np.zeros(n), np.zeros((n, n))
+        for d, (gd, Hd) in zip(dummies, children):
+            fd = sp.diff(f, d)
+            w = abs(float(fd.evalf(40, subs=here)))
+            g += w * gd
+            H += w * Hd
+            for e, (ge, _) in zip(dummies, children):
+                H += abs(float(sp.diff(fd, e).evalf(40, subs=here))) * np.outer(gd, ge)
+        return g, H
+
+    return visit(expr)
 
 
 @pytest.mark.parametrize("name, func, expr", SITES, ids=[s[0] for s in SITES])
 def test_g20_through_sites(name, func, expr):
     """Each entry to 1e-12 of the scale of its own terms (no floor at the largest entry): a small entry next to large
-    ones is checked at its own scale, and an identically zero entry (the coupling b-c of the dense site) must be 0.
+    ones is checked at its own scale, and an entry without any term (the coupling b-c of the dense site) must be 0.
     The bound relative to the largest entry is kept as well: where the terms of an entry cancel, their scale can
     exceed the largest entry, and the per-entry bound alone would then be the looser one."""
     g, H = ec.sensitivities(func, at=AT, hessian=True)
-    g_exp, g_scale, H_exp, H_scale = sym_derivatives_with_term_scales(expr, (A, B, C), AT)
+    g_exp, H_exp = sym_hessian(expr, (A, B, C), AT)
+    g_scale, H_scale = chain_rule_scales(expr, (A, B, C), AT)
     assert np.all(np.abs(g - g_exp) <= 1e-12 * g_scale), (g, g_exp)
     assert np.all(np.abs(H - H_exp) <= 1e-12 * H_scale), (H, H_exp)
     assert np.max(np.abs(g - g_exp)) <= 1e-12 * np.max(np.abs(g_exp))

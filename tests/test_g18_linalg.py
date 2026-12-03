@@ -1,6 +1,7 @@
 """G18: linear algebra. solve, inv, det = global rule (2×2 and 3×3 against sympy; 4×4 and 5×5 against a Gaussian
 elimination written with scalar quantities, a code path independent of linalg); singular matrix → DomainError.
-Tolerance 1e-10."""
+Tolerance 1e-10; 1e-12 against mpmath (50 digits), 1e-13 against differences at 100 digits (right-hand sides and
+matrices that share or transform the error sources of a)."""
 
 import mpmath
 import numpy as np
@@ -100,21 +101,14 @@ def close_q(q1, q2, m, tol=1e-10):
     assert abs(q1.bias - q2.bias) <= tol * max(abs(q2.bias), np.max(np.abs(s2)) ** 2, 1e-300)
 
 
-def identity_bias_term_scale(av, a_sd, a_b):
-    """X = a⁻¹a = I does not depend on a: X♯ = 0 and A[X] = 0 exactly. The rule computes A[X] = a⁻¹(A[a] − A[a]X − g)
-    with g_ip = Σ_j σ_ij X♯_jp(source a_ij) and X♯(source a_ij) = a⁻¹ σ_ij (E_ij − E_ij X); with X = I the scale of
-    those terms is |a⁻¹| (2|A[a]| + G), G_rp = 2 σ_rp² |a⁻¹|_pr. Evaluated in mpmath at 50 digits."""
-    mpmath.mp.dps = 50
-    n = av.shape[0]
-    ai = mpmath.matrix([[mpmath.mpf(float(t)) for t in r] for r in av]) ** -1
-    inner = mpmath.matrix(n, n)
-    for r in range(n):
-        for p in range(n):
-            inner[r, p] = (2 * abs(mpmath.mpf(float(a_b[r, p])))
-                           + 2 * mpmath.mpf(float(a_sd[r, p])) ** 2 * abs(ai[p, r]))
-    absai = mpmath.matrix([[abs(ai[i, j]) for j in range(n)] for i in range(n)])
-    scale = absai * inner
-    return np.array([[float(scale[i, j]) for j in range(n)] for i in range(n)])
+def identity_bias_term_scale(av, a_b):
+    """X = a⁻¹a = I does not depend on a: X♯ = 0 and A[X] = 0 exactly. In A[X] = a⁻¹(A[a] − A[a]X − g) the term
+    g = Σ_j Γ[a_ij, X_jp] is 0 since X♯ = 0, so the terms that cancel are A[a] and A[a]X, of scale 2|a⁻¹||A[a]| (the rounding of g, of order ε|a⁻¹|²σ², is far below the
+    bound with the biases used here). The identity does not detect a missing or rescaled g:
+    test_g18_right_hand_side_sharing_the_sources_of_a does."""
+    with mpmath.workdps(50):
+        ai = mpmath.matrix([[mpmath.mpf(float(t)) for t in r] for r in av]) ** -1
+        return 2.0 * np.abs(np.array(ai.tolist(), dtype=float)) @ np.abs(a_b)
 
 
 @pytest.mark.parametrize("bb", [False, True])
@@ -136,9 +130,102 @@ def test_g18_gauss(seed, n, bb):
             assert all(abs(d1.get(k, 0.0) - d2.get(k, 0.0)) <= 1e-10 * scale for k in set(d1) | set(d2))
     # matrix right-hand side sharing the sources of a: X = a⁻¹a = I exactly, without error and without bias
     X = ec.linalg.solve(a, a)
-    assert np.allclose(X.values, np.eye(n), atol=1e-12)
+    assert np.allclose(X.values, np.eye(n), rtol=0, atol=1e-12)
     assert np.max(np.abs(X.std)) <= 1e-12
-    assert np.all(np.abs(X.bias) <= 1e-12 * identity_bias_term_scale(av, a_sd, a_b))
+    assert np.all(np.abs(X.bias) <= 1e-13 * identity_bias_term_scale(av, a_b))
+
+
+def difference_oracle(F, av, a_sd, a_b):
+    """F(a), a matrix, with independent errors on the entries of a: value, and per source s (entries of a, row-major)
+    the sharp ∂_sF σ_s, the drift ∂_sF b_s and the curvature ½ ∂²_sF σ_s²; drift and curvature sum to A[F]. The
+    derivatives are central differences of F itself (step 1e-25, 100 digits: exact far beyond double precision), so that
+    the rules of linalg (implicit differentiation, term g) are not used."""
+    n = av.shape[0]
+
+    def arr(M):
+        return np.array([[float(M[i, j]) for j in range(M.cols)] for i in range(M.rows)])
+
+    with mpmath.workdps(100):
+        h = mpmath.mpf(10) ** -25
+        a = mpmath.matrix([[mpmath.mpf(float(t)) for t in r] for r in av])
+        F0 = F(a)
+        sharp, drift, curvature = (np.zeros((F0.rows, F0.cols, n * n)) for _ in range(3))
+        for i in range(n):
+            for j in range(n):
+                up, down = a.copy(), a.copy()
+                up[i, j] += h
+                down[i, j] -= h
+                Fu, Fd = F(up), F(down)
+                d1, d2 = arr((Fu - Fd) / (2 * h)), arr((Fu - 2 * F0 + Fd) / h**2)
+                s = i * n + j
+                sharp[:, :, s] = d1 * a_sd[i, j]
+                drift[:, :, s] = d1 * a_b[i, j]
+                curvature[:, :, s] = 0.5 * d2 * a_sd[i, j] ** 2
+        return arr(F0), sharp, drift, curvature
+
+
+def make_a(seed, n, bb):
+    m = ec.Model(order=2, bias_breakdown=bb)
+    rs = np.random.default_rng(300 + seed)
+    av = rs.normal(size=(n, n)) + n * np.eye(n)
+    a_sd = rs.uniform(0.01, 0.1, (n, n))
+    a_b = rs.uniform(-0.02, 0.02, (n, n))
+    return m, m.input_array(av, std=a_sd, bias=a_b, name="a"), av, a_sd, a_b
+
+
+def check_against_differences(m, entries, expected, bb):
+    """entries: (quantity, i, p) to compare with the entry (i, p) of ``expected`` (difference_oracle); with the split of
+    the bias by source (curvature under the source, drift under "source:bias") if bb."""
+    value, sharp, drift, curvature = expected
+    scale = np.abs(drift) + np.abs(curvature)
+    for q, i, p in entries:
+        assert abs(q.value - value[i, p]) <= 1e-13 * max(abs(value[i, p]), 1.0)
+        got = np.array([q.sharp.get(s, 0.0) for s in m.sources])
+        assert np.max(np.abs(got - sharp[i, p])) <= 1e-13 * np.max(np.abs(sharp[i, p]))
+        assert abs(q.bias - (drift[i, p] + curvature[i, p]).sum()) <= 1e-13 * scale[i, p].sum()
+        if bb:
+            parts = ec.contributions(q, kind="bias", by="source")
+            assert set(parts) <= set(m.sources) | {f"{s}:bias" for s in m.sources}
+            for k, s in enumerate(m.sources):
+                assert abs(parts.get(s, 0.0) - curvature[i, p, k]) <= 1e-13 * scale[i, p].max()
+                assert abs(parts.get(f"{s}:bias", 0.0) - drift[i, p, k]) <= 1e-13 * scale[i, p].max()
+
+
+@pytest.mark.parametrize("bb", [False, True])
+@pytest.mark.parametrize("n", [2, 4])
+@pytest.mark.parametrize("seed", range(3))
+def test_g18_right_hand_side_sharing_the_sources_of_a(seed, n, bb):
+    """solve(a, aᵀ), whose solution is correlated with a: the term g_ip = Σ_j Γ[a_ij, X_jp] of the bias is not 0
+    (in solve(a, a) it is). Matrix right-hand side, and its first column as a vector (the first row of a)."""
+    m, a, *data = make_a(seed, n, bb)
+    X = ec.linalg.solve(a, a.T)
+    x = ec.linalg.solve(a, a[0])
+    entries = [(X[i, p], i, p) for i in range(n) for p in range(n)] + [(x[i], i, 0) for i in range(n)]
+    check_against_differences(m, entries, difference_oracle(lambda M: M ** -1 * M.T, *data), bb)
+
+
+@pytest.mark.parametrize("bb", [False, True])
+@pytest.mark.parametrize("n", [2, 3])
+@pytest.mark.parametrize("seed", range(3))
+def test_g18_matrices_that_are_not_inputs(seed, n, bb):
+    """solve and det of matrices computed from the inputs by non-linear operations, whose entries already carry a
+    curvature by source: S = a ∘ a + n² I, solve(S, aᵀ ∘ aᵀ + a) (matrix, and first column as a vector), det(S)."""
+    m, a, *data = make_a(seed, n, bb)
+
+    def S(M):
+        return mpmath.matrix([[M[i, j] ** 2 + (n * n if i == j else 0) for j in range(n)] for i in range(n)])
+
+    def solution(M):
+        return S(M) ** -1 * mpmath.matrix([[M[j, i] ** 2 + M[i, j] for j in range(n)] for i in range(n)])
+
+    s = a * a + n * n * np.eye(n)
+    rhs = a.T * a.T + a
+    X = ec.linalg.solve(s, rhs)
+    x = ec.linalg.solve(s, rhs[:, 0])
+    entries = [(X[i, p], i, p) for i in range(n) for p in range(n)] + [(x[i], i, 0) for i in range(n)]
+    check_against_differences(m, entries, difference_oracle(solution, *data), bb)
+    det = difference_oracle(lambda M: mpmath.matrix([[mpmath.det(S(M))]]), *data)
+    check_against_differences(m, [(ec.linalg.det(s), 0, 0)], det, bb)
 
 
 def test_g18_singular():
@@ -579,6 +666,6 @@ def test_g18_numpy_routing():
     m = ec.Model(order=1)
     a = m.input_array([[2.0, 1.0], [1.0, 3.0]], std=0.1)
     assert np.linalg.det(a).value == pytest.approx(5.0)
-    assert np.allclose(np.linalg.inv(a).values, np.linalg.inv([[2.0, 1.0], [1.0, 3.0]]))
-    assert np.allclose(np.linalg.solve(a, np.array([1.0, 2.0])).values, np.linalg.solve(a.values, [1.0, 2.0]))
-    assert np.allclose(np.dot(a, a).values, a.values @ a.values)
+    assert np.allclose(np.linalg.inv(a).values, np.linalg.inv([[2.0, 1.0], [1.0, 3.0]]), rtol=1e-14, atol=0)
+    assert np.allclose(np.linalg.solve(a, np.array([1.0, 2.0])).values, [0.2, 0.6], rtol=1e-14, atol=0)
+    assert np.allclose(np.dot(a, a).values, [[5.0, 5.0], [5.0, 10.0]], rtol=1e-15, atol=0)

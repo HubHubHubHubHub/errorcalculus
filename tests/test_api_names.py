@@ -1,4 +1,10 @@
-"""Inventory of the public names of layer 1."""
+"""Inventory of the public names of layer 1, and of their documentation."""
+
+import inspect
+import pathlib
+import re
+
+import pytest
 
 import errorcalculus as ec
 import errorcalculus.calculus as calc
@@ -59,9 +65,45 @@ def test_exceptions_carry_their_public_name():
         assert type(e) is cls and e.args == ("message",)
 
 
-def test_quantity_not_constructible():
-    import pytest
+def test_source_of_an_exception_is_never_wrong():
+    """Their __module__ is the package root, not the file that defines them: inspect.getsource does not find the
+    source (documented in CONTRIBUTING.md). It must then raise, never return unrelated lines of __init__.py."""
+    for n in EXCEPTIONS:
+        try:
+            source = inspect.getsource(getattr(ec, n))
+        except OSError:
+            continue
+        assert source.startswith(f"class {n}(")
 
+
+API_PAGE = pathlib.Path(__file__).resolve().parents[1] / "docs" / "api.md"
+
+
+def test_documentation_lists_every_exception():
+    """docs/api.md names the exceptions one by one: the list is errors.__all__, in the same order."""
+    page = API_PAGE.read_text(encoding="utf-8")
+    section = page.split("## Exceptions and warnings", 1)[1]
+    listed = re.findall(r"^\.\. auto(?:exception|class):: errorcalculus\.(\w+)$", section, flags=re.MULTILINE)
+    assert listed == errs.__all__
+    assert listed == EXCEPTIONS
+
+
+def test_documentation_names_every_public_name():
+    """Every name exported at the root appears in docs/api.md, as an autodoc directive or, for the elementary
+    functions, in the list of the section."""
+    page = API_PAGE.read_text(encoding="utf-8")
+    directives = set(re.findall(r"^\.\. auto\w+:: errorcalculus\.(\w+)", page, flags=re.MULTILINE))
+    elementary = set(re.findall(r"`(\w+)`", page.split("## Elementary functions", 1)[1].split("Each accepts", 1)[0]))
+    assert elementary == set(FUNCTIONS)
+    missing = set(ec.__all__) - directives - elementary - {"__version__", "compare"}
+    assert not missing, missing
+    members = re.search(r"automodule:: errorcalculus\.linalg\n   :members: (.+)$", page, flags=re.MULTILINE).group(1)
+    assert set(members.split(", ")) == set(ec.linalg.__all__)
+    for n in cmp.__all__:
+        assert re.search(rf"^\.\. auto\w+:: errorcalculus\.(?:compare\.)?{n}$", page, flags=re.MULTILINE), n
+
+
+def test_quantity_not_constructible():
     with pytest.raises(TypeError):
         ec.Quantity(1.0)
     m = ec.Model(order=2)

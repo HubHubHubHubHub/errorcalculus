@@ -3,7 +3,8 @@
 Oracle: the polynomial Q(z) = ∇F·δ + ½ δᵀHδ, δ = √s L z + s b, is built in sympy with exact rationals (∇F and H from
 sympy at 40 digits), and its moments are computed monomial by monomial with E[z^m] = (m − 1)!! (independent
 standard normals), without retyping the formula; plus a Monte Carlo on the polynomial itself. 1e-10.
-No oracle here takes a derivative, a variance or a bias from the library."""
+No oracle here takes a derivative, a variance or a bias from the library; the factor L is that of the library, checked
+against the declared covariance (L Lᵀ = C)."""
 
 import math
 import random
@@ -13,7 +14,7 @@ import pytest
 import sympy as sp
 
 import errorcalculus as ec
-from _helpers import SYMBOLS3, oracle, random_setup, random_tree, sharp_matrix
+from _helpers import SYMBOLS3, checked_factor, oracle, random_setup, random_tree
 
 
 def gaussian_expectation(poly: sp.Poly) -> sp.Rational:
@@ -60,12 +61,12 @@ def test_g14_random_compositions(k, s):
     if not isinstance(F, ec.Quantity):
         pytest.skip("constant composition")
     _, grad, H = oracle(tree, 3, vals)
-    L = sharp_matrix(m, xs)
+    L = checked_factor(m, xs, C)
     mean, var, _, _ = moments(grad, H, L, b, s)
     r = ec.compare.taylor2_variance(func, list(xs), scale=float(s))
     scale_var = abs(var) + float(s) * float(np.abs(grad) @ np.abs(C) @ np.abs(grad))
     assert abs(r.variance - var) <= 1e-10 * scale_var, (r.variance, var)
-    scale_mean = abs(mean) + float(s) * (abs(grad) @ np.abs(b) + 0.5 * np.sum(np.abs(H) * np.abs(L @ L.T)))
+    scale_mean = abs(mean) + float(s) * (abs(grad) @ np.abs(b) + 0.5 * np.sum(np.abs(H) * np.abs(C)))
     assert abs(r.bias - mean) <= 1e-10 * scale_mean, (r.bias, mean)
     p = 4 if np.any(b != 0) else 3
     assert r.n_evaluations == 1 + p * (p + 1) // 2
@@ -80,7 +81,7 @@ def test_g14_monte_carlo_on_the_polynomial(k):
     if not isinstance(func(*xs), ec.Quantity):
         pytest.skip("constant composition")
     _, grad, H = oracle(tree, 3, vals)
-    L = sharp_matrix(m, xs)
+    L = checked_factor(m, xs, C)
     s = 0.25
     r = ec.compare.taylor2_variance(func, list(xs), scale=s)
     Z = np.random.default_rng(k).standard_normal((L.shape[1], 400_000))

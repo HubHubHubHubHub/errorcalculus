@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 import errorcalculus as ec
-from _helpers import SYMBOLS3, oracle, random_setup, random_tree, sharp_matrix, sharp_vector
+from _helpers import SYMBOLS3, oracle, random_setup, random_tree, checked_factor, sharp_vector
 
 N_CASES = 200
 
@@ -28,11 +28,11 @@ def test_g01_g02_composition(k):
     q = tree.fun(xs)
     F, g, H = oracle(tree, 3, vals)
     if not isinstance(q, ec.Quantity):  # the composition does not involve the inputs
-        assert np.allclose(g, 0.0) and abs(float(q) - F) <= 1e-12 * max(abs(F), 1.0)
+        assert np.all(g == 0.0) and abs(float(q) - F) <= 1e-12 * max(abs(F), 1.0)
         return
     assert abs(q.value - F) <= 1e-12 * max(abs(F), 1.0), tree.desc
     # G1
-    L = sharp_matrix(m, xs)
+    L = checked_factor(m, xs, C)
     expected = g @ L
     got = sharp_vector(m, q)
     scale = np.abs(g) @ np.abs(L)
