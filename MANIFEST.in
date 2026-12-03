@@ -1,0 +1,5 @@
+graft tests
+graft docs
+prune docs/_build
+include CHANGELOG.md CITATION.cff CONTRIBUTING.md
+global-exclude __pycache__ *.py[cod]

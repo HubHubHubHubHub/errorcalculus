@@ -11,7 +11,7 @@ scale and z a vector of independent, centred, reduced components.
 | `"gauss"` | Γ, in a first-order clone of the model | one pass |
 | `"sensitivity"` | the gradient (`sensitivities`) | one pass |
 | `"sigma_points"` | estimates of Γ and A at scale s, error O(s) | 2k + 1 evaluations |
-| `"monte_carlo"` | mean and centred variance at scale s, with standard errors | `n_samples` evaluations |
+| `"monte_carlo"` | mean and centred variance at scale s, with standard errors | 2⌊n_samples/2⌋ + 1 evaluations (the nominal point included) |
 | `"taylor2"` | exact mean and variance of the quadratic Taylor polynomial under normal inputs | 1 + p(p+1)/2 passes |
 
 Here k is the number of error sources and p the number of directions (k, or k + 1 when b ≠ 0).
@@ -29,7 +29,8 @@ quadratic F only when b = 0, and O(s) in general (guarantee G12). The method is 
 ## Monte Carlo
 
 The variance returned is the centred variance Var F(x̃), as in [JCGM 101](references.md) (7.6); it differs from
-s·Γ by terms of order s². For the laws `"normal"` and `"uniform"` (on [−√3, √3]) the samples are drawn in antithetic
+s·Γ by terms of order s² for the symmetric laws `"normal"` and `"uniform"`, and of order s^{3/2} for a law
+with a non-zero third moment. For the laws `"normal"` and `"uniform"` (on [−√3, √3]) the samples are drawn in antithetic
 pairs (z, −z); for a law supplied as a callable `(rng, shape) -> z`, they are drawn independently, so that an
 asymmetric law keeps its odd moments. Standard errors are computed by batches; `n_samples` is at least 400.
 

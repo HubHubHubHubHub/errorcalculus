@@ -57,6 +57,10 @@ depends on a marked group lists it in `summary().assumed_zero_bias` and in its p
 structural: `x − x` still depends on the group of x. Declare `bias=0.0` to state that a bias is known to be zero, or
 use `Model(order=2, require_bias=True)` to make declarations mandatory.
 
+One exception: an input declared with `std=0` and no bias is an **exact constant**. It has no group, so nothing is
+marked. A constant whose systematic error is unknown must be declared with its bias (`bias=b`, a group without
+source); `require_bias=True` refuses `std=0` without `bias=` like any other input.
+
 ## The scale
 
 Inputs are declared in physical units at gauge 1: `std=σ` and `bias=b` mean Γ[X] = σ² and A[X] = b.
@@ -74,8 +78,13 @@ value + s·A. The scale is s = ε², so that variance and bias are of the same o
 
 Outside the domain of a function the library raises {class}`~errorcalculus.DomainError`. Where a function is defined
 but not C² (`sqrt` at 0, `abs` at 0, `asin` at ±1, …) and the argument carries an error,
-{class}`~errorcalculus.NonDifferentiableError` is raised; with an exact argument the result is exact. A result that
-overflows raises {class}`~errorcalculus.NonFiniteError`. No nan or inf is ever returned in silence (guarantee G17).
+{class}`~errorcalculus.NonDifferentiableError` is raised; with an exact argument the result is exact. These domain
+refusals are the same at both orders. At order 2, an argument whose error is purely systematic (an empty sharp and a
+non-zero bias) cannot be carried through such a point: {class}`~errorcalculus.NonFiniteError` is raised.
+
+A result or a reading (Γ, a covariance matrix, contributions, a summary) that overflows raises
+{class}`~errorcalculus.NonFiniteError`. No nan or inf is returned in silence (guarantee G17), with one documented
+exception: `correlation_matrix` returns nan on the row of a quantity without error, whose correlations are undefined.
 
 ## Models and processes
 

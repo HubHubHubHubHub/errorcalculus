@@ -1,7 +1,8 @@
 # API reference
 
 All names below are exported at the root of the package (`import errorcalculus as ec`), except those of
-`errorcalculus.linalg` and the elementary functions of `errorcalculus.compare`.
+`errorcalculus.linalg` and the functions `sigma_points`, `monte_carlo` and `taylor2_variance` of
+`errorcalculus.compare`.
 
 ## Models and quantities
 

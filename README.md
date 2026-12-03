@@ -13,7 +13,7 @@ A[F] = Σᵢ ∂ᵢF A[xᵢ] + ½ Σᵢⱼ ∂ᵢⱼF Γ[xᵢ, xⱼ]
 ```
 
 > **Status: 0.1.0, alpha.** This is the first layer of the library (finite dimension). The API of the 0.x series is
-> not stable: names and signatures may still change, and every change is listed in the [changelog](CHANGELOG.md).
+> not stable: names and signatures may still change, and every change is listed in the [changelog](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/CHANGELOG.md).
 
 ## Install
 
@@ -61,7 +61,7 @@ excludes biases by construction, and the library says so.
   points, Monte Carlo, second-order Taylor moments), side by side.
 
 Every guarantee is tested; the register of the 24 guarantees, each with its test file, is
-[docs/GUARANTEES.md](docs/GUARANTEES.md).
+[docs/GUARANTEES.md](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/docs/GUARANTEES.md).
 
 ## Relation to other libraries
 
@@ -76,8 +76,8 @@ R `propagate`. The test suite checks parity with `uncertainties`, GTC, soerp and
 
 ## Contributing, support
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Questions and reports: <https://github.com/HubHubHubHubHub/errorcalculus/issues>.
+See [CONTRIBUTING.md](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/CONTRIBUTING.md). Questions and reports: <https://github.com/HubHubHubHubHub/errorcalculus/issues>.
 
 ## License
 
-BSD-3-Clause ([LICENSE](LICENSE)).
+BSD-3-Clause ([LICENSE](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/LICENSE)).

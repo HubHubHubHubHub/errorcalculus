@@ -40,6 +40,19 @@ def test_g19_numerical_derivatives(f, fq, pt):
     assert wrapped(*pt) == f(*pt)  # numbers: plain call
 
 
+@pytest.mark.parametrize("f,fq,pt", CASES)
+def test_g19_full_hessian(f, fq, pt):
+    """The whole numerical Hessian, off-diagonal terms included, entry by entry within 1e-4 of the largest entry of
+    the exact Hessian (the propagated one, itself checked against sympy by G20); the gradient within 1e-7."""
+    wrapped = ec.wrap(f)
+    g, H = ec.sensitivities(wrapped, at=pt, hessian=True)
+    g_exp, H_exp = ec.sensitivities(fq, at=pt, hessian=True)
+    assert np.max(np.abs(g - g_exp)) <= 1e-7 * np.max(np.abs(g_exp))
+    assert np.max(np.abs(H - H_exp)) <= 1e-4 * np.max(np.abs(H_exp))
+    if len(pt) > 1:
+        assert np.max(np.abs(H_exp - np.diag(np.diag(H_exp)))) > 0.1 * np.max(np.abs(H_exp))   # off-diagonal tested
+
+
 def test_g19_given_derivatives_and_outputs():
     m = ec.Model(order=2)
     x, y = m.input(1.0, std=0.1, bias=0.0), m.input(2.0, std=0.2, bias=0.0)

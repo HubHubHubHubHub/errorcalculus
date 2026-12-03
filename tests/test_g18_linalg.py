@@ -255,6 +255,56 @@ def test_g18_invariance_by_units(seed):
     assert q1.std == pytest.approx(abs(f) * q0.std, rel=1e-12)
 
 
+@pytest.mark.parametrize("seed", range(6))
+def test_g18_invariance_by_units_sparse(seed):
+    """Regression: under NumPy 2 a column holding a zero was never equilibrated (an int64 sentinel cast to int32 became
+    0), so that sparse matrices in badly chosen units were refused. Same invariance as above, with zeros."""
+    rs = np.random.default_rng(1000 + seed)
+    n = 5
+    av = rs.normal(size=(n, n))
+    av[rs.random((n, n)) < 0.5] = 0.0
+    np.fill_diagonal(av, n + rs.random(n))
+    a_sd = rs.uniform(0.01, 0.1, (n, n))
+    a_b = rs.uniform(-0.02, 0.02, (n, n))
+    bv = rs.normal(size=n)
+    b_sd = rs.uniform(0.01, 0.1, n)
+    b_b = rs.uniform(-0.02, 0.02, n)
+    d1 = 10.0 ** rs.uniform(-150, 150, n)
+    d2 = 10.0 ** rs.uniform(-150, 150, n)
+    x0 = check_against_mp(av, a_sd, a_b, bv, b_sd, b_b)
+    D = d1[:, None] * d2[None, :]
+    # The scaled system is judged by invariance against x0 (itself checked against mpmath): the LU of mpmath has an
+    # absolute pivot tolerance that sparse matrices in such units can cross.
+    m = ec.Model(order=2)
+    a1 = m.input_array(D * av, std=D * a_sd, bias=D * a_b, name="a")
+    b1 = m.input_array(d1 * bv, std=d1 * b_sd, bias=d1 * b_b, name="b")
+    x1 = ec.linalg.solve(a1, b1)
+    assert np.allclose(x1.values * d2, x0.values, rtol=1e-12, atol=0)
+    assert np.allclose(x1.bias * d2, x0.bias, rtol=1e-12, atol=0)
+    assert np.allclose(x1.std * d2, x0.std, rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("order", [1, 2])
+def test_g18_tiny_column_with_a_zero_accepted_and_exact(order):
+    """Regression: [[1, 1, 0], [1, 0, 1], [0, 1, 1]] with its middle column in units t = 2^-1070 (subnormal entries,
+    next to a zero). κ_s is that of the original matrix; a x = (1 + 2^-47, 2, 1 + 2^-47) has the representable
+    solution (1, 2^-47 / t, 1) = (1, 2^1023, 1). The unscaled column made the inverse overflow: refused as singular."""
+    t = 2.0 ** -1070
+    m = ec.Model(order=order)
+    a = m.input_array([[1.0, t, 0.0], [1.0, 0.0, 1.0], [0.0, t, 1.0]], std=0.0, name="a")
+    u = 1.0 + 2.0 ** -47
+    x = ec.linalg.solve(a, np.array([u, 2.0, u]))
+    assert x.values[0] == pytest.approx(1.0, rel=1e-15)
+    assert x.values[1] == pytest.approx(2.0 ** 1023, rel=1e-15)
+    assert x.values[2] == pytest.approx(1.0, rel=1e-15)
+    s = 2.0 ** -1000
+    bv = np.array([[1.0, s, 0.0], [1.0, 0.0, 1.0], [0.0, s, 1.0]])
+    d = ec.linalg.det(m.input_array(bv, std=0.01 * bv, name="b"))     # relative errors of 1 %
+    assert d.value == pytest.approx(-2.0 * s, rel=1e-15)
+    # cofactor expansion: C_ij a_ij = −s for five entries, 0 for a_23, hence std = 0.01 s √5
+    assert d.std == pytest.approx(0.01 * s * 5.0 ** 0.5, rel=1e-12)
+
+
 def hilbert(n):
     return np.array([[1.0 / (i + j + 1) for j in range(n)] for i in range(n)])
 

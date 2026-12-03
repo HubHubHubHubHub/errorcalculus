@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "errorcalculus"
-version = "0.1.0.dev0"
+dynamic = ["version"]
 description = "Bouleau's error calculus for Python: error variances (Γ) and biases (A) propagated through computations"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -43,6 +43,9 @@ docs = ["sphinx>=8", "furo", "myst-parser>=4"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.dynamic]
+version = {attr = "errorcalculus.__version__"}
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

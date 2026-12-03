@@ -258,8 +258,12 @@ class QuantityArray:
     def cov(self) -> np.ndarray:
         """Matrix of Γ of the flattened array (N × N), symmetrised explicitly."""
         S = self._S.reshape(self.size, -1)
-        M = S @ S.T
-        return 0.5 * (M + M.T)
+        with np.errstate(all="ignore"):
+            M = S @ S.T
+            M = 0.5 * (M + M.T)
+        if not np.all(np.isfinite(M)):
+            raise NonFiniteError("the covariance matrix is not finite (overflow)")
+        return M
 
     def summary(self, *, scale: float = 1.0) -> list:
         return [q.summary(scale=scale) for q in self._tolist_flat()]
@@ -927,7 +931,11 @@ def elementwise_gamma(f, g=None):
         return x.gamma
     y = _as_qa(g, m)
     sup = _union(x._sup, y._sup)
-    return np.sum(_expand(x._S, x._sup, sup) * _expand(y._S, y._sup, sup), axis=-1)
+    with np.errstate(all="ignore"):
+        g = np.sum(_expand(x._S, x._sup, sup) * _expand(y._S, y._sup, sup), axis=-1)
+    if not np.all(np.isfinite(g)):
+        raise NonFiniteError("Γ is not finite (overflow)")
+    return g
 
 
 def elementwise_contributions(qa: QuantityArray, *, by: str, kind: str) -> dict:

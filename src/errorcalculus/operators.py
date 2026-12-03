@@ -137,7 +137,8 @@ class BiasOperator:
 
     def apply(self, phi, *, at) -> float:
         """(L φ)(at) = Σ drift_k ∂_k φ + ½ Σ diffusion_kl ∂_kl φ."""
-        F = phi(*self._inputs_at(self._point(at)))
+        xs = self._inputs_at(self._point(at))
+        F = _own(phi(*xs), xs, "phi")
         if isinstance(F, Quantity):
             return F._a
         if _is_number(F):
@@ -147,15 +148,15 @@ class BiasOperator:
     def gamma(self, phi, psi=None, *, at) -> float:
         """Γ(φ, ψ)(at) = Σ diffusion_kl ∂_k φ ∂_l ψ (Γ(φ) with ψ omitted)."""
         xs = self._inputs_at(self._point(at))
-        F = phi(*xs)
-        G = F if psi is None else psi(*xs)
+        F = _own(phi(*xs), xs, "phi")
+        G = F if psi is None else _own(psi(*xs), xs, "psi")
         return _gamma(F, G)
 
     def gamma_via_bias(self, phi, psi=None, *, at) -> float:
         """L(φψ) − φ L(ψ) − ψ L(φ) at the point: equal to Γ(φ, ψ)."""
         xs = self._inputs_at(self._point(at))
-        F = phi(*xs)
-        G = F if psi is None else psi(*xs)
+        F = _own(phi(*xs), xs, "phi")
+        G = F if psi is None else _own(psi(*xs), xs, "psi")
         return _gamma_via_bias(F, G)
 
     def transport(self, u, *, inverse, check_tol: float = 1e-10) -> BiasOperator:
@@ -179,10 +180,21 @@ class BiasOperator:
             U = u(*xs)
             if not isinstance(U, (list, tuple)) or len(U) != m:
                 raise TransportError(f"u must map R^{m} to R^{m} (return a sequence of {m} values)")
+            for q in U:
+                _own(q, xs, "u")
             b = np.array([q._a if isinstance(q, Quantity) else 0.0 for q in U])
             return b, covariance_matrix(U)
 
         return BiasOperator._from_coefficients(coef, m)
+
+
+def _own(F, xs, what: str):
+    """F, after checking that a quantity returned by ``what`` belongs to the model of the inputs ``xs`` (a quantity
+    captured from outside the arguments has its sharp indexed by the sources of another model)."""
+    if isinstance(F, Quantity) and xs and F._m is not xs[0]._m:
+        raise ModelMismatchError(f"{what} returned a quantity of another model (computed from quantities outside "
+                                 "its arguments)")
+    return F
 
 
 def _vector(r, m: int, what: str) -> np.ndarray:

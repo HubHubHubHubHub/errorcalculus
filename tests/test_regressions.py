@@ -50,6 +50,35 @@ def test_g23_operator_scale_mixed_diffusion():
     assert op.gamma(lambda a, b: b, at=[0.0, 0.0]) == pytest.approx(1e-12, rel=1e-14)
 
 
+@pytest.mark.parametrize("order", [1, 2])
+def test_summary_std_no_underflow(order):
+    """Regression: summary().std was √(s·Γ), 0 for std = 1e-200 (Γ underflows), and differed from .std in the last
+    digit at s = 1."""
+    m = ec.Model(order=order)
+    kw = {} if order == 1 else {"bias": 0.0}
+    q = m.input(1.0, std=1e-200, **kw)
+    assert q.summary().std == 1e-200
+    assert q.summary(scale=0.25).std == 0.5e-200
+    x, y = m.input(1.2, std=0.1, **kw), m.input(0.7, std=0.05, **kw)
+    f = x * ec.sin(y) + x ** 2
+    assert f.summary().std == f.std
+
+
+def test_operator_rejects_a_quantity_of_another_model():
+    """Regression: a function returning a quantity captured from another model had its bias or Γ read in silence."""
+    other = ec.Model(order=2).input(0.0, std=1.0, bias=0.7)
+    op = ec.BiasOperator(drift=[0.0], diffusion=[[1.0]], dimension=1)
+    for call in (lambda: op.apply(lambda t: other, at=[0.0]),
+                 lambda: op.gamma(lambda t: other, at=[0.0]),
+                 lambda: op.gamma(lambda t: t, lambda t: other, at=[0.0]),
+                 lambda: op.gamma_via_bias(lambda t: other, at=[0.0])):
+        with pytest.raises(ec.ModelMismatchError):
+            call()
+    with pytest.raises(ec.ModelMismatchError):
+        u = lambda t: (other if isinstance(t, ec.Quantity) else t,)       # the identity on numbers
+        op.transport(u, inverse=lambda w: (w,)).apply(lambda t: t, at=[0.0])
+
+
 # --- G16, G17: tiny and huge arguments (no overflow / underflow of intermediates) ------------------------------------
 _D1 = {"log": lambda v: 1 / v, "log10": lambda v: 1 / v / math.log(10), "log2": lambda v: 1 / v / math.log(2),
        "asinh": lambda v: 1 / math.hypot(1, v), "atan": lambda v: (1 / math.hypot(1, v)) ** 2,
@@ -109,6 +138,27 @@ def test_g17_gamma_overflow_is_nonfinite_error():
         y.gamma
     with pytest.raises(ec.NonFiniteError):
         m.input(1.0, std=1e100).summary(scale=1e200)
+
+
+def test_g17_readings_overflow_is_nonfinite_error():
+    """Regression: QuantityArray.cov(), contributions() and the elementwise gamma returned inf in silence (or with a
+    NumPy warning only), where covariance_matrix and Quantity.gamma raise NonFiniteError."""
+    import warnings
+    m = ec.Model(order=2, bias_breakdown=True)
+    a = m.input_array([1.0, 2.0], std=1e200, bias=0.0, name="a")
+    x = m.input(1.0, std=1e200, bias=0.0, name="x")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")              # no NumPy warning either
+        with pytest.raises(ec.NonFiniteError):
+            a.cov()
+        with pytest.raises(ec.NonFiniteError):
+            ec.gamma(a, a)
+        with pytest.raises(ec.NonFiniteError):
+            ec.contributions(x)
+        with pytest.raises(ec.NonFiniteError):
+            ec.contributions(a)
+        with pytest.raises(ec.NonFiniteError):
+            ec.contributions(x * x * x, kind="bias")
 
 
 # --- G7, G17: refusals identical at both orders (empty sharp is the criterion; a lone bias gives NonFiniteError) ----

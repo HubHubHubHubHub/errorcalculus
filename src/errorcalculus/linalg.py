@@ -18,8 +18,9 @@ exceeds 1/(100 ε_mach) ≈ 4.5e13 (the message gives κ_s). κ_s does not depen
 κ_∞(D₁ a D₂) for all diagonal D₁, D₂ (ρ(N) ≤ ‖N‖_∞ ≤ ‖S⁻¹‖_∞ ‖S‖_∞), indeed their minimum (F. L. Bauer, Optimally
 scaled matrices, Numer. Math. 5, 1963, Theorem Ia): an exactly invertible matrix in badly chosen units, such as
 diag(1e9, 1e-9), is accepted (κ_s = 1). Below the threshold nothing is refused: as for any linear solve, the error
-of each component of a result is of order ``n ε (|a⁻¹| |a| |x|)_i`` (componentwise bound), that is, about
-log₁₀ κ_s digits for a component of the size of the others, and more for a much smaller component. Near the
+of each component of a result is typically of order ``n ε (|a⁻¹| |a| |x|)_i``, that is, about log₁₀ κ_s digits for
+a component of the size of the others, and more for a much smaller component (the componentwise bound of an LU
+factorisation with partial pivoting holds with ``|L| |U|`` in place of ``|a|``, which can be larger). Near the
 threshold the decision can depend on the BLAS library (κ_s is computed in floating point). Every computation
 (value, sharp, bias) is done on S and scaled back
 (a⁻¹R = D₂ S⁻¹ D₁ R; det through the exponents): without that, a = [[1, 1e20], [1, 1]] (κ_s = 1) would be solved
@@ -88,7 +89,10 @@ class _Equilibrated:
         # maximum, far below the rounding of the row.
         self.er = -np.frexp(rmax)[1]
         e = np.frexp(av)[1] + self.er[:, None]               # exponent of each entry of D₁ a (exact)
-        self.ec = -np.where(av != 0.0, e, np.iinfo(np.int64).min // 2).max(axis=0)
+        # maximum over the non-zero entries of each column (every column has one, checked above). No sentinel value:
+        # an int64 sentinel in np.where is cast to the int32 of the exponents under NumPy 2 and becomes 0, which
+        # disabled the scaling of every column holding a zero.
+        self.ec = -np.max(e, axis=0, where=(av != 0.0), initial=np.iinfo(e.dtype).min)
         S = np.ldexp(av, self.er[:, None] + self.ec[None, :])
         try:
             Si = np.linalg.inv(S)

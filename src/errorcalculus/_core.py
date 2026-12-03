@@ -407,8 +407,8 @@ class Model:
 
         Give either ``cov`` (n × n), or ``std`` (n) and ``corr`` (n × n). The matrix must be symmetric (to 1e-12
         relative) and positive semidefinite; it is symmetrised, then factorised by Cholesky (the sparsest sharps),
-        with a fallback on the spectral decomposition for singular matrices (rank r ≤ n; eigenvalues
-        > n·1e-15·max(diag) are kept). The sources are named ``group[0]``, ..., ``group[r-1]``.
+        with a fallback on the spectral decomposition for singular matrices (rank r ≤ n; the eigenvalues of the
+        correlation matrix greater than m·1e-15 are kept, m inputs of non-zero variance). The sources are named ``group[0]``, ..., ``group[r-1]``.
         """
         from ._array import QuantityArray
 
@@ -907,10 +907,11 @@ class Quantity:
         b = None if self._a is None else s * self._a
         if not _isfinite(var) or (b is not None and not (_isfinite(b) and _isfinite(self._v + b))):
             raise NonFiniteError(f"summary at scale {s!r} overflows")
+        sd = math.sqrt(s) * self.std        # scaled norm: no underflow of √(s·Γ), and equal to .std at s = 1
         if self._a is None:
-            return ErrorSummary(self._v, s, 1, var, math.sqrt(var), None, None, ())
+            return ErrorSummary(self._v, s, 1, var, sd, None, None, ())
         names = self._m._grp_names
-        return ErrorSummary(self._v, s, 2, var, math.sqrt(var), b, self._v + b,
+        return ErrorSummary(self._v, s, 2, var, sd, b, self._v + b,
                             tuple(names[g] for g in sorted(self._z)))
 
     def __repr__(self) -> str:
@@ -1313,8 +1314,12 @@ def contributions(q, *, by: Literal["group", "source"] = "group",
             raise FirstOrderError("a first-order model does not propagate biases: declare the model with order=2")
         if not m._bb:
             raise NotTrackedError("the bias breakdown is tracked only in a model built with bias_breakdown=True")
-        return _bias_breakdown(m, q._beta, q._kappa, by)
-    return _variance_breakdown(m, q._s, by)
+        out = _bias_breakdown(m, q._beta, q._kappa, by)
+    else:
+        out = _variance_breakdown(m, q._s, by)
+    if not all(math.isfinite(v) for v in out.values()):
+        raise NonFiniteError(f"a contribution to the {kind} is not finite (overflow)")
+    return out
 
 
 def _variance_breakdown(m: Model, s: dict, by: str) -> dict:
