@@ -25,7 +25,10 @@ backward error up to 2^-30 is accepted as it is (the result of 0.1.3, bit for bi
 componentwise backward error against a as given: where it exceeds 2^-30 (a factorisation that lost a component,
 entries of S that underflowed, a right-hand side out of range), the solution is refined from an exact residual
 (``_Equilibrated._refine``); a solution that the refinement does not settle (up to order 32 it is refined in rational
-arithmetic) is refused by :class:`~errorcalculus.NonFiniteError`, never returned with a backward error above 2^-30.
+arithmetic) is refused by :class:`~errorcalculus.NonFiniteError`: a refined solution is returned only with an exact
+componentwise backward error of at most 2^-30 against the right-hand side as formed, or, above order 32 and for a
+matrix of ordinary scale, an exact normwise one (a solution accepted by the floating-point check carries an estimated
+ω).
 Near the
 threshold the decision can depend on the BLAS library (κ_s is computed in floating point). Every computation
 (value, sharp, bias) is done on S and scaled back
@@ -226,8 +229,11 @@ class _Equilibrated:
         otherwise: above order 8 the correction by the factorisation is rounded to 53 bits, and ω can stay near 1 in
         a row whose exact terms all vanish (a component that is exactly 0, computed as 1e-17). Beyond these orders, or
         if the exact correction does not settle either, it raises :class:`~errorcalculus.NonFiniteError`, unless it
-        was sent here by the floating-point check alone and the result of the factorisation has an exact ω of at most
-        2^-30: that result is then returned as it is, as in earlier versions."""
+        was sent here by the floating-point check alone and either the result of the factorisation has an exact ω of
+        at most 2^-30 (that result is then returned as it is, as in earlier versions), or, above order 32, the matrix
+        is of ordinary scale (its non-zero entries within a factor 2^100 of each other) and the refined column has an
+        exact normwise backward error max_i |r_i| / max_i (|D₁R| + |S||y|)_i of at most 2^-30 (it is then returned:
+        a normwise backward error of at most 2^-30 is guaranteed, the error measured is at the level of ε)."""
         rest = X.ndim - 1
         ecs = self.ec.astype(np.int64).reshape((-1,) + (1,) * rest)
         mS, eS = np.frexp(self.a)                    # D₁ a D₂ from the entries of a: exact, even where S underflowed
@@ -282,9 +288,25 @@ class _Equilibrated:
             fail = cols & ~(soft & (om0[0] <= _OMEGA))
             if np.any(fail) and not exact and self.n > _EXACT_N and self._inv_exact_cheap(fail, soft):
                 raise _Retry
-            if np.any(fail):
+            # above order 32 (no exact correction), a column in range of a matrix of ordinary scale: kept as refined
+            # where its normwise backward error is small (an exact 0 computed as 1e-17 keeps ω near 1 in its row)
+            nw = np.zeros(fail.shape, dtype=bool)
+            if np.any(fail & soft) and self.n > _RETRY_N[0] and self._plain():
+                nw = normwise_ok(fail & soft)
+            if np.any(fail & ~nw):
                 raise NonFiniteError("the solution does not settle to working precision (iterative refinement)")
-            return first & ~cols, bad & ~cols
+            keep0 = cols & ~fail                    # returned as the factorisation gave them
+            return first & ~keep0, bad & ~cols
+
+        def normwise_ok(cols):
+            # max_i |r_i| ≤ 2^-30 max_i (|D₁R| + |S||y|)_i, residual and denominators summed exactly, for the current X
+            EMc, EEc = self._exact_rows(list(terms) + sy(XM, XE), cols)
+            DMc, DEc = self._exact_rows([rabs, asy(XM, XE)], cols)
+            with np.errstate(all="ignore"):
+                r = np.abs(np.ldexp(EMc, np.clip(EEc, -4000, 4000).astype(np.int32)))
+                d = np.ldexp(DMc, np.clip(DEc, -4000, 4000).astype(np.int32))
+            fin = np.all(np.isfinite(r), axis=0) & np.all(np.isfinite(d), axis=0)
+            return cols & fin & (np.max(r, axis=0) <= _OMEGA * np.max(d, axis=0))
 
         allt = list(terms) + sy(XM, XE)
         nt = len(terms)
@@ -389,6 +411,11 @@ class _Equilibrated:
                 else:
                     XM2[i, r], XE2[i, r] = 0.0, 0
         return XM2.reshape(XM.shape), XE2.reshape(XE.shape)
+
+    def _plain(self) -> bool:
+        """Whether the non-zero entries of a lie within a factor 2^100 of each other (a matrix of ordinary scale)."""
+        av = np.abs(self.a[self.a != 0])
+        return bool(av.size) and bool(av.max() <= 2.0**100 * av.min())
 
     def _inv_exact_cheap(self, fail, soft) -> bool:
         """Whether the exact correction is tried for the failing columns ``fail`` (order bound by ``_RETRY_N``)."""

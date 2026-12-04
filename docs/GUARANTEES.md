@@ -57,8 +57,11 @@ of `compare_methods` (arguments, refusals, first order, inputs without error, re
   A result that is itself a subnormal number has fewer digits, as any subnormal number. The refinement of
   `linalg.solve` by the factorisation may not settle above order 8 (entries of the equilibrated matrix that
   underflowed, a component that is exactly 0 computed as a rounding noise): it is then done again in rational
-  arithmetic, up to order 32 (16 for a column with an entry out of range); beyond, the solve is refused with
-  `NonFiniteError`, unless the factorisation's result has a componentwise backward error of at most 2^-30. A determinant within a rounding error of the smallest normal number or of the
+  arithmetic, up to order 32 (16 for a column with an entry out of range); beyond, for a matrix of ordinary scale (its non-zero entries within a factor 2^100 of each other), a column whose normwise backward error is at most 2^-30 is returned as refined (a normwise
+  backward error of at most 2^-30 is guaranteed; on the cases measured, the error was at the level of ε), and any other such solve is refused with `NonFiniteError`, unless the
+  factorisation's result has a componentwise backward error of at most 2^-30. A badly scaled column (entries of very
+  different sizes in the units of the matrix) keeps the componentwise bound n ε (|a⁻¹||a||x|)ᵢ, which can be large
+  next to a small component. A determinant within a rounding error of the smallest normal number or of the
   largest float may be refused with `NonFiniteError`.
 - **Near the singularity threshold** of `linalg`, κ_s is computed in floating point, and the decision may differ from
   one BLAS library to another. Below the threshold, each component of a result loses accuracy as any linear solve

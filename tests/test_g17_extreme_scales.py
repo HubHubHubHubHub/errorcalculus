@@ -591,3 +591,34 @@ def test_solve_of_wilkinson_growth_next_to_an_integer_block_not_returned_wrong()
     except ec.NonFiniteError:
         return
     assert np.max(np.abs(q.values[:n] - 1.0)) <= 1e-13
+
+
+def _sparse_integer(n, seed):
+    rng = np.random.default_rng(seed)
+    a = rng.integers(-3, 4, (n, n)).astype(float) * (rng.uniform(size=(n, n)) < 0.15)
+    a[np.arange(n), rng.permutation(n)] = rng.choice([-2.0, -1.0, 1.0, 2.0, 3.0], n)
+    std = np.where(rng.uniform(size=(n, n)) < 0.3, 0.1, 0.0) * (a != 0)
+    return a, std
+
+
+@pytest.mark.parametrize("case", ["laplacian36", "integer40", "integer48"])
+def test_solve_above_order_32_of_ordinary_matrices_not_refused(case):
+    """Above order 32 (no refinement in rational arithmetic): solve(a, a) of a 5-point Laplacian of order 36 with an
+    uncertain diagonal, and of sparse integer matrices of order 40 and 48, is returned within a few roundings of I
+    (its exact zeros computed as rounding noise must not make the solve refused)."""
+    if case == "laplacian36":
+        T = 2 * np.eye(6) - np.eye(6, k=1) - np.eye(6, k=-1)
+        a = np.kron(T, np.eye(6)) + np.kron(np.eye(6), T)
+        std = 0.01 * np.eye(36)
+    else:
+        n = int(case[-2:])
+        for seed in range(100):
+            a, std = _sparse_integer(n, seed)
+            if abs(np.linalg.det(a)) > 0.5 and np.linalg.cond(a) < 1e4:
+                break
+    m = ec.Model(order=1)
+    A = m.input_array(a, std=std)
+    q = ec.linalg.solve(A, A)
+    n = len(a)
+    assert np.max(np.abs(q.values - np.eye(n))) <= 1e-12
+    assert np.max(q.std) <= 1e-12
