@@ -10,11 +10,10 @@ from __future__ import annotations
 
 import numbers
 import operator
-import weakref
 
 import numpy as np
 
-from . import _ext, _rules
+from . import _rules
 from ._core import (
     Model,
     Quantity,
@@ -234,19 +233,10 @@ class QuantityArray:
 
     @property
     def gamma(self) -> np.ndarray:
-        with np.errstate(over="ignore", under="ignore"):
+        with np.errstate(over="ignore"):
             g = np.sum(self._S * self._S, axis=-1)
         if not np.all(np.isfinite(g)):
             raise NonFiniteError("Γ is not finite (overflow)")
-        if not _tame(self._S):
-            # a normal sum of squares below the normal range lost their digits: recomputed exactly there
-            k = self._S.shape[-1]
-            a = np.abs(self._S)
-            lost = (g < k * 2.0**-1000) & np.any((a > 0.0) & (a < 2.0**-511), axis=-1)
-            if np.any(lost):
-                g = np.array(g)
-                for ix in map(tuple, np.argwhere(lost)):
-                    g[ix] = _ext.xval(_ext.xsq([float(v) for v in self._S[ix] if v]))
         return _ro(g)
 
     @property
@@ -260,7 +250,7 @@ class QuantityArray:
 
     def _std_norm(self) -> np.ndarray:
         # scaled norm: representable even where Γ over- or underflows (inf beyond the largest float)
-        M = np.max(np.abs(self._S), axis=-1, initial=0.0)
+        M =np.max(np.abs(self._S), axis=-1, initial=0.0)
         safe = np.where(M > 0, M, 1.0)
         with np.errstate(over="ignore"):
             r = M * np.sqrt(np.sum((self._S / safe[..., None]) ** 2, axis=-1))
@@ -281,8 +271,7 @@ class QuantityArray:
             M = 0.5 * (M + M.T)
         if not np.all(np.isfinite(M)):
             raise NonFiniteError("the covariance matrix is not finite (overflow)")
-        from ._core import _exact_small_entries, _rows_as_sharps
-        return _exact_small_entries(M, S, _rows_as_sharps(S))    # a normal sum of products that underflowed one by one
+        return M
 
     def summary(self, *, scale: float = 1.0) -> list:
         return [q.summary(scale=scale) for q in self._tolist_flat()]
@@ -586,14 +575,8 @@ def _check_bias_at(name: str, where, *xs: QuantityArray) -> None:
 # ======================================================================================================================
 # Dense engine
 # ======================================================================================================================
-def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy, linear=False, slow=None,
-            ext=None) -> QuantityArray:
-    """f(x, y) element by element (y None: one argument), with the propagation rules of the sharp and the bias (and of
-    its breakdown).
-
-    ``slow`` (a mask, or None) marks the elements where the derivatives given are not to be trusted (outside the ranges
-    of ``_rules``); ``ext(index)`` then returns them as pairs (Dx, Dy, Dxx, Dxy, Dyy). Those elements, and the ones
-    whose derivatives or forms Γ leave the normal range, are recomputed by the slow path of the scalar engine."""
+def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy, linear=False) -> QuantityArray:
+    """f(x, y) element by element (y None: one argument), with the propagation rules of the sharp and the bias (and of its breakdown)."""
     m = x._m
     f = np.asarray(f, dtype=float)
     shape = f.shape
@@ -617,39 +600,24 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
         S = _m0(fx[..., None], Sx)
     if m._order == 1:
         Zs = np.zeros(shape + (0,), dtype=bool)
-        bad = np.zeros(shape, dtype=bool) if slow is None else np.broadcast_to(slow, shape).copy()
-        bad |= _irregular(fx, shape)
-        if two:
-            bad |= _irregular(fy, shape)
-        if np.any(bad):
-            S, _, _, _ = _patch(m, bad, slow, ext, (fx, fy, fxx, fxy, fyy), sup, _EMPTY_IDX, S, None, None, None,
-                                (Sx, None, None, None), (Sy, None, None, None) if two else None)
         return QuantityArray._make(m, f, S, sup, None, Zs, _EMPTY_IDX, None, _EMPTY_IDX, None)
     Ax = np.broadcast_to(x._A, shape)
     A = _m0(fx, Ax)
-    Ay = None
     if two:
-        Ay = np.broadcast_to(y._A, shape)
-        with np.errstate(all="ignore"):         # inf − inf where both terms overflow: recomputed by _patch
-            A = A + _m0(fy, Ay)
-    forms = None
+        A = A + _m0(fy, np.broadcast_to(y._A, shape))
     if not linear:
         fxx = np.asarray(fxx, dtype=float)
         nzx = np.any(Sx != 0.0, axis=-1)
         Px = _partner(m, Sx, sup)
         with np.errstate(all="ignore"):
-            gx = np.sum(Sx * Px, axis=-1)
-            curv = _m0(fxx, gx, nzx)
-            forms = [(fxx, gx, nzx, Sx, Px, Sx)]
+            curv = _m0(fxx, np.sum(Sx * Px, axis=-1), nzx)
             if two:
                 fxy = np.asarray(fxy, dtype=float)
                 fyy = np.asarray(fyy, dtype=float)
                 nzy = np.any(Sy != 0.0, axis=-1)
                 Py = _partner(m, Sy, sup)
-                gxy = np.sum(Sx * Py, axis=-1)
-                gy = np.sum(Sy * Py, axis=-1)
-                curv = curv + 2.0 * _m0(fxy, gxy, nzx & nzy) + _m0(fyy, gy, nzy)
-                forms += [(fxy, gxy, nzx & nzy, Sx, Py, Sy), (fyy, gy, nzy, Sy, Py, Sy)]
+                curv = curv + 2.0 * _m0(fxy, np.sum(Sx * Py, axis=-1), nzx & nzy) + _m0(fyy, np.sum(Sy * Py, axis=-1),
+                                                                                         nzy)
         A = A + 0.5 * curv
     # structural dependency on groups with an assumed zero bias
     if two:
@@ -659,7 +627,7 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
     else:
         zg = x._zg
         Z = np.broadcast_to(x._Z, shape + (len(zg),))
-    B = K = Bx = By = Kx = Ky = None
+    B = K = None
     bg = _EMPTY_IDX
     if m._bb:
         Kx = np.broadcast_to(_expand(x._K, x._sup, sup), shape + (k,))
@@ -672,152 +640,15 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
             K = _m0(fx[..., None], Kx) + _m0(fy[..., None], Ky)
         else:
             bg = x._bg
-            Bx = np.broadcast_to(x._B, shape + (len(bg),))
-            B = _m0(fx[..., None], Bx)
+            B = _m0(fx[..., None], np.broadcast_to(x._B, shape + (len(bg),)))
             K = _m0(fx[..., None], Kx)
         if not linear:
-            with np.errstate(all="ignore"):
-                curvK = _m0(fxx[..., None], Sx * Sx, Sx != 0.0)
-                if two:
-                    curvK = (curvK + 2.0 * _m0(fxy[..., None], Sx * Sy, (Sx != 0.0) & (Sy != 0.0))
-                             + _m0(fyy[..., None], Sy * Sy, Sy != 0.0))
+            curvK = _m0(fxx[..., None], Sx * Sx, Sx != 0.0)
+            if two:
+                curvK = (curvK + 2.0 * _m0(fxy[..., None], Sx * Sy, (Sx != 0.0) & (Sy != 0.0))
+                         + _m0(fyy[..., None], Sy * Sy, Sy != 0.0))
             K = K + 0.5 * curvK
-    tame = _tame(x._S) and (not two or _tame(y._S))
-    bad = _slow_mask(m, shape, two, slow, fx, fy, forms, tame)
-    if np.any(bad):
-        S, A, B, K = _patch(m, bad, slow, ext, (fx, fy, fxx, fxy, fyy), sup, bg, S, A, B, K, (Sx, Ax, Bx, Kx),
-                            (Sy, Ay, By, Ky) if two else None)
     return QuantityArray._make(m, f, S, sup, A, np.ascontiguousarray(Z), zg, B, bg, K)
-
-
-def _irregular(d, shape) -> np.ndarray:
-    a = np.abs(np.broadcast_to(np.asarray(d, dtype=float), shape))
-    return ~((a == 0.0) | ((a >= _ext.LOW) & (a < np.inf)))
-
-
-_TAME_LO, _TAME_HI = 2.0**-511, 2.0**511
-
-
-_TAME_CACHE: dict = {}
-
-
-def _tame(S) -> bool:
-    """Every non-zero entry of the sharps in [2^-511, 2^511]: then no product of two entries leaves the normal range.
-
-    The answer is kept for read-only arrays (the sharps of a QuantityArray are), keyed by identity and checked through a
-    weak reference, so that an operand used by several operations is scanned once."""
-    if S.size == 0:
-        return True
-    key = id(S)
-    hit = _TAME_CACHE.get(key)
-    if hit is not None and hit[0]() is S:
-        return hit[1]
-    a = np.abs(S)
-    r = bool(a.max() <= _TAME_HI and np.min(a, where=a > 0.0, initial=np.inf) >= _TAME_LO)
-    if not S.flags.writeable:
-        try:
-            _TAME_CACHE[key] = (weakref.ref(S, lambda _, k=key: _TAME_CACHE.pop(k, None)), r)
-        except TypeError:
-            pass
-    return r
-
-
-def _form_bad(U, V) -> np.ndarray:
-    """Elements whose form Σ U·V (last axis) cannot be trusted: it overflows, or it is below n·2^-1000 (n products)
-    while one of its products underflowed (the scalar engine's _dot_checked, element by element)."""
-    with np.errstate(all="ignore"):
-        P = U * V
-        g = P.sum(axis=-1)
-    under = np.any((U != 0.0) & (V != 0.0) & (np.abs(P) < _ext.TINY), axis=-1)
-    return ~np.isfinite(g) | ((np.abs(g) < U.shape[-1] * 2.0**-1000) & under)
-
-
-def _prod_bad(U, V) -> np.ndarray:
-    """Elements where a product U·V of non-zero factors (a squared sharp of the bias breakdown) leaves the normal range."""
-    with np.errstate(all="ignore"):
-        P = np.abs(U * V)
-    return np.any((U != 0.0) & (V != 0.0) & ((P < _ext.TINY) | ~np.isfinite(P)), axis=-1)
-
-
-def _slow_mask(m, shape, two, slow, fx, fy, forms, tame) -> np.ndarray:
-    """Elements to recompute by the slow path of the scalar engine. ``forms``: [(second derivative, form Γ, operands
-    with errors, U, V of the form Σ U·V, W of the products U·W of the bias breakdown)] at order 2 (None for a linear
-    map). With tame sharps (_tame), a form can only leave the range by overflowing, and no product of the bias
-    breakdown can; otherwise the products are checked one by one."""
-    bad = np.zeros(shape, dtype=bool) if slow is None else np.broadcast_to(slow, shape).copy()
-    bad |= _irregular(fx, shape)
-    if two:
-        bad |= _irregular(fy, shape)
-    if forms is None:
-        return bad
-    for d2, g, nz, U, V, W in forms:
-        d2 = np.broadcast_to(d2, shape)
-        bad |= _irregular(d2, shape)
-        live = (d2 != 0.0) & nz
-        if tame:
-            bad |= live & ~np.isfinite(g)
-        elif np.any(live):
-            bad |= live & _form_bad(U, V)
-            if m._bb:
-                bad |= live & _prod_bad(U, W)
-    return bad
-
-
-def _parts(row, a, brow, krow, sup, bg) -> tuple:
-    """(sharp, A, β, κ) of one element of a dense array, as the scalar engine stores them."""
-    s = {int(sup[j]): float(row[j]) for j in np.flatnonzero(row)}
-    beta = kappa = None
-    if brow is not None:
-        beta = {int(bg[j]): float(brow[j]) for j in np.flatnonzero(brow)}
-        kappa = {int(sup[j]): float(krow[j]) for j in np.flatnonzero(krow)}
-    return s, None if a is None else float(a), beta, kappa
-
-
-def _patch(m, bad, slow, ext, derivs, sup, bg, S, A, B, K, X, Y):
-    """Recompute the elements of ``bad`` with the slow path of the scalar engine (extended exponents); the other
-    elements keep the results of the dense formulas, bit for bit."""
-    from ._core import _inert_parts, _slow_parts
-
-    shape = bad.shape
-    S = np.array(S, dtype=float)
-    A = None if A is None else np.array(np.broadcast_to(A, shape), dtype=float)
-    B = None if B is None else np.array(B, dtype=float)
-    K = None if K is None else np.array(K, dtype=float)
-    col = {int(s): j for j, s in enumerate(np.asarray(sup).tolist())}
-    bcol = {int(g): j for j, g in enumerate(np.asarray(bg).tolist())}
-    d = [np.broadcast_to(np.asarray(v, dtype=float), shape) for v in derivs]
-    rows = lambda T, ix: None if T is None else T[ix]  # noqa: E731
-    Sx, Ax, Bx, Kx = X
-    Ax = None if Ax is None else np.broadcast_to(Ax, shape)
-    if Y is not None:
-        Sy, Ay, By, Ky = Y
-        Ay = None if Ay is None else np.broadcast_to(Ay, shape)
-    for ix in map(tuple, np.argwhere(bad)):
-        px = _parts(Sx[ix], rows(Ax, ix), rows(Bx, ix), rows(Kx, ix), sup, bg)
-        py = _parts(Sy[ix], rows(Ay, ix), rows(By, ix), rows(Ky, ix), sup, bg) if Y is not None else None
-        D = None
-        if slow is not None and np.broadcast_to(slow, shape)[ix]:
-            try:
-                D = ext(ix)
-            except NonFiniteError:
-                if not (_inert_parts(px) and (py is None or _inert_parts(py))):
-                    raise
-        if D is None:
-            D = tuple(_ext.xf(float(v[ix])) for v in d)
-        s, a, beta, kappa = _slow_parts(m, px, py, *D)
-        S[ix] = 0.0
-        for k, v in s.items():
-            S[ix + (col[k],)] = v
-        if A is not None:
-            A[ix] = a
-        if B is not None:
-            B[ix] = 0.0
-            for g, v in beta.items():
-                B[ix + (bcol[g],)] = v
-            K[ix] = 0.0
-            for k, v in kappa.items():
-                K[ix + (col[k],)] = v
-    return S, A, B, K
 
 
 def _unary_array(name: str, x: QuantityArray) -> QuantityArray:
@@ -830,7 +661,6 @@ def _unary_array(name: str, x: QuantityArray) -> QuantityArray:
     f = np.broadcast_to(np.asarray(f, dtype=float), v.shape)
     f1 = np.broadcast_to(np.asarray(f1, dtype=float), v.shape)
     f2 = np.broadcast_to(np.asarray(f2, dtype=float), v.shape)
-    nd = np.zeros(v.shape, dtype=bool)
     if nondiff is not None:
         nd = np.asarray(nondiff(v))
         if np.any(nd):
@@ -842,23 +672,7 @@ def _unary_array(name: str, x: QuantityArray) -> QuantityArray:
                 f = np.where(nd, _rules.VALUE[name](v), f)
             f1 = np.where(nd, 0.0, f1)
             f2 = np.where(nd, 0.0, f2)
-    rule = _rules.EXT_UNARY.get(name)
-    slow = ext = None
-    if rule is not None:
-        slow = ~np.asarray(rule[0](v), dtype=bool) & ~nd
-        if np.any(slow):
-            ext = lambda ix: _unary_pairs(rule[1](float(v[ix])))  # noqa: E731
-        else:
-            slow = None
-    return _engine(x, None, f, f1, 0.0, f2, 0.0, 0.0, slow=slow, ext=ext)
-
-
-_Z2 = (0.0, 0)
-
-
-def _unary_pairs(d) -> tuple:
-    """(D1, D2) of a function of one argument as the five pairs of the engine."""
-    return d[0], _Z2, d[1], _Z2, _Z2
+    return _engine(x, None, f, f1, 0.0, f2, 0.0, 0.0)
 
 
 def _binary_fn_array(name: str, x: QuantityArray, y: QuantityArray) -> QuantityArray:
@@ -881,13 +695,7 @@ def _binary_fn_array(name: str, x: QuantityArray, y: QuantityArray) -> QuantityA
         if np.any(origin):
             f = np.where(origin, _rules.VALUE[name](xv, yv), f)
             fx, fy, fxx, fxy, fyy = (np.where(origin, 0.0, d) for d in (fx, fy, fxx, fxy, fyy))
-    fast_ok, rule = _rules.EXT_BINARY[name]
-    slow = ~np.asarray(fast_ok(xv, yv), dtype=bool) & ~origin
-    return _engine(x, y, f, fx, fy, fxx, fxy, fyy, **_slow_args(slow, lambda ix: rule(float(xv[ix]), float(yv[ix]))))
-
-
-def _slow_args(slow, ext) -> dict:
-    return {"slow": slow, "ext": ext} if np.any(slow) else {}
+    return _engine(x, y, f, fx, fy, fxx, fxy, fyy)
 
 
 def _is_exact_operand(o) -> bool:
@@ -917,17 +725,14 @@ def _pow_array(xo, yo, m: Model) -> QuantityArray:
         f2 = np.where(nondiff, 0.0, f2)
         f = np.where(nondiff, 0.0, f)
         # p == 0 gives an exact 1 and p == 1 the operand itself: f1, f2 are exact there (pow_number).
-        slow = ~np.asarray(_rules.pow_number_ok(xv, pv), dtype=bool) & ~nondiff
-        ext = lambda ix: _unary_pairs(_rules.pow_number_ext(float(xv[ix]), float(pv[ix])))  # noqa: E731
-        return _engine(x, None, f, f1, 0.0, f2, 0.0, 0.0, **_slow_args(slow, ext))
+        return _engine(x, None, f, f1, 0.0, f2, 0.0, 0.0)
     y = _as_qa(yo, m)
     if not np.all(x._v > 0.0):
         raise DomainError("x ** y with an exponent carrying errors requires x > 0")
     xv, yv = np.broadcast_arrays(x._v, y._v)
     with np.errstate(all="ignore"):
         d = _rules.pow_qq(xv, yv)
-    slow = ~np.asarray(_rules.pow_qq_ok(xv, yv, d), dtype=bool)
-    return _engine(x, y, *d, **_slow_args(slow, lambda ix: _rules.pow_qq_ext(float(xv[ix]), float(yv[ix]))))
+    return _engine(x, y, *d)
 
 
 # ======================================================================================================================
@@ -1009,9 +814,7 @@ def apply_ufunc(ufunc, operands):
         xv, yv = np.broadcast_arrays(x._v, y._v)
         with np.errstate(all="ignore"):
             d = _rules.div(xv, yv)
-        slow = ~np.asarray(_rules.div_ok(xv, yv), dtype=bool)
-        return _engine(x, y, *d, linear=not _has_sources(y) and not _has_sources(x),
-                       **_slow_args(slow, lambda ix: _rules.div_ext(float(xv[ix]), float(yv[ix]))))
+        return _engine(x, y, *d, linear=not _has_sources(y) and not _has_sources(x))
     if ufunc is np.power:
         return _pow_array(operands[0], operands[1], m)
     if ufunc in _CMP:
@@ -1099,17 +902,13 @@ def matmul(a, b):
     av, bv = xa._v, yb._v
     v = av @ bv
     S = np.einsum("imk,mp->ipk", Sa, bv) + np.einsum("im,mpk->ipk", av, Sb)
-    S = _exact_contraction(S, [(Sa, bv), (av, Sb)])
     A = B = K = None
     bg = _EMPTY_IDX
     if m._order == 1:
         zg = _EMPTY_IDX
         Z = np.zeros(v.shape + (0,), dtype=bool)
     else:
-        curv = np.einsum("imk,mpk->ip", Sa, _partner(m, Sb, sup))
-        A = xa._A @ bv + av @ yb._A + curv
-        A = _exact_contraction(A[:, :, None], [(xa._A[:, :, None], bv), (av, yb._A[:, :, None])],
-                               curv[:, :, None])[:, :, 0]
+        A = xa._A @ bv + av @ yb._A + np.einsum("imk,mpk->ip", Sa, _partner(m, Sb, sup))
         zg = _union(xa._zg, yb._zg)
         za = _expand(xa._Z, xa._zg, zg, bool).any(axis=1)
         zb = _expand(yb._Z, yb._zg, zg, bool).any(axis=0)
@@ -1119,12 +918,10 @@ def matmul(a, b):
             Ba = _expand(xa._B, xa._bg, bg)
             Bb = _expand(yb._B, yb._bg, bg)
             B = np.einsum("img,mp->ipg", Ba, bv) + np.einsum("im,mpg->ipg", av, Bb)
-            B = _exact_contraction(B, [(Ba, bv), (av, Bb)])
             Ka = _expand(xa._K, xa._sup, sup)
             Kb = _expand(yb._K, yb._sup, sup)
-            ck = np.einsum("imk,mpk->ipk", Sa, Sb)
-            K = np.einsum("imk,mp->ipk", Ka, bv) + np.einsum("im,mpk->ipk", av, Kb) + ck
-            K = _exact_contraction(K, [(Ka, bv), (av, Kb)], ck)
+            K = (np.einsum("imk,mp->ipk", Ka, bv) + np.einsum("im,mpk->ipk", av, Kb)
+                 + np.einsum("imk,mpk->ipk", Sa, Sb))
     res = QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg, K)
     if x.ndim == 1 and y.ndim == 1:
         return res[0, 0]
@@ -1135,40 +932,6 @@ def matmul(a, b):
     return res
 
 
-def _exact_contraction(R: np.ndarray, parts: list, extra: np.ndarray | None = None) -> np.ndarray:
-    """R[i, p, t] = Σ_parts Σ_m X·Y (+ extra), each part a pair (X, Y) with X (i, m, t) and Y (m, p), or X (i, m) and
-    Y (m, p, t): the entries where a product of non-zero factors underflowed, while |R| is below (number of terms)·2^-1000
-    (a normal sum of subnormal products, which lost their digits one by one), are recomputed with extended products and
-    an exact sum (module _ext); ``extra`` (a curvature term, in floating point) is added to them as it is."""
-    risky = False
-    for X, Y in parts:
-        ax, ay = np.abs(X), np.abs(Y)
-        mx = float(np.min(ax, where=ax != 0.0, initial=np.inf))
-        my = float(np.min(ay, where=ay != 0.0, initial=np.inf))
-        risky |= mx * my < _ext.TINY
-    if not risky or R.size == 0:
-        return R
-    nterms = sum(X.shape[1] for X, _ in parts) + 1
-    with np.errstate(all="ignore"):
-        cand = np.argwhere(np.abs(R) < nterms * 2.0**-1000)
-    if cand.size == 0:
-        return R
-    R = np.array(R)
-    for i, p, t in cand.tolist():
-        pairs, lost = [], False
-        for X, Y in parts:
-            xs, ys = (X[i, :, t], Y[:, p]) if X.ndim == 3 else (X[i, :], Y[:, p, t])
-            for j in np.flatnonzero((xs != 0.0) & (ys != 0.0)).tolist():
-                a, b = float(xs[j]), float(ys[j])
-                lost |= abs(a * b) < _ext.TINY
-                pairs.append(_ext.xprod(_ext.xf(a), _ext.xf(b)))
-        if lost:
-            if extra is not None and extra[i, p, t]:
-                pairs.append(_ext.xf(float(extra[i, p, t])))
-            R[i, p, t] = _ext.xval(_ext.xsum(pairs))
-    return R
-
-
 def elementwise_gamma(f, g=None):
     m = _model_of((f, g))
     x = _as_qa(f, m)
@@ -1176,20 +939,10 @@ def elementwise_gamma(f, g=None):
         return x.gamma
     y = _as_qa(g, m)
     sup = _union(x._sup, y._sup)
-    U, V = np.broadcast_arrays(_expand(x._S, x._sup, sup), _expand(y._S, y._sup, sup))
     with np.errstate(all="ignore"):
-        g = np.sum(U * V, axis=-1)
+        g = np.sum(_expand(x._S, x._sup, sup) * _expand(y._S, y._sup, sup), axis=-1)
     if not np.all(np.isfinite(g)):
         raise NonFiniteError("Γ is not finite (overflow)")
-    if not (_tame(U) and _tame(V)):
-        # a normal sum of products that underflowed one by one: recomputed exactly there (the scalar engine's rule)
-        lost = _form_bad(U, V)
-        if np.any(lost):
-            g = np.array(g)
-            for ix in map(tuple, np.argwhere(lost)):
-                du = {j: float(v) for j, v in enumerate(U[ix]) if v}
-                dv = {j: float(v) for j, v in enumerate(V[ix]) if v}
-                g[ix] = _ext.xval(_ext.xdot(du, dv))
     return g
 
 

@@ -159,8 +159,6 @@ class _Equilibrated:
         self.lost = bool(np.any((av != 0.0) & (np.abs(S) < 2.0**-1000)))
         aS = np.abs(S)
         self.smin = float(np.min(aS, where=aS != 0.0, initial=1.0))   # smallest non-zero |S_ij|
-        aSi = np.abs(Si)
-        self.simin = float(np.min(aSi, where=aSi != 0.0, initial=1.0))   # smallest non-zero |(S⁻¹)_ij|
 
     def plain(self, R: np.ndarray) -> tuple:
         """The term D₁ R (R of shape (n, ...)), for ``solve_terms``."""
@@ -540,130 +538,6 @@ class _Equilibrated:
         tail = (1,) * (M.ndim - 2)
         return np.ldexp(M, (self.er[:, None] + self.ec[None, :]).reshape((self.n, self.n) + tail))
 
-    def scaled_shifted(self, M: np.ndarray, limit: int = 1000, exact_far: bool = False) -> tuple:
-        """(D₁ M_s D₂ 2^c_s, c, wide) for M of shape (n, n, k): the slice s is scaled by one power of 2 per entry, and
-        by 2^c_s. c_s = 0 when every non-zero scaled entry lies in [2^(-limit-1), 2^limit) (limit 500 for a slice
-        whose traces are squared, so that every product of two entries is normal); otherwise c_s centres the
-        exponents of its non-zero entries, which keeps them in that range when they span at most 2^(2 limit - 2).
-        A slice that spans more (two scales of one source) cannot be scaled by one power: its index is in ``wide``,
-        its entries are 0 in the result, and the caller computes its traces exactly (``exact_slice``). With
-        ``exact_far``, every slice out of range is so (the sharp of det: its curvature ½(tr² − tr(PP)) is a difference
-        of squares, which cancels)."""
-        E = (self.er[:, None] + self.ec[None, :])[:, :, None]
-        k = M.shape[2]
-        with np.errstate(all="ignore"):
-            S = np.ldexp(M, E)                       # exact wherever the scaled entry is normal
-            a = np.abs(S)
-            nz = M != 0.0
-            mx = np.max(a, axis=(0, 1)) if M.size else np.zeros(k)
-            low = np.any(nz & (a < 2.0 ** (-limit - 1)), axis=(0, 1)) if M.size else np.zeros(k, dtype=bool)
-        far = (low | ~(mx < 2.0**limit)) & (np.any(nz, axis=(0, 1)) if M.size else np.zeros(k, dtype=bool))
-        c = np.zeros(k, dtype=np.int32)
-        wide = _EMPTY_IDX
-        if np.any(far):
-            idx = np.flatnonzero(far)
-            mM, eM = np.frexp(M[:, :, idx])
-            e = (eM + E.astype(eM.dtype)).astype(np.int64)
-            w = M[:, :, idx] != 0.0
-            hi = np.max(e, axis=(0, 1), where=w, initial=np.iinfo(np.int64).min)
-            lo = np.min(e, axis=(0, 1), where=w, initial=np.iinfo(np.int64).max)
-            fits = (hi - lo <= 2 * limit - 2) & (not exact_far)
-            cs = -((hi + lo) // 2)
-            S = np.array(S)
-            S[:, :, idx[fits]] = np.ldexp(mM[:, :, fits], (e[:, :, fits] + cs[fits][None, None, :]).astype(np.int32))
-            c[idx[fits]] = cs[fits]
-            wide = idx[~fits]
-            S[:, :, wide] = 0.0
-        if M.size:
-            # products of the traces below the range, although every factor is normal (after the shift): a product
-            # (S⁻¹)_ji (D₁ M_s D₂ 2^c)_ij of tr(S⁻¹ X) (S⁻¹_01 = −2^-899 times 2^-501), or, for a slice whose curvature is
-            # formed (limit 500), a product of P = S⁻¹ X whose square can leave the range in tr(PP): such a slice is
-            # computed exactly (``exact_slice``), as a wide one
-            aR = a if (wide.size == 0 and not np.any(c)) else np.abs(S)
-            thr = 2.0**-500 if limit <= 500 else 2.0**-1000
-            if float(np.min(aR, where=aR != 0.0, initial=np.inf)) * self.simin < thr:
-                live = aR != 0.0
-                mn = np.min(aR, axis=(0, 1), where=live, initial=np.inf)
-                risky = mn * self.simin < thr
-            else:
-                risky = np.zeros(k, dtype=bool)
-            if np.any(risky):
-                if limit > 500:     # the trace only: the products of its diagonal
-                    with np.errstate(all="ignore"):
-                        Q = np.abs(self.Si.T)[:, :, None] * aR
-                    risky &= np.any(live & (self.Si.T != 0.0)[:, :, None] & (Q < thr), axis=(0, 1))
-                new = np.setdiff1d(np.flatnonzero(risky), wide)
-                if new.size:
-                    S = np.array(S)
-                    S[:, :, new] = 0.0
-                    c[new] = 0
-                    wide = np.union1d(wide, new).astype(_EMPTY_IDX.dtype)
-        return S, c, wide
-
-    def exact_slice(self, M_s: np.ndarray) -> tuple:
-        """(tr(S⁻¹ X), S⁻¹ X) with X = D₁ M_s D₂, in exact rational arithmetic (S⁻¹ as computed), for a slice that no
-        single power of 2 brings into range."""
-        if not hasattr(self, "_Sif"):
-            self._Sif = [[Fraction(float(v)) for v in row] for row in self.Si]
-        Mi = self._Sif
-        n = self.n
-        X = [[Fraction(float(M_s[i, j])) * Fraction(2) ** int(self.er[i] + self.ec[j]) if M_s[i, j] else Fraction(0)
-              for j in range(n)] for i in range(n)]
-        P = [[sum((Mi[i][l] * X[l][j] for l in range(n) if X[l][j]), Fraction(0)) for j in range(n)] for i in range(n)]
-        return sum((P[i][i] for i in range(n)), Fraction(0)), P
-
-
-def _ftrace2(P: list, Q: list) -> Fraction:
-    """tr(P Q) for square matrices of rationals."""
-    n = len(P)
-    return sum((P[i][l] * Q[l][i] for i in range(n) for l in range(n)), Fraction(0))
-
-
-def _as_shifted(r: Fraction) -> tuple:
-    """A rational as (y, c) with r ≈ y 2^-c (the convention of _times_d)."""
-    m, e = _ext.xfrac(r)
-    return m, -e
-
-
-def _times_d(d: float, parts: list) -> np.ndarray:
-    """d · Σ_t y_t 2^-c_t for parts [(y_t, c_t)] or [(y_t, c_t, x_t)] (arrays of one shape; x_t a dict index → exact
-    rational, used in place of y_t 2^-c_t at those indices): d·(y_1 + y_2 + …) where every c_t is 0 and no exact
-    rational is given (the plain formula); elsewhere the terms are summed exactly and multiplied by d with extended
-    exponents, rounded once, so that neither the sum nor its product with d leaves the range (or cancels) before the
-    end."""
-    ys = [np.asarray(p[0], dtype=float) for p in parts]
-    cs = [np.asarray(p[1]) for p in parts]
-    xs = [p[2] if len(p) > 2 else {} for p in parts]
-    with np.errstate(all="ignore"):
-        plain = ys[0]
-        for y in ys[1:]:
-            plain = plain + y
-        plain = d * plain
-    shifted = np.zeros(plain.shape, dtype=bool)
-    for c in cs:
-        shifted |= np.broadcast_to(c != 0, plain.shape)
-    for x in xs:
-        for j in x:
-            shifted[np.unravel_index(j, plain.shape) if plain.ndim else ()] = True
-    if not np.any(shifted):
-        return plain
-    out = np.array(plain, dtype=float)
-    dp = _ext.xf(d)
-    ysb = [np.broadcast_to(y, plain.shape) for y in ys]
-    csb = [np.broadcast_to(c, plain.shape) for c in cs]
-    for ix in map(tuple, np.argwhere(shifted)):
-        terms = []
-        for y, c, x in zip(ysb, csb, xs):
-            j = int(np.ravel_multi_index(ix, plain.shape)) if plain.ndim else 0
-            if j in x:
-                terms.append(_ext.xfrac_exact(x[j]))
-                continue
-            v = float(y[ix])
-            if v:
-                mv, ev = math.frexp(v)
-                terms.append((mv, ev - int(c[ix])))
-        out[ix] = _ext.xval(_ext.xprod(dp, _ext.xsum_exact(terms))) if terms else 0.0
-    return out
 
 
 def _det_rescaled(S: np.ndarray) -> tuple[float, int]:
@@ -790,106 +664,26 @@ def det(a):
                              "would lose its digits silently; rescale the matrix")
     M = eq.Si
     sup = A_._sup
-    # Every slice (a source s, a group g, the bias) of D₁ X D₂ whose largest entry is not a normal number is scaled by a
-    # power of 2, 2^c, before the traces; the factor 2^-c (2^-2c for a curvature term, quadratic in a♯_s) is applied
-    # with d at the end (_times_d), so that a sharp far below or above the entries of a keeps its digits. Where no
-    # slice needs it (c = 0), the formulas are the plain ones.
-    with np.errstate(all="ignore"):
-        Sa, c, wide = eq.scaled_shifted(A_._S, 500, exact_far=True)   # D₁ a♯_s D₂, (n, n, k)
-        tr = np.einsum("ij,jik->k", M, Sa)                # tr(a⁻¹ a♯_s) 2^c_s
-    exact = {}                                            # slice → (trace, S⁻¹ X), exact, for the wide slices
-    if wide.size:
-        tr = np.array(tr)
-        for j in wide.tolist():
-            exact[j] = eq.exact_slice(A_._S[:, :, j])
-            tr[j], c[j] = _as_shifted(exact[j][0])
-    ds = _times_d(d, [(tr, c, {j: e[0] for j, e in exact.items()})])
+    Sa = eq.scaled(A_._S)                                 # D₁ a♯_s D₂, (n, n, k)
+    tr = np.einsum("ij,jik->k", M, Sa)                    # tr(a⁻¹ a♯_s)
+    ds = d * tr
     s = {int(sup[j]): float(ds[j]) for j in np.flatnonzero(ds)}
     if m._order == 1:
         return _new(m, d, s, None, frozenset(), None, None)
-    with np.errstate(all="ignore"):
-        P = np.einsum("ij,jlk->ilk", M, Sa)               # a⁻¹ a♯_s (similar, same traces)
-        trPP = np.einsum("ilk,lik->k", P, P)              # tr(a⁻¹ a♯_s a⁻¹ a♯_s)
-        curv = 0.5 * (tr * tr - trPP)                     # per source, times 2^(2 c_s)
-        c2 = 2 * c
-        if m._pair is not None:                           # paired form: ½ Σ_s (tr_s tr_s' − tr(P_s P_s'))
-            Pp = _partner(m, P, sup)
-            curv_a = 0.5 * (tr * _partner(m, tr, sup) - np.einsum("ilk,lik->k", P, Pp))
-            ca = c + _partner(m, c.astype(float), sup).astype(c.dtype)
-        else:
-            curv_a = curv
-            ca = c2
-        SA, cA, wA = eq.scaled_shifted(np.asarray(A_._A, dtype=float)[:, :, None])
-        trA = float(np.einsum("ij,ji->", M, SA[:, :, 0]))
-    xA = None           # the exact trace of the bias slice, when it is wide
-    if wA.size:
-        xA = eq.exact_slice(np.asarray(A_._A, dtype=float))[0]
-        trA, cA0 = _as_shifted(xA)
-        cA = np.array([cA0])
-    xcurv = {}          # j → exact curvature of a wide slice
-    xcurv_a = xcurv     # the same in the paired mode
-    if exact:
-        # the curvature of a wide slice (and, in the paired mode, of a pair that holds one), exactly: kept as a rational
-        # up to the sum over the sources (rounded one by one, two of them can cancel: c v − h² = −2^996 gave 0)
-        curv, c2 = np.array(curv), np.array(c2)
-        for j, (tj, Pj) in exact.items():
-            xcurv[j] = (tj * tj - _ftrace2(Pj, Pj)) / 2
-            curv[j], c2[j] = _as_shifted(xcurv[j])
-        if m._pair is None:
-            curv_a, ca = curv, c2
-        else:
-            xcurv_a = {}
-            curv_a, ca = np.array(curv_a), np.array(ca)
-            pos = {int(s): j for j, s in enumerate(sup.tolist())}
-            u, v = m._pair
-            for src, j in pos.items():
-                pj = pos.get(v if src == u else (u if src == v else None))
-                if pj is not None and (j in exact or pj in exact):
-                    for i in (j, pj):
-                        if i not in exact:
-                            exact[i] = eq.exact_slice(A_._S[:, :, i])
-                    (tj, Pj), (tp, Pp) = exact[j], exact[pj]
-                    xcurv_a[j] = (tj * tp - _ftrace2(Pj, Pp)) / 2
-                    curv_a[j], ca[j] = _as_shifted(xcurv_a[j])
-    Ad = _times_d_sum(d, trA, int(cA[0]), curv_a, ca, xA, xcurv_a)
+    P = np.einsum("ij,jlk->ilk", M, Sa)                   # a⁻¹ a♯_s (similar, same traces)
+    trPP = np.einsum("ilk,lik->k", P, P)                  # tr(a⁻¹ a♯_s a⁻¹ a♯_s)
+    curv = 0.5 * (tr * tr - trPP)                         # per source
+    if m._pair is not None:                               # paired form: ½ Σ_s (tr_s tr_s' − tr(P_s P_s'))
+        Pp = _partner(m, P, sup)
+        curv_a = 0.5 * (tr * _partner(m, tr, sup) - np.einsum("ilk,lik->k", P, Pp))
+    else:
+        curv_a = curv
+    Ad = d * (float(np.einsum("ij,ji->", M, eq.scaled(A_._A))) + float(np.sum(curv_a)))
     z = frozenset(int(g) for g in A_._zg[A_._Z.reshape(A_.size, len(A_._zg)).any(axis=0)])
     beta = kappa = None
     if m._bb:
-        with np.errstate(all="ignore"):
-            SB, cB, wB = eq.scaled_shifted(A_._B)
-            SK, cK, wK = eq.scaled_shifted(A_._K)
-            trB = np.einsum("ij,jig->g", M, SB)
-            trK = np.einsum("ij,jik->k", M, SK)
-        xB, xK = {}, {}
-        for T, C, W, src, X in ((trB, cB, wB, A_._B, xB), (trK, cK, wK, A_._K, xK)):
-            for j in W.tolist():
-                X[j] = eq.exact_slice(src[:, :, j])[0]
-                T[j], C[j] = _as_shifted(X[j])
-        bterm = _times_d(d, [(trB, cB, xB)])
-        kterm = _times_d(d, [(trK, cK, xK), (curv, c2, xcurv)])
+        bterm = d * np.einsum("ij,jig->g", M, eq.scaled(A_._B))
+        kterm = d * (np.einsum("ij,jik->k", M, eq.scaled(A_._K)) + curv)
         beta = {int(A_._bg[j]): float(bterm[j]) for j in np.flatnonzero(bterm)}
         kappa = {int(sup[j]): float(kterm[j]) for j in np.flatnonzero(kterm)}
     return _new(m, d, s, Ad, z, beta, kappa)
-
-
-def _times_d_sum(d: float, a: float, ca: int, v: np.ndarray, cv: np.ndarray, xa=None, xv=None) -> float:
-    """d · (a 2^-ca + Σ_k v_k 2^-cv_k): the plain d·(a + Σ v) when no shift is used; otherwise the terms are summed
-    exactly (a cancellation leaves the small ones intact) and multiplied by d, rounded once. xa (a rational) and xv
-    (index → rational) are exact values used in place of a 2^-ca and of v_k 2^-cv_k."""
-    xv = xv or {}
-    if ca == 0 and not np.any(cv) and xa is None and not xv:
-        return d * (a + float(np.sum(v)))
-    pairs = [_ext.xfrac_exact(xa)] if xa is not None else []
-    terms = [] if xa is not None else [(a, ca)]
-    for k, (y, cy) in enumerate(zip(np.asarray(v).ravel(), np.asarray(cv).ravel())):
-        if k in xv:
-            pairs.append(_ext.xfrac_exact(xv[k]))
-        else:
-            terms.append((float(y), int(cy)))
-    for y, cy in terms:
-        if y:
-            my, ey = math.frexp(y)
-            pairs.append((my, ey - cy))
-    if not pairs:
-        return 0.0
-    return _ext.xval(_ext.xprod(_ext.xf(d), _ext.xsum_exact(pairs)))
