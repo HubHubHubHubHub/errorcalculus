@@ -8,7 +8,7 @@ import warnings
 
 import numpy as np
 
-from . import _rules
+from . import _ext, _rules
 from ._array import QuantityArray, _as_qa, _binary_fn_array, _contains_quantity, _model_of, _unary_array, array
 from ._core import (
     Model,
@@ -17,10 +17,14 @@ from ._core import (
     _apply_binary,
     _apply_unary,
     _EMPTY,
-    _form_dot,
     _finite_real,
+    _form_dot_checked,
     _is_number,
+    _lost_products,
     _new,
+    _SMALL_SUM,
+    _xadd_curvature,
+    _xform_dot,
 )
 from .errors import (
     InputError,
@@ -110,41 +114,103 @@ def hypot(x, y):
 # ======================================================================================================================
 # The n-ary rule (wrap)
 # ======================================================================================================================
-def _rule_n(m: Model, args: list, f: float, g: np.ndarray, H: np.ndarray | None) -> Quantity:
-    """F(x_1, ..., x_n) from its gradient g and (order 2) Hessian H at the nominal values."""
-    qs = [(i, a) for i, a in enumerate(args) if isinstance(a, Quantity)]
-    s: dict = {}
+def _linear_combination(qs: list, g: np.ndarray, get) -> dict:
+    """Σ_i g_i d_i[k], d_i = get(x_i) (a sharp, or a split of the bias): a normal sum of products g_i·c that underflowed
+    one by one is recomputed with extended products and an exact sum."""
+    out: dict = {}
+    lost: set = set()
     for i, q in qs:
         gi = float(g[i])
         if gi:
-            for k, c in q._s.items():
-                s[k] = s.get(k, 0.0) + gi * c
-    s = {k: c for k, c in s.items() if c}
+            for k, c in get(q).items():
+                gc = gi * c
+                out[k] = out.get(k, 0.0) + gc
+                if c and abs(gc) < _ext.TINY:
+                    lost.add(k)
+    for k in lost:
+        pairs = [(float(g[i]), get(q)[k]) for i, q in qs if float(g[i]) and get(q).get(k)]
+        if _lost_products(out[k], pairs):
+            out[k] = _ext.xval(_ext.xsum([_ext.xprod(_ext.xf(a), _ext.xf(b)) for a, b in pairs]))
+    return out
+
+
+def _curvature_split_exact(kappa: dict, lin: dict, hs: list) -> dict:
+    """κ_s = lin_s + Σ ½ H_ij x_i♯_s x_j♯_s, recomputed exactly (products ``xprod``, one rounding) for the sources where a
+    product of non-zero factors underflowed while κ_s is small (below the number of products times 2^-1000): a normal
+    sum of products that lost their digits one by one (4 096 products of a repeated source, 2 048 ulp off)."""
+    if not hs:
+        return kappa
+    lim = (len(hs) + 1) * _SMALL_SUM
+    keys = set().union(*[sx.keys() & sy.keys() for _, sx, sy in hs])
+    cand = [k for k in keys if abs(kappa.get(k, 0.0)) < lim]
+    if not cand:
+        return kappa
+    out = dict(kappa)
+    for k in cand:
+        lost = False
+        terms = [_ext.xf(lin[k])] if lin.get(k) else []
+        for h, sx, sy in hs:
+            u, w = sx.get(k, 0.0), sy.get(k, 0.0)
+            if u and w:
+                hm, he = _ext.xf(h)
+                terms.append(_ext.xprod((hm, he - 1), _ext.xf(u), _ext.xf(w)))
+                with np.errstate(all="ignore"):
+                    lost |= abs(0.5 * h * u * w) < _ext.TINY
+        if lost:
+            out[k] = _ext.xval(_ext.xsum(terms))
+    return {k: v for k, v in out.items() if v}
+
+
+def _rule_n(m: Model, args: list, f: float, g: np.ndarray, H: np.ndarray | None) -> Quantity:
+    """F(x_1, ..., x_n) from its gradient g and (order 2) Hessian H at the nominal values."""
+    qs = [(i, a) for i, a in enumerate(args) if isinstance(a, Quantity)]
+    s = {k: c for k, c in _linear_combination(qs, g, lambda q: q._s).items() if c}
     if m._order == 1:
         return _new(m, f, s, None, _EMPTY, None, None)
-    terms = [float(g[i]) * q._a for i, q in qs if q._a and g[i]]
+    terms = []
+    xterms = []         # the terms formed with extended exponents, kept as pairs
+    for i, q in qs:
+        gi = float(g[i])
+        if q._a and gi:
+            tt = gi * q._a
+            if _ext.regular(tt) and tt:
+                terms.append(tt)
+            else:       # g_i A[x_i] beyond the range (each factor in it): formed with extended exponents
+                xterms.append(_ext.xprod(_ext.xf(gi), _ext.xf(q._a)))
     for i, qi in qs:
         for j, qj in qs:
             hij = float(H[i, j])
             if hij and qi._s and qj._s:
-                terms.append(0.5 * hij * (_form_dot(m, qi._s, qj._s)))
-    a = math.fsum(terms)
+                form, ok = _form_dot_checked(m, qi._s, qj._s)
+                tt = 0.5 * hij * form if ok and _ext.regular(hij) else 0.0
+                if ok and _ext.regular(hij) and (_ext.regular(tt) and (tt or not form)):
+                    terms.append(tt)
+                else:   # Γ[x_i, x_j], H_ij or their product out of range: formed with extended exponents
+                    xterms.append(_ext.xprod((0.5, 0), _ext.xf(hij), _xform_dot(m, qi._s, qj._s)))
+    if not xterms:
+        try:
+            a = math.fsum(terms)
+        except OverflowError:   # the partial sums leave the range (the sum itself may not)
+            xterms = [(0.0, 0)]
+    if xterms:          # summed exactly with the other terms: two of them can cancel beyond the range
+        a = _ext.xval(_ext.xsum(xterms + [_ext.xf(t) for t in terms]))
     z = frozenset().union(*[q._z for _, q in qs]) if qs else _EMPTY
     beta = kappa = None
     if m._bb:
-        beta, kappa = {}, {}
-        for i, q in qs:
-            gi = float(g[i])
-            if gi:
-                for key, c in q._beta.items():
-                    beta[key] = beta.get(key, 0.0) + gi * c
-                for key, c in q._kappa.items():
-                    kappa[key] = kappa.get(key, 0.0) + gi * c
+        beta = _linear_combination(qs, g, lambda q: q._beta)
+        lin = _linear_combination(qs, g, lambda q: q._kappa)
+        kappa = lin
+        hs = []
         for i, qi in qs:
             for j, qj in qs:
                 hij = float(H[i, j])
                 if hij and qi._s and qj._s:  # adds 2·(¼ H_ij)·x_i♯_s x_j♯_s = ½ H_ij x_i♯_s x_j♯_s
-                    kappa = _add_curvature(kappa, qi._s, qj._s, 0.0, 0.25 * hij, 0.0)
+                    hs.append((hij, qi._s, qj._s))
+                    if _ext.regular(hij):
+                        kappa = _add_curvature(kappa, qi._s, qj._s, 0.0, 0.25 * hij, 0.0)
+                    else:
+                        kappa = _xadd_curvature(kappa, qi._s, qj._s, None, _ext.xmul((0.25, 0), _ext.xf(hij)), None)
+        kappa = _curvature_split_exact(kappa, lin, hs)
         beta = {k: c for k, c in beta.items() if c}
         kappa = {k: c for k, c in kappa.items() if c}
     return _new(m, f, s, a, z, beta, kappa)

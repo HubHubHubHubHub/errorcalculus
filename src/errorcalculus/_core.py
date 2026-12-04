@@ -25,7 +25,7 @@ from typing import Literal, Mapping
 
 import numpy as np
 
-from . import _rules
+from . import _ext, _rules
 from .errors import (
     CovarianceError,
     DomainError,
@@ -86,23 +86,54 @@ def _dot(da: dict, db: dict) -> float:
     """<da, db>, exactly rounded (math.fsum over the intersection of the supports): exactly symmetric."""
     if len(da) > len(db):
         da, db = db, da
+    pairs = [(v, db[k]) for k, v in da.items() if k in db]
     try:
-        r = math.fsum([v * db[k] for k, v in da.items() if k in db])
+        r = math.fsum([a * b for a, b in pairs])
     except (OverflowError, ValueError) as exc:
         raise NonFiniteError("Γ is not finite (overflow)") from exc
     if not _isfinite(r):
         raise NonFiniteError("Γ is not finite (overflow)")
+    if _lost_products(r, pairs):
+        r = _ext.xval(_ext.xdot(da, db))
     return r
+
+
+def _lost_products(r: float, pairs: list) -> bool:
+    """A sum r of products a·b that may have lost digits: one product of non-zero factors underflowed, and r is small
+    enough (below n·2^-1000 for n products) for the rounding of the underflowed products to show in it."""
+    if not abs(r) < len(pairs) * _SMALL_SUM:
+        return False
+    for a, b in pairs:
+        if a and b and abs(a * b) < _ext.TINY:
+            return True
+    return False
+
+
+def _lost_squares(r: float, values) -> bool:
+    """_lost_products for a sum of squares."""
+    if not r < len(values) * _SMALL_SUM:
+        return False
+    for v in values:
+        if v and abs(v) < _HALF_TINY:
+            return True
+    return False
+
+
+_SMALL_SUM = 2.0**-1000
+_HALF_TINY = 2.0**-511       # |v| below it: v² is subnormal or 0
 
 
 def _sq(d: dict) -> float:
     """<d, d>, exactly rounded: exactly non-negative."""
+    values = list(d.values())
     try:
-        r = math.fsum([v * v for v in d.values()])
+        r = math.fsum([v * v for v in values])
     except (OverflowError, ValueError) as exc:
         raise NonFiniteError("Γ is not finite (overflow)") from exc
     if not _isfinite(r):
         raise NonFiniteError("Γ is not finite (overflow)")
+    if _lost_squares(r, values):
+        r = _ext.xval(_ext.xsq(values))
     return r
 
 
@@ -126,7 +157,12 @@ def _form_dot(m: Model, da: dict, db: dict) -> float:
 
 
 def _add_curvature(kappa: dict, sx: dict, sy: dict | None, hxx: float, hxy: float, hyy: float) -> dict:
-    """κ + ½(f_xx (x♯_s)² + 2 f_xy x♯_s y♯_s + f_yy (y♯_s)²) source by source; hxx = ½ f_xx, ..."""
+    """κ + ½(f_xx (x♯_s)² + 2 f_xy x♯_s y♯_s + f_yy (y♯_s)²) source by source; hxx = ½ f_xx, ...
+
+    The coefficients are 0 or normal (callers check it), so that h·v·v cannot lose digits before its last factor
+    (an intermediate h·v below the normal range would need |h| below it, or a last factor |v| < 1, which only makes the
+    term smaller). The cross term 2 h u w has two different factors: if 2 h u leaves the range, the term is formed
+    with an extended exponent (also when it underflows to 0)."""
     out = dict(kappa)
     if sy is None:
         if hxx:
@@ -136,8 +172,207 @@ def _add_curvature(kappa: dict, sx: dict, sy: dict | None, hxx: float, hxy: floa
         for k in sx.keys() | sy.keys():
             u = sx.get(k, 0.0)
             w = sy.get(k, 0.0)
-            out[k] = out.get(k, 0.0) + (hxx * u * u + 2.0 * hxy * u * w + hyy * w * w)
+            p = 2.0 * hxy * u
+            if hxy and u and w and not _ext.normal(p):
+                cross = _ext.xval(_ext.xmul(_ext.xf(2.0 * hxy), _ext.xf(u), _ext.xf(w)))
+            else:
+                cross = p * w
+            out[k] = out.get(k, 0.0) + (hxx * u * u + cross + hyy * w * w)
     return {k: v for k, v in out.items() if v}
+
+
+# ======================================================================================================================
+# Extreme scales: forms checked, and the slow path with extended exponents (module _ext)
+# ======================================================================================================================
+def _sq_raw(d: dict) -> float:
+    """<d, d> as _sq, but inf instead of an exception on overflow."""
+    values = list(d.values())
+    try:
+        r = math.fsum([v * v for v in values])
+    except (OverflowError, ValueError):
+        return math.inf
+    if math.isfinite(r) and _lost_squares(r, values):
+        r = _ext.xval(_ext.xsq(values))
+    return r
+
+
+def _form_sq_checked(m: Model, d: dict) -> tuple[float, bool]:
+    """(form of d with itself, trusted). Not trusted when it left the normal range although d is not empty (a sum of
+    squares below the smallest normal number has lost its digits; the paired form 2 d_u d_v is 0 legitimately only
+    when d_u or d_v is)."""
+    if m._pair is None:
+        g = _sq_raw(d)
+        return g, _ext.normal(g)
+    u, v = m._pair
+    du, dv = d.get(u, 0.0), d.get(v, 0.0)
+    g = 2.0 * du * dv
+    return g, (not du or not dv or _ext.normal(g))
+
+
+def _dot_checked(pairs: list) -> tuple[float, bool]:
+    """(Σ a·b over the pairs, trusted): not trusted if it overflows, or if it is below the normal range while one of its
+    products underflowed (a sum of normal products that cancels to a subnormal number is exact)."""
+    prods = [a * b for a, b in pairs]
+    try:
+        r = math.fsum(prods)
+    except (OverflowError, ValueError):
+        return math.inf, False
+    if not math.isfinite(r):
+        return r, False
+    if _lost_products(r, pairs):
+        return r, False
+    return r, True
+
+
+def _form_dot_checked(m: Model, da: dict, db: dict) -> tuple[float, bool]:
+    if m._pair is None:
+        if len(da) > len(db):
+            da, db = db, da
+        return _dot_checked([(v, db[k]) for k, v in da.items() if k in db])
+    u, v = m._pair
+    pairs = [(da.get(u, 0.0), db.get(v, 0.0)), (da.get(v, 0.0), db.get(u, 0.0))]
+    return _dot_checked([(a, b) for a, b in pairs if a and b])
+
+
+def _xform_sq(m: Model, d: dict) -> tuple:
+    if m._pair is None:
+        return _ext.xsq(d.values())
+    u, v = m._pair
+    du, dv = d.get(u, 0.0), d.get(v, 0.0)
+    if not du or not dv:
+        return 0.0, 0
+    return _ext.xmul((1.0, 1), _ext.xf(du), _ext.xf(dv))
+
+
+def _xform_dot(m: Model, da: dict, db: dict) -> tuple:
+    if m._pair is None:
+        return _ext.xdot(da, db)
+    u, v = m._pair
+    terms = [_ext.xprod(_ext.xf(a), _ext.xf(b)) for a, b in ((da.get(u, 0.0), db.get(v, 0.0)),
+                                                            (da.get(v, 0.0), db.get(u, 0.0))) if a and b]
+    return _ext.xsum(terms)
+
+
+def _half(p: tuple) -> tuple:
+    return (0.5 * p[0], p[1]) if p[0] else p
+
+
+def _xcomb(Da: tuple, da: dict, Db: tuple | None, db: dict | None) -> dict:
+    """Da·da + Db·db (pairs times sparse vectors), each coefficient rounded once."""
+    if Db is None or not db or not Db[0]:
+        return _ext.xscale(Da, da) if Da[0] else {}
+    if not Da[0] or not da:
+        return _ext.xscale(Db, db)
+    out = {}
+    for k in da.keys() | db.keys():
+        terms = [_ext.xprod(Da, _ext.xf(da[k]))] if k in da else []
+        if k in db:
+            terms.append(_ext.xprod(Db, _ext.xf(db[k])))
+        w = _ext.xval(_ext.xsum(terms))
+        if w:
+            out[k] = w
+    return out
+
+
+def _xadd_curvature(kappa: dict, sx: dict, sy: dict | None, Hxx, Hxy, Hyy) -> dict:
+    """_add_curvature with pairs H = ½ f″ (or None for zero)."""
+    out = dict(kappa)
+    keys = sx.keys() if sy is None else (sx.keys() | sy.keys())
+    for k in keys:
+        u = sx.get(k, 0.0)
+        w = sy.get(k, 0.0) if sy is not None else 0.0
+        terms = []
+        if Hxx is not None and Hxx[0] and u:
+            terms.append(_ext.xprod(Hxx, _ext.xf(u), _ext.xf(u)))
+        if Hxy is not None and Hxy[0] and u and w:
+            terms.append(_ext.xprod((Hxy[0], Hxy[1] + 1), _ext.xf(u), _ext.xf(w)))
+        if Hyy is not None and Hyy[0] and w:
+            terms.append(_ext.xprod(Hyy, _ext.xf(w), _ext.xf(w)))
+        if terms:
+            out[k] = out.get(k, 0.0) + _ext.xval(_ext.xsum(terms))
+    return {k: v for k, v in out.items() if v}
+
+
+def _slow_parts(m: Model, X: tuple, Y: tuple | None, Dx, Dy, Dxx, Dxy, Dyy) -> tuple:
+    """(sharp, A, β, κ) of f(x, y) from the derivatives as pairs; X, Y = (sharp, A, β, κ) of the operands (Y None for a
+    function of one argument). Every product of derivatives, sharps, forms and biases is formed with extended exponents
+    and rounded once."""
+    xs, xa, xb, xk = X
+    if Y is None:
+        s = _ext.xscale(Dx, xs) if Dx[0] else {}
+    else:
+        ys, ya, yb, yk = Y
+        s = _xcomb(Dx, xs, Dy, ys)
+    if m._order == 1:
+        return s, None, None, None
+    terms = []
+    if xa and Dx[0]:
+        terms.append(_ext.xprod(Dx, _ext.xf(xa)))
+    if Dxx[0] and xs:
+        terms.append(_ext.xprod(_half(Dxx), _xform_sq(m, xs)))
+    if Y is not None:
+        if ya and Dy[0]:
+            terms.append(_ext.xprod(Dy, _ext.xf(ya)))
+        if Dxy[0] and xs and ys:
+            terms.append(_ext.xprod(Dxy, _xform_dot(m, xs, ys)))
+        if Dyy[0] and ys:
+            terms.append(_ext.xprod(_half(Dyy), _xform_sq(m, ys)))
+    a = _ext.xval(_ext.xsum(terms))
+    beta = kappa = None
+    if m._bb:
+        if Y is None:
+            beta = _xcomb(Dx, xb, None, None)
+            kappa = _xcomb(Dx, xk, None, None)
+            if Dxx[0] and xs:
+                kappa = _xadd_curvature(kappa, xs, None, _half(Dxx), None, None)
+        else:
+            beta = _xcomb(Dx, xb, Dy, yb)
+            kappa = _xcomb(Dx, xk, Dy, yk)
+            if Dxx[0] or Dxy[0] or Dyy[0]:
+                kappa = _xadd_curvature(kappa, xs, ys, _half(Dxx), _half(Dxy), _half(Dyy))
+    return s, a, beta, kappa
+
+
+_ZERO = (0.0, 0)
+_LOW = _ext.LOW
+_INF = math.inf
+_TINY = _ext.TINY
+
+
+def _unary_slow(x: Quantity, f, D1: tuple, D2: tuple) -> Quantity:
+    m = x._m
+    s, a, beta, kappa = _slow_parts(m, (x._s, x._a, x._beta, x._kappa), None, D1, _ZERO, D2, _ZERO, _ZERO)
+    return _new(m, f, s, a, x._z if m._order == 2 else _EMPTY, beta, kappa)
+
+
+def _binary_slow(x: Quantity, y: Quantity, f, Dx, Dy, Dxx, Dxy, Dyy) -> Quantity:
+    m = x._m
+    if y._m is not m:
+        raise ModelMismatchError("these quantities belong to two different models")
+    s, a, beta, kappa = _slow_parts(m, (x._s, x._a, x._beta, x._kappa), (y._s, y._a, y._beta, y._kappa),
+                                    Dx, Dy, Dxx, Dxy, Dyy)
+    return _new(m, f, s, a, _zunion(x, y) if m._order == 2 else _EMPTY, beta, kappa)
+
+
+def _inert_parts(p: tuple) -> bool:
+    s, a, beta, kappa = p
+    return not s and not a and not beta and not kappa
+
+
+def _inert(x) -> bool:
+    """Nothing to propagate: a number, or a quantity with an empty sharp, a zero bias and no bias breakdown."""
+    return (not isinstance(x, Quantity)) or (not x._s and not x._a and not x._beta and not x._kappa)
+
+
+def _ext_or_none(fn, *args, operands=()):
+    """The derivatives as pairs, or None when fn refuses (NonFiniteError) and every operand is inert (the
+    derivatives then multiply nothing, and the formulas in floating point give the same exact result)."""
+    try:
+        return fn(*args)
+    except NonFiniteError:
+        if all(_inert(o) for o in operands):
+            return None
+        raise
 
 
 # ======================================================================================================================
@@ -662,16 +897,24 @@ def _zunion(x: Quantity, y: Quantity) -> frozenset:
 
 
 def _unary(x: Quantity, f, f1, f2) -> Quantity:
-    """f(x), with f1 = f′(x), f2 = f″(x) at the nominal value (f2 unused at order 1)."""
+    """f(x), with f1 = f′(x), f2 = f″(x) at the nominal value (f2 unused at order 1).
+
+    A derivative that is not 0 or normal, or a form Γ that left the normal range, sends the computation to the slow
+    path (extended exponents); otherwise the plain floating-point formulas are used."""
     m = x._m
     f1 = float(f1)
+    f2 = float(f2) if m._order == 2 else 0.0
+    if (f1 and not _LOW <= abs(f1) < _INF) or (f2 and not _LOW <= abs(f2) < _INF):   # not _ext.regular
+        return _unary_slow(x, f, _ext.xf(f1), _ext.xf(f2))
     s = _scale(f1, x._s)
     if m._order == 1:
         return _new(m, f, s, None, _EMPTY, None, None)
-    f2 = float(f2)
     a = f1 * x._a if x._a else 0.0
     if f2 and x._s:
-        a += 0.5 * f2 * _form_sq(m, x._s)
+        g, ok = _form_sq_checked(m, x._s)
+        if not ok:
+            return _unary_slow(x, f, _ext.xf(f1), _ext.xf(f2))
+        a += 0.5 * f2 * g
     beta = kappa = None
     if m._bb:
         beta = _scale(f1, x._beta)
@@ -688,10 +931,29 @@ def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy) -> Quantity:
         raise ModelMismatchError("these quantities belong to two different models")
     fx = float(fx)
     fy = float(fy)
+    if m._order == 2:
+        fxx, fxy, fyy = float(fxx), float(fxy), float(fyy)
+    else:
+        fxx = fxy = fyy = 0.0
+    for d in (fx, fy, fxx, fxy, fyy):
+        if d and not _LOW <= abs(d) < _INF:                                              # not _ext.regular
+            return _binary_slow(x, y, f, *(_ext.xf(d) for d in (fx, fy, fxx, fxy, fyy)))
     s = _comb(fx, x._s, fy, y._s)
     if m._order == 1:
         return _new(m, f, s, None, _EMPTY, None, None)
-    fxx, fxy, fyy = float(fxx), float(fxy), float(fyy)
+    gx = gxy = gy = 0.0
+    ok = True
+    if fxx and x._s:
+        gx, o = _form_sq_checked(m, x._s)
+        ok &= o
+    if fxy and x._s and y._s:
+        gxy, o = _form_dot_checked(m, x._s, y._s)
+        ok &= o
+    if fyy and y._s:
+        gy, o = _form_sq_checked(m, y._s)
+        ok &= o
+    if not ok:
+        return _binary_slow(x, y, f, *(_ext.xf(d) for d in (fx, fy, fxx, fxy, fyy)))
     a = 0.0
     if x._a:
         a += fx * x._a
@@ -699,11 +961,11 @@ def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy) -> Quantity:
         a += fy * y._a
     curv = 0.0
     if fxx and x._s:
-        curv += fxx * _form_sq(m, x._s)
+        curv += fxx * gx
     if fxy and x._s and y._s:
-        curv += 2.0 * fxy * _form_dot(m, x._s, y._s)
+        curv += 2.0 * fxy * gxy
     if fyy and y._s:
-        curv += fyy * _form_sq(m, y._s)
+        curv += fyy * gy
     a += 0.5 * curv
     beta = kappa = None
     if m._bb:
@@ -760,6 +1022,10 @@ def _apply_unary(name: str, x: Quantity) -> Quantity:
                                      "and the argument carries an error there")
     with np.errstate(all="ignore"):  # NumPy floats: an overflow gives inf, caught by _new (never ZeroDivisionError)
         f, f1, f2 = derivs(np.float64(v))
+    ext = _rules.EXT_UNARY.get(name)
+    if ext is not None and not ext[0](v):
+        D1, D2 = ext[1](v)
+        return _unary_slow(x, f, D1, D2)
     return _unary(x, f, f1, f2)
 
 
@@ -789,6 +1055,14 @@ def _apply_binary(name: str, x, y) -> Quantity:
                              "discontinuous there)")
     with np.errstate(all="ignore"):
         f, fx, fy, fxx, fxy, fyy = _rules.BINARY[name](np.float64(xv), np.float64(yv))
+    fast_ok, ext = _rules.EXT_BINARY[name]
+    if not fast_ok(xv, yv):
+        D = ext(xv, yv)
+        if xq and yq:
+            return _binary_slow(x, y, f, *D)
+        if xq:
+            return _unary_slow(x, f, D[0], D[2])
+        return _unary_slow(y, f, D[1], D[4])
     if xq and yq:
         return _binary(x, y, f, fx, fy, fxx, fxy, fyy)
     if xq:
@@ -815,6 +1089,10 @@ def _pow_number(x: Quantity, p: float) -> Quantity:
                                      "the argument carries an error there")
     with np.errstate(all="ignore"):
         f, f1, f2 = _rules.pow_number(x._v, p)
+    if not _rules.pow_number_ok(x._v, p, (f, f1, f2)):
+        D = _ext_or_none(_rules.pow_number_ext, x._v, p, operands=(x,))
+        if D is not None:
+            return _unary_slow(x, f, *D)
     return _unary(x, f, f1, f2)
 
 
@@ -885,7 +1163,17 @@ class Quantity:
 
     @property
     def std(self) -> float:
-        """The square root of Γ, computed as a scaled norm, hence representable even where Γ over- or underflows."""
+        """The square root of Γ, computed as a scaled norm, hence correct even where Γ itself over- or underflows.
+        :class:`~errorcalculus.NonFiniteError` when √Γ exceeds the largest float (``summary`` at a smaller scale gives
+        √(s·Γ))."""
+        r = self._std_norm()
+        if not _isfinite(r):
+            raise NonFiniteError("the standard deviation is not finite (overflow): use summary(scale=...) at a smaller "
+                                 "scale")
+        return r
+
+    def _std_norm(self) -> float:
+        """√Γ as a scaled norm (inf where it exceeds the largest float)."""
         if not self._s:
             return 0.0
         M = max(abs(c) for c in self._s.values())
@@ -908,12 +1196,24 @@ class Quantity:
         s = _finite_real(scale, "scale")
         if s < 0:
             raise InputError("scale must be non-negative")
-        g = _sq(self._s)
-        var = s * g
+        g = _sq_raw(self._s)
+        if not s:
+            var = s * g                              # ±0 (and the overflow refusal of an infinite Γ), as before
+        elif self._s and not _ext.normal(g):        # Γ itself out of range: s·Γ formed with extended exponents
+            var = _ext.xval(_ext.xmul(_ext.xf(s), _ext.xsq(self._s.values())))
+        else:
+            var = s * g
         b = None if self._a is None else s * self._a
         if not _isfinite(var) or (b is not None and not (_isfinite(b) and _isfinite(self._v + b))):
             raise NonFiniteError(f"summary at scale {s!r} overflows")
-        sd = math.sqrt(s) * self.std        # scaled norm: no underflow of √(s·Γ), and equal to .std at s = 1
+        sd = math.sqrt(s) * self._std_norm()   # scaled norm: no underflow of √(s·Γ), and equal to .std at s = 1
+        if not _isfinite(sd) or 0.0 < self._std_norm() < 2.0**-1022:
+            # the norm itself overflowed (σ beyond the range, s·Γ in it), or was rounded as a subnormal number before
+            # s brought it back (σ = √3·2^-1074, s = 2^1000): √ of the extended s·Γ
+            m_, k_ = _ext.xmul(_ext.xf(s), _ext.xsq(self._s.values()))
+            if k_ % 2:
+                m_, k_ = 2.0 * m_, k_ - 1
+            sd = _ext.xval((math.sqrt(m_), k_ // 2))
         if self._a is None:
             return ErrorSummary(self._v, s, 1, var, sd, None, None, ())
         names = self._m._grp_names
@@ -922,13 +1222,13 @@ class Quantity:
 
     def __repr__(self) -> str:
         if self._a is None:
-            return f"Quantity(value={self._v!r}, std={self.std!r})"
-        return f"Quantity(value={self._v!r}, std={self.std!r}, bias={self._a!r})"
+            return f"Quantity(value={self._v!r}, std={self._std_norm()!r})"
+        return f"Quantity(value={self._v!r}, std={self._std_norm()!r}, bias={self._a!r})"
 
     def __str__(self) -> str:
         if self._a is None:
-            return f"{self._v!r} ± {self.std!r}"
-        return f"{self._v!r} ± {self.std!r} [bias {self._a!r}]"
+            return f"{self._v!r} ± {self._std_norm()!r}"
+        return f"{self._v!r} ± {self._std_norm()!r} [bias {self._a!r}]"
 
     # --- arithmetic ---------------------------------------------------------------------------------------------
     def _delegate(self, ufunc, *operands):
@@ -995,6 +1295,8 @@ class Quantity:
                 raise DomainError("division by a quantity of nominal value 0")
             with np.errstate(all="ignore"):
                 d = _rules.div(self._v, o._v)
+            if not _rules.div_ok(self._v, o._v):
+                return _binary_slow(self, o, d[0], *_rules.div_ext(self._v, o._v))
             return _binary(self, o, *d)
         if _is_number(o):
             c = float(o)
@@ -1012,6 +1314,9 @@ class Quantity:
             c = float(o)
             with np.errstate(all="ignore"):
                 f, _, fy, _, _, fyy = _rules.div(c, self._v)
+            if not _rules.div_ok(c, self._v):
+                D = _rules.div_ext(c, self._v)
+                return _unary_slow(self, f, D[1], D[4])
             return _unary(self, f, fy, fyy)
         if _is_arraylike(o):
             return self._delegate(np.true_divide, o, self)
@@ -1027,6 +1332,10 @@ class Quantity:
                 raise DomainError("x ** y with an exponent carrying errors requires x > 0")
             with np.errstate(all="ignore"):
                 d = _rules.pow_qq(self._v, o._v)
+            if not _rules.pow_qq_ok(self._v, o._v, d):
+                D = _ext_or_none(_rules.pow_qq_ext, self._v, o._v, operands=(self, o))
+                if D is not None:
+                    return _binary_slow(self, o, d[0], *D)
             return _binary(self, o, *d)
         if _is_number(o):
             return _pow_number(self, float(o))
@@ -1042,6 +1351,10 @@ class Quantity:
             lb = math.log(b)
             with np.errstate(all="ignore"):
                 f = np.power(b, self._v)
+            if not _rules.rpow_ok(b, self._v, f):
+                D = _ext_or_none(_rules.rpow_ext, b, self._v, operands=(self,))
+                if D is not None:
+                    return _unary_slow(self, f, *D)
             return _unary(self, f, f * lb, f * lb * lb)
         if _is_arraylike(o):
             return self._delegate(np.power, o, self)
@@ -1145,6 +1458,13 @@ def _new_div_number(x: Quantity, c: float) -> Quantity:
     """x / c, c a non-zero number: exact, no curvature. The value is computed as x.value / c (not x.value·(1/c))."""
     m = x._m
     inv = 1.0 / c
+    if not _ext.normal(inv):  # c beyond 2^1022 or subnormal: 1/c would lose digits or overflow; divide instead
+        div = lambda d: {k: w for k, w in ((k, v / c) for k, v in d.items()) if w}  # noqa: E731
+        s = div(x._s)
+        if m._order == 1:
+            return _new(m, x._v / c, s, None, _EMPTY, None, None)
+        return _new(m, x._v / c, s, x._a / c if x._a else 0.0, x._z, div(x._beta) if m._bb else None,
+                    div(x._kappa) if m._bb else None)
     s = _scale(inv, x._s)
     if m._order == 1:
         return _new(m, x._v / c, s, None, _EMPTY, None, None)
@@ -1235,7 +1555,16 @@ def gamma_via_bias(f, g=None) -> float:
     p = f * g
     fv, fa = (f._v, f._a) if isinstance(f, Quantity) else (float(f), 0.0)
     gv, ga = (g._v, g._a) if isinstance(g, Quantity) else (float(g), 0.0)
-    return p._a - fv * ga - gv * fa
+    t1, t2 = fv * ga, gv * fa
+    r = p._a - t1 - t2
+    if _isfinite(r) and _ext.regular(t1) and _ext.regular(t2):
+        return r
+    # a product beyond the range (f A[g] = −2^1200 and g A[f] = 2^1200 cancel): the three terms with their exponents,
+    # summed exactly
+    r = _ext.xval(_ext.xsum([_ext.xf(p._a), _ext.xprod(_ext.xf(-fv), _ext.xf(ga)), _ext.xprod(_ext.xf(-gv), _ext.xf(fa))]))
+    if not _isfinite(r):
+        raise NonFiniteError("gamma_via_bias is not finite (overflow)")
+    return r
 
 
 def _collect(seq) -> tuple[Model | None, list]:
@@ -1279,15 +1608,61 @@ def covariance_matrix(seq) -> np.ndarray:
         M = 0.5 * (M + M.T)
     if not np.all(np.isfinite(M)):
         raise NonFiniteError("the covariance matrix is not finite (overflow)")
+    return _exact_small_entries(M, S, sharps)
+
+
+def _rows_as_sharps(S: np.ndarray) -> list:
+    """The rows of a dense matrix of sharps as sparse sharps (column index → coefficient), for ``_exact_small_entries``."""
+    return [{int(j): float(row[j]) for j in np.flatnonzero(row)} for row in S]
+
+
+def _exact_small_entries(M: np.ndarray, S: np.ndarray, sharps: list) -> np.ndarray:
+    """Γ[q_i, q_j] recomputed exactly (module _ext) where it is below k·2^-1000 (k sources) while the sharps have
+    entries below 2^-511, whose products can have underflowed (a normal sum of subnormal products)."""
+    if S.size == 0:
+        return M
+    a = np.abs(S)
+    if not np.any((a > 0.0) & (a < _HALF_TINY)):
+        return M
+    small = np.argwhere(np.abs(M) < S.shape[1] * _SMALL_SUM)
+    if small.size == 0:
+        return M
+    M = np.array(M)
+    for i, j in small:
+        if i <= j:
+            M[i, j] = M[j, i] = _ext.xval(_ext.xdot(sharps[i], sharps[j]))
     return M
 
 
 def correlation_matrix(seq) -> np.ndarray:
     """Matrix of correlations of the errors. A quantity without error gives nan on its row (NumPy RuntimeWarning)."""
-    C = covariance_matrix(seq)
+    _, sharps = _collect(seq)
+    S = _sharp_matrix(sharps)
+    with np.errstate(all="ignore"):
+        C = S @ S.T
+        C = 0.5 * (C + C.T)
     d = np.sqrt(np.diag(C))
-    R = C / np.outer(d, d)
-    idx = np.flatnonzero(d > 0)
+    nz = np.any(S != 0.0, axis=1)
+    aS = np.abs(S)
+    small = float(np.min(aS, where=aS != 0.0, initial=np.inf))
+    if np.any(nz & ~((d >= 2.0**-480) & (d <= 2.0**480))) or small < 2.0**-480:
+        # errors whose Γ, a product d_i d_j, or a product of two sharps S_ik S_jk (a cross term of the covariance,
+        # which can underflow while the correlation is normal) leaves the normal range: the rows of the sharps are
+        # normalised first (scaled norms, as for std), which gives the same correlations without any intermediate
+        # out of range
+        M = np.max(np.abs(S), axis=1, keepdims=True)
+        Sn = S / np.where(M > 0, M, 1.0)
+        Sn = Sn / np.where(nz, np.sqrt(np.sum(Sn * Sn, axis=1)), 1.0)[:, None]
+        R = Sn @ Sn.T
+        R = 0.5 * (R + R.T)
+        R = _exact_small_entries(R, Sn, _rows_as_sharps(Sn))   # a normal sum of products that underflowed one by one
+        R[~nz, :] = np.nan
+        R[:, ~nz] = np.nan
+    else:
+        if not np.all(np.isfinite(C)):
+            raise NonFiniteError("the covariance matrix is not finite (overflow)")
+        R = _exact_small_entries(C, S, sharps) / np.outer(d, d)
+    idx = np.flatnonzero(nz)
     R[idx, idx] = 1.0
     return R
 
@@ -1333,8 +1708,25 @@ def _variance_breakdown(m: Model, s: dict, by: str) -> dict:
         return {m._src_names[k]: c * c for k, c in sorted(s.items())}
     per: dict[int, list] = {}
     for k, c in s.items():
-        per.setdefault(m._src_group[k], []).append(c * c)
-    return {m._grp_names[g]: math.fsum(v) for g, v in sorted(per.items())}
+        per.setdefault(m._src_group[k], []).append(c)
+    out = {}
+    for g, cs in sorted(per.items()):
+        try:
+            r = math.fsum(c * c for c in cs)
+        except OverflowError:               # the partial sums leave the range: the sum itself does (squares)
+            r = math.inf
+        if _lost_squares(r, cs):            # a normal sum of squares that underflowed one by one
+            r = _ext.xval(_ext.xsq(cs))
+        out[m._grp_names[g]] = r
+    return out
+
+
+def _fsum_ext(v: list) -> float:
+    """math.fsum, or the exact sum where its partial sums leave the range (the sum itself may not)."""
+    try:
+        return math.fsum(v)
+    except OverflowError:
+        return _ext.xval(_ext.xsum([_ext.xf(c) for c in v]))
 
 
 def _bias_breakdown(m: Model, beta: dict, kappa: dict, by: str) -> dict:
@@ -1345,5 +1737,5 @@ def _bias_breakdown(m: Model, beta: dict, kappa: dict, by: str) -> dict:
     per: dict[int, list] = {}
     for k, c in kappa.items():
         per.setdefault(m._src_group[k], []).append(c)
-    out.update({m._grp_names[g]: math.fsum(v) for g, v in sorted(per.items())})
+    out.update({m._grp_names[g]: _fsum_ext(v) for g, v in sorted(per.items())})
     return out
