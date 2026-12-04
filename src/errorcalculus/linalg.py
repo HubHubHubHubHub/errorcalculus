@@ -24,11 +24,13 @@ factorisation with partial pivoting holds with ``|L| |U|`` in place of ``|a|``, 
 backward error up to 2^-30 is accepted as it is (the result of 0.1.3, bit for bit). Each solve is checked by its
 componentwise backward error against a as given: where it exceeds 2^-30 (a factorisation that lost a component,
 entries of S that underflowed, a right-hand side out of range), the solution is refined from an exact residual
-(``_Equilibrated._refine``); a solution that the refinement does not settle (up to order 32 it is refined in rational
-arithmetic) is refused by :class:`~errorcalculus.NonFiniteError`: a refined solution is returned only with an exact
-componentwise backward error of at most 2^-30 against the right-hand side as formed, or, above order 32 and for a
-matrix of ordinary scale, an exact normwise one (a solution accepted by the floating-point check carries an estimated
-ω).
+(``_Equilibrated._refine``). Up to order 32 (16 for a column with an entry out of range), and above while the exact
+elimination stays cheap (sparse integer matrices of order 64, say), such a column is replaced by the exact solution
+of the system as formed, rounded once per entry: each entry is the floating-point number nearest to it, an exact zero
+is 0. Beyond, it is refined by the factorisation, and a column that does not settle is refused by
+:class:`~errorcalculus.NonFiniteError`: it is returned only with an exact componentwise backward error of at most
+2^-30 against the right-hand side as formed, or, for a matrix of ordinary scale, an exact normwise one (a solution
+accepted by the floating-point check carries an estimated ω).
 Near the
 threshold the decision can depend on the BLAS library (κ_s is computed in floating point). Every computation
 (value, sharp, bias) is done on S and scaled back
@@ -42,7 +44,6 @@ valid at d = 0 will come later).
 from __future__ import annotations
 
 import math
-from fractions import Fraction
 
 import numpy as np
 
@@ -69,13 +70,13 @@ _OMEGA = 2.0**-30           # componentwise backward error of a solve above whic
                             # result, bit for bit as in 0.1.3)
 _SETTLED = 2.0**-50         # a componentwise backward error this small ends the refinement
 _REFINE_STEPS = 8
-_EXACT_N = 8              # up to this order, a correction of the refinement is a⁻¹ r in rational arithmetic
-_RETRY_N = (32, 16)       # above it, a column the factorisation does not settle is refined again with a⁻¹ r, up to
-#                           these orders (a column in range; a column with an entry, a term or a product out of range)
-
-
-class _Retry(Exception):
-    """Internal: the refinement by the factorisation did not settle; refine again with the exact correction."""
+_EXACT_N = 8              # up to this order, a column sent to the refinement is solved exactly, whatever the cost
+_RETRY_N = (32, 16)       # and up to these orders too (columns in range; a column with an entry, a term or a product
+#                           out of range): the orders at which earlier versions refined in rational arithmetic
+_EXACT_BUDGET = 4.0e6     # above them, solved exactly while n³ (1 + (L/1000)²) stays below this (L: the bit size
+#                           bound of det S, ``_Equilibrated._exact_affordable``), about 2 s at most for the exact
+#                           elimination (sparse integer matrices up to order 96 or so, dense ones up to about 48);
+#                           else refined in floating point
 _GROUP = 64               # width (in binary orders of magnitude) of a group of rows of a residual solved together
 
 
@@ -101,6 +102,25 @@ def _split26(m: np.ndarray) -> tuple:
     return hi, m - hi
 
 
+def _outer(spec: str, A: np.ndarray, B: np.ndarray, op=np.multiply) -> np.ndarray:
+    """``np.einsum(spec, A, B)`` for a spec that keeps every index (no sum), by broadcasting: each entry is then one
+    product A·B (or, with ``op=np.add``, one sum A + B), the same bits as einsum, at a fraction of its cost on integers
+    and on large arrays."""
+    ins, out = spec.split("->")
+    sa, sb = ins.split(",")
+    if "." in spec or not set(sa + sb) <= set(out) or len(set(sa)) < len(sa) or len(set(sb)) < len(sb):
+        if op is np.multiply:
+            return np.einsum(spec, A, B)
+        raise ValueError(spec)                         # pragma: no cover - every spec of this module keeps its indices
+
+    def place(X, s):
+        order = sorted(s, key=out.index)
+        Xt = np.transpose(X, [s.index(c) for c in order])
+        return Xt.reshape([Xt.shape[order.index(c)] if c in s else 1 for c in out])
+
+    return op(place(A, sa), place(B, sb))
+
+
 class _Prod(tuple):
     """A term (sign, mantissas, exponents, axes) of ``_Equilibrated.product``: its mantissas are the products of the
     mantissas of two factors, rounded, for the floating-point sums. ``_exact_rows`` uses the products themselves, as
@@ -116,7 +136,7 @@ class _Prod(tuple):
         sign, _, expo, axes = self
         hM, lM = _split26(mM)
         hV, lV = _split26(mV)
-        return [(sign, np.einsum(spec, u, w), expo, axes) for u in (hM, lM) for w in (hV, lV)]
+        return [(sign, _outer(spec, u, w), expo, axes) for u in (hM, lM) for w in (hV, lV)]
 
 
 class _Equilibrated:
@@ -181,8 +201,8 @@ class _Equilibrated:
         products of mantissas and sums of exponents (row scaling included), summed over ``axes`` by ``solve_terms``."""
         mM, eM = np.frexp(M)
         mV, eV = V if isinstance(V, tuple) else np.frexp(V)      # V as a float array, or as pairs (mantissa, exponent)
-        mant = np.einsum(spec, mM, mV)
-        expo = np.einsum(spec, eM, np.ones_like(eV)) + np.einsum(spec, np.ones_like(eM), eV)
+        mant = _outer(spec, mM, mV)
+        expo = _outer(spec, eM, eV, np.add)
         expo += self.er.reshape((-1,) + (1,) * (expo.ndim - 1)).astype(expo.dtype)
         t = _Prod((sign, mant, expo, axes))
         t.factors = (mM, mV, spec)           # the exact products, for the exact sums (``_exact_rows``)
@@ -196,44 +216,44 @@ class _Equilibrated:
         X = self._solve_once(*terms, stats=st)
         if X.size == 0:
             return (X, np.zeros(X.shape, dtype=np.int64)) if pairs else X
-        try:
-            XM, XE = self._refine(terms, X, st)
-        except _Retry:
-            XM, XE = self._refine(terms, X, st, exact=True)
+        XM, XE = self._refine(terms, X, st)
         if pairs:
             return XM, XE
         return np.ldexp(XM, np.clip(XE, -4000, 4000).astype(np.int32))
 
-    def _refine(self, terms, X: np.ndarray, st: dict, exact: bool = False) -> tuple:
-        """Iterative refinement where the solve lost digits. The factorisation of S has its own pivots, which can differ
+    def _refine(self, terms, X: np.ndarray, st: dict) -> tuple:
+        """Refinement where the solve lost digits. The factorisation of S has its own pivots, which can differ
         from those of a in its own units: an entry of the right-hand side can then be swamped by those of other rows,
         and a component of the solution (the largest one in the units of a, say) loses all its digits, while the
         residual stays small next to |S||y| only in the norm. And an entry of S far below its row can underflow, so that
         S is no longer D₁ a D₂. The residual is therefore taken against a itself: r = D₁R − (D₁aD₂) y, y = D₂⁻¹X, each
         product formed from the mantissas and exponents of a_ij and X_j, each product of mantissas as four exact
-        products of halves (``_split26``): the residual of the right-hand side as formed is exact. Its componentwise backward error,
-        ω_i = |r_i| / (|D₁aD₂||y| + |D₁R|)_i, is first estimated in floating point, from the plain sums of D₁R and
-        from S y (one matrix product): where it is at most 2^-30, no term, entry of y or product S_ij y_j lies beyond
-        2^±1000, and no entry of S underflowed (``lost``), as for most ordinary inputs, X is returned as it is (bit
-        for bit). Elsewhere the residual
-        and the denominators of ω are computed exactly (integers, ``_exact_rows``), the solution of the residual is
-        added to X, and so on (the iterative refinement of LAPACK's xGERFS, with an exact residual). The correction is
-        a⁻¹ r in rational arithmetic up to order 8 (``_solve_exact``: an approximate S⁻¹ need not contract where
-        entries of S underflowed), else S⁻¹ r with the rows of r grouped by scale (``_solve_by_scales``). X is kept as
-        pairs (mantissas, exponents), and returned as such. Up to order 8 the correction is computed from the exact
-        residual itself, not rounded: X plus the correction is then the exact solution, rounded once per entry. The
-        refinement stops when ω ≤ 2^-50, when the correction no longer changes X, or when ω ≤ 2^-30 no longer halves.
-        A column that does not settle (a correction that leaves it unchanged while ω > 2^-30, 8 steps without stopping,
-        or a final exact check above 2^-30) is refined again with the exact correction (``exact``), up to order 32 if
-        it was sent here by the floating-point check alone (no entry, term or product out of range), up to order 16
-        otherwise: above order 8 the correction by the factorisation is rounded to 53 bits, and ω can stay near 1 in
-        a row whose exact terms all vanish (a component that is exactly 0, computed as 1e-17). Beyond these orders, or
-        if the exact correction does not settle either, it raises :class:`~errorcalculus.NonFiniteError`, unless it
-        was sent here by the floating-point check alone and either the result of the factorisation has an exact ω of
-        at most 2^-30 (that result is then returned as it is, as in earlier versions), or, above order 32, the matrix
-        is of ordinary scale (its non-zero entries within a factor 2^100 of each other) and the refined column has an
-        exact normwise backward error max_i |r_i| / max_i (|D₁R| + |S||y|)_i of at most 2^-30 (it is then returned:
-        a normwise backward error of at most 2^-30 is guaranteed, the error measured is at the level of ε)."""
+        products of halves (``_split26``): the residual of the right-hand side as formed is exact. Its componentwise
+        backward error, ω_i = |r_i| / (|D₁aD₂||y| + |D₁R|)_i, is first estimated in floating point, from the plain sums
+        of D₁R and from S y (one matrix product): where it is at most 2^-30, no term, entry of y or product S_ij y_j
+        lies beyond 2^±1000, and no entry of S underflowed (``lost``), as for most ordinary inputs, X is returned as it
+        is (bit for bit). Elsewhere the residual and the denominators of ω are computed exactly (integers,
+        ``_exact_rows``).
+
+        **Exact path** (``_exact_affordable``: always up to order 32, 16 for a column with an entry, a term or a
+        product out of range, and above while the exact elimination is cheap enough): each column sent here is replaced
+        by the exact solution a⁻¹ R of the system as formed (R summed exactly), a⁻¹ applied in integers (``_adj``:
+        fraction-free elimination of the integer form of S, done once per matrix), rounded once per entry
+        (``_exact_columns``). Each entry is then the floating-point number nearest to it (as a pair, beyond the range),
+        an exact zero included (+0): no residual and no further check are needed.
+
+        **Floating-point path** (above these bounds): the solution of the residual by the factorisation, the rows of r
+        grouped by scale (``_solve_by_scales``), is added to X, and so on (the iterative refinement of LAPACK's xGERFS,
+        with an exact residual), X kept as pairs (mantissas, exponents). The refinement stops when ω ≤ 2^-50, when the
+        correction no longer changes X, or when ω ≤ 2^-30 no longer halves. A column that does not settle (a
+        correction that leaves it unchanged while ω > 2^-30, 8 steps without stopping, or a final exact check above
+        2^-30) raises :class:`~errorcalculus.NonFiniteError`, unless it was sent here by the floating-point check alone
+        (no entry, term or product out of range) and either the result of the factorisation has an exact ω of at most
+        2^-30 (that result is then returned as it is, as in earlier versions), or the matrix is of ordinary scale (its
+        non-zero entries within a factor 2^100 of each other) and the refined column has an exact normwise backward
+        error max_i |r_i| / max_i (|D₁R| + |S||y|)_i of at most 2^-30 (it is then returned: a normwise backward error of
+        at most 2^-30 is guaranteed; the correction by the factorisation is rounded to 53 bits, and a component that is
+        exactly 0 can come out as a noise far below the others)."""
         rest = X.ndim - 1
         ecs = self.ec.astype(np.int64).reshape((-1,) + (1,) * rest)
         mS, eS = np.frexp(self.a)                    # D₁ a D₂ from the entries of a: exact, even where S underflowed
@@ -286,8 +306,6 @@ class _Equilibrated:
             # them (a column in range can still be wrong: entries of S that underflowed in their row, or the growth of
             # the factorisation)
             fail = cols & ~(soft & (om0[0] <= _OMEGA))
-            if np.any(fail) and not exact and self.n > _EXACT_N and self._inv_exact_cheap(fail, soft):
-                raise _Retry
             # above order 32 (no exact correction), a column in range of a matrix of ordinary scale: kept as refined
             # where its normwise backward error is small (an exact 0 computed as 1e-17 keeps ω near 1 in its row)
             nw = np.zeros(fail.shape, dtype=bool)
@@ -310,21 +328,29 @@ class _Equilibrated:
 
         allt = list(terms) + sy(XM, XE)
         nt = len(terms)
-        # the denominator of ω: |D₁R| + |D₁aD₂||y|, with D₁R the right-hand side as formed, summed exactly once (the
-        # absolute values of its terms would overstate it where they cancel: ω ≈ 1 accepted as ω ≈ 2^-400)
-        RM, RE = self._exact_rows(list(terms), bad)
+        # the right-hand side as formed, D₁R, summed exactly (``xr``: the exact sums), once: the denominator of ω,
+        # |D₁R| + |D₁aD₂||y| (the absolute values of its terms would overstate it where they cancel: ω ≈ 1 accepted as
+        # ω ≈ 2^-400), and the exact path
+        xr: dict = {}
+        RM, RE = self._exact_rows(list(terms), bad, keep=xr)
         rabs = (1.0, np.abs(RM), RE, ())
+        if self._exact_affordable(bad, soft):
+            # the exact path: each column sent here is replaced by the exact solution a⁻¹R of the system as formed,
+            # rounded once per entry: the floating-point number nearest to it, an exact zero included (no residual,
+            # no further check)
+            XMn, XEn = self._exact_columns(RM, xr, bad)
+            return np.where(bad[None], XMn.reshape(XM0.shape), XM0), np.where(bad[None], XEn.reshape(XE0.shape), XE0)
 
         def asy(XM, XE):                            # the terms |D₁aD₂||y| (rounded products: a denominator)
             return (1.0, np.abs(np.einsum("ij,j...->ij...", mS, XM)), eS + (XE - ecs)[None], (1,))
+
         # X is refined as pairs (mantissa, exponent): an entry of the solution beyond the range (x₃ = −2^-1219, say)
         # is kept, so that the entries that depend on it (x₁ = −2^1010 x₃ = 2^-209) come out right; the floats are
         # formed at the end
         first = bad.copy()
         last = np.full(bad.shape, math.inf)        # per column: each column of X settles on its own
         for _ in range(_REFINE_STEPS):
-            xr: dict = {}                           # the exact residual (integers), for the exact correction
-            EM, EE = self._exact_rows(allt, bad, keep=xr)
+            EM, EE = self._exact_rows(allt, bad)
             DM, DE = self._exact_rows([rabs, asy(XM, XE)], bad)
             with np.errstate(all="ignore"):
                 om = np.where(DM != 0.0, np.ldexp(np.abs(EM) / np.where(DM != 0.0, DM, 1.0),
@@ -336,10 +362,7 @@ class _Equilibrated:
             if not np.any(bad):
                 break
             parts: list = []
-            if (self.n <= _EXACT_N or exact) and self._inv_exact() is not None:
-                self._solve_exact(EM, EE, bad, ecs, parts, xr)
-            else:
-                self._solve_by_scales(EM, EE, parts)
+            self._solve_by_scales(EM, EE, parts)
             XMn, XEn = self._add_parts(XM, XE, parts, bad)
             if not np.all(np.isfinite(XMn)):
                 return np.where(first[None], XMn, XM0), XE0   # refused by the caller (not finite)
@@ -417,60 +440,109 @@ class _Equilibrated:
         av = np.abs(self.a[self.a != 0])
         return bool(av.size) and bool(av.max() <= 2.0**100 * av.min())
 
-    def _inv_exact_cheap(self, fail, soft) -> bool:
-        """Whether the exact correction is tried for the failing columns ``fail`` (order bound by ``_RETRY_N``)."""
-        return self.n <= (_RETRY_N[0] if not np.any(fail & ~soft) else _RETRY_N[1])
-
-    def _inv_exact(self):
-        """a⁻¹ in rational arithmetic (Gauss–Jordan on the exact entries of a), computed once; None if a is singular."""
-        if not hasattr(self, "_ainv"):
+    def _zform(self) -> tuple:
+        """S = D₁aD₂ exactly, as integers: S = diag(2^lo) Z, Z an integer matrix (each entry of a is an integer times a
+        power of 2; each row is brought to its lowest power), computed once; with the bit length of the largest entry
+        of each row of Z. Exact even where the floats of S underflowed."""
+        if not hasattr(self, "_z"):
             n = self.n
-            M = [[Fraction(float(v)) for v in row] + [Fraction(int(i == j)) for j in range(n)]
-                 for i, row in enumerate(self.a)]
-            self._ainv = None
-            for c in range(n):
-                piv = next((r for r in range(c, n) if M[r][c] != 0), None)
-                if piv is None:
-                    return None
-                M[c], M[piv] = M[piv], M[c]
-                pv = M[c][c]
-                M[c] = [v / pv for v in M[c]]
-                for r in range(n):
-                    if r != c and M[r][c] != 0:
-                        f = M[r][c]
-                        M[r] = [v - f * w for v, w in zip(M[r], M[c])]
-            self._ainv = [row[n:] for row in M]
-        return self._ainv
+            mS, eS = np.frexp(self.a)
+            eS = eS.astype(np.int64) + self.er.astype(np.int64)[:, None] + self.ec.astype(np.int64)[None, :]
+            Z, lo, w = [], [], []
+            for i in range(n):
+                ents = []
+                for j in np.flatnonzero(mS[i]).tolist():
+                    s, t = _ext._int53(float(mS[i, j]), int(eS[i, j]))
+                    tz = (s & -s).bit_length() - 1             # trailing zero bits: an integer matrix stays small
+                    ents.append((j, s >> tz, t + tz))
+                low = min(t for _, _, t in ents)
+                row = [0] * n
+                for j, s, t in ents:
+                    row[j] = s << (t - low)
+                Z.append(row)
+                lo.append(low)
+                w.append(max(abs(v).bit_length() for v in row))
+            self._z = (Z, lo, w)
+        return self._z
 
-    def _solve_exact(self, EM, EE, bad, ecs, parts, exact=None) -> None:
-        """X-units correction a⁻¹ D₁⁻¹ r for r = EM·2^EE (D₁ units), in rational arithmetic, rounded once per entry
-        (pairs, left in ``parts``); ``exact`` maps (row, column) to the residual as an exact integer multiple of a power
-        of 2, used in place of its rounding, so that X plus the correction is the exact solution. Used by the refinement up to order ``_EXACT_N``: an approximate S⁻¹ need not
-        contract where entries of S = D₁aD₂ underflowed (a row of a spanning more than the range), the exact one
-        does, in one step."""
-        Ai = self._inv_exact()
+    def _exact_affordable(self, bad, soft) -> bool:
+        """Whether the columns ``bad`` are solved exactly (``_exact_columns``): always up to order ``_EXACT_N``, and up
+        to the orders ``_RETRY_N``; above them, while the estimated cost of the exact elimination stays within
+        ``_EXACT_BUDGET``: n³ (1 + (L/1000)²), L = Σ_i (bits of row i of Z) + n log₂ n bounding the bits of det Z
+        (Hadamard), the size of the integers of the elimination."""
         n = self.n
-        EMf, EEf = EM.reshape(n, -1), EE.reshape(n, -1)
-        DM = np.zeros(EMf.shape)
-        DE = np.zeros(EMf.shape, dtype=np.int64)
-        for r in np.flatnonzero(bad.ravel()).tolist():
-            col = EMf[:, r]
-            if not np.all(np.isfinite(col)):           # a residual that is not finite: so is the correction
-                DM[:, r] = np.nan
+        if n <= _EXACT_N or n <= (_RETRY_N[0] if not np.any(bad & ~soft) else _RETRY_N[1]):
+            return True
+        _, _, w = self._zform()
+        L = sum(w) + n * n.bit_length()
+        return float(n) ** 3 * (1.0 + (L / 1000.0) ** 2) <= _EXACT_BUDGET
+
+    def _adj(self) -> tuple:
+        """(adj, d): Z⁻¹ = adj / d, in integers, by the fraction-free Gauss–Jordan elimination (Bareiss: each step
+        divides exactly by the previous pivot, so that the integers stay of the size of the minors of Z, without any
+        greatest common divisor), computed once. :class:`~errorcalculus.DomainError` if Z is singular: its
+        floating-point condition number was accepted, but the exact matrix has no inverse."""
+        if not hasattr(self, "_adjd"):
+            Z, _, _ = self._zform()
+            n = self.n
+            M = [Z[i][:] + [int(i == j) for j in range(n)] for i in range(n)]
+            prev = 1
+            for k in range(n):
+                piv, best = -1, 0
+                for r in range(k, n):
+                    v = M[r][k]
+                    if v and (piv < 0 or abs(v).bit_length() < best):
+                        piv, best = r, abs(v).bit_length()
+                if piv < 0:
+                    raise DomainError("the matrix is singular (exactly: its exact elimination finds no pivot)")
+                if piv != k:
+                    M[k], M[piv] = M[piv], M[k]
+                Mk = M[k]
+                pk = Mk[k]
+                tail = Mk[k + 1:]
+                for i in range(n):
+                    if i == k:
+                        continue
+                    Mi = M[i]
+                    f = Mi[k]
+                    if f:
+                        Mi[k + 1:] = [(pk * u - f * v) // prev for u, v in zip(Mi[k + 1:], tail)]
+                    else:
+                        Mi[k + 1:] = [(pk * u) // prev for u in Mi[k + 1:]]
+                    Mi[k] = 0
+                    if i < k:
+                        Mi[i] = pk                     # the left block is pk·I on its first k + 1 columns
+                prev = pk
+            self._adjd = ([row[n:] for row in M], prev)
+        return self._adjd
+
+    def _exact_columns(self, RM, xr, cols) -> tuple:
+        """For the columns ``cols``: the exact solution a⁻¹R as pairs, rounded once per entry, from the right-hand side
+        as formed D₁R (``xr`` maps (row, column) to its exact sum, an integer times a power of 2; ``RM``, its rounding,
+        flags a sum that is not finite). a⁻¹R = D₂ S⁻¹ (D₁R), S⁻¹ = Z⁻¹ diag(2^-lo) = adj diag(2^-lo) / d. A column
+        whose right-hand side is not finite comes out not finite (refused by the caller); a zero entry is +0."""
+        adj, d = self._adj()
+        _, lo, _ = self._zform()
+        n = self.n
+        RMf = RM.reshape(n, -1)
+        XM = np.zeros(RMf.shape)
+        XE = np.zeros(RMf.shape, dtype=np.int64)
+        ec = [int(v) for v in self.ec]
+        for c in np.flatnonzero(cols.ravel()).tolist():
+            if not np.all(np.isfinite(RMf[:, c])):
+                XM[:, c] = np.nan
                 continue
-            rhs = []
+            rs = [(j, xr[(j, c)][0], int(xr[(j, c)][1]) - lo[j]) for j in range(n) if (j, c) in xr]
+            if not rs:
+                continue                                   # a zero right-hand side: x = 0
+            F = min(e for _, _, e in rs)
+            cs = [(j, s << (e - F)) for j, s, e in rs]
             for i in range(n):
-                x_ = exact.get((i, r)) if exact else None
-                if x_ is not None:
-                    rhs.append(Fraction(x_[0]) * Fraction(2) ** int(x_[1] - self.er[i]))
-                    continue
-                m_ = float(EMf[i, r])
-                rhs.append(Fraction(m_) * Fraction(2) ** int(EEf[i, r] - self.er[i]) if m_ else Fraction(0))
-            for i in range(n):
-                v = sum((Ai[i][j] * rhs[j] for j in range(n) if rhs[j]), Fraction(0))
-                if v:
-                    DM[i, r], DE[i, r] = _ext.xfrac(v)
-        parts.append((DM.reshape(EM.shape), DE.reshape(EE.shape), None))
+                row = adj[i]
+                t = sum(row[j] * s for j, s in cs if row[j])
+                if t:
+                    XM[i, c], XE[i, c] = _ext.xdiv(t, d, F + ec[i])
+        return XM, XE
 
     def _solve_by_scales(self, EM, EE, parts) -> None:
         """D₂ S⁻¹ r for r = EM·2^EE (D₁ units): the rows of r are grouped by order of magnitude (windows of 2^64 below

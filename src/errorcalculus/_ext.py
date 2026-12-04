@@ -111,7 +111,13 @@ def xsq(values) -> tuple:
 
 def xfrac(r) -> tuple:
     """A rational number (fractions.Fraction) as the pair nearest to it."""
-    n, d = r.numerator, r.denominator
+    return xdiv(r.numerator, r.denominator)
+
+
+def xdiv(n: int, d: int, e: int = 0) -> tuple:
+    """The pair nearest to (n/d)·2^e, for integers n and d ≠ 0 (rounded once, to nearest even)."""
+    if d < 0:
+        n, d = -n, -d
     if n == 0:
         return 0.0, 0
     neg = n < 0
@@ -120,5 +126,5 @@ def xfrac(r) -> tuple:
     q, rem = divmod(n << sh, d) if sh >= 0 else divmod(n, d << -sh)
     if rem:
         q |= 1
-    m, e = _round(q, -sh)
-    return (-m if neg else m), e
+    m, k = _round(q, e - sh)
+    return (-m if neg else m), k
