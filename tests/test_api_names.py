@@ -21,6 +21,7 @@ EXCEPTIONS = ["ErrorCalculusError", "ModelError", "ModelMismatchError", "Duplica
               "NonDifferentiableError", "NonFiniteError", "UnsupportedOperationError", "NotTrackedError",
               "NumericalDerivativeError", "TransportError", "ComparisonError", "UnsupportedDistributionError",
               "NumericalDerivativeWarning"]
+LIMITS_EXCEPTIONS = ["GermError", "LimitWarning"]      # layer 2, at the root too
 
 
 def test_names():
@@ -30,8 +31,13 @@ def test_names():
         assert hasattr(ec, n), n
         assert getattr(calc, n) is getattr(ec, n)
     assert len(CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS) + 1 == 60  # + __version__
-    for n in EXCEPTIONS:
+    for n in EXCEPTIONS + LIMITS_EXCEPTIONS:
         assert getattr(errs, n) is getattr(ec, n)
+    assert set(errs.__all__) == set(EXCEPTIONS + LIMITS_EXCEPTIONS)
+    assert set(ec.__all__) == set(calc.__all__) | set(LIMITS_EXCEPTIONS) | {"linalg", "compare", "limits",
+                                                                            "__version__"}
+    for n in LIMITS_EXCEPTIONS:
+        assert getattr(ec.limits, n) is getattr(ec, n)
     assert set(ec.linalg.__all__) == {"solve", "inv", "det"}
     # errorcalculus.compare: the three names of the root, plus three elementary functions
     assert set(cmp.__all__) == {"compare_methods", "Comparison", "MethodResult", "sigma_points", "monte_carlo",
@@ -52,13 +58,15 @@ def test_hierarchy():
     assert issubclass(ec.NumericalDerivativeWarning, UserWarning)
     for n in EXCEPTIONS[:-1]:
         assert issubclass(getattr(ec, n), ec.ErrorCalculusError)
+    assert issubclass(ec.GermError, ec.ErrorCalculusError) and issubclass(ec.GermError, ValueError)
+    assert issubclass(ec.LimitWarning, UserWarning)
 
 
 def test_exceptions_carry_their_public_name():
     """Tracebacks, the documentation and pickle name an exception by its public path, errorcalculus.<Name>."""
     import pickle
 
-    for n in EXCEPTIONS:
+    for n in EXCEPTIONS + LIMITS_EXCEPTIONS:
         cls = getattr(ec, n)
         assert cls.__module__ == "errorcalculus" and cls.__qualname__ == n
         e = pickle.loads(pickle.dumps(cls("message")))
@@ -68,7 +76,7 @@ def test_exceptions_carry_their_public_name():
 def test_source_of_an_exception_is_never_wrong():
     """Their __module__ is the package root, not the file that defines them: inspect.getsource does not find the
     source (documented in CONTRIBUTING.md). It must then raise, never return unrelated lines of __init__.py."""
-    for n in EXCEPTIONS:
+    for n in EXCEPTIONS + LIMITS_EXCEPTIONS:
         try:
             source = inspect.getsource(getattr(ec, n))
         except OSError:
@@ -85,7 +93,7 @@ def test_documentation_lists_every_exception():
     section = page.split("## Exceptions and warnings", 1)[1]
     listed = re.findall(r"^\.\. auto(?:exception|class):: errorcalculus\.(\w+)$", section, flags=re.MULTILINE)
     assert listed == errs.__all__
-    assert listed == EXCEPTIONS
+    assert [n for n in listed if n not in LIMITS_EXCEPTIONS] == EXCEPTIONS
 
 
 def test_documentation_names_every_public_name():
@@ -95,8 +103,10 @@ def test_documentation_names_every_public_name():
     directives = set(re.findall(r"^\.\. auto\w+:: errorcalculus\.(\w+)", page, flags=re.MULTILINE))
     elementary = set(re.findall(r"`(\w+)`", page.split("## Elementary functions", 1)[1].split("Each accepts", 1)[0]))
     assert elementary == set(FUNCTIONS)
-    missing = set(ec.__all__) - directives - elementary - {"__version__", "compare"}
+    missing = set(ec.__all__) - directives - elementary - {"__version__", "compare", "limits"}
     assert not missing, missing
+    for n in set(ec.limits.__all__) - set(LIMITS_EXCEPTIONS):
+        assert re.search(rf"^\.\. auto\w+:: errorcalculus\.limits\.{n}$", page, flags=re.MULTILINE), n
     members = re.search(r"automodule:: errorcalculus\.linalg\n   :members: (.+)$", page, flags=re.MULTILINE).group(1)
     assert set(members.split(", ")) == set(ec.linalg.__all__)
     for n in cmp.__all__:
