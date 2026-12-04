@@ -12,7 +12,7 @@ F♯   = Σᵢ ∂ᵢF · xᵢ♯                                    (the "sharp
 A[F] = Σᵢ ∂ᵢF A[xᵢ] + ½ Σᵢⱼ ∂ᵢⱼF Γ[xᵢ, xⱼ]
 ```
 
-> **Status: 0.1.3, alpha.** This is the first layer of the library (finite dimension). The API of the 0.x series is
+> **Status: 0.1.4, alpha.** This is the first layer of the library (finite dimension). The API of the 0.x series is
 > not stable: names and signatures may still change, and every change is listed in the [changelog](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/CHANGELOG.md).
 
 ## Install
