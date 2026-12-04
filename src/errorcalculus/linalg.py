@@ -24,7 +24,9 @@ factorisation with partial pivoting holds with ``|L| |U|`` in place of ``|a|``, 
 backward error up to 2^-30 is accepted as it is (the result of 0.1.3, bit for bit). Each solve is checked by its
 componentwise backward error against a as given: where it exceeds 2^-30 (a factorisation that lost a component,
 entries of S that underflowed, a right-hand side out of range), the solution is refined from an exact residual
-(``_Equilibrated._refine``). Near the
+(``_Equilibrated._refine``); a solution that the refinement does not settle (up to order 32 it is refined in rational
+arithmetic) is refused by :class:`~errorcalculus.NonFiniteError`, never returned with a backward error above 2^-30.
+Near the
 threshold the decision can depend on the BLAS library (κ_s is computed in floating point). Every computation
 (value, sharp, bias) is done on S and scaled back
 (a⁻¹R = D₂ S⁻¹ D₁ R; det through the exponents): without that, a = [[1, 1e20], [1, 1]] (κ_s = 1) would be solved
@@ -65,6 +67,12 @@ _OMEGA = 2.0**-30           # componentwise backward error of a solve above whic
 _SETTLED = 2.0**-50         # a componentwise backward error this small ends the refinement
 _REFINE_STEPS = 8
 _EXACT_N = 8              # up to this order, a correction of the refinement is a⁻¹ r in rational arithmetic
+_RETRY_N = (32, 16)       # above it, a column the factorisation does not settle is refined again with a⁻¹ r, up to
+#                           these orders (a column in range; a column with an entry, a term or a product out of range)
+
+
+class _Retry(Exception):
+    """Internal: the refinement by the factorisation did not settle; refine again with the exact correction."""
 _GROUP = 64               # width (in binary orders of magnitude) of a group of rows of a residual solved together
 
 
@@ -185,12 +193,15 @@ class _Equilibrated:
         X = self._solve_once(*terms, stats=st)
         if X.size == 0:
             return (X, np.zeros(X.shape, dtype=np.int64)) if pairs else X
-        XM, XE = self._refine(terms, X, st)
+        try:
+            XM, XE = self._refine(terms, X, st)
+        except _Retry:
+            XM, XE = self._refine(terms, X, st, exact=True)
         if pairs:
             return XM, XE
         return np.ldexp(XM, np.clip(XE, -4000, 4000).astype(np.int32))
 
-    def _refine(self, terms, X: np.ndarray, st: dict) -> tuple:
+    def _refine(self, terms, X: np.ndarray, st: dict, exact: bool = False) -> tuple:
         """Iterative refinement where the solve lost digits. The factorisation of S has its own pivots, which can differ
         from those of a in its own units: an entry of the right-hand side can then be swamped by those of other rows,
         and a component of the solution (the largest one in the units of a, say) loses all its digits, while the
@@ -210,10 +221,13 @@ class _Equilibrated:
         residual itself, not rounded: X plus the correction is then the exact solution, rounded once per entry. The
         refinement stops when ω ≤ 2^-50, when the correction no longer changes X, or when ω ≤ 2^-30 no longer halves.
         A column that does not settle (a correction that leaves it unchanged while ω > 2^-30, 8 steps without stopping,
-        or a final exact check above 2^-30) raises :class:`~errorcalculus.NonFiniteError` if it was sent here by an
-        entry, a term or a product out of range; a column sent here by the floating-point check alone keeps the result
-        of the factorisation, as in earlier versions: its ω can stay near 1 in a row whose exact terms all vanish (a
-        component that is exactly 0, computed as 1e-17), which no correction rounded to 53 bits brings to 0."""
+        or a final exact check above 2^-30) is refined again with the exact correction (``exact``), up to order 32 if
+        it was sent here by the floating-point check alone (no entry, term or product out of range), up to order 16
+        otherwise: above order 8 the correction by the factorisation is rounded to 53 bits, and ω can stay near 1 in
+        a row whose exact terms all vanish (a component that is exactly 0, computed as 1e-17). Beyond these orders, or
+        if the exact correction does not settle either, it raises :class:`~errorcalculus.NonFiniteError`, unless it
+        was sent here by the floating-point check alone and the result of the factorisation has an exact ω of at most
+        2^-30: that result is then returned as it is, as in earlier versions."""
         rest = X.ndim - 1
         ecs = self.ec.astype(np.int64).reshape((-1,) + (1,) * rest)
         mS, eS = np.frexp(self.a)                    # D₁ a D₂ from the entries of a: exact, even where S underflowed
@@ -258,10 +272,17 @@ class _Equilibrated:
         soft = (~(farY | np.asarray(st["out"]).reshape(-1) | np.asarray(st["wild"]).reshape(-1) | self.lost)
                 ).reshape(X.shape[1:])
 
+        om0: list = []                              # the exact ω of the factorisation's result (first step)
+
         def give_up(cols, first, bad):
-            # columns the refinement cannot settle: refused, unless each was sent here by the floating-point check alone,
-            # and then returned as the factorisation gave them
-            if np.any(cols & ~soft):
+            # columns the refinement cannot settle: refused, unless each was sent here by the floating-point check alone
+            # and the factorisation's result is accurate (exact ω ≤ 2^-30), and then returned as the factorisation gave
+            # them (a column in range can still be wrong: entries of S that underflowed in their row, or the growth of
+            # the factorisation)
+            fail = cols & ~(soft & (om0[0] <= _OMEGA))
+            if np.any(fail) and not exact and self.n > _EXACT_N and self._inv_exact_cheap(fail, soft):
+                raise _Retry
+            if np.any(fail):
                 raise NonFiniteError("the solution does not settle to working precision (iterative refinement)")
             return first & ~cols, bad & ~cols
 
@@ -287,11 +308,13 @@ class _Equilibrated:
                 om = np.where(DM != 0.0, np.ldexp(np.abs(EM) / np.where(DM != 0.0, DM, 1.0),
                                                   np.clip(EE - DE, -4000, 4000).astype(np.int32)), 0.0)
             omega = np.max(om, axis=0)              # (columns)
+            if not om0:
+                om0.append(np.where(bad, omega, 0.0))
             bad = bad & ~(omega <= _SETTLED)
             if not np.any(bad):
                 break
             parts: list = []
-            if self.n <= _EXACT_N and self._inv_exact() is not None:
+            if (self.n <= _EXACT_N or exact) and self._inv_exact() is not None:
                 self._solve_exact(EM, EE, bad, ecs, parts, xr)
             else:
                 self._solve_by_scales(EM, EE, parts)
@@ -366,6 +389,10 @@ class _Equilibrated:
                 else:
                     XM2[i, r], XE2[i, r] = 0.0, 0
         return XM2.reshape(XM.shape), XE2.reshape(XE.shape)
+
+    def _inv_exact_cheap(self, fail, soft) -> bool:
+        """Whether the exact correction is tried for the failing columns ``fail`` (order bound by ``_RETRY_N``)."""
+        return self.n <= (_RETRY_N[0] if not np.any(fail & ~soft) else _RETRY_N[1])
 
     def _inv_exact(self):
         """a⁻¹ in rational arithmetic (Gauss–Jordan on the exact entries of a), computed once; None if a is singular."""

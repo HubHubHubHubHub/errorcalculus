@@ -522,3 +522,72 @@ def test_hessian_through_solve_of_a_small_integer_matrix():
     _, H = ec.sensitivities(f, at=[0.0] * len(pos), hessian=True)
     H = np.asarray(H)
     assert np.all(np.isfinite(H)) and np.array_equal(H, H.T)
+
+
+# A 10×10 matrix whose entries span 2^-474 to 2^499, all normal: entries of the equilibrated matrix underflow within
+# their row, and the refinement by its factorisation does not settle; the factorisation's result has a sharp wrong by a
+# factor 1e21 (exact componentwise backward error 1).
+_SPAN10_A = [
+    ['0x1.556866ddd571ep+405', '-0x1.176d8eed8a055p-255', '0x0.0p+0', '0x1.0000000000000p-171', '0x1.0000000000000p+217', '0x1.f284e3db09e01p+498', '-0x1.8a4b3d1c87bcdp+415', '0x1.0000000000000p+266', '0x1.88f3334e81a2cp-354', '0x1.8344b6ace9f70p-269'],
+    ['0x1.1985f15d8d666p+53', '-0x1.7555fbf120271p+224', '0x1.44349f083fa82p+182', '0x0.0p+0', '-0x1.5bf68dda1dcc7p-344', '-0x1.0000000000000p-52', '-0x1.a1972160bfec2p+109', '-0x1.0000000000000p+294', '0x1.0000000000000p+321', '0x0.0p+0'],
+    ['-0x1.9716d90291fd2p+8', '-0x1.707032afe90c0p-40', '0x1.8c7f197917d74p-459', '0x1.0000000000000p-182', '0x1.a155087dce9c4p-336', '-0x1.927ac561be140p+32', '-0x1.f7a8a00daa868p-290', '0x0.0p+0', '0x1.0000000000000p+353', '0x0.0p+0'],
+    ['0x1.0000000000000p-58', '0x1.0000000000000p+297', '0x1.0000000000000p+101', '0x0.0p+0', '0x0.0p+0', '0x0.0p+0', '0x1.7e0b98935d09cp+77', '0x1.548a08db8aefep+311', '-0x1.0000000000000p+281', '-0x1.a0bfd9bb5a0fcp-375'],
+    ['0x1.0000000000000p-280', '0x1.0000000000000p-457', '-0x1.0000000000000p-198', '0x0.0p+0', '0x0.0p+0', '-0x1.39e1c3c871f3cp+276', '-0x1.f2b85535be460p-122', '0x1.ac29533720b1ep-475', '0x0.0p+0', '0x1.0000000000000p+123'],
+    ['-0x1.ab9179b0dcb48p-474', '0x0.0p+0', '-0x1.0000000000000p-166', '0x1.0000000000000p+414', '0x1.a62e35323574ep+51', '-0x1.3dfb272592f28p+77', '-0x1.0000000000000p+184', '0x0.0p+0', '-0x1.0000000000000p+139', '-0x1.36e15332a3cdep-134'],
+    ['0x1.739a3331a30bep-381', '-0x1.0000000000000p+108', '-0x1.0000000000000p-266', '0x0.0p+0', '-0x1.f7d65278ea88ap-152', '-0x1.0000000000000p-32', '0x1.91ba9d9899640p+224', '-0x1.a48396e6be77cp-141', '0x1.db39cd78187d9p-47', '-0x1.0000000000000p+256'],
+    ['-0x1.4f83b2c5078d5p+20', '0x1.0000000000000p-107', '0x1.33bddd272214cp+414', '-0x1.458a5913a2008p-258', '0x1.65946cbc93b9cp+87', '0x1.0000000000000p-293', '-0x1.0af6c2d1fdfa8p+441', '0x1.56c094f893e62p-394', '0x1.a302d16f755eep+332', '-0x1.e2ee124892943p-409'],
+    ['-0x1.0000000000000p+36', '-0x1.a15e3b7b66021p+19', '0x1.e463ec2400b33p+427', '-0x1.20eca81f83c36p+457', '0x1.0000000000000p+63', '0x0.0p+0', '0x1.0000000000000p+454', '0x0.0p+0', '0x0.0p+0', '0x1.0000000000000p+280'],
+    ['0x1.0000000000000p+209', '0x0.0p+0', '0x0.0p+0', '0x0.0p+0', '-0x1.0000000000000p-325', '-0x1.0000000000000p+276', '0x0.0p+0', '0x1.0000000000000p+120', '0x0.0p+0', '0x0.0p+0'],
+]
+_SPAN10_B = ['-0x1.434bc85ef403cp-469', '0x1.0000000000000p+188', '0x1.14bda6c6997b2p-191', '0x1.736215208b87ep+199', '0x1.0000000000000p-107', '-0x1.bdb4b1f5bb962p-37', '-0x1.0000000000000p-34', '0x0.0p+0', '-0x1.0000000000000p+376', '-0x1.0000000000000p+80']
+_SPAN10_SB = ['0x0.0p+0', '0x1.6e54d06e04ccep+203', '-0x1.0000000000000p+495', '0x0.0p+0', '0x1.8b8146fe2d80ep-464', '-0x1.0cb57fa12ebefp+39', '0x0.0p+0', '0x1.0000000000000p-59', '0x0.0p+0', '0x1.dcfbffbf57d66p-4']
+
+
+def test_solve_order_10_spanning_the_range_not_returned_wrong():
+    """Order 10, entries from 2^-474 to 2^499: the solve is returned right (value and sharps against exact rationals,
+    each component whose exact value is a normal number within 1e-13) or refused by name, never returned wrong."""
+    a = [[float.fromhex(v) for v in r] for r in _SPAN10_A]
+    b = [float.fromhex(v) for v in _SPAN10_B]
+    sb = [float.fromhex(v) for v in _SPAN10_SB]
+    n = len(a)
+    ai = _exact_inverse(a)
+    m = ec.Model(order=1)
+    qs = [m.input(b[i], std=abs(sb[i]), name=f"b{i}") if sb[i] else b[i] for i in range(n)]
+    try:
+        q = ec.linalg.solve(np.array(a), ec.array(qs))
+    except ec.NonFiniteError:
+        return
+    tiny = F(2.0**-1022)
+    for i in range(n):
+        x = sum((ai[i][j] * F(b[j]) for j in range(n)), F(0))
+        if abs(x) >= tiny:
+            assert abs(F(float(q.values[i])) - x) <= F(1e-13) * abs(x)
+        for j in range(n):
+            if sb[j]:
+                s = ai[i][j] * F(abs(sb[j]))
+                if abs(s) >= tiny:
+                    assert abs(F(q[i].sharp.get(f"b{j}", 0.0)) - s) <= F(1e-13) * abs(s), (i, j)
+
+
+def test_solve_of_wilkinson_growth_next_to_an_integer_block_not_returned_wrong():
+    """blockdiag(W_60, a_s): W_60 is Wilkinson's growth matrix (the factorisation gives x wrong by 3 where x = 1), a_s
+    a 6×6 integer matrix whose refinement does not settle by the factorisation: the W block is returned right, or the
+    solve is refused by name, never returned wrong."""
+    a_s = np.array([[2.0, 1.0, 0.0, 0.0, 2.0, -1.0], [0.0, 0.0, 0.0, 0.0, 2.0, 0.0], [0.0, 0.0, -1.0, 2.0, 2.0, 0.0],
+                    [1.0, -1.0, -2.0, 1.0, 0.0, 1.0], [3.0, 0.0, -3.0, -3.0, 0.0, 0.0], [2.0, 3.0, 0.0, -1.0, 0.0, 3.0]])
+    std_s = np.array([[0.0, 0.1, 0.0, 0.0, 0.1, 0.1], [0.0, 0.0, 0.0, 0.0, 0.1, 0.0], [0.0, 0.0, 0.0, 0.0, 0.1, 0.0],
+                      [0.0] * 6, [0.0, 0.0, 0.0, 0.1, 0.0, 0.0], [0.0, 0.0, 0.0, 0.1, 0.0, 0.1]])
+    b_s = [3.0, 0.0, 1.0, 1.0, 3.0, -3.0]
+    n, k = 60, 6
+    W = np.eye(n) - np.tril(np.ones((n, n)), -1)
+    W[:, -1] = 1.0
+    a, std = np.zeros((n + k, n + k)), np.zeros((n + k, n + k))
+    a[:n, :n], a[n:, n:], std[n:, n:] = W, a_s, std_s
+    m = ec.Model(order=1)
+    A = m.input_array(a, std=std)
+    b = np.concatenate([W @ np.ones(n), b_s])
+    try:
+        q = ec.linalg.solve(A, b)
+    except ec.NonFiniteError:
+        return
+    assert np.max(np.abs(q.values[:n] - 1.0)) <= 1e-13

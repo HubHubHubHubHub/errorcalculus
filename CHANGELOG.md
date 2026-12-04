@@ -16,9 +16,7 @@ signatures, and says so below.
   backward error, computed from the entries of the matrix as given; where it exceeds 2^-30, the solution is refined
   from an exact residual (the iterative refinement of LAPACK's xGERFS: each product of an entry and a component formed
   exactly, as integers), up to order 8 with the exact inverse applied to the exact residual, which gives the exact
-  solution rounded once. A refined solution is returned only after an exact check of its backward error. A column
-  with an entry, a term or a product out of range whose refinement does not settle raises `NonFiniteError`; a column
-  in range whose refinement does not settle keeps the result of the factorisation, as in 0.1.3.
+  solution rounded once. A refined solution is returned only after an exact check of its backward error. A column whose refinement does not settle is refined again with the exact inverse applied to the exact residual, up to order 32 (16 for a column with an entry, a term or a product out of range); beyond, or if it does not settle either, the solve raises `NonFiniteError`, unless the factorisation's result has an exact componentwise backward error of at most 2^-30.
 - `linalg.solve` and `inv`, extreme scales: a right-hand side 2^1000 times smaller than its row was solved from a
   subnormal number (value, standard deviation and bias 2.27 % off); a column of the right-hand side out of range is
   now summed exactly row by row, then split by linearity into bands of 2^1000, each solved with its own scaling, and a
@@ -41,8 +39,10 @@ signatures, and says so below.
   error exceeds 2^-30: those are refined. This happens at ordinary scales too, typically for small integer matrices
   whose solution has components that are exactly 0 (computed as 1e-17 by the factorisation, in a row whose exact
   terms all vanish): up to order 8, a refined column of `solve(a, a)` is then the column of the identity, exactly. On 18 000 such solves
-  measured against exact rationals, about a fifth change in their last bits, and no value comes out further from the
-  exact one; sharps and biases change at the level of their own rounding. The extended exponents of `summary` are used
+  up to order 6, measured against exact rationals, about a fifth change in their last bits, and no value comes out
+  further from the exact one; sharps and biases change at the level of their own rounding. Above order 8 the
+  correction by the factorisation is rounded: an entry that is exactly 0 can come out as a noise far below the other
+  entries (1e-33 next to 1) where 0.1.3 happened to give 0. The extended exponents of `summary` are used
   only where Γ or the norm of the sharp is out of the normal range.
 
 ### Known limitations
@@ -54,9 +54,12 @@ signatures, and says so below.
   `matmul` with products that underflow); terms of the bias of `wrap` that overflow and cancel raise `ValueError`
   from the float sum. Keeping the digits there, with a certified accuracy, is planned for a later version.
 - Where entries of the equilibrated matrix underflowed (a row of the matrix spanning more than the floating-point
-  range), the refinement of `linalg.solve` may not settle (above order 8 it corrects with the factorisation of that
-  matrix): the solve is then refused with `NonFiniteError`. Above order 8, a column in range whose refinement does not
-  settle keeps the result of the factorisation, with the accuracy of 0.1.3 (see the next point).
+  range), or above order 8 where a component that is exactly 0 is computed as a rounding noise, the refinement of
+  `linalg.solve` by the factorisation may not settle; it is then done again in rational arithmetic, up to order 32
+  (16 for a column with an entry out of range). Beyond these orders such a solve is refused with `NonFiniteError`
+  (Wilkinson's growth matrix of order 60 next to a small integer block, for instance), where 0.1.3 returned a result
+  that could be wrong. The rational arithmetic has a cost: about 0.5 s for `solve(a, a)` with a sparse integer
+  matrix of order 32, and from 2 to 14 s at order 12 to 16 when the entries span 2^±1000.
 - A solve whose componentwise backward error is at most 2^-30 is kept as the factorisation gives it, bit for bit as
   in 0.1.3: a small component can then be less accurate than n ε (|a⁻¹||a||x|)ᵢ, by up to the growth of the
   factorisation (the bound of LU with |L||U| in place of |a|), without an error. This is a rounding effect at
@@ -73,7 +76,9 @@ signatures, and says so below.
   components of a solution swamped after equilibration, solutions below the range, right-hand sides that cancel
   beyond the range or when formed, the refinement and its exact check, against exact rationals; `summary` with Γ out
   of range, `.std` beyond the largest float, contributions of a group whose sums overflow; small integer matrices
-  (solve, inv, `solve(a, a)` up to order 12, the Hessian of `sensitivities` through `solve`) against exact rationals.
+  (solve, inv, `solve(a, a)` up to order 12, the Hessian of `sensitivities` through `solve`) against exact rationals;
+  an order-10 matrix spanning 2^-474 to 2^499, and Wilkinson's growth matrix next to an integer block: right or
+  refused, never wrong.
 
 ## 0.1.3 — 2026-12-03
 

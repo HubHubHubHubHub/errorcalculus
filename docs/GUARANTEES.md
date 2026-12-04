@@ -55,9 +55,10 @@ of `compare_methods` (arguments, refusals, first order, inputs without error, re
   and `matmul` with products that underflow). Γ, the covariance matrix and the contributions are exactly rounded
   sums of products rounded one by one: a normal sum of products that underflowed one by one keeps only their digits.
   A result that is itself a subnormal number has fewer digits, as any subnormal number. The refinement of
-  `linalg.solve` may not settle where entries of the equilibrated matrix underflowed (above order 8 it corrects
-  with the factorisation of that matrix): the solve is then refused with `NonFiniteError`; above order 8, a column in
-  range whose refinement does not settle keeps the result of the factorisation. A determinant within a rounding error of the smallest normal number or of the
+  `linalg.solve` by the factorisation may not settle above order 8 (entries of the equilibrated matrix that
+  underflowed, a component that is exactly 0 computed as a rounding noise): it is then done again in rational
+  arithmetic, up to order 32 (16 for a column with an entry out of range); beyond, the solve is refused with
+  `NonFiniteError`, unless the factorisation's result has a componentwise backward error of at most 2^-30. A determinant within a rounding error of the smallest normal number or of the
   largest float may be refused with `NonFiniteError`.
 - **Near the singularity threshold** of `linalg`, κ_s is computed in floating point, and the decision may differ from
   one BLAS library to another. Below the threshold, each component of a result loses accuracy as any linear solve
