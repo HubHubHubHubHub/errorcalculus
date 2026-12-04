@@ -56,7 +56,7 @@ of `compare_methods` (arguments, refusals, first order, inputs without error, re
   one; its sharp, the linear part of its bias and their split are recomputed exactly in that case. The sign of a zero
   result is not guaranteed out of the ordinary range. The curvature of `det`,
   ½(tr² − tr(PP)), is computed in floating point at ordinary scales, with the accuracy of its larger term when they
-  cancel. The iterative refinement of `linalg.solve` may not settle where entries of the equilibrated matrix
+  cancel; summed with the exact curvature of a slice out of range, it enters with that rounding. The iterative refinement of `linalg.solve` may not settle where entries of the equilibrated matrix
   underflowed (above order 8 it corrects with the factorisation of that matrix): the solve is then refused with
   `NonFiniteError`; a refined solution is returned only after an exact check of its backward error. `x ** p` and `x ** y` raise `NonFiniteError` when the power of the mantissa of x is out of range
   (|p| above about 2000), even if the derivatives are representable. A determinant within a rounding error of the smallest normal number or
@@ -74,7 +74,7 @@ of `compare_methods` (arguments, refusals, first order, inputs without error, re
   accurate than n ε (\|a⁻¹\|\|a\|\|x\|)ᵢ (by up to the growth of the factorisation). The right-hand side of the sharp
   and of the bias is formed in floating point; its rounding is checked only for a column with an entry out of the
   normal range: at ordinary scales, a right-hand side that cancels can lose a small sharp or bias, as in earlier
-  versions.
+  versions. A product counts as ordinary when its rounded value is a normal number.
 - **Numerical derivatives** of `wrap` are checked by step halving, not proved: the check catches badly chosen steps
   and kinks, and can miss other errors.
 - **Performance** is measured, not guaranteed: the cost of an elementary operation grows linearly with the number of

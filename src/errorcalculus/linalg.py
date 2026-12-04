@@ -626,11 +626,14 @@ def _as_shifted(r: Fraction) -> tuple:
 
 
 def _times_d(d: float, parts: list) -> np.ndarray:
-    """d · Σ_t y_t 2^-c_t for parts [(y_t, c_t)] (arrays of one shape): d·(y_1 + y_2 + …) where every c_t is 0 (the
-    plain formula); elsewhere the terms are summed exactly and multiplied by d with extended exponents, rounded once,
-    so that neither the sum nor its product with d leaves the range (or cancels) before the end."""
-    ys = [np.asarray(y, dtype=float) for y, _ in parts]
-    cs = [np.asarray(c) for _, c in parts]
+    """d · Σ_t y_t 2^-c_t for parts [(y_t, c_t)] or [(y_t, c_t, x_t)] (arrays of one shape; x_t a dict index → exact
+    rational, used in place of y_t 2^-c_t at those indices): d·(y_1 + y_2 + …) where every c_t is 0 and no exact
+    rational is given (the plain formula); elsewhere the terms are summed exactly and multiplied by d with extended
+    exponents, rounded once, so that neither the sum nor its product with d leaves the range (or cancels) before the
+    end."""
+    ys = [np.asarray(p[0], dtype=float) for p in parts]
+    cs = [np.asarray(p[1]) for p in parts]
+    xs = [p[2] if len(p) > 2 else {} for p in parts]
     with np.errstate(all="ignore"):
         plain = ys[0]
         for y in ys[1:]:
@@ -639,6 +642,9 @@ def _times_d(d: float, parts: list) -> np.ndarray:
     shifted = np.zeros(plain.shape, dtype=bool)
     for c in cs:
         shifted |= np.broadcast_to(c != 0, plain.shape)
+    for x in xs:
+        for j in x:
+            shifted[np.unravel_index(j, plain.shape) if plain.ndim else ()] = True
     if not np.any(shifted):
         return plain
     out = np.array(plain, dtype=float)
@@ -647,12 +653,16 @@ def _times_d(d: float, parts: list) -> np.ndarray:
     csb = [np.broadcast_to(c, plain.shape) for c in cs]
     for ix in map(tuple, np.argwhere(shifted)):
         terms = []
-        for y, c in zip(ysb, csb):
+        for y, c, x in zip(ysb, csb, xs):
+            j = int(np.ravel_multi_index(ix, plain.shape)) if plain.ndim else 0
+            if j in x:
+                terms.append(_ext.xfrac_exact(x[j]))
+                continue
             v = float(y[ix])
             if v:
                 mv, ev = math.frexp(v)
                 terms.append((mv, ev - int(c[ix])))
-        out[ix] = _ext.xval(_ext.xmul(dp, _ext.xsum(terms))) if terms else 0.0
+        out[ix] = _ext.xval(_ext.xprod(dp, _ext.xsum_exact(terms))) if terms else 0.0
     return out
 
 
@@ -793,7 +803,7 @@ def det(a):
         for j in wide.tolist():
             exact[j] = eq.exact_slice(A_._S[:, :, j])
             tr[j], c[j] = _as_shifted(exact[j][0])
-    ds = _times_d(d, [(tr, c)])
+    ds = _times_d(d, [(tr, c, {j: e[0] for j, e in exact.items()})])
     s = {int(sup[j]): float(ds[j]) for j in np.flatnonzero(ds)}
     if m._order == 1:
         return _new(m, d, s, None, frozenset(), None, None)
@@ -811,17 +821,24 @@ def det(a):
             ca = c2
         SA, cA, wA = eq.scaled_shifted(np.asarray(A_._A, dtype=float)[:, :, None])
         trA = float(np.einsum("ij,ji->", M, SA[:, :, 0]))
+    xA = None           # the exact trace of the bias slice, when it is wide
     if wA.size:
-        trA, cA0 = _as_shifted(eq.exact_slice(np.asarray(A_._A, dtype=float))[0])
+        xA = eq.exact_slice(np.asarray(A_._A, dtype=float))[0]
+        trA, cA0 = _as_shifted(xA)
         cA = np.array([cA0])
+    xcurv = {}          # j → exact curvature of a wide slice
+    xcurv_a = xcurv     # the same in the paired mode
     if exact:
-        # the curvature of a wide slice (and, in the paired mode, of a pair that holds one), exactly
+        # the curvature of a wide slice (and, in the paired mode, of a pair that holds one), exactly: kept as a rational
+        # up to the sum over the sources (rounded one by one, two of them can cancel: c v − h² = −2^996 gave 0)
         curv, c2 = np.array(curv), np.array(c2)
         for j, (tj, Pj) in exact.items():
-            curv[j], c2[j] = _as_shifted((tj * tj - _ftrace2(Pj, Pj)) / 2)
+            xcurv[j] = (tj * tj - _ftrace2(Pj, Pj)) / 2
+            curv[j], c2[j] = _as_shifted(xcurv[j])
         if m._pair is None:
             curv_a, ca = curv, c2
         else:
+            xcurv_a = {}
             curv_a, ca = np.array(curv_a), np.array(ca)
             pos = {int(s): j for j, s in enumerate(sup.tolist())}
             u, v = m._pair
@@ -832,8 +849,9 @@ def det(a):
                         if i not in exact:
                             exact[i] = eq.exact_slice(A_._S[:, :, i])
                     (tj, Pj), (tp, Pp) = exact[j], exact[pj]
-                    curv_a[j], ca[j] = _as_shifted((tj * tp - _ftrace2(Pj, Pp)) / 2)
-    Ad = _times_d_sum(d, trA, int(cA[0]), curv_a, ca)
+                    xcurv_a[j] = (tj * tp - _ftrace2(Pj, Pp)) / 2
+                    curv_a[j], ca[j] = _as_shifted(xcurv_a[j])
+    Ad = _times_d_sum(d, trA, int(cA[0]), curv_a, ca, xA, xcurv_a)
     z = frozenset(int(g) for g in A_._zg[A_._Z.reshape(A_.size, len(A_._zg)).any(axis=0)])
     beta = kappa = None
     if m._bb:
@@ -842,27 +860,36 @@ def det(a):
             SK, cK, wK = eq.scaled_shifted(A_._K)
             trB = np.einsum("ij,jig->g", M, SB)
             trK = np.einsum("ij,jik->k", M, SK)
-        for T, C, W, src in ((trB, cB, wB, A_._B), (trK, cK, wK, A_._K)):
+        xB, xK = {}, {}
+        for T, C, W, src, X in ((trB, cB, wB, A_._B, xB), (trK, cK, wK, A_._K, xK)):
             for j in W.tolist():
-                T[j], C[j] = _as_shifted(eq.exact_slice(src[:, :, j])[0])
-        bterm = _times_d(d, [(trB, cB)])
-        kterm = _times_d(d, [(trK, cK), (curv, c2)])
+                X[j] = eq.exact_slice(src[:, :, j])[0]
+                T[j], C[j] = _as_shifted(X[j])
+        bterm = _times_d(d, [(trB, cB, xB)])
+        kterm = _times_d(d, [(trK, cK, xK), (curv, c2, xcurv)])
         beta = {int(A_._bg[j]): float(bterm[j]) for j in np.flatnonzero(bterm)}
         kappa = {int(sup[j]): float(kterm[j]) for j in np.flatnonzero(kterm)}
     return _new(m, d, s, Ad, z, beta, kappa)
 
 
-def _times_d_sum(d: float, a: float, ca: int, v: np.ndarray, cv: np.ndarray) -> float:
+def _times_d_sum(d: float, a: float, ca: int, v: np.ndarray, cv: np.ndarray, xa=None, xv=None) -> float:
     """d · (a 2^-ca + Σ_k v_k 2^-cv_k): the plain d·(a + Σ v) when no shift is used; otherwise the terms are summed
-    exactly (a cancellation leaves the small ones intact) and multiplied by d, rounded once."""
-    if ca == 0 and not np.any(cv):
+    exactly (a cancellation leaves the small ones intact) and multiplied by d, rounded once. xa (a rational) and xv
+    (index → rational) are exact values used in place of a 2^-ca and of v_k 2^-cv_k."""
+    xv = xv or {}
+    if ca == 0 and not np.any(cv) and xa is None and not xv:
         return d * (a + float(np.sum(v)))
-    terms = [(a, ca)] + [(float(y), int(cy)) for y, cy in zip(np.asarray(v).ravel(), np.asarray(cv).ravel())]
-    pairs = []
+    pairs = [_ext.xfrac_exact(xa)] if xa is not None else []
+    terms = [] if xa is not None else [(a, ca)]
+    for k, (y, cy) in enumerate(zip(np.asarray(v).ravel(), np.asarray(cv).ravel())):
+        if k in xv:
+            pairs.append(_ext.xfrac_exact(xv[k]))
+        else:
+            terms.append((float(y), int(cy)))
     for y, cy in terms:
         if y:
             my, ey = math.frexp(y)
             pairs.append((my, ey - cy))
     if not pairs:
         return 0.0
-    return _ext.xval(_ext.xmul(_ext.xf(d), _ext.xsum(pairs)))
+    return _ext.xval(_ext.xprod(_ext.xf(d), _ext.xsum_exact(pairs)))

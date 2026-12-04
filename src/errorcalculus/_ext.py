@@ -58,8 +58,11 @@ def xmul(*pairs) -> tuple:
 
 
 def xval(p) -> float:
-    """The float nearest to the pair (gradual underflow below the normal range, inf above it)."""
+    """The float nearest to the pair (gradual underflow below the normal range, inf above it); an exact pair (integer
+    mantissa) is first rounded to 53 bits."""
     m, k = p
+    if isinstance(m, int):
+        m, k = _round(m, k) if m else (0.0, 0)
     if m == 0.0 or not math.isfinite(m):
         return m
     k = max(min(k, 4000), -4000)
@@ -105,20 +108,28 @@ def xprod(*pairs) -> tuple:
     """Product of pairs, exactly: (n, e) with n a Python integer (53 bits per factor) and the product n·2^e, for ``xsum``.
     A product of pairs rounded to a pair (``xmul``) loses the low half of the product of the mantissas: two such
     products that differ by less than their rounding, c·v − h·h with c, v, h near 2^550, cancel to 0 instead of 2^996.
+    A factor may itself be exact (an integer mantissa: ``xsq_exact``, ``xdot_exact``, ``xsum_exact``, ``xfrac_exact``).
     A zero, infinite or nan factor gives the rounded product (``xmul``), a float pair."""
-    if not all(a and math.isfinite(a) for a, _ in pairs):
-        return xmul(*pairs)
     n, e = 1, 0
     for a, k in pairs:
-        na, ea = _int53(a, k)
-        n *= na
-        e += ea
-    return n, e
+        if isinstance(a, int):
+            if not a:
+                break
+            n *= a
+            e += k
+        elif a and math.isfinite(a):
+            na, ea = _int53(a, k)
+            n *= na
+            e += ea
+        else:
+            break
+    else:
+        return n, e
+    return xmul(*[(_round(a, k) if a else (0.0, 0)) if isinstance(a, int) else (a, k) for a, k in pairs])
 
 
-def xsum(pairs) -> tuple:
-    """Sum of pairs, computed exactly (integers) and rounded once: a cancellation between large terms leaves the small
-    ones intact. A term may also be an exact product from ``xprod`` (an integer and an exponent)."""
+def _exact_terms(pairs) -> tuple:
+    """The non-zero terms of pairs as (integer, exponent), and the non-finite ones apart."""
     terms = []
     bad = []
     for m, k in pairs:
@@ -130,6 +141,25 @@ def xsum(pairs) -> tuple:
                 terms.append(_int53(m, k))
             else:
                 bad.append(m)
+    return terms, bad
+
+
+def xsum_exact(pairs) -> tuple:
+    """Sum of pairs, exactly, NOT rounded: (n, e) with n an integer (0 for an empty or null sum), for a later ``xprod``
+    or ``xsum``; a float pair (the sum of the non-finite terms) when one is not finite."""
+    terms, bad = _exact_terms(pairs)
+    if bad:
+        return sum(bad), 0
+    if not terms:
+        return 0, 0
+    lo = min(e for _, e in terms)
+    return sum(n << (e - lo) for n, e in terms), lo
+
+
+def xsum(pairs) -> tuple:
+    """Sum of pairs, computed exactly (integers) and rounded once: a cancellation between large terms leaves the small
+    ones intact. A term may also be an exact product from ``xprod`` (an integer and an exponent)."""
+    terms, bad = _exact_terms(pairs)
     if bad:
         return sum(bad), 0
     if not terms:
@@ -147,22 +177,26 @@ def xscale(c: tuple, d: dict) -> dict:
     return out
 
 
-def xsq(values) -> tuple:
-    """Σ v², as a pair: the squares and their sum are exact (integers), rounded once, as in ``xdot``. Both forms must
-    round the same way: the bias of a slow path can subtract a form Γ[x, x] from a form Γ[x, y] with y♯ = x♯."""
+def xsq_exact(values) -> tuple:
+    """Σ v², exactly (an integer and an exponent, not rounded), for a product or a sum that follows: rounded to 53 bits,
+    σ² = (1 + 2^-52)² 2^1100 loses its last term 2^-104, and A/x − σ²/(2x²) then cancels to 0 instead of −2^795."""
     terms = []
     for v in values:
         if v:
             n, e = _int53(v, 0)
             terms.append((n * n, 2 * e))
-    if not terms:
-        return 0.0, 0
-    return _exact_sum(terms)
+    return xsum_exact(terms)
 
 
-def xdot(da: dict, db: dict) -> tuple:
-    """Σ_k da[k]·db[k] over the common keys, as a pair: every product and the sum are exact (integers), rounded once.
-    No common scaling of either vector, so that entries at very different scales keep their cross products."""
+def xsq(values) -> tuple:
+    """Σ v², as a pair: the squares and their sum are exact (integers), rounded once, as in ``xdot``. Both forms must
+    round the same way: the bias of a slow path can subtract a form Γ[x, x] from a form Γ[x, y] with y♯ = x♯."""
+    n, e = xsq_exact(values)
+    return _round(n, e) if n else (0.0, 0)
+
+
+def xdot_exact(da: dict, db: dict) -> tuple:
+    """Σ_k da[k]·db[k] over the common keys, exactly (an integer and an exponent, not rounded)."""
     terms = []
     for k, a in da.items():
         b = db.get(k, 0.0)
@@ -170,9 +204,23 @@ def xdot(da: dict, db: dict) -> tuple:
             na, ea = _int53(a, 0)
             nb, eb = _int53(b, 0)
             terms.append((na * nb, ea + eb))
-    if not terms:
-        return 0.0, 0
-    return _exact_sum(terms)
+    return xsum_exact(terms)
+
+
+def xdot(da: dict, db: dict) -> tuple:
+    """Σ_k da[k]·db[k] over the common keys, as a pair: every product and the sum are exact (integers), rounded once.
+    No common scaling of either vector, so that entries at very different scales keep their cross products."""
+    n, e = xdot_exact(da, db)
+    return _round(n, e) if n else (0.0, 0)
+
+
+def xfrac_exact(r) -> tuple:
+    """A rational number whose denominator is a power of 2 as (integer, exponent), exactly; any other as the pair
+    nearest to it (``xfrac``)."""
+    n, d = r.numerator, r.denominator
+    if d & (d - 1):
+        return xfrac(r)
+    return (n, 1 - d.bit_length()) if n else (0, 0)
 
 
 def xfrac(r) -> tuple:

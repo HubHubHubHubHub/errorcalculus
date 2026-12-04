@@ -235,22 +235,24 @@ def _form_dot_checked(m: Model, da: dict, db: dict) -> tuple[float, bool]:
 
 
 def _xform_sq(m: Model, d: dict) -> tuple:
+    """Γ[x, x] (or its paired form), exactly: an integer and an exponent, for the products and the sum that follow."""
     if m._pair is None:
-        return _ext.xsq(d.values())
+        return _ext.xsq_exact(d.values())
     u, v = m._pair
     du, dv = d.get(u, 0.0), d.get(v, 0.0)
     if not du or not dv:
-        return 0.0, 0
-    return _ext.xmul((1.0, 1), _ext.xf(du), _ext.xf(dv))
+        return 0, 0
+    return _ext.xprod((0.5, 2), _ext.xf(du), _ext.xf(dv))
 
 
 def _xform_dot(m: Model, da: dict, db: dict) -> tuple:
+    """Γ[x, y] (or its paired form), exactly: an integer and an exponent, for the products and the sum that follow."""
     if m._pair is None:
-        return _ext.xdot(da, db)
+        return _ext.xdot_exact(da, db)
     u, v = m._pair
     terms = [_ext.xprod(_ext.xf(a), _ext.xf(b)) for a, b in ((da.get(u, 0.0), db.get(v, 0.0)),
                                                             (da.get(v, 0.0), db.get(u, 0.0))) if a and b]
-    return _ext.xsum(terms)
+    return _ext.xsum_exact(terms)
 
 
 def _half(p: tuple) -> tuple:
@@ -293,6 +295,36 @@ def _xadd_curvature(kappa: dict, sx: dict, sy: dict | None, Hxx, Hxy, Hyy) -> di
     return {k: v for k, v in out.items() if v}
 
 
+def _xkappa(Dx: tuple, xk: dict, Dy: tuple | None, yk: dict | None, sx: dict, sy: dict | None, Hxx, Hxy, Hyy) -> dict:
+    """κ_s = Dx·xκ_s + Dy·yκ_s + Hxx x♯_s² + 2 Hxy x♯_s y♯_s + Hyy y♯_s² (H = ½ f″ as pairs, or None), every product
+    formed exactly and each κ_s rounded once: its linear part and its curvature can cancel beyond the range (two terms
+    near 2^899 whose difference is −2^795: rounded one by one, they gave no contribution at all)."""
+    keys = set(xk) | set(sx)
+    if yk:
+        keys |= set(yk)
+    if sy:
+        keys |= set(sy)
+    out = {}
+    for k in keys:
+        terms = []
+        if Dx[0] and xk.get(k):
+            terms.append(_ext.xprod(Dx, _ext.xf(xk[k])))
+        if Dy is not None and Dy[0] and yk and yk.get(k):
+            terms.append(_ext.xprod(Dy, _ext.xf(yk[k])))
+        u = sx.get(k, 0.0)
+        w = sy.get(k, 0.0) if sy is not None else 0.0
+        if Hxx is not None and Hxx[0] and u:
+            terms.append(_ext.xprod(Hxx, _ext.xf(u), _ext.xf(u)))
+        if Hxy is not None and Hxy[0] and u and w:
+            terms.append(_ext.xprod((Hxy[0], Hxy[1] + 1), _ext.xf(u), _ext.xf(w)))
+        if Hyy is not None and Hyy[0] and w:
+            terms.append(_ext.xprod(Hyy, _ext.xf(w), _ext.xf(w)))
+        v = _ext.xval(_ext.xsum(terms)) if terms else 0.0
+        if v:
+            out[k] = v
+    return out
+
+
 def _slow_parts(m: Model, X: tuple, Y: tuple | None, Dx, Dy, Dxx, Dxy, Dyy) -> tuple:
     """(sharp, A, β, κ) of f(x, y) from the derivatives as pairs; X, Y = (sharp, A, β, κ) of the operands (Y None for a
     function of one argument). Every product of derivatives, sharps, forms and biases is formed with extended exponents
@@ -322,14 +354,16 @@ def _slow_parts(m: Model, X: tuple, Y: tuple | None, Dx, Dy, Dxx, Dxy, Dyy) -> t
     if m._bb:
         if Y is None:
             beta = _xcomb(Dx, xb, None, None)
-            kappa = _xcomb(Dx, xk, None, None)
             if Dxx[0] and xs:
-                kappa = _xadd_curvature(kappa, xs, None, _half(Dxx), None, None)
+                kappa = _xkappa(Dx, xk, None, None, xs, None, _half(Dxx), None, None)
+            else:
+                kappa = _xcomb(Dx, xk, None, None)
         else:
             beta = _xcomb(Dx, xb, Dy, yb)
-            kappa = _xcomb(Dx, xk, Dy, yk)
             if Dxx[0] or Dxy[0] or Dyy[0]:
-                kappa = _xadd_curvature(kappa, xs, ys, _half(Dxx), _half(Dxy), _half(Dyy))
+                kappa = _xkappa(Dx, xk, Dy, yk, xs, ys, _half(Dxx), _half(Dxy), _half(Dyy))
+            else:
+                kappa = _xcomb(Dx, xk, Dy, yk)
     return s, a, beta, kappa
 
 

@@ -1135,6 +1135,83 @@ def test_wrap_products_of_the_bias_kept_exact():
     assert f(x, y).bias == -(2.0**996)
 
 
+@pytest.mark.parametrize("how", ["scalar", "split", "dense"])
+def test_log_bias_with_the_square_of_the_sharp_kept_exact(how):
+    """log x, x = 2^100, σ = (1 + 2^-52) 2^550, A = (1 + 2^-51) 2^999: A/x − σ²/(2x²) = −2^795 exactly. σ² is formed
+    exactly (106 bits) up to the sum: rounded to 53 bits, it cancels A/x (the bias was 0)."""
+    s = (1 + 2.0**-52) * 2.0**550
+    b = (1 + 2.0**-51) * 2.0**999
+    m = ec.Model(order=2, bias_breakdown=how == "split")
+    if how == "dense":
+        got = float(ec.log(m.input_array([2.0**100], std=s, bias=b)).bias[0])
+    else:
+        got = ec.log(m.input(2.0**100, std=s, bias=b)).bias
+    assert got == float(F(b) / F(2.0**100) - F(s) ** 2 / (2 * F(2.0**100) ** 2)) == -(2.0**795)
+
+
+def test_wrap_curvature_with_forms_beyond_the_range_kept_exact():
+    """f(a, b, z) = a b − z² at (c t, v t, h t): A = Γ[a, b] − Γ[z, z] = c v − h² = −2^996, the two forms near 2^1100:
+    formed exactly up to the sum (the bias was 0)."""
+    m = ec.Model(order=2)
+    t = m.input(0.0, std=1.0, bias=0.0)
+    f = ec.wrap(lambda a, b, z: a * b - z * z, gradient=lambda a, b, z: [b, a, -2 * z],
+                hessian=lambda a, b, z: [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -2.0]], check=False)
+    assert f(_C550 * t, _V550 * t, 2.0**550 * t).bias == -(2.0**996)
+
+
+def test_wrap_products_in_and_beyond_the_range_summed_exactly():
+    """g = [c₀, c₁], A = [v₀, −v₁]: c₀v₀ overflows, c₁v₁ rounds to the largest float; c₀v₀ − c₁v₁ = 4 d u 2^1024 = 2^947
+    (d = 2^-27, u = 2^-52). Once a sum takes the exact path, every product in it is formed exactly, also those whose
+    rounded value is a float (the bias was 0x1.000000ffffffcp+970)."""
+    d, u = 2.0**-27, 2.0**-52
+    c0, v0 = (1 + d - u) * 2.0**512, (1 - d + u) * 2.0**512
+    c1, v1 = (1 + d + u) * 2.0**512, (1 - d - u) * 2.0**512
+    m = ec.Model(order=2)
+    x0 = m.input(0.0, std=0.0, bias=v0)
+    x1 = m.input(0.0, std=0.0, bias=-v1)
+    f = ec.wrap(lambda a, b: 0.0, gradient=lambda a, b: [c0, c1], hessian=lambda a, b: [[0.0, 0.0], [0.0, 0.0]], check=False)
+    assert f(x0, x1).bias == float(F(c0) * F(v0) - F(c1) * F(v1)) == 2.0**947
+
+
+def test_det_curvatures_of_slices_beyond_the_range_summed_exactly():
+    """det [[1 + c t, h u], [h u, 1 + v t]], t and u independent: A = c v − h² = −2^996, the curvatures of the two slices
+    near 2^1100 (exact rationals): summed exactly, not rounded one by one (the bias was 0)."""
+    m = ec.Model(order=2)
+    t = m.input(0.0, std=1.0, bias=0.0)
+    u = m.input(0.0, std=1.0, bias=0.0)
+    q = ec.linalg.det(ec.array([[1.0 + _C550 * t, 2.0**550 * u], [2.0**550 * u, 1.0 + _V550 * t]]))
+    assert q.bias == -(2.0**996)
+
+
+@pytest.mark.parametrize("dense", [False, True])
+def test_split_curvature_of_a_slow_path_summed_exactly(dense):
+    """log x, x = 2^100 with x♯_t = (1 + u) 2^550 and κ_t = ½ (1 + 2u) 2^1000 (u = 2^-52): the contribution of t to the
+    bias is κ_t / x − x♯_t² / (2x²) = −2^795, the two terms near 2^899 (rounded one by one, they cancelled: no
+    contribution at all)."""
+    u = 2.0**-52
+    g, H = (1 + u) * 2.0**550, (1 + 2 * u) * 2.0**1000
+    m = ec.Model(order=2, bias_breakdown=True)
+    t = m.input(0.0, std=1.0, bias=0.0, name="t")
+    x = ec.wrap(lambda a: 2.0**100, gradient=lambda a: [g], hessian=lambda a: [[H]], check=False)(t)
+    q = ec.log(ec.array([x]))[0] if dense else ec.log(x)
+    assert q.bias == -(2.0**795)
+    assert ec.contributions(q, kind="bias", by="source") == {"t": -(2.0**795)}
+
+
+def test_extended_products_of_exact_factors():
+    """xprod accepts exact factors (an integer mantissa, from xsq_exact, xdot_exact, xsum_exact, xfrac_exact)."""
+    from errorcalculus import _ext
+    a, b = _C550, _V550
+    sq = _ext.xsq_exact([a, b])
+    assert F(sq[0]) * F(2) ** sq[1] == F(a) ** 2 + F(b) ** 2
+    n, e = _ext.xprod((0.75, 3), sq, _ext.xf(b))
+    assert F(n) * F(2) ** e == 6 * (F(a) ** 2 + F(b) ** 2) * F(b)
+    assert _ext.xprod(sq, (0.0, 0)) == (0.0, 0)
+    assert _ext.xprod(sq, (math.inf, 0))[0] == math.inf
+    r = F(3, 2**1100)
+    assert _ext.xfrac_exact(r) == (3, -1100)
+
+
 def test_extended_products_are_exact():
     """xprod: the product of pairs as an exact integer multiple of a power of 2; xsum of such products, one rounding."""
     from errorcalculus import _ext

@@ -168,32 +168,40 @@ def _rule_n(m: Model, args: list, f: float, g: np.ndarray, H: np.ndarray | None)
     if m._order == 1:
         return _new(m, f, s, None, _EMPTY, None, None)
     terms = []
-    xterms = []         # the terms formed with extended exponents, kept as pairs
+    exact = False       # a term out of range: the sum is then formed exactly, every term from its factors
+    lin = []            # (g_i, A[x_i])
+    quad = []           # (H_ij, x_i♯, x_j♯)
     for i, q in qs:
         gi = float(g[i])
         if q._a and gi:
+            lin.append((gi, q._a))
             tt = gi * q._a
             if _ext.regular(tt) and tt:
                 terms.append(tt)
-            else:       # g_i A[x_i] beyond the range (each factor in it): formed with extended exponents
-                xterms.append(_ext.xprod(_ext.xf(gi), _ext.xf(q._a)))
+            else:       # g_i A[x_i] beyond the range (each factor in it)
+                exact = True
     for i, qi in qs:
         for j, qj in qs:
             hij = float(H[i, j])
             if hij and qi._s and qj._s:
+                quad.append((hij, qi._s, qj._s))
+                if exact:
+                    continue
                 form, ok = _form_dot_checked(m, qi._s, qj._s)
                 tt = 0.5 * hij * form if ok and _ext.regular(hij) else 0.0
                 if ok and _ext.regular(hij) and (_ext.regular(tt) and (tt or not form)):
                     terms.append(tt)
-                else:   # Γ[x_i, x_j], H_ij or their product out of range: formed with extended exponents
-                    xterms.append(_ext.xprod((0.5, 0), _ext.xf(hij), _xform_dot(m, qi._s, qj._s)))
-    if not xterms:
+                else:   # Γ[x_i, x_j], H_ij or their product out of range
+                    exact = True
+    if not exact:
         try:
             a = math.fsum(terms)
         except OverflowError:   # the partial sums leave the range (the sum itself may not)
-            xterms = [(0.0, 0)]
-    if xterms:          # summed exactly with the other terms: two of them can cancel beyond the range
-        a = _ext.xval(_ext.xsum(xterms + [_ext.xf(t) for t in terms]))
+            exact = True
+    if exact:           # every term exactly, also those whose rounded value is a float: two of them can cancel
+        xterms = [_ext.xprod(_ext.xf(gi), _ext.xf(ai)) for gi, ai in lin]
+        xterms += [_ext.xprod((0.5, 0), _ext.xf(hij), _xform_dot(m, si, sj)) for hij, si, sj in quad]
+        a = _ext.xval(_ext.xsum(xterms))
     z = frozenset().union(*[q._z for _, q in qs]) if qs else _EMPTY
     beta = kappa = None
     if m._bb:

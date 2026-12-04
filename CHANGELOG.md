@@ -24,7 +24,10 @@ signatures, and says so below.
   formed with an extended exponent (the mantissas multiplied, one rounding per factor, and the exponents added), or
   the rows, columns and slices of a matrix are scaled by exact powers of 2. Where such products are summed, they are
   formed exactly (integers) and the sum is rounded once: two rounded products c·v and h·h (c, v, h near 2^550) can be
-  equal while c v − h² = −2^996.
+  equal while c v − h² = −2^996. Their factors are kept exact up to that sum: the forms Γ (σ² = (1 + 2^-52)² 2^1100
+  in the bias of `log`; in its split, the curvature of each source summed with its linear part), the traces and
+  curvatures of the slices of `linalg.det` computed in rational arithmetic, and, once a sum of `wrap` takes this path,
+  every product in it, also those whose rounded value is a float.
 - The same class, where the terms of one sum lie at very different scales: Γ, the covariance matrix, `summary` and
   the bias when they are normal sums of products that underflowed one by one (many sources with standard deviations
   near 2^-517); a bias whose large terms cancel exactly (x / y with biases 2^600 on both operands); a sharp whose
@@ -65,8 +68,9 @@ signatures, and says so below.
   place off), and in the variance contribution of a group.
 - `.std` of a quantity or an array raises `NonFiniteError` when √Γ exceeds the largest float (it returned inf);
   `summary` at a smaller scale still gives √(s·Γ). The variance contribution of a group that overflows raises
-  `NonFiniteError` (it raised `OverflowError` from the float sum), and so does a bias contribution of a group whose
-  partial sums overflow while the sum does not (it is then summed exactly).
+  `NonFiniteError` (it raised `OverflowError` from the float sum). A bias contribution of a group whose partial sums
+  overflow while the sum does not is summed exactly (it raised `OverflowError`); `NonFiniteError` is raised only when
+  the contribution itself is not finite.
 - `linalg.solve`: a right-hand side that cancels when formed in floating point (2^799 − (2^799 + 2^-601) = 0 in the
   units of the equilibrated matrix) passed the check of the backward error; for a column with an entry out of the
   normal range in the units of the matrix (here a_01 x_1 = 2^-1200), the check now also bounds the rounding of the
@@ -97,7 +101,8 @@ signatures, and says so below.
   2^-600); and the curvature term of `matmul` (Γ[a_ik, b_kj] summed over k) when it is a normal sum of products that
   underflowed one by one (relative error up to about 4e-13 at 2^-1022).
 - The curvature of `det`, ½(tr² − tr(PP)) per source, is computed in floating point at ordinary scales: when its terms
-  cancel, its accuracy is that of the larger term.
+  cancel, its accuracy is that of the larger term. Summed with the exact curvature of a slice out of range, it enters
+  with that rounding.
 - Where entries of the equilibrated matrix underflowed (a row of the matrix spanning more than the floating-point
   range), the refinement of `linalg.solve` may not settle (above order 8 it corrects with the factorisation of that
   matrix; below, it can stop on corrections beyond the range): the solve is then refused with `NonFiniteError`. The
@@ -107,7 +112,8 @@ signatures, and says so below.
   factorisation (the bound of LU with |L||U| in place of |a|), without an error. This is a rounding effect at
   ordinary scales, not an underflow or overflow. Likewise, a right-hand side of the sharp or of the bias of `solve`
   that cancels at ordinary scales is formed in floating point, as in 0.1.3: with a = [[1 + 2^40 t, 2^-40 t], [0, 1]]
-  and b = [1 + 2^40 t, 2^-20], the sharp −2^-60 and the bias 2^-20 of x₀ come out 0.
+  and b = [1 + 2^40 t, 2^-20], the sharp −2^-60 and the bias 2^-20 of x₀ come out 0. A product counts as ordinary
+  when its rounded value is a normal number: (1 − 2^-104) 2^-1022, rounded to the smallest normal number, does.
 - The covariance given to `Model.correlated` or to `BiasOperator` is formed and factorised in floating point, and the
   statistics of `compare_methods` are computed in floating point: they are not checked at extreme scales.
 
