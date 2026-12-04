@@ -139,3 +139,94 @@ def test_exactly_singular_integer_form_refused_by_name():
     eq._z = ([[1, 2, 3], [2, 4, 6], [1, 0, 1]], [0, 0, 0], [2, 3, 1])
     with pytest.raises(DomainError):
         eq._adj()
+
+
+def _rat_solve(a, b):
+    ai = _rational_inverse(a)
+    return [sum((ai[i][j] * F(float(b[j])) for j in range(len(b))), F(0)) for i in range(len(b))]
+
+
+def test_failing_columns_retried_exactly_as_before():
+    """Order 32: an integer block whose columns of solve(A, A) the floating-point refinement cannot settle (exact zeros
+    computed as noise), next to rows with tiny entries 2^-850 to 2^-900 (rows of about 900 bits: the exact elimination
+    is beyond its cost estimate), and a right-hand side with one column out of range. The columns that fail in floating
+    point are solved exactly (as the rational retry of earlier versions did), not refused, whatever the other columns."""
+    blk = [[2.0, -3.0, 2.0, 0.0, 0.0], [1.0, 0.0, 0.0, -2.0, 2.0], [0.0, -1.0, 0.0, -2.0, 0.0],
+           [0.0, 0.0, -1.0, 0.0, 1.0], [-3.0, 2.0, 2.0, 0.0, 3.0]]
+    n = 32
+    a = np.eye(n)
+    std = np.zeros((n, n))
+    a[:5, :5] = blk
+    std[0, 2] = std[1, 4] = 0.1
+    rng = np.random.default_rng(1)
+    for i in range(5, n - 1):
+        for j in range(i + 1, n):
+            a[i, j] = rng.choice([-1.0, 1.0]) * 2.0 ** -int(rng.integers(850, 901))
+    assert not linalg._Equilibrated(a)._exact_affordable()
+    m = ec.Model(order=1)
+    A = m.input_array(a, std=std)
+    c = np.zeros(n)
+    c[0], c[10] = 1.0, 2.0 ** -1060
+    B = ec.array([[A[i, j] for j in range(n)] + [float(c[i])] for i in range(n)])
+    q = ec.linalg.solve(A, B)
+    for col in (0, 1, 2, 3, 4, n):
+        x = _rat_solve(a, [a[i, col] if col < n else c[i] for i in range(n)])
+        top = max(abs(v) for v in x)
+        assert max(abs(F(float(q.values[i, col])) - x[i]) for i in range(n)) <= F(1, 10 ** 12) * top, col
+
+
+def test_cost_estimate_applies_from_order_9():
+    """Above order 8 the exact elimination is used only within its cost estimate, at every order (it was skipped up to
+    order 32: 28 s for the elimination alone at order 32 with rows of 1000 bits); an integer matrix stays affordable."""
+    n = 24
+    a = np.eye(n)
+    for i in range(n - 1):
+        a[i, i + 1] = 2.0 ** -(850 + i)
+    assert not linalg._Equilibrated(a)._exact_affordable()
+    assert linalg._Equilibrated(_case("integer40")[0])._exact_affordable()
+
+
+_B5 = 5 * (2 * 2 ** 50 + 1) + 1          # b = _B5 · 2^-1075: b / 5 = (2^51 + 1.2) · 2^-1075, its 53 bits on a tie
+
+
+@pytest.mark.parametrize("a, b", [([[5.0]], [_B5]), ([[5.0, 1.0], [0.0, 1.0]], [_B5, 0]),
+                                  ([[2.0 ** 106, 1.0], [2.0 ** 40 + 1, 1.0]], [2 ** 106, 0])])
+def test_subnormal_results_rounded_once(a, b):
+    """A refined entry below 2^-1022 is rounded once, to the subnormal grid: not to 53 bits, then again to the grid
+    (an exact (2^50 + 0.6)·2^-1074 came out as 2^50·2^-1074; an exact 2^-1075 (1 + 2^-66) came out as 0, its nearest
+    float being 2^-1074)."""
+    bf = [float(F(v, 2 ** 1075)) for v in b]
+    assert [F(v) for v in bf] == [F(v, 2 ** 1075) for v in b]
+    m = ec.Model(order=1)
+    A = m.input_array(np.array(a), std=0.1 * (np.array(a) != 0))
+    q = ec.linalg.solve(A, np.array(bf))
+    x = _rat_solve(a, bf)
+    for i in range(len(b)):
+        assert q.values[i] == float(x[i]), i
+
+
+def test_subnormal_results_rounded_once_sweep():
+    """1×1 systems c x = b with x subnormal, for several divisors and numerators: each result is the nearest float."""
+    m = ec.Model(order=1)
+    for c in (3, 5, 7, 9, 11, 13):
+        for j in (2 ** 50, 2 ** 50 + 2, 2 ** 49 + 6, 2 ** 51 - 2, 12345678, 2 ** 40):
+            for delta in (1, -1, 2, -2):
+                bn = c * (2 * j + 1) + delta
+                bb = float(F(bn, 2 ** 1075))
+                if bn % 2 or F(bb) != F(bn, 2 ** 1075):
+                    continue
+                x = ec.linalg.solve(m.input_array(np.array([[float(c)]]), std=0.1), np.array([bb])).values[0]
+                assert x == float(F(bb) / c), (c, j, delta)
+    for c in (5 * 2.0 ** 1021, 7 * 2.0 ** 1021, 1.1 * 2.0 ** 1023):
+        assert ec.linalg.inv(m.input_array(np.array([[c]]), std=1.0)).values[0, 0] == float(1 / F(c)), c
+
+
+def test_outer_products_have_the_bits_of_einsum():
+    """The products of the right-hand side formed by broadcasting have the bits of einsum, signs of zeros included
+    (einsum gives +0 for (−0)·x)."""
+    rng = np.random.default_rng(0)
+    A = rng.choice([-0.0, 0.0, 1.5, -2.0], (4, 5))
+    B = rng.choice([-0.0, 0.0, 3.0, -1.0], (5, 3))
+    for spec, u, v in (("ij,jk->ijk", A, B), ("ij,j->ij", A, B[:, 0]), ("ij,kj->ikj", A, B.T)):
+        r, e = linalg._outer(spec, u, v), np.einsum(spec, u, v)
+        assert np.array_equal(r, e) and np.array_equal(np.signbit(r), np.signbit(e))

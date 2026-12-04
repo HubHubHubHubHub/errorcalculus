@@ -54,12 +54,18 @@ of `compare_methods` (arguments, refusals, first order, inputs without error, re
   of very different exponents; `sqrt`, `log`, `hypot`, `tanh`, `atan` with standard deviations near 2^±500; `wrap`
   and `matmul` with products that underflow). Γ, the covariance matrix and the contributions are exactly rounded
   sums of products rounded one by one: a normal sum of products that underflowed one by one keeps only their digits.
-  A result that is itself a subnormal number has fewer digits, as any subnormal number. The refinement of
-  `linalg.solve` by the factorisation may not settle above order 8 (entries of the equilibrated matrix that
-  underflowed, a component that is exactly 0 computed as a rounding noise): it is then done again in rational
-  arithmetic, up to order 32 (16 for a column with an entry out of range); beyond, for a matrix of ordinary scale (its non-zero entries within a factor 2^100 of each other), a column whose normwise backward error is at most 2^-30 is returned as refined (a normwise
-  backward error of at most 2^-30 is guaranteed; on the cases measured, the error was at the level of ε), and any other such solve is refused with `NonFiniteError`, unless the
-  factorisation's result has a componentwise backward error of at most 2^-30. A badly scaled column (entries of very
+  A result that is itself a subnormal number has fewer digits, as any subnormal number. A column of
+  `linalg.solve` whose componentwise backward error exceeds 2^-30 is replaced by the exact solution of the system
+  as formed, rounded once (each entry is the nearest floating-point number, subnormal numbers included; an exact 0
+  is +0), up to order 8 and above while the exact elimination stays cheap (about n³ (1 + (L/1000)²) ≤ 4·10⁶, L the
+  number of bits of the integer form of the matrix). Beyond, the solution is refined in floating point, and the
+  columns that this does not settle are solved exactly as well up to order 32 (16 for a column with an entry out of
+  range), whatever the cost (seconds to minutes at order 32 for entries spanning the range); above order 32, for a
+  matrix of ordinary scale (its non-zero entries within a factor 2^100 of each
+  other), a column whose normwise backward error is at most 2^-30 is returned as refined (a normwise backward error
+  of at most 2^-30 is guaranteed, and a component that is exactly 0 can come out as a noise far below the others),
+  and any other such solve is refused with `NonFiniteError`, unless the factorisation's result has a componentwise
+  backward error of at most 2^-30. A badly scaled column (entries of very
   different sizes in the units of the matrix) keeps the componentwise bound n ε (|a⁻¹||a||x|)ᵢ, which can be large
   next to a small component. A determinant within a rounding error of the smallest normal number or of the
   largest float may be refused with `NonFiniteError`.

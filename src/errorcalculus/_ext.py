@@ -109,13 +109,11 @@ def xsq(values) -> tuple:
     return _exact_sum(terms)
 
 
-def xfrac(r) -> tuple:
-    """A rational number (fractions.Fraction) as the pair nearest to it."""
-    return xdiv(r.numerator, r.denominator)
-
-
 def xdiv(n: int, d: int, e: int = 0) -> tuple:
-    """The pair nearest to (n/d)·2^e, for integers n and d ≠ 0 (rounded once, to nearest even)."""
+    """The pair nearest to (n/d)·2^e, for integers n and d ≠ 0 (rounded once, to nearest even). Below 2^-1022 the
+    pair is chosen so that its float (``math.ldexp``) is also the float nearest to (n/d)·2^e: rounded to 53 bits and
+    then to the subnormal grid, a pair on a tie of that grid would be rounded twice ((2^50 + 0.6)·2^-1074 → 2^50·2^-1074,
+    2^-1075 (1 + 2^-66) → 0); it is then moved by one unit of its last bit towards (n/d)·2^e."""
     if d < 0:
         n, d = -n, -d
     if n == 0:
@@ -127,4 +125,14 @@ def xdiv(n: int, d: int, e: int = 0) -> tuple:
     if rem:
         q |= 1
     m, k = _round(q, e - sh)
+    if k <= -1022:
+        # the float nearest to (n/d)·2^e on the subnormal grid (multiples of 2^-1074), rounded once
+        s = e + 1074
+        num, den = (n << s, d) if s >= 0 else (n, d << -s)
+        g, r = divmod(num, den)
+        if 2 * r > den or (2 * r == den and g & 1):
+            g += 1
+        f = math.ldexp(float(g), -1074) if g < 1 << 53 else math.inf
+        if f < math.inf and math.ldexp(m, k) != f:
+            m = math.nextafter(m, math.inf if f > math.ldexp(m, k) else 0.0)
     return (-m if neg else m), k

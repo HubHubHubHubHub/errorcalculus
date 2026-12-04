@@ -5,6 +5,27 @@ signatures, and says so below.
 
 ## Unreleased
 
+### Fixed
+
+- `linalg.solve` and `inv`: a column that the check of the componentwise backward error sends to the refinement is
+  now the exact solution of the system as formed, rounded once: each entry is the floating-point number nearest to
+  it, and an entry that is exactly 0 comes out as 0. In 0.1.4, above order 8, such an entry could come out as a
+  rounding noise far below the other entries (from 1e-34 to 1e-137 next to 1). The exact solution is computed from
+  the exact right-hand side and an exact inverse of the matrix, obtained once per matrix by a fraction-free
+  elimination of its integer form (in place of an elimination on fractions, from 5 to 10 times slower). It is used
+  up to order 8, and above while its estimated cost stays small (sparse integer matrices up to order about 100);
+  otherwise the floating-point refinement of 0.1.4 is tried first, and the columns that it does not settle are solved
+  exactly, as the rational retry of 0.1.4 did, up to order 32 (16 for a column with an entry out of range).
+- `linalg.solve` and `inv`, results below 2^-1022: a refined entry was rounded twice, to 53 bits and then to the
+  subnormal grid, and could be one subnormal step off, or 0 instead of 2^-1074; it is now rounded once.
+- `linalg.solve(a, a)` and `inv` of sparse integer matrices of order 48 to 64: faster than 0.1.4, since the products
+  of the right-hand side are formed without `einsum` (the same bits).
+
+### Changed
+
+- Columns accepted by the check are unchanged, bit for bit (as in 0.1.3). A refined entry that is exactly 0 is
+  now +0 (0.1.4 could give -0).
+
 ## 0.1.4 — 2026-12-04
 
 ### Fixed
