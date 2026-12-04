@@ -936,7 +936,8 @@ class Quantity:
         b = None if self._a is None else s * self._a
         if not _isfinite(var) or (b is not None and not (_isfinite(b) and _isfinite(self._v + b))):
             raise NonFiniteError(f"summary at scale {s!r} overflows")
-        sd = math.sqrt(s) * self._std_norm()   # scaled norm: no underflow of √(s·Γ), and equal to .std at s = 1
+        sd = math.sqrt(s) * self._std_norm()   # scaled norm: no underflow of √(s·Γ); equal to .std at s = 1 where
+        #                                        the norm is normal (below, the correctly rounded value is formed)
         if not _isfinite(sd) or 0.0 < self._std_norm() < 2.0**-1022:
             # the norm itself overflowed (σ beyond the range, s·Γ in it), or was rounded as a subnormal number before
             # s brought it back (σ = √3·2^-1074, s = 2^1000): √ of the extended s·Γ

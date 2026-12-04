@@ -200,15 +200,20 @@ class _Equilibrated:
         products of halves (``_split26``): the residual of the right-hand side as formed is exact. Its componentwise backward error,
         ω_i = |r_i| / (|D₁aD₂||y| + |D₁R|)_i, is first estimated in floating point, from the plain sums of D₁R and
         from S y (one matrix product): where it is at most 2^-30, no term, entry of y or product S_ij y_j lies beyond
-        2^±1000, and no entry of S underflowed (``lost``), as for every ordinary input, X is returned as it is (bit
+        2^±1000, and no entry of S underflowed (``lost``), as for most ordinary inputs, X is returned as it is (bit
         for bit). Elsewhere the residual
         and the denominators of ω are computed exactly (integers, ``_exact_rows``), the solution of the residual is
         added to X, and so on (the iterative refinement of LAPACK's xGERFS, with an exact residual). The correction is
         a⁻¹ r in rational arithmetic up to order 8 (``_solve_exact``: an approximate S⁻¹ need not contract where
         entries of S underflowed), else S⁻¹ r with the rows of r grouped by scale (``_solve_by_scales``). X is kept as
-        pairs (mantissas, exponents), and returned as such. The refinement stops when ω ≤ 2^-50, when the correction
-        no longer changes X, or when ω ≤ 2^-30 no longer halves; a correction that leaves X unchanged while
-        ω > 2^-30, or 8 steps without stopping, raise :class:`~errorcalculus.NonFiniteError`."""
+        pairs (mantissas, exponents), and returned as such. Up to order 8 the correction is computed from the exact
+        residual itself, not rounded: X plus the correction is then the exact solution, rounded once per entry. The
+        refinement stops when ω ≤ 2^-50, when the correction no longer changes X, or when ω ≤ 2^-30 no longer halves.
+        A column that does not settle (a correction that leaves it unchanged while ω > 2^-30, 8 steps without stopping,
+        or a final exact check above 2^-30) raises :class:`~errorcalculus.NonFiniteError` if it was sent here by an
+        entry, a term or a product out of range; a column sent here by the floating-point check alone keeps the result
+        of the factorisation, as in earlier versions: its ω can stay near 1 in a row whose exact terms all vanish (a
+        component that is exactly 0, computed as 1e-17), which no correction rounded to 53 bits brings to 0."""
         rest = X.ndim - 1
         ecs = self.ec.astype(np.int64).reshape((-1,) + (1,) * rest)
         mS, eS = np.frexp(self.a)                    # D₁ a D₂ from the entries of a: exact, even where S underflowed
@@ -249,6 +254,17 @@ class _Equilibrated:
         bad = (~np.all(ok, axis=0) | farY | np.asarray(st["out"]).reshape(-1) | self.lost).reshape(X.shape[1:])
         if not np.any(bad):
             return XM0, XE0
+        # the columns sent to the refinement by the floating-point check alone (no term, entry or product out of range)
+        soft = (~(farY | np.asarray(st["out"]).reshape(-1) | np.asarray(st["wild"]).reshape(-1) | self.lost)
+                ).reshape(X.shape[1:])
+
+        def give_up(cols, first, bad):
+            # columns the refinement cannot settle: refused, unless each was sent here by the floating-point check alone,
+            # and then returned as the factorisation gave them
+            if np.any(cols & ~soft):
+                raise NonFiniteError("the solution does not settle to working precision (iterative refinement)")
+            return first & ~cols, bad & ~cols
+
         allt = list(terms) + sy(XM, XE)
         nt = len(terms)
         # the denominator of ω: |D₁R| + |D₁aD₂||y|, with D₁R the right-hand side as formed, summed exactly once (the
@@ -264,7 +280,8 @@ class _Equilibrated:
         first = bad.copy()
         last = np.full(bad.shape, math.inf)        # per column: each column of X settles on its own
         for _ in range(_REFINE_STEPS):
-            EM, EE = self._exact_rows(allt, bad)
+            xr: dict = {}                           # the exact residual (integers), for the exact correction
+            EM, EE = self._exact_rows(allt, bad, keep=xr)
             DM, DE = self._exact_rows([rabs, asy(XM, XE)], bad)
             with np.errstate(all="ignore"):
                 om = np.where(DM != 0.0, np.ldexp(np.abs(EM) / np.where(DM != 0.0, DM, 1.0),
@@ -275,16 +292,17 @@ class _Equilibrated:
                 break
             parts: list = []
             if self.n <= _EXACT_N and self._inv_exact() is not None:
-                self._solve_exact(EM, EE, bad, ecs, parts)
+                self._solve_exact(EM, EE, bad, ecs, parts, xr)
             else:
                 self._solve_by_scales(EM, EE, parts)
             XMn, XEn = self._add_parts(XM, XE, parts, bad)
             if not np.all(np.isfinite(XMn)):
                 return np.where(first[None], XMn, XM0), XE0   # refused by the caller (not finite)
-            if np.any(bad & ~np.any((XMn != XM) | (XEn != XE), axis=0) & (omega > _OMEGA)):
+            stuck = bad & ~np.any((XMn != XM) | (XEn != XE), axis=0) & (omega > _OMEGA)
+            if np.any(stuck):
                 # the correction no longer moves a column whose residual is not small: the approximate inverse does
                 # not contract (entries of S underflowed), and the column is not settled
-                raise NonFiniteError("the solution does not settle to working precision (iterative refinement)")
+                first, bad = give_up(stuck, first, bad)
             # a column is settled when the correction no longer moves it (its entries are then exact to the last
             # digit of the pairs), or when it is accurate and no longer improving; a correction that moves only
             # entries far beyond the range (their floats unchanged) goes on only while the residual shrinks (an
@@ -305,7 +323,7 @@ class _Equilibrated:
             last = omega
             allt[nt:] = sy(XM, XE)
         else:
-            raise NonFiniteError("the solution does not settle to working precision (iterative refinement)")
+            first, bad = give_up(bad, first, bad)
         # the solution returned is checked once more, exactly: a column whose refinement stopped (no longer moving, or
         # moving only beyond the range) with a backward error above 2^-30 is refused, not returned
         allt[nt:] = sy(XM, XE)
@@ -315,8 +333,7 @@ class _Equilibrated:
             om = np.where(DM != 0.0, np.ldexp(np.abs(EM) / np.where(DM != 0.0, DM, 1.0),
                                               np.clip(EE - DE, -4000, 4000).astype(np.int32)),
                           np.where(EM != 0.0, np.inf, 0.0))
-        if np.any(first & ~(np.max(om, axis=0) <= _OMEGA)):
-            raise NonFiniteError("the solution does not settle to working precision (iterative refinement)")
+        first, _ = give_up(first & ~(np.max(om, axis=0) <= _OMEGA), first, first)
         return np.where(first[None], XM, XM0), np.where(first[None], XE, XE0)
 
     def _add_parts(self, XM, XE, parts, cols) -> tuple:
@@ -371,9 +388,10 @@ class _Equilibrated:
             self._ainv = [row[n:] for row in M]
         return self._ainv
 
-    def _solve_exact(self, EM, EE, bad, ecs, parts) -> None:
+    def _solve_exact(self, EM, EE, bad, ecs, parts, exact=None) -> None:
         """X-units correction a⁻¹ D₁⁻¹ r for r = EM·2^EE (D₁ units), in rational arithmetic, rounded once per entry
-        (pairs, left in ``parts``). Used by the refinement up to order ``_EXACT_N``: an approximate S⁻¹ need not
+        (pairs, left in ``parts``); ``exact`` maps (row, column) to the residual as an exact integer multiple of a power
+        of 2, used in place of its rounding, so that X plus the correction is the exact solution. Used by the refinement up to order ``_EXACT_N``: an approximate S⁻¹ need not
         contract where entries of S = D₁aD₂ underflowed (a row of a spanning more than the range), the exact one
         does, in one step."""
         Ai = self._inv_exact()
@@ -388,6 +406,10 @@ class _Equilibrated:
                 continue
             rhs = []
             for i in range(n):
+                x_ = exact.get((i, r)) if exact else None
+                if x_ is not None:
+                    rhs.append(Fraction(x_[0]) * Fraction(2) ** int(x_[1] - self.er[i]))
+                    continue
                 m_ = float(EMf[i, r])
                 rhs.append(Fraction(m_) * Fraction(2) ** int(EEf[i, r] - self.er[i]) if m_ else Fraction(0))
             for i in range(n):
@@ -498,9 +520,11 @@ class _Equilibrated:
             X = Yb if X is None else np.where(out[None], X + Yb, X)
         return X
 
-    def _exact_rows(self, terms, out) -> tuple:
+    def _exact_rows(self, terms, out, keep=None) -> tuple:
         """(mantissas, exponents) of Σ_terms ± Σ_axes mantissa·2^exponent, row by row, for the columns of ``out``:
-        summed exactly (integers) and rounded once (0 elsewhere). A term of ``product`` enters as its exact products."""
+        summed exactly (integers) and rounded once (0 elsewhere). A term of ``product`` enters as its exact products.
+        With a dict ``keep``, the exact sums themselves are also left there, (row, column) → (integer, exponent), for
+        the finite non-zero ones."""
         n, size = self.n, out.size
         cols = np.flatnonzero(out.ravel())
         acc: dict = {}
@@ -529,8 +553,17 @@ class _Equilibrated:
         EE = np.zeros((n, size), dtype=np.int64)
         for (i, r), lst in acc.items():
             EM[i, r], EE[i, r] = _ext._exact_sum(lst)
+            if keep is not None:
+                nz = [(v, e) for v, e in lst if v]
+                if nz:
+                    lo = min(e for _, e in nz)
+                    s = sum(v << (e - lo) for v, e in nz)
+                    if s:
+                        keep[(i, r)] = (s, lo)
         for (i, r), f in nonfinite.items():
             EM[i, r], EE[i, r] = f, 0
+            if keep is not None:
+                keep.pop((i, r), None)
         return EM.reshape((n,) + out.shape), EE.reshape((n,) + out.shape)
 
     def scaled(self, M: np.ndarray) -> np.ndarray:

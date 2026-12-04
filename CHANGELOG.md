@@ -13,11 +13,12 @@ signatures, and says so below.
   matrix far below its row can underflow; for a matrix and a right-hand side whose entries span much of the range, a
   component of the solution (its value as well as its error) could then lose its digits without an error, while
   `numpy.linalg.solve` was right (x₀ = 2^-120 instead of −2^1020). Each solve is now checked by its componentwise
-  backward error, computed from the entries of the matrix as given; where it exceeds 2^-30 (never for ordinary
-  inputs), the solution is refined from an exact residual (the iterative refinement of LAPACK's xGERFS: each product
-  of an entry and a component formed exactly, as integers, and the residual rounded once), with the exact inverse up
-  to order 8. A solution that does not settle raises `NonFiniteError`; a refined solution is returned only after an
-  exact check of its backward error.
+  backward error, computed from the entries of the matrix as given; where it exceeds 2^-30, the solution is refined
+  from an exact residual (the iterative refinement of LAPACK's xGERFS: each product of an entry and a component formed
+  exactly, as integers), up to order 8 with the exact inverse applied to the exact residual, which gives the exact
+  solution rounded once. A refined solution is returned only after an exact check of its backward error. A column
+  with an entry, a term or a product out of range whose refinement does not settle raises `NonFiniteError`; a column
+  in range whose refinement does not settle keeps the result of the factorisation, as in 0.1.3.
 - `linalg.solve` and `inv`, extreme scales: a right-hand side 2^1000 times smaller than its row was solved from a
   subnormal number (value, standard deviation and bias 2.27 % off); a column of the right-hand side out of range is
   now summed exactly row by row, then split by linearity into bands of 2^1000, each solved with its own scaling, and a
@@ -36,9 +37,13 @@ signatures, and says so below.
   `NonFiniteError` (it raised `OverflowError` from the float sum). A bias contribution of a group whose partial sums
   overflow while the sum does not is summed exactly (it raised `OverflowError`); `NonFiniteError` is raised only when
   the contribution itself is not finite.
-- Ordinary inputs give the same results as in 0.1.3, bit for bit: the refinement is used only where a solve has a
-  componentwise backward error above 2^-30 or an entry out of range, and the extended exponents of `summary` only
-  where Γ or the norm of the sharp is out of the normal range.
+- Ordinary inputs give the same results as in 0.1.3, bit for bit, except the solves whose componentwise backward
+  error exceeds 2^-30: those are refined. This happens at ordinary scales too, typically for small integer matrices
+  whose solution has components that are exactly 0 (computed as 1e-17 by the factorisation, in a row whose exact
+  terms all vanish): up to order 8, a refined column of `solve(a, a)` is then the column of the identity, exactly. On 18 000 such solves
+  measured against exact rationals, about a fifth change in their last bits, and no value comes out further from the
+  exact one; sharps and biases change at the level of their own rounding. The extended exponents of `summary` are used
+  only where Γ or the norm of the sharp is out of the normal range.
 
 ### Known limitations
 
@@ -50,7 +55,8 @@ signatures, and says so below.
   from the float sum. Keeping the digits there, with a certified accuracy, is planned for a later version.
 - Where entries of the equilibrated matrix underflowed (a row of the matrix spanning more than the floating-point
   range), the refinement of `linalg.solve` may not settle (above order 8 it corrects with the factorisation of that
-  matrix): the solve is then refused with `NonFiniteError`.
+  matrix): the solve is then refused with `NonFiniteError`. Above order 8, a column in range whose refinement does not
+  settle keeps the result of the factorisation, with the accuracy of 0.1.3 (see the next point).
 - A solve whose componentwise backward error is at most 2^-30 is kept as the factorisation gives it, bit for bit as
   in 0.1.3: a small component can then be less accurate than n ε (|a⁻¹||a||x|)ᵢ, by up to the growth of the
   factorisation (the bound of LU with |L||U| in place of |a|), without an error. This is a rounding effect at
@@ -66,7 +72,8 @@ signatures, and says so below.
 - `tests/test_g17_extreme_scales.py`: `linalg.solve` with right-hand sides and matrices whose entries span the range,
   components of a solution swamped after equilibration, solutions below the range, right-hand sides that cancel
   beyond the range or when formed, the refinement and its exact check, against exact rationals; `summary` with Γ out
-  of range, `.std` beyond the largest float, contributions of a group whose sums overflow.
+  of range, `.std` beyond the largest float, contributions of a group whose sums overflow; small integer matrices
+  (solve, inv, `solve(a, a)` up to order 12, the Hessian of `sensitivities` through `solve`) against exact rationals.
 
 ## 0.1.3 — 2026-12-03
 

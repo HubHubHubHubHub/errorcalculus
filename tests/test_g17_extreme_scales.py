@@ -423,3 +423,102 @@ def test_bias_contribution_of_a_group_with_overflowing_partial_sums():
     assert _core._fsum_ext([c, c, -c]) == c
     assert _core._fsum_ext([c, -c, 2.0**-1074]) == 2.0**-1074
     assert _core._fsum_ext([c, c]) == math.inf
+
+
+# Small integer matrices at ordinary scales: a component that is exactly 0 is computed with a rounding noise (1e-17);
+# in a row whose exact terms all vanish, its componentwise backward error is then near 1 whatever the size of the
+# noise, and a refinement whose residual is rounded to 53 bits never brings it to 0.
+_INT3 = ([[2.0, -3.0, -2.0], [3.0, 3.0, 3.0], [-1.0, 0.0, 2.0]],
+         [[0.0, 0.1, 0.1], [0.1, 0.0, 0.1], [0.1, 0.0, 0.1]])
+_INT5_B = ([[-2.0, 0.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0, 0.0, 1.0], [2.0, -2.0, 0.0, 0.0, -3.0],
+            [-1.0, 0.0, -1.0, 1.0, 0.0], [3.0, -1.0, 0.0, -1.0, 3.0]],
+           [[0.1, 0, 0, 0, 0.1], [0, 0, 0, 0, 0.1], [0, 0.1, 0, 0, 0], [0.1, 0, 0, 0, 0], [0.1, 0, 0, 0, 0.1]],
+           [3.0, 0.0, 2.0, 0.0, 0.0])
+_INT6 = ([[3.0, 3.0, -2.0, 0.0, -1.0, 0.0], [-2.0, 0.0, 2.0, 0.0, 3.0, 3.0], [2.0, 0.0, 3.0, 0.0, 0.0, 0.0],
+          [-3.0, 1.0, 1.0, 0.0, -2.0, -1.0], [3.0, 0.0, -2.0, -3.0, 3.0, 0.0], [3.0, 3.0, 0.0, 2.0, -2.0, 3.0]],
+         [[0.1, 0.1, 0, 0, 0, 0], [0, 0, 0, 0, 0.1, 0.1], [0, 0, 0, 0, 0, 0], [0.1, 0.1, 0, 0, 0.1, 0],
+          [0, 0, 0, 0.1, 0, 0], [0, 0.1, 0, 0, 0.1, 0]])
+_INT5_AA = ([[2.0, -3.0, 2.0, 0.0, 0.0], [1.0, 0.0, 0.0, -2.0, 2.0], [0.0, -1.0, 0.0, -2.0, 0.0],
+             [0.0, 0.0, -1.0, 0.0, 1.0], [-3.0, 2.0, 2.0, 0.0, 3.0]],
+            [[0, 0, 0.1, 0, 0], [0, 0, 0, 0, 0.1], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]])
+
+
+def _exact_solution_and_std(a, std, B):
+    """x = a⁻¹ B (B: n × p numbers) and the standard deviations of x, the sources being the entries of a with std > 0:
+    x♯ = −a⁻¹ (σ_ij E_ij) x."""
+    n, p = len(a), len(B[0])
+    ai = _exact_inverse(a)
+    X = [[sum((ai[i][k] * F(B[k][j]) for k in range(n)), F(0)) for j in range(p)] for i in range(n)]
+    var = [[F(0)] * p for _ in range(n)]
+    for i in range(n):
+        for j in range(n):
+            if std[i][j]:
+                for c in range(p):
+                    # the sharp of x for this source: −a⁻¹ e_i σ X[j][c]
+                    for k in range(n):
+                        var[k][c] += (ai[k][i] * F(std[i][j]) * X[j][c]) ** 2
+    return np.array([[float(v) for v in r] for r in X]), np.array([[_exact_sqrt(v) for v in r] for r in var])
+
+
+@pytest.mark.parametrize("order", [1, 2])
+def test_solve_of_a_small_integer_matrix_by_itself_not_refused(order):
+    """solve(a, a) = I, with sharp and bias 0, for a 3×3 integer matrix with five uncertain entries: returned, not
+    refused as a solution that does not settle."""
+    m = ec.Model(order=order)
+    A = m.input_array(np.array(_INT3[0]), std=np.array(_INT3[1]), bias=0.0 if order == 2 else None)
+    q = ec.linalg.solve(A, A)
+    assert np.max(np.abs(q.values - np.eye(3))) <= 4 * 2.0**-53
+    assert np.max(q.std) <= 1e-15
+    if order == 2:
+        assert np.max(np.abs(q.bias)) <= 1e-15
+
+
+@pytest.mark.parametrize("kind", ["solve", "inv"])
+def test_solve_and_inv_of_small_integer_matrices_against_exact(kind):
+    """solve(a, b) (5×5, order 2) and inv(a) (6×6, order 1) of integer matrices with a few uncertain entries: values
+    and standard deviations within a few roundings of the exact ones (they were refused)."""
+    if kind == "solve":
+        a, std, b = _INT5_B
+        B = [[v] for v in b]
+        m = ec.Model(order=2)
+        q = ec.linalg.solve(m.input_array(np.array(a), std=np.array(std), bias=0.0), np.array(b))
+        vals, sds = q.values[:, None], q.std[:, None]
+    else:
+        a, std = _INT6
+        B = np.eye(6).tolist()
+        m = ec.Model(order=1)
+        q = ec.linalg.inv(m.input_array(np.array(a), std=np.array(std)))
+        vals, sds = q.values, q.std
+    X, S = _exact_solution_and_std(a, std, B)
+    assert np.max(np.abs(vals - X)) <= 1e-15 * max(1.0, float(np.max(np.abs(X))))
+    assert np.max(np.abs(sds - S)) <= 1e-15 * float(np.max(S))
+
+
+@pytest.mark.parametrize("n", [5, 8, 9, 12])
+def test_solve_of_an_embedded_integer_matrix_by_itself_not_refused(n):
+    """The 5×5 integer matrix embedded in the identity of order n (above order 8 the refinement corrects with the
+    factorisation): solve(a, a) is returned, within a few roundings of I."""
+    a, std = np.eye(n), np.zeros((n, n))
+    a[:5, :5], std[:5, :5] = _INT5_AA
+    m = ec.Model(order=2)
+    A = m.input_array(a, std=std, bias=0.0)
+    q = ec.linalg.solve(A, A)
+    assert np.max(np.abs(q.values - np.eye(n))) <= 1e-15
+    assert np.max(q.std) <= 1e-15 and np.max(np.abs(q.bias)) <= 1e-15
+
+
+def test_hessian_through_solve_of_a_small_integer_matrix():
+    """sensitivities(hessian=True) of Σ solve(a(x), b) with the 5×5 integer matrix (paired mode of the engine): not
+    refused, and the Hessian is symmetric."""
+    a, _, b = _INT5_B
+    pos = [(0, 0), (0, 4), (1, 4), (2, 1), (3, 0), (4, 0), (4, 4)]
+
+    def f(*x):
+        rows = [[a[i][j] for j in range(5)] for i in range(5)]
+        for k, (i, j) in enumerate(pos):
+            rows[i][j] = rows[i][j] + x[k]
+        return ec.linalg.solve(ec.array(rows), np.array(b)).sum()
+
+    _, H = ec.sensitivities(f, at=[0.0] * len(pos), hessian=True)
+    H = np.asarray(H)
+    assert np.all(np.isfinite(H)) and np.array_equal(H, H.T)
