@@ -26,6 +26,12 @@ signatures, and says so below.
 - Columns accepted by the check are unchanged, bit for bit (as in 0.1.3). A refined entry that is exactly 0 is
   now +0 (0.1.4 could give -0).
 
+### Documentation
+
+- Concepts, "The scale": a warning on the two ways of declaring inputs (physical units at gauge 1, or Bouleau's
+  convention with Γ and A free of the gauge and `scale=ε**2`), on the ε⁴ obtained by mixing them, and on keeping Γ
+  normalised and the weights explicit when the gauge or the number of error sources goes to a limit.
+
 ## 0.1.4 — 2026-12-04
 
 ### Fixed

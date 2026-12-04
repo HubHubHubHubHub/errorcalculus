@@ -67,6 +67,26 @@ Inputs are declared in physical units at gauge 1: `std=σ` and `bias=b` mean Γ[
 `q.summary(scale=s)` returns the variance s·Γ, the standard deviation √(s·Γ), the bias s·A and the corrected value
 value + s·A. The scale is s = ε², so that variance and bias are of the same order in s.
 
+```{warning}
+There are two ways to declare inputs, and they must not be mixed.
+
+- **Physical units, gauge 1.** `std` is the standard deviation of the actual error and `bias` its actual bias; the
+  gauge is already inside them, and `q.gamma`, `q.bias` are the error variance and bias of the result at that size
+  of error. This is enough for a single calculation at a fixed size of error.
+- **Bouleau's convention.** Γ and A carry no gauge: Γ[X] = lim var[ΔX | X] / ε² describes the shape of the error,
+  ε its size. Declare `std` = √Γ[X] and `bias` = A[X] without ε, and obtain the actual error with
+  `q.summary(scale=ε**2)` or `compare_methods(..., scale=ε**2)`.
+
+The numbers agree, because the rules are linear in (Γ, A): multiplying Γ and A of every input by ε² multiplies those of
+every result by ε². But an input whose `std` already contains ε, read at `scale=ε**2`, is counted with ε⁴. Use
+Bouleau's convention whenever the gauge matters to the question: behaviour as ε → 0, results compared across gauges,
+or a sequence of models with more and more error sources. In the last case each source has its own size ε_n, the
+weights (ε_n/ε)² belong to the error structure, and whether the limit exists (a finite error for the quantities of
+interest) depends on them, typically on the convergence of a series of weights. Each truncation to finitely many
+sources is computed exactly, but the numbers do not tell whether the limit exists: keep Γ normalised and the weights
+explicit, and state the limit separately.
+```
+
 ## Comparisons, conversions, branches
 
 - `float(q)` and `int(q)` raise {class}`~errorcalculus.UnsupportedOperationError`: nothing drops an error in silence.
