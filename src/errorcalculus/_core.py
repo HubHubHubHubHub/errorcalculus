@@ -211,8 +211,9 @@ class Model:
         Certified mode: every result of an operation (its value, each coefficient of its sharp, its bias and, with
         ``bias_breakdown``, each term of the breakdown) is the floating-point number nearest to the exact value of
         the rule of that operation, its operands taken as exact; otherwise :class:`UncertifiedError` is raised
-        (never a result of unknown accuracy). Certified in this version: the inputs, ``-x``, ``x + y``, ``x - y``,
-        ``x ± c`` and ``c * x`` for a number or an array of numbers ``c`` (one rounding per output), the structural
+        (never a result of unknown accuracy). Certified in this version: the independent inputs (``input``,
+        ``input_array``; not ``correlated``), ``-x``, ``x + y``, ``x - y``, ``x ± c`` and ``c * x`` for a number or an
+        array of numbers ``c`` that are floats exactly (one rounding per output), the structural
         operations on arrays (indexing, ``array``, ``reshape``, ``transpose``, ``stack``, ``concatenate``), and
         :func:`linalg.solve`, :func:`linalg.inv`, :func:`linalg.det` (computed exactly, then rounded once). Every
         other operation raises :class:`UncertifiedError` in this mode. The readings (Γ, ``std``, the covariance
@@ -440,6 +441,10 @@ class Model:
         """
         from ._array import QuantityArray
 
+        if self._cert:
+            raise UncertifiedError("certified mode: the sharps of correlated inputs come from a floating-point "
+                                   "factorisation of the covariance and are not certified; declare independent inputs "
+                                   "(input, input_array), or the model without certified=True")
         vals = np.asarray(values, dtype=float)
         if vals.ndim != 1:
             raise InputError("values must be one-dimensional")
@@ -617,6 +622,18 @@ _set = object.__setattr__
 _UNCERTIFIED = ("certified mode: the accuracy of this operation is not certified in this version (certified: the inputs, "
                 "-x, x + y, x - y, x ± c, c * x for numbers c, structural operations on arrays, and linalg.solve, inv "
                 "and det); declare the model without certified=True to compute it")
+
+
+def _num(m: Model, o) -> float:
+    """A number operand as a float; in the certified mode only if the conversion is exact (an integer beyond 2^53 or a
+    fraction would be rounded before the operation, which rounds again)."""
+    f = float(o)
+    if m._cert:
+        v = o.item() if isinstance(o, np.generic) else o
+        if not (f == v or f != f):
+            raise UncertifiedError(f"certified mode: the operand {o!r} is not a floating-point number; it would be "
+                                   "rounded twice")
+    return f
 
 
 def _new(m: Model, v, s: dict, a, z: frozenset, beta, kappa, exact: bool = False) -> Quantity:
@@ -1001,14 +1018,14 @@ class Quantity:
         if isinstance(o, Quantity):
             return _linear(self, o, 1.0)
         if _is_number(o):
-            return _shift(self, float(o))
+            return _shift(self, _num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.add, self, o)
         return NotImplemented
 
     def __radd__(self, o):
         if _is_number(o):
-            return _shift(self, float(o))
+            return _shift(self, _num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.add, o, self)
         return NotImplemented
@@ -1017,14 +1034,14 @@ class Quantity:
         if isinstance(o, Quantity):
             return _linear(self, o, -1.0)
         if _is_number(o):
-            return _shift(self, -float(o))
+            return _shift(self, -_num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.subtract, self, o)
         return NotImplemented
 
     def __rsub__(self, o):
         if _is_number(o):
-            return _shift(_times(self, -1.0), float(o))
+            return _shift(_times(self, -1.0), _num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.subtract, o, self)
         return NotImplemented
@@ -1036,14 +1053,14 @@ class Quantity:
             f, fx, fy, fxx, fxy, fyy = _rules.mul(self._v, o._v)
             return _binary(self, o, f, fx, fy, fxx, fxy, fyy)
         if _is_number(o):
-            return _times(self, float(o))
+            return _times(self, _num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.multiply, self, o)
         return NotImplemented
 
     def __rmul__(self, o):
         if _is_number(o):
-            return _times(self, float(o))
+            return _times(self, _num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.multiply, o, self)
         return NotImplemented

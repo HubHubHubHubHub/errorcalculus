@@ -7,6 +7,7 @@ Every case has a normal exact result. The oracles are closed forms (exact ration
 
 from fractions import Fraction as F
 
+import numpy as np
 import pytest
 
 import errorcalculus as ec
@@ -141,6 +142,29 @@ def test_det_curvature_products_below_the_range():
     z = m.input(0.0, std=2.0**-150, bias=0.0)
     d = ec.linalg.det([[2.0**300, 2.0**100, 0.0], [0.0, 2.0**300, z], [z, 0.0, 2.0**300]])
     assert abs(d.bias / 2.0**-200 - 1.0) < 1e-15
+
+
+def _triangular(n, seed):
+    r = np.random.default_rng(seed)
+    return np.tril(r.normal(size=(n, n))) + 3 * np.eye(n)
+
+
+@pytest.mark.parametrize("order", [1, 2])
+@pytest.mark.parametrize("n", [40, 80])
+def test_det_of_ordinary_triangular_and_block_matrices_is_not_refused(n, order):
+    """Regression of the first strict trigger: the exact zeros of the inverse of a triangular or block-diagonal matrix
+    were taken for entries lost to underflow, which sent ordinary determinants to the exact path (refused above order
+    32). Ordinary matrices keep the floating-point path: det of a triangular matrix is the product of its diagonal,
+    with the sharp d/a_ii on each diagonal entry and 0 elsewhere."""
+    m = ec.Model(order=order)
+    a = _triangular(n, n)
+    kw = {"bias": np.zeros((n, n))} if order == 2 else {}
+    q = ec.linalg.det(m.input_array(a, std=1e-3 * np.ones((n, n)), **kw))
+    assert q.value == pytest.approx(float(np.prod(np.diag(a))), rel=1e-12)
+    blocks = np.zeros((n, n))
+    for k in range(0, n, 8):
+        blocks[k:k + 8, k:k + 8] = np.random.default_rng(k).normal(size=(8, 8)) + 4 * np.eye(8)
+    ec.linalg.det(m.input_array(blocks, std=1e-3, **kw))
 
 
 def test_det_curvatures_of_slices_beyond_the_range_summed_exactly():

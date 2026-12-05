@@ -214,7 +214,7 @@ def solve(eq, m, av, Sa, bv, Sb, Aa=None, Ab=None, Ba=None, Bb=None, Ka=None, Kb
     return out
 
 
-def _tr_uu(U: np.ndarray, X: np.ndarray, Y: np.ndarray) -> int:
+def _tr_uu(U: np.ndarray, X: np.ndarray, Y: np.ndarray, same: bool = False) -> int:
     """tr(U X U Y) for integer matrices, from the non-zero entries of X and Y when they are few (a source that enters
     a few entries of the matrix), else by two matrix products."""
     n = U.shape[0]
@@ -232,7 +232,7 @@ def _tr_uu(U: np.ndarray, X: np.ndarray, Y: np.ndarray) -> int:
                     tot += u1 * xij * u2 * ykl
         return tot
     V = np.dot(U, X)
-    W = np.dot(U, Y)
+    W = V if same else np.dot(U, Y)
     return int((V * W.T).sum())
 
 
@@ -276,7 +276,7 @@ def det(eq, m, Sa, Aa=None, Ba=None, Ka=None, sup=None):
         q = part[s]
         if q is None or (not np.any(aS.N[:, :, s]) or not np.any(aS.N[:, :, q])):
             continue
-        C[s] = tr[s] * tr[q] - _tr_uu(U.N, aS.N[:, :, s], aS.N[:, :, q])
+        C[s] = tr[s] * tr[q] - _tr_uu(U.N, aS.N[:, :, s], aS.N[:, :, q], same=q == s)
     curv = _X(C, 2 * Et - 1, 1)
     aA = ints(Aa)
     trA = _obj(1)

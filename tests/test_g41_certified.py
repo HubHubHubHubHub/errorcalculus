@@ -355,6 +355,31 @@ def test_certified_model_attributes():
     assert pickle.loads(pickle.dumps(ec.linalg.det([[x]]))).value == 1.0
 
 
+@pytest.mark.parametrize("make", [lambda x: x + (2**53 + 1), lambda x: (2**53 + 1) - x, lambda x: (2**53 + 1) * x,
+                                  lambda x: x * F(1, 10), lambda x: ec.array([x, x]) + np.array([2**53 + 1, 0], dtype=object),
+                                  lambda x: ec.array([x, 2**53 + 1])])
+def test_certified_mode_refuses_a_number_that_is_not_a_float(make):
+    """An operand that is not exactly a float (an integer beyond 2^53, a fraction) would be rounded before the
+    operation, which would then round again: refused, not rounded twice."""
+    x = ec.Model(order=2, certified=True).input(3.0, std=1.0, bias=0.5)
+    with pytest.raises(ec.UncertifiedError):
+        make(x)
+
+
+def test_certified_mode_accepts_numbers_that_are_floats():
+    x = ec.Model(order=1, certified=True).input(3.0, std=1.0)
+    assert (x + 2**52).value == 3.0 + 2**52 and (x * F(1, 4)).value == 0.75 and (x - np.float32(0.5)).value == 2.5
+    assert ec.array([x, 2**60]).values.tolist() == [3.0, 2.0**60]
+
+
+def test_certified_mode_refuses_correlated_inputs():
+    """The sharps of correlated inputs come from a floating-point factorisation of the covariance (LAPACK): not
+    certified."""
+    m = ec.Model(order=1, certified=True)
+    with pytest.raises(ec.UncertifiedError):
+        m.correlated([1.0, 2.0], cov=[[2.0, 1.0], [1.0, 2.0]])
+
+
 def test_certified_mode_refuses_a_matrix_beyond_its_budget():
     """inv of a dense 40 × 40 matrix of floats with an error on each entry: 1 600 sources, beyond the budget of the
     exact computation: refused at once, not computed for minutes."""

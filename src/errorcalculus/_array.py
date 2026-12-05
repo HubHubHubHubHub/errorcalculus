@@ -16,6 +16,7 @@ import numpy as np
 from . import _rules
 from ._core import (
     _UNCERTIFIED,
+    _num,
     Model,
     Quantity,
     _apply_binary,
@@ -190,7 +191,7 @@ class QuantityArray:
             bg, B, K = _EMPTY_IDX, None, None
         for i, q in enumerate(flat):
             if not isinstance(q, Quantity):
-                v[i] = float(q)
+                v[i] = _num(model, q)
                 continue
             v[i] = q._v
             for k, c in q._s.items():
@@ -529,6 +530,11 @@ def _as_qa(o, m: Model) -> QuantityArray:
     if raw.dtype.kind not in "biuf":  # complex, strings, objects: not supported, never truncated
         raise UnsupportedOperationError(f"unsupported operand of dtype {raw.dtype} (real numbers only)")
     v = raw.astype(float)
+    if m._cert and raw.dtype.kind in "iu" and v.size and not np.all(np.abs(v) <= 2.0**53):
+        for f, i in zip(v.ravel().tolist(), raw.ravel().tolist()):
+            if f != i:
+                raise UncertifiedError(f"certified mode: the operand {i!r} is not a floating-point number; it would "
+                                       "be rounded twice")
     sh = v.shape
     bb = m._bb
     return QuantityArray._make(m, v, np.zeros(sh + (0,)), _EMPTY_IDX, np.zeros(sh) if m._order == 2 else None,

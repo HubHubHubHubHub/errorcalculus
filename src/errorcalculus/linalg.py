@@ -41,8 +41,8 @@ wrongly by a direct elimination. A non-finite result raises :class:`~errorcalcul
 
 **Exact paths.** ``det`` computes its derivatives in floating point on S, unless one of the intermediate results
 its outputs use is not a normal number (an entry of S⁻¹, a scaled sharp or bias, a product of a trace judged by the
-exponents of its factors, a trace, the curvature, a product by d, or the terms an exact zero of S⁻¹ could hide below
-2^-1022, when they may exceed 2^-60 of a trace): the outputs concerned are then computed exactly from the integer
+exponents of its factors, a trace, the curvature, a product by d): the outputs concerned are then computed exactly
+from the integer
 adjugate of the matrix (no inverse: d♯_s = ε tr(U a♯_s) with U the adjugate, det a = ε d) and rounded once. In the
 certified mode (``Model(certified=True)``) every output of ``solve``, ``inv`` and ``det`` is computed so, from the
 integer form of the matrix (module ``_certified``), within a budget beyond which
@@ -515,14 +515,18 @@ class _Equilibrated:
         L = sum(w) + n * n.bit_length()
         return float(n) ** 3 * (1.0 + (L / 1000.0) ** 2) <= _EXACT_BUDGET
 
-    def _certified_affordable(self, cols: int) -> bool:
+    def _certified_affordable(self, cols: int, extra: float = 0.0) -> bool:
         """Whether the certified mode computes this matrix exactly: the estimated cost of the exact elimination,
         n³ (1 + (L/1000)²) (``_exact_affordable``), plus that of applying the integer adjugate to ``cols`` columns,
-        n² cols (1 + L/1000), within ``_CERT_BUDGET``."""
+        n² cols (1 + L/1000), plus ``extra`` products of integers (the curvature of ``det``), within ``_CERT_BUDGET``.
+        A matrix whose n³ alone exceeds it is refused before its integer form is built."""
         n = self.n
+        if float(n) ** 3 > _CERT_BUDGET:
+            return False
         _, _, w = self._zform()
         L = sum(w) + n * n.bit_length()
-        cost = float(n) ** 3 * (1.0 + (L / 1000.0) ** 2) + float(n) ** 2 * cols * (1.0 + L / 1000.0)
+        cost = (float(n) ** 3 * (1.0 + (L / 1000.0) ** 2)
+                + (float(n) ** 2 * cols + extra) * (1.0 + L / 1000.0))
         return cost <= _CERT_BUDGET
 
     def _lu(self) -> tuple:
@@ -907,8 +911,8 @@ def solve(a, b):
     return QuantityArray._make(m, x, Xs, sup, Ax, Z, zg, B, bg, K)
 
 
-def _certify_cost(eq, cols: int) -> None:
-    if not eq._certified_affordable(cols):
+def _certify_cost(eq, cols: int, extra: float = 0.0) -> None:
+    if not eq._certified_affordable(cols, extra):
         raise UncertifiedError(f"certified mode: the exact computation for this matrix of order {eq.n} exceeds the "
                                "budget of the certified mode (its integer form has too many bits); not certified")
 
@@ -988,27 +992,6 @@ def _products_leave(lo1, hi1, lo2, hi2):
     return (lo1 + lo2 < -1020) | (hi1 + hi2 > 1024)
 
 
-def _hidden_zeros(eq, M: np.ndarray, elog: int):
-    """The exact zeros of S⁻¹ (computed) that may hide a non-zero entry below 2^-1022, as a 0/1 float matrix (None if
-    there are none). A cofactor of S = diag(2^lo) Z without row i is an integer times 2^(Σ lo − lo_i): a non-zero entry
-    of column i of S⁻¹ is at least 2^(Σ lo − lo_i − elog), with |det S| < 2^elog."""
-    if eq.n == 1 or not np.any(M == 0.0):
-        return None
-    _, lo, _ = eq._zform()
-    lo = np.asarray(lo, dtype=np.int64)
-    cols = (int(lo.sum()) - lo - elog) < -1021
-    if not np.any(cols):
-        return None
-    hz = ((M == 0.0) & cols[None, :]).astype(float)
-    return hz if np.any(hz) else None
-
-
-def _loss_matters(L: np.ndarray, value: np.ndarray) -> np.ndarray:
-    """Whether a loss of at most 2^-1022 L can exceed 2^-60 |value| (L > 2^962 |value|, without underflow)."""
-    with np.errstate(all="ignore"):
-        return np.asarray(L, dtype=float) > np.ldexp(np.abs(np.asarray(value, dtype=float)), 962)
-
-
 def _scaled_lost(raw: np.ndarray, scaled: np.ndarray) -> np.ndarray:
     """Entries of D₁ X D₂ that are not normal numbers although the entry of X is not zero."""
     with np.errstate(all="ignore"):
@@ -1036,7 +1019,11 @@ def det(a):
     order2 = m._order == 2
     bb = m._bb
     if m._cert:
-        _certify_cost(eq, len(sup) * (1 if not order2 else (3 if bb else 2)) + (len(A_._bg) if bb else 0))
+        extra = 0.0
+        if order2:                                        # the curvature: tr(U a♯_s U a♯_s'), per source
+            nnz = np.count_nonzero(A_._S, axis=(0, 1)).astype(float)
+            extra = float(np.minimum(nnz * nnz, float(eq.n) ** 3).sum())
+        _certify_cost(eq, len(sup) * (1 if not order2 else (3 if bb else 2)) + (len(A_._bg) if bb else 0), extra)
         ex = _certified.det(eq, m, A_._S, A_._A if order2 else None, A_._B if bb else None, A_._K if bb else None, sup)
         d = float(ex[0])
         if not np.isfinite(d) or abs(d) < _TINY:
@@ -1074,19 +1061,15 @@ def det(a):
         tr = np.einsum("ij,jik->k", M, Sa)                # tr(a⁻¹ a♯_s)
         ds = d * tr
     # the strict trigger. Everywhere: an entry of S lost to underflow (``lost``), an entry of S⁻¹ that is subnormal.
-    # Source by source: a product of the trace, an entry of the scaled sharp, the trace or d·trace not normal; or the
-    # terms that an exact 0 of S⁻¹ may hide, if it hides an entry below 2^-1022, more than 2^-60 times the trace.
+    # Source by source: a product of the trace, an entry of the scaled sharp, the trace or d·trace not normal. (An exact
+    # 0 of S⁻¹ that hides an entry flushed to 0 is not detected: the cofactors of S give no useful lower bound on a
+    # non-zero entry of S⁻¹ for matrices of floats, and the structural zeros of triangular or block matrices would be
+    # taken for such entries.)
     glob = eq.lost or bool(np.any(_nonnormal(M)))
-    hz = None if glob else _hidden_zeros(eq, M, int(np.frexp(dS)[1]) + pr)
     eMl, eMh = _exponents(M, None)
     eSl, eSh = _exponents(Sa, (0, 1))
     fs = (_products_leave(eMl, eMh, eSl, eSh) | np.any(_scaled_lost(A_._S, Sa), axis=(0, 1)) | _nonnormal(tr)
           | _nonnormal(ds) | glob)
-    if hz is not None:
-        aSa = np.abs(Sa)
-        with np.errstate(all="ignore"):
-            Ls = np.einsum("ji,ijk->k", hz, aSa)          # the terms of tr_s a hidden zero may carry, in units of 2^-1022
-        fs = fs | _loss_matters(Ls, tr)
     if not order2:
         if np.any(fs):
             ex = _det_exact(eq, m, A_, sup)
@@ -1109,19 +1092,6 @@ def det(a):
         cs = float(np.sum(curv_a))
         Ad = d * (tA + cs)
     # the bias (and its breakdown) uses every source: any flag above, or a non-normal intermediate of its own
-    dcurv = dcurv_a = None
-    if hz is not None:                                    # the bounds of what hidden zeros may carry (units of 2^-1022)
-        with np.errstate(all="ignore"):
-            HP = np.einsum("ij,jlk->ilk", hz, aSa)       # |ΔP_s| ≤ 2^-1022 HP_s
-
-            def dcv(Lp, HPp, trq, Pq):
-                return 0.5 * (np.abs(trq) * Ls + np.abs(tr) * Lp + np.ldexp(Ls * Lp, -1022)
-                              + np.einsum("ilk,lik->k", HP, np.abs(Pq)) + np.einsum("ilk,lik->k", np.abs(P), HPp)
-                              + np.ldexp(np.einsum("ilk,lik->k", HP, HPp), -1022))
-
-            dcurv = dcv(Ls, HP, tr, P)
-            dcurv_a = dcurv if m._pair is None else dcv(_partner(m, Ls, sup), _partner(m, HP, sup), trp, Pp)
-            LA = float(np.einsum("ji,ij->", hz, np.abs(sA)))
     ePl, ePh = _exponents(P, None)
     eAl, eAh = _exponents(sA, None)
     with np.errstate(all="ignore"):
@@ -1129,8 +1099,6 @@ def det(a):
                   or np.any(_nonnormal(trPP)) or np.any(_nonnormal(tr * trp)) or np.any(_nonnormal(curv))
                   or np.any(_nonnormal(curv_a)) or np.any(_scaled_lost(A_._A, sA)) or _products_leave(eMl, eMh, eAl, eAh)
                   or np.any(_nonnormal([tA, cs, tA + cs, Ad])))
-        if hz is not None and not f2:
-            f2 = bool(_loss_matters(np.array([LA + float(np.sum(dcurv_a))]), np.array([tA + cs]))[0])
     z = frozenset(int(g) for g in A_._zg[A_._Z.reshape(A_.size, len(A_._zg)).any(axis=0)])
     beta = kappa = None
     if bb:
@@ -1150,11 +1118,6 @@ def det(a):
                       or _products_leave(eMl, eMh, eBl, eBh) or _products_leave(eMl, eMh, eKl, eKh)
                       or np.any(_nonnormal(tB)) or np.any(_nonnormal(tK)) or np.any(_nonnormal(tKc))
                       or np.any(_nonnormal(bterm)) or np.any(_nonnormal(kterm)))
-        if hz is not None and not f2:
-            with np.errstate(all="ignore"):
-                LB = np.einsum("ji,ijg->g", hz, np.abs(sB))
-                LK = np.einsum("ji,ijk->k", hz, np.abs(sK)) + dcurv
-            f2 = bool(np.any(_loss_matters(LB, tB)) or np.any(_loss_matters(LK, tK + curv)))
     if np.any(fs) or f2:
         ex = _det_exact(eq, m, A_, sup)
         ds = np.where(fs, ex[1], ds)

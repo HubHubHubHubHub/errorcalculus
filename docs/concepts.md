@@ -111,8 +111,10 @@ exception: `correlation_matrix` returns nan on the row of a quantity without err
 `Model(certified=True)` declares a model whose every result is certified operation by operation: each output (the
 value, each coefficient of the sharp, the bias, each term of the bias breakdown) is the floating-point number nearest
 to the exact value of the rule of the operation, its operands taken as exact (guarantee G41). The certified
-operations are those for which this holds: the inputs; −x, x + y, x − y, x ± c and c·x, for a number or an array of
-numbers c (a single rounding per output, the same bits as in the default mode); the structural operations on arrays;
+operations are those for which this holds: the independent inputs (`input`, `input_array`); −x, x + y, x − y,
+x ± c and c·x, for a number or an array of numbers c that are floating-point numbers exactly (a single rounding per
+output, the same bits as in the default mode; an integer beyond 2^53 or a fraction would be rounded twice, and is
+refused); the structural operations on arrays;
 and `linalg.solve`, `inv` and `det`, computed exactly from the integer form of the matrix and rounded once. Every
 other operation raises {class}`~errorcalculus.UncertifiedError`, a subclass of
 {class}`~errorcalculus.NonFiniteError`, rather than return a result of unknown accuracy; so does a matrix whose exact

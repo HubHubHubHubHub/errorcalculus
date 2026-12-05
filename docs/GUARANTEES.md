@@ -38,7 +38,7 @@ that C = L Lᵀ is the matrix of Γ[xᵢ, xⱼ]; b: the input biases; F: a C² f
 | G22 | A model and its quantities, pickled together, reload with the same values, sharps and biases (bit for bit) and remain combinable | pickle round trip | bit for bit | `tests/test_g21_g22_models.py` |
 | G23 | `BiasOperator.from_inputs(xs).apply(φ, at=values) == φ(*xs).bias`, and `.gamma(φ, ψ, at=values) == gamma(φ(*xs), ψ(*xs))` | random compositions | 1e-12 | `tests/test_g23_g24_operator_scale.py` |
 | G24 | Scale: `summary(scale=s)` has variance s·Γ, bias s·A and standard deviation √(s·Γ) | random s | 1e-15 | `tests/test_g23_g24_operator_scale.py` |
-| G41 | Certified mode (`Model(certified=True)`): every output of a certified operation (the value, each coefficient of the sharp, the bias, each term of the bias breakdown) is the floating-point number nearest to the exact value of the rule of that operation, its operands taken as exact; the certified operations are the inputs, −x, x + y, x − y, x ± c, c·x (c a number or an array of numbers), the structural operations on arrays, and `linalg.solve`, `inv` and `det` (computed exactly from the integer form of the matrix, `det` without an inverse); every other operation, and a matrix whose exact computation exceeds the budget of the mode, raises `UncertifiedError` (a subclass of `NonFiniteError`); the operations that both modes certify give the same bits in both | exact rationals (`fractions.Fraction`) rounded once: Gaussian elimination for `solve` and `inv`, the expansion of det(a + tX) by rows for `det` (no inverse); random matrices of 1 to 4 rows in units from 2^-500 to 2^500 with a source shared by several entries, both orders, with and without the breakdown; a right-hand side that cancels (bias 2^-20, which the default mode loses) | bit for bit | `tests/test_g41_certified.py` |
+| G41 | Certified mode (`Model(certified=True)`): every output of a certified operation (the value, each coefficient of the sharp, the bias, each term of the bias breakdown) is the floating-point number nearest to the exact value of the rule of that operation, its operands taken as exact; the certified operations are the independent inputs (`input`, `input_array`), −x, x + y, x − y, x ± c, c·x (c a number or an array of numbers that are floating-point numbers exactly), the structural operations on arrays, and `linalg.solve`, `inv` and `det` (computed exactly from the integer form of the matrix, `det` without an inverse); every other operation (correlated inputs included), a number that is not exactly a float (an integer beyond 2^53, a fraction), and a matrix whose exact computation exceeds the budget of the mode raise `UncertifiedError` (a subclass of `NonFiniteError`); the operations that both modes certify give the same bits in both | exact rationals (`fractions.Fraction`) rounded once: Gaussian elimination for `solve` and `inv`, the expansion of det(a + tX) by rows for `det` (no inverse); random matrices of 1 to 4 rows in units from 2^-500 to 2^500 with a source shared by several entries, both orders, with and without the breakdown; a right-hand side that cancels (bias 2^-20, which the default mode loses) | bit for bit | `tests/test_g41_certified.py` |
 
 ## Layer 2: limits (`errorcalculus.limits`, in development)
 
@@ -65,19 +65,19 @@ of `compare_methods` (arguments, refusals, first order, inputs without error, re
 - **Rounded intermediates.** Like any automatic differentiation, the engine is exact with respect to the rounded
   intermediate results: an ill-conditioned intermediate (log(1 + u²) for a small u) passes its relative error to the
   sharp and the bias downstream. Use `log1p`, `expm1` and `hypot` where they apply.
-- **Extreme scales.** Except in `linalg` and the readings `std`, `summary` and `contributions` (G17), results are
+- **Extreme scales.** Except in `linalg.solve`, `linalg.inv` and the readings `std`, `summary` and `contributions` (G17), results are
   checked to be finite, not to keep their digits through every intermediate result.
   A sharp or a bias about 2^1000 times smaller than the value it belongs to, or a derivative or a squared sharp
   beyond the floating-point range, can make a result wrong without an error (`sqrt`, `log`, `hypot`, `tanh`, `atan`
   with standard deviations near 2^±500; `wrap` and `matmul` with products that underflow). `linalg.det` computes its
   derivatives exactly, each rounded once, when an intermediate result of its formulas is not a normal number (an
   entry of the inverse of the equilibrated matrix, a scaled sharp or bias, a product of a trace, judged by the
-  exponents of its factors, a trace, the curvature, a product by the determinant, or the terms that an exact zero of
-  the inverse could hide below 2^-1022 when they may exceed 2^-60 of a trace); up to order 32 whatever the cost,
-  above only while the exact elimination stays cheap, and otherwise it raises `NonFiniteError`. Otherwise its value
-  and derivatives come from the floating-point determinant and inverse of the equilibrated matrix: an output much
-  smaller than the terms it sums (a cofactor that vanishes, entries of very different scales) can be far from exact,
-  without an error, and differ from one BLAS library to another. Measured on 1 500 random matrices of order 1 to 5
+  exponents of its factors, a trace, the curvature, a product by the determinant); up to order 32 whatever the
+  cost, above only while the exact elimination stays cheap, and otherwise it raises `NonFiniteError`. Otherwise its
+  value and derivatives come from the floating-point determinant and inverse of the equilibrated matrix: an output
+  much smaller than the terms it sums (a cofactor that vanishes, a curvature that cancels, entries of very different
+  scales) can be far from exact, without an error, and differ from one BLAS library to another; so can an entry of
+  the inverse that the factorisation flushed to zero (not detected). Measured on 1 500 random matrices of order 1 to 5
   whose entries and sharps span 2^-1000 to 2^1000: 231 of 4 921 sharps and 65 of 2 198 terms of the breakdown were
   more than 2^20 units in the last place from the exact value (369 and 144 in 0.1.5). The certified mode computes
   each of them exactly. Γ, the covariance matrix and the contributions are exactly rounded
@@ -113,9 +113,9 @@ of `compare_methods` (arguments, refusals, first order, inputs without error, re
   and kinks, and can miss other errors.
 - **Performance** is measured, not guaranteed: the cost of an elementary operation grows linearly with the number of
   error sources it carries. In the certified mode, `linalg` works on integers of many digits: from milliseconds for
-  small matrices to seconds or minutes near its budget, about n³ (1 + (L/1000)²) + n² C (1 + L/1000) ≤ 2·10⁸ (L
-  the number of bits of the integer form of the matrix, C the number of columns it is applied to, error sources
-  included); beyond, `UncertifiedError`.
+  small matrices to seconds or minutes near its budget, about n³ (1 + (L/1000)²) + (n² C + K) (1 + L/1000) ≤ 2·10⁸
+  (L the number of bits of the integer form of the matrix, C the number of columns it is applied to, error sources
+  included, K the cost of the curvature of `det` at order 2, up to n³ per source); beyond, `UncertifiedError`.
 - **The certified mode** certifies each operation, not a composition: an output is the nearest float to the exact
   value of its rule for the operands it receives, themselves rounded results. Its readings (Γ, `std`,
   `contributions`, `summary`) are computed as in the default mode.
