@@ -31,14 +31,28 @@ def test_scale_expansion_default_scales_unchanged():
 
 
 # --- observed order below the order of the expansion -------------------------------------------------------------------
-@pytest.mark.parametrize("f, x0, scales", [
-    (lambda t: np.abs(t) ** 2.5, 0.0, None),                               # F is not C³ at 0: order ¼ for A
-    (lambda t: 1.0 - np.cos(t), 0.0, 1e-6 / 10.0 ** np.arange(4)),         # internal cancellation: rounding noise
-    (lambda t: np.exp(t) - 1.0, 0.0, 1e-11 / 10.0 ** np.arange(4)),
-])
-def test_order_below_the_expansion_warns(f, x0, scales):
+def test_order_below_the_expansion_warns():
+    # F is not C³ at 0: order ¼ for A
     with pytest.warns(LimitWarning, match="order"):
-        lim.emergence(f, lim.additive(std=1.0), at=x0, scales=scales)
+        lim.emergence(lambda t: np.abs(t) ** 2.5, lim.additive(std=1.0), at=0.0)
+
+
+@pytest.mark.parametrize("f, scales", [
+    (lambda t: 1.0 - np.cos(t), 1e-6 / 10.0 ** np.arange(4)),              # internal cancellation: rounding noise
+    (lambda t: np.exp(t) - 1.0, 1e-11 / 10.0 ** np.arange(4)),
+])
+def test_rounding_noise_never_gives_a_silent_order(f, scales):
+    """F computed with a cancellation: the values follow the rounding noise of the platform's exp and cos, so the
+    observed order is either not resolved (the differences change sign) or resolved below the order of the expansion,
+    depending on the processor (AVX-512 or not). Either way it is never silent: an unresolved order is reported as
+    such, a resolved one below the expansion is warned, and a LimitWarning is emitted."""
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        r = lim.emergence(f, lim.additive(std=1.0), at=0.0, scales=scales)
+    msgs = [str(w.message) for w in rec if issubclass(w.category, LimitWarning)]
+    assert msgs
+    for name, o in (("A", r.bias_order), ("Γ", r.gamma_order)):
+        assert (not o.resolved) or o.order >= 0.9 or any(m.startswith(f"{name}: the observed order") for m in msgs)
 
 
 def test_negative_gamma_is_within_its_indicator_or_warned():
