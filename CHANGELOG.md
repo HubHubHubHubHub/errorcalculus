@@ -3,6 +3,19 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## Unreleased
+
+### Added
+
+- `errorcalculus.limits` (layer 2, in development): from an error germ to (Γ, A), after N. Bouleau, *The Mathematics
+  of Errors*, section 11.1. Laws of the error (`Law`: normal, uniform, exponential, signs, sigma points, discrete, or
+  given by a sampler), germs (`Germ`, `additive`, `mehler`, and `Germ.from_inputs`, the germ of the inputs of a
+  model), `emergence` by Gauss quadrature (the quotients E[Δ]/s and E[Δ²]/s at each scale, their limits extrapolated
+  to s = 0 with error indicators, the measured order of convergence, a rounding indicator), and `fit_order`.
+  Guarantees G25, G26, G33, G36, G37 and G40. The estimators by sampling are not yet implemented.
+- `GermError` (an invalid germ or law) and `LimitWarning` (a scale below the rounding floor, an unresolved order, a
+  quadrature that does not settle), exported at the top level.
+
 ## 0.1.5 — 2026-12-05
 
 ### Fixed

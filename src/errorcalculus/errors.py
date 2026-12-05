@@ -27,7 +27,9 @@ __all__ = [
     "TransportError",
     "ComparisonError",
     "UnsupportedDistributionError",
+    "GermError",
     "NumericalDerivativeWarning",
+    "LimitWarning",
 ]
 
 
@@ -107,8 +109,19 @@ class UnsupportedDistributionError(ComparisonError):
     """The comparison method does not support the requested error distribution."""
 
 
+class GermError(ErrorCalculusError, ValueError):
+    """An inconsistent error germ or law (:mod:`errorcalculus.limits`): a noise that is not centred or not reduced in
+    an additive germ, a perturbed point of the wrong shape, a law without a quadrature rule asked for one."""
+
+
 class NumericalDerivativeWarning(UserWarning):
     """A numerical derivative failed its step-halving check (``check=True``)."""
+
+
+class LimitWarning(UserWarning):
+    """An estimated limit is doubtful (:mod:`errorcalculus.limits`): scales below the rounding floor, a quadrature
+    that is not accurate enough, two sequences of scales that disagree, an observed order of convergence below the
+    order of the declared expansion, an extrapolated Γ negative beyond its indicator."""
 
 
 # The public name of every exception is at the root of the package (``errorcalculus.DomainError``): tracebacks, the

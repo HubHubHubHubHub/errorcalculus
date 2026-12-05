@@ -39,6 +39,23 @@ that C = L Lᵀ is the matrix of Γ[xᵢ, xⱼ]; b: the input biases; F: a C² f
 | G23 | `BiasOperator.from_inputs(xs).apply(φ, at=values) == φ(*xs).bias`, and `.gamma(φ, ψ, at=values) == gamma(φ(*xs), ψ(*xs))` | random compositions | 1e-12 | `tests/test_g23_g24_operator_scale.py` |
 | G24 | Scale: `summary(scale=s)` has variance s·Γ, bias s·A and standard deviation √(s·Γ) | random s | 1e-15 | `tests/test_g23_g24_operator_scale.py` |
 
+## Layer 2: limits (`errorcalculus.limits`, in development)
+
+Here a germ perturbs x into x̃ at the scale s, Δ = F(x̃) − F(x), and `emergence` computes E[Δ]/s and E[Δ²]/s by Gauss
+quadrature, then their limits as s → 0. The numbers G25–G40 are not consecutive: the guarantees of the sampling
+estimators are not yet implemented.
+
+| # | Guarantee | Oracle | Tolerance | Test file |
+|---|---|---|---|---|
+| G25 | The quotients converge at order 1 in s for a symmetric noise (normal, uniform, Mehler germ) and at order ½ for an asymmetric one (exponential): the fitted order of the last pair of scales is within 0.05 of the expected order, over s = 1e-2 … 1e-5 (1e-4 … 1e-7 for the exponential noise), on five functions, in one and two dimensions | sympy (derivatives and the expansion of the quotients) | 0.05 on the order | `tests/test_g25_emergence_order.py` |
+| G26 | Extrapolated limits: \|Γ̂ − Γ\| ≤ 10 × `gamma_error` and \|Â − A\| ≤ 10 × `bias_error`, at the default scales (4 scales 1e-2/4^k; 6 for an expansion in √s), on six functions and six germs, and on tanh at 0.7 under the exponential noise; on symmetric noises the indicators are at most 1e-5; the extrapolation weights are those of Lagrange at 0, exact on polynomials in s (or √s) of the degree they allow | sympy; closed forms | 10 × the indicator | `tests/test_g26_extrapolation.py` |
+| G33 | At every scale, `square_bias_rate` − 2 F(x) `bias_rate` = `second_moment_rate` (the bias of F² contains the variance), for seven germs, discrete laws and a germ without noise included | algebraic identity | 1e-12 of max F(x̃)²/s | `tests/test_g33_square_bias_identity.py` |
+| G36 | An order that the values do not resolve is reported as such (`resolved=False`, `order=None`), with its reason: `"below rounding"`, `"noise"`, `"sign change"` or `"constant"`; exact power laws give their exponent | constructed cases | exact; 1e-9 on the exponent | `tests/test_g36_order_not_resolved.py` |
+| G37 | Rounding: the error of `bias_rate` against the same quadrature in extended precision is at most 4 × `rounding`, for s = 1e-14 … 1e-9, on functions evaluated with one rounding (exp at 0.3 and −2, sin at 1000π + 0.3, x − 10⁶), with the normal, exponential and Mehler germs; a `LimitWarning` when the rounding dominates the differences, and none on regular cases at the default scales | mpmath, 50 digits | 4 × `rounding` | `tests/test_g37_rounding.py` |
+| G40 | Bridge with layer 1: for the germ of `Germ.from_inputs(inputs)`, Γ and A of `emergence` agree with those of the quantity computed by the engine within 10 × the indicators (biased, correlated, array and first-order inputs); `compare_methods` is unchanged, bit for bit, against references computed by version 0.1.4 | the engine of layer 1; stored references | 10 × the indicator; bit for bit | `tests/test_g40_bridge.py` |
+
+The arguments, the laws, the germs and the result objects of layer 2 are checked by `tests/test_limits_api.py`.
+
 The API itself (the public names, the exception hierarchy) is checked by `tests/test_api_names.py`, and the contract
 of `compare_methods` (arguments, refusals, first order, inputs without error, results) by `tests/test_compare_api.py`.
 
@@ -85,3 +102,16 @@ of `compare_methods` (arguments, refusals, first order, inputs without error, re
 - **Performance** is measured, not guaranteed: the cost of an elementary operation grows linearly with the number of
   error sources it carries.
 - R `propagate` is not part of the parity tests (G15).
+- **Layer 2: error indicators** (`gamma_error`, `bias_error`) are not proven bounds. Measured on 3 600 random smooth
+  functions (compositions of exp, sin, cos, tanh, atan and rational terms) at random points, under the normal,
+  uniform, signs, exponential and Mehler (both gauges) noises, in one and two dimensions, at the default scales: the
+  real error of Γ or A never exceeded 10 indicators (0 of 37 424 estimates; at most 7.4 indicators). With 4 scales
+  for an expansion in √s it did, in 10 of about 7 200 estimates under an asymmetric noise (up to 219 indicators):
+  hence the 6 scales of that default. An indicator rests on the smoothness of the quotients in s (or √s): for an F
+  that is not smooth enough at x, or scales not yet in the asymptotic regime, a `LimitWarning` on the observed order
+  is the signal (it was emitted on 0.2 % to 0.8 % of the regular cases above).
+- **Layer 2: rounding indicator.** `rounding` counts F as computed with one rounding (and the rounding of x̃). On
+  library functions g(x) it held (real error at most 1.6 × `rounding`, 13 000 points, s = 1e-14 … 1e-9); on composed
+  functions it can be exceeded by orders of magnitude (up to 10³ measured on random compositions evaluated far from
+  0; more for a function computed through a cancellation, such as 1 − cos t near 0). At the default scales the
+  rounding is negligible; below about s = 1e-8, an observed order below that of the expansion is then warned.

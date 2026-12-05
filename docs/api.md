@@ -77,6 +77,37 @@ ufuncs (`np.exp`, …, `np.arctan2`, `np.hypot`, and the arithmetic ufuncs) are 
 .. autofunction:: errorcalculus.compare.taylor2_variance
 ```
 
+## Limits (layer 2, in development)
+
+The names of `errorcalculus.limits` stay in that module (only its two exceptions are also at the root).
+
+```{eval-rst}
+.. automodule:: errorcalculus.limits
+   :no-members:
+
+.. autofunction:: errorcalculus.limits.emergence
+
+.. autoclass:: errorcalculus.limits.Emergence
+   :members: against, table
+
+.. autoclass:: errorcalculus.limits.ScaleResult
+   :no-members:
+
+.. autofunction:: errorcalculus.limits.fit_order
+
+.. autoclass:: errorcalculus.limits.OrderFit
+   :no-members:
+
+.. autoclass:: errorcalculus.limits.Germ
+   :members: from_inputs, perturb, sample
+
+.. autofunction:: errorcalculus.limits.additive
+.. autofunction:: errorcalculus.limits.mehler
+
+.. autoclass:: errorcalculus.limits.Law
+   :members: normal, uniform, exponential, signs, sigma_points, discrete, from_sampler, nodes, sample
+```
+
 ## Exceptions and warnings
 
 ```{eval-rst}
@@ -102,6 +133,8 @@ ufuncs (`np.exp`, …, `np.arctan2`, `np.hypot`, and the arithmetic ufuncs) are 
 .. autoexception:: errorcalculus.TransportError
 .. autoexception:: errorcalculus.ComparisonError
 .. autoexception:: errorcalculus.UnsupportedDistributionError
+.. autoexception:: errorcalculus.GermError
 
 .. autoclass:: errorcalculus.NumericalDerivativeWarning
+.. autoclass:: errorcalculus.LimitWarning
 ```
