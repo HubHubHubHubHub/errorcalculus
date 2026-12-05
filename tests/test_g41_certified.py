@@ -84,7 +84,7 @@ def _rn(x):
     try:
         return float(x)
     except OverflowError:
-        return math.copysign(math.inf, x)
+        return math.inf if x > 0 else -math.inf
 
 
 def _zero(n, p):
@@ -287,15 +287,16 @@ def test_certified_solve_keeps_a_cancelling_right_hand_side(breakdown):
         assert ec.contributions(q, kind="bias", by="source") == {"t": 2.0**-20}
 
 
-def test_certified_det_is_exact_where_the_default_mode_is_one_unit_off():
-    """A 4×4 matrix whose determinant computed in floating point is one unit in the last place off; the certified
-    mode gives the float nearest to the exact determinant."""
-    av = np.random.default_rng(1).normal(size=(4, 4))
-    exact = float(_fdet([[F(v) for v in r] for r in av.tolist()]))
-    qc = ec.linalg.det(ec.Model(order=1, certified=True).input_array(av, std=0.0))
-    qd = ec.linalg.det(ec.Model(order=1).input_array(av, std=0.0))
-    assert qc.value == exact
-    assert qd.value != exact and abs(qd.value - exact) == math.ulp(exact)
+@pytest.mark.parametrize("seed", range(20))
+def test_certified_det_is_the_nearest_float_whatever_the_platform(seed):
+    """Dense matrices of order 3 to 8: the determinant computed in floating point (LAPACK) is often one or two units
+    in the last place off, by an amount that depends on the BLAS library; the certified determinant is the float
+    nearest to the exact one on every platform."""
+    r = np.random.default_rng(seed)
+    n = 3 + seed % 6
+    av = r.normal(size=(n, n))
+    exact = float(_fdet([[F(v) for v in row] for row in av.tolist()]))
+    assert ec.linalg.det(ec.Model(order=1, certified=True).input_array(av, std=0.0)).value == exact
 
 
 # --- the operations of the certified mode ---------------------------------------------------------------------------

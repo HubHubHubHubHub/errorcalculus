@@ -33,7 +33,9 @@ signatures, and says so below.
   breakdown together) are now computed exactly from the integer adjugate of the matrix and rounded once, instead of
   being returned without their digits (a curvature of 2^1000 came out as 0 or inf, a bias of 2^-400 as 0). On
   ordinary inputs the results of 0.1.5 are kept, bit for bit. Above order 32, if the exact computation is too costly,
-  such a determinant raises `NonFiniteError`.
+  such a determinant raises `NonFiniteError`. An output that loses its digits to the rounding of the floating-point
+  inverse, without any intermediate result out of range (a cofactor that vanishes, entries of very different
+  scales), is unchanged: the certified mode computes it exactly (see the guarantees).
 
 ## 0.1.5 — 2026-12-05
 
