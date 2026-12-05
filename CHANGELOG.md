@@ -17,6 +17,23 @@ signatures, and says so below.
   precision) are warned. The error indicators, their margin and their known silences are described in the guarantees.
 - `GermError` (an invalid germ or law) and `LimitWarning` (a scale below the rounding floor, an unresolved order, a
   quadrature that does not settle), exported at the top level.
+- A certified mode, `Model(certified=True)` (guarantee G41): every output of a certified operation (value, each
+  coefficient of the sharp, bias, each term of the bias breakdown) is the floating-point number nearest to the exact
+  value of its rule, the operands taken as exact. Certified: the inputs, −x, x + y, x − y, x ± c, c·x (c a number or
+  an array of numbers), the structural operations on arrays, and `linalg.solve`, `inv` and `det`, computed exactly
+  from the integer form of the matrix (`det` and its sharp without any division, its bias with one), and rounded
+  once. Any other operation raises the new `UncertifiedError` (a subclass of `NonFiniteError`), as does a matrix
+  whose exact computation exceeds the budget of the mode. `Model.certified` reads the mode.
+
+### Fixed
+
+- `linalg.det` at extreme scales: when an intermediate result of the formulas of its derivatives is not a normal
+  number (an entry of the inverse of the equilibrated matrix, a scaled sharp or bias, a product of a trace, a trace,
+  the curvature, a product by the determinant), the outputs concerned (the sharp source by source; the bias and its
+  breakdown together) are now computed exactly from the integer adjugate of the matrix and rounded once, instead of
+  being returned without their digits (a curvature of 2^1000 came out as 0 or inf, a bias of 2^-400 as 0). On
+  ordinary inputs the results of 0.1.5 are kept, bit for bit. Above order 32, if the exact computation is too costly,
+  such a determinant raises `NonFiniteError`.
 
 ## 0.1.5 — 2026-12-05
 

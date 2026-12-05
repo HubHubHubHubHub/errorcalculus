@@ -38,6 +38,7 @@ from .errors import (
     NonDifferentiableError,
     NonFiniteError,
     NotTrackedError,
+    UncertifiedError,
     UnsupportedOperationError,
 )
 
@@ -206,14 +207,25 @@ class Model:
         about twice the cost.
     name : str, optional
         A label for the model.
+    certified : bool
+        Certified mode: every result of an operation (its value, each coefficient of its sharp, its bias and, with
+        ``bias_breakdown``, each term of the breakdown) is the floating-point number nearest to the exact value of
+        the rule of that operation, its operands taken as exact; otherwise :class:`UncertifiedError` is raised
+        (never a result of unknown accuracy). Certified in this version: the inputs, ``-x``, ``x + y``, ``x - y``,
+        ``x ± c`` and ``c * x`` for a number or an array of numbers ``c`` (one rounding per output), the structural
+        operations on arrays (indexing, ``array``, ``reshape``, ``transpose``, ``stack``, ``concatenate``), and
+        :func:`linalg.solve`, :func:`linalg.inv`, :func:`linalg.det` (computed exactly, then rounded once). Every
+        other operation raises :class:`UncertifiedError` in this mode. The readings (Γ, ``std``, the covariance
+        matrix, ``contributions``) are computed from the certified quantities as in the default mode.
     """
 
     # Private paired mode: None, or the two source ids (u, v) whose indefinite form replaces Γ in the
     # contractions that feed A. Only internal models of sensitivities and compare set it (never with bias_breakdown).
     _pair = None
+    _cert = False
 
     def __init__(self, *, order: Literal[1, 2], require_bias: bool = False, bias_breakdown: bool = False,
-                 name: str | None = None) -> None:
+                 name: str | None = None, certified: bool = False) -> None:
         if isinstance(order, bool) or not isinstance(order, numbers.Integral) or order not in (1, 2):
             raise ModelError(f"order must be 1 or 2, got {order!r}")
         order = int(order)
@@ -226,6 +238,7 @@ class Model:
         self._order = order
         self._require_bias = bool(require_bias)
         self._bb = bool(bias_breakdown)
+        self._cert = bool(certified)
         self._name = name
         self._names: set[str] = set()
         self._inputs: list[Quantity] = []
@@ -248,6 +261,10 @@ class Model:
     @property
     def bias_breakdown(self) -> bool:
         return self._bb
+
+    @property
+    def certified(self) -> bool:
+        return self._cert
 
     @property
     def name(self) -> str | None:
@@ -279,6 +296,8 @@ class Model:
 
     def __repr__(self) -> str:
         label = f", name={self._name!r}" if self._name is not None else ""
+        if self._cert:
+            label += ", certified=True"
         return (f"Model(order={self._order}{label}, inputs={len(self._inputs)}, sources={len(self._src_names)}, "
                 f"groups={len(self._grp_names)})")
 
@@ -595,8 +614,17 @@ def _factorize(C: np.ndarray) -> np.ndarray:
 _set = object.__setattr__
 
 
-def _new(m: Model, v, s: dict, a, z: frozenset, beta, kappa) -> Quantity:
-    """Create a quantity, after checking that everything is finite (never return nan or inf silently)."""
+_UNCERTIFIED = ("certified mode: the accuracy of this operation is not certified in this version (certified: the inputs, "
+                "-x, x + y, x - y, x ± c, c * x for numbers c, structural operations on arrays, and linalg.solve, inv "
+                "and det); declare the model without certified=True to compute it")
+
+
+def _new(m: Model, v, s: dict, a, z: frozenset, beta, kappa, exact: bool = False) -> Quantity:
+    """Create a quantity, after checking that everything is finite (never return nan or inf silently). In the
+    certified mode, only the callers that pass ``exact=True`` (operations whose every output is the floating-point
+    number nearest to the exact value of their rule, and structural operations) may create one."""
+    if m._cert and not exact:
+        raise UncertifiedError(_UNCERTIFIED)
     v = float(v)
     if not _isfinite(v):
         raise NonFiniteError(f"the value is not finite ({v!r})")
@@ -627,7 +655,7 @@ def _new(m: Model, v, s: dict, a, z: frozenset, beta, kappa) -> Quantity:
 
 
 def _new_input(m, v, s, b, z, beta, kappa) -> Quantity:
-    q = _new(m, v, s, b, z, beta, kappa)
+    q = _new(m, v, s, b, z, beta, kappa, exact=True)
     _set(q, "_inp", True)
     return q
 
@@ -729,17 +757,18 @@ def _linear(x: Quantity, y: Quantity, sign: float) -> Quantity:
         raise ModelMismatchError("these quantities belong to two different models")
     s = _comb(1.0, x._s, sign, y._s)
     if m._order == 1:
-        return _new(m, x._v + sign * y._v, s, None, _EMPTY, None, None)
+        return _new(m, x._v + sign * y._v, s, None, _EMPTY, None, None, exact=True)
     beta = kappa = None
     if m._bb:
         beta = _comb(1.0, x._beta, sign, y._beta)
         kappa = _comb(1.0, x._kappa, sign, y._kappa)
-    return _new(m, x._v + sign * y._v, s, x._a + sign * y._a, _zunion(x, y), beta, kappa)
+    # every output is one sum of two floats (sign·y is exact): the float nearest to the exact sum (certified)
+    return _new(m, x._v + sign * y._v, s, x._a + sign * y._a, _zunion(x, y), beta, kappa, exact=True)
 
 
 def _shift(x: Quantity, c: float) -> Quantity:
     """x + c, c a number."""
-    return _new(x._m, x._v + c, x._s, x._a, x._z, x._beta, x._kappa)
+    return _new(x._m, x._v + c, x._s, x._a, x._z, x._beta, x._kappa, exact=True)
 
 
 def _times(x: Quantity, c: float) -> Quantity:
@@ -747,12 +776,13 @@ def _times(x: Quantity, c: float) -> Quantity:
     m = x._m
     s = _scale(c, x._s)
     if m._order == 1:
-        return _new(m, c * x._v, s, None, _EMPTY, None, None)
+        return _new(m, c * x._v, s, None, _EMPTY, None, None, exact=True)
     beta = kappa = None
     if m._bb:
         beta = _scale(c, x._beta)
         kappa = _scale(c, x._kappa)
-    return _new(m, c * x._v, s, c * x._a if x._a else 0.0, x._z, beta, kappa)
+    # every output is one product of two floats: the float nearest to the exact product (certified)
+    return _new(m, c * x._v, s, c * x._a if x._a else 0.0, x._z, beta, kappa, exact=True)
 
 
 def _apply_unary(name: str, x: Quantity) -> Quantity:

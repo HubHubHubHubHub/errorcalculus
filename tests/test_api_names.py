@@ -18,19 +18,20 @@ FUNCTIONS = ["exp", "expm1", "log", "log1p", "log2", "log10", "sqrt", "sin", "co
              "atan2", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "hypot", "erf", "erfc"]
 EXCEPTIONS = ["ErrorCalculusError", "ModelError", "ModelMismatchError", "DuplicateNameError", "NotAnInputError",
               "OrderError", "FirstOrderError", "InputError", "CovarianceError", "MissingBiasError", "DomainError",
-              "NonDifferentiableError", "NonFiniteError", "UnsupportedOperationError", "NotTrackedError",
+              "NonDifferentiableError", "NonFiniteError", "UncertifiedError", "UnsupportedOperationError",
+              "NotTrackedError",
               "NumericalDerivativeError", "TransportError", "ComparisonError", "UnsupportedDistributionError",
               "NumericalDerivativeWarning"]
 LIMITS_EXCEPTIONS = ["GermError", "LimitWarning"]      # layer 2, at the root too
 
 
 def test_names():
-    assert len(FUNCTIONS) == 23 and len(EXCEPTIONS) == 20
+    assert len(FUNCTIONS) == 23 and len(EXCEPTIONS) == 21
     assert len(CLASSES) == 7
     for n in CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS:
         assert hasattr(ec, n), n
         assert getattr(calc, n) is getattr(ec, n)
-    assert len(CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS) + 1 == 60  # + __version__
+    assert len(CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS) + 1 == 61  # + __version__
     for n in EXCEPTIONS + LIMITS_EXCEPTIONS:
         assert getattr(errs, n) is getattr(ec, n)
     assert set(errs.__all__) == set(EXCEPTIONS + LIMITS_EXCEPTIONS)
@@ -56,6 +57,7 @@ def test_hierarchy():
     assert issubclass(ec.UnsupportedOperationError, TypeError)
     assert issubclass(ec.UnsupportedDistributionError, ec.ComparisonError)
     assert issubclass(ec.NumericalDerivativeWarning, UserWarning)
+    assert issubclass(ec.UncertifiedError, ec.NonFiniteError)
     for n in EXCEPTIONS[:-1]:
         assert issubclass(getattr(ec, n), ec.ErrorCalculusError)
     assert issubclass(ec.GermError, ec.ErrorCalculusError) and issubclass(ec.GermError, ValueError)

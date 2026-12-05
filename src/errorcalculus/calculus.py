@@ -65,6 +65,7 @@ from .errors import (
     NumericalDerivativeWarning,
     OrderError,
     TransportError,
+    UncertifiedError,
     UnsupportedDistributionError,
     UnsupportedOperationError,
 )
@@ -82,9 +83,9 @@ __all__ = [
     "wrap",
     # comparison of methods (module errorcalculus.compare)
     "compare_methods",
-    # exceptions and warning (20)
+    # exceptions and warning (21)
     "ErrorCalculusError", "ModelError", "ModelMismatchError", "DuplicateNameError", "NotAnInputError", "OrderError",
     "FirstOrderError", "InputError", "CovarianceError", "MissingBiasError", "DomainError", "NonDifferentiableError",
-    "NonFiniteError", "UnsupportedOperationError", "NotTrackedError", "NumericalDerivativeError", "TransportError",
+    "NonFiniteError", "UncertifiedError", "UnsupportedOperationError", "NotTrackedError", "NumericalDerivativeError", "TransportError",
     "ComparisonError", "UnsupportedDistributionError", "NumericalDerivativeWarning",
 ]

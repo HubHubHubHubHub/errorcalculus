@@ -106,6 +106,24 @@ A result or a reading (Γ, a covariance matrix, contributions, a summary) that o
 {class}`~errorcalculus.NonFiniteError`. No nan or inf is returned in silence (guarantee G17), with one documented
 exception: `correlation_matrix` returns nan on the row of a quantity without error, whose correlations are undefined.
 
+## The certified mode
+
+`Model(certified=True)` declares a model whose every result is certified operation by operation: each output (the
+value, each coefficient of the sharp, the bias, each term of the bias breakdown) is the floating-point number nearest
+to the exact value of the rule of the operation, its operands taken as exact (guarantee G41). The certified
+operations are those for which this holds: the inputs; −x, x + y, x − y, x ± c and c·x, for a number or an array of
+numbers c (a single rounding per output, the same bits as in the default mode); the structural operations on arrays;
+and `linalg.solve`, `inv` and `det`, computed exactly from the integer form of the matrix and rounded once. Every
+other operation raises {class}`~errorcalculus.UncertifiedError`, a subclass of
+{class}`~errorcalculus.NonFiniteError`, rather than return a result of unknown accuracy; so does a matrix whose exact
+computation would exceed the budget of the mode.
+
+The mode certifies each operation, not a composition: `solve` certified on a matrix computed by certified
+additions is the nearest float to the exact solution of the system as formed. Its results do not depend on the
+platform (processor, BLAS library), except the refusal of a matrix near the singularity threshold of
+`linalg`, the same in both modes. Its readings (Γ, `std`, `contributions`, `summary`) are computed as in the
+default mode.
+
 ## Models and processes
 
 Quantities of two models never combine ({class}`~errorcalculus.ModelMismatchError`). A model and its quantities

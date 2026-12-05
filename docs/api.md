@@ -127,6 +127,7 @@ The names of `errorcalculus.limits` stay in that module (only its two exceptions
 .. autoexception:: errorcalculus.DomainError
 .. autoexception:: errorcalculus.NonDifferentiableError
 .. autoexception:: errorcalculus.NonFiniteError
+.. autoexception:: errorcalculus.UncertifiedError
 .. autoexception:: errorcalculus.UnsupportedOperationError
 .. autoexception:: errorcalculus.NotTrackedError
 .. autoexception:: errorcalculus.NumericalDerivativeError

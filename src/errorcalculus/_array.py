@@ -15,6 +15,7 @@ import numpy as np
 
 from . import _rules
 from ._core import (
+    _UNCERTIFIED,
     Model,
     Quantity,
     _apply_binary,
@@ -30,6 +31,7 @@ from .errors import (
     ModelMismatchError,
     NonDifferentiableError,
     NonFiniteError,
+    UncertifiedError,
     UnsupportedOperationError,
 )
 
@@ -130,7 +132,10 @@ class QuantityArray:
 
     # --- construction -------------------------------------------------------------------------------------------
     @staticmethod
-    def _make(m: Model, v, S, sup, A, Z, zg, B, bg, K, objs=None, check=True) -> QuantityArray:
+    def _make(m: Model, v, S, sup, A, Z, zg, B, bg, K, objs=None, check=True, exact=False) -> QuantityArray:
+        # certified mode: only the callers that pass exact=True (see _core._new) may create an array
+        if m._cert and not exact:
+            raise UncertifiedError(_UNCERTIFIED)
         v = np.asarray(v, dtype=float)
         if check:
             _check_finite(v, S, A, B, K)
@@ -208,7 +213,7 @@ class QuantityArray:
             model, v.reshape(shape), S.reshape(shape + (len(sup),)), sup,
             None if A is None else A.reshape(shape), Z.reshape(shape + (len(zg),)), zg,
             None if B is None else B.reshape(shape + (len(bg),)), bg,
-            None if K is None else K.reshape(shape + (len(sup),)), objs=keep)
+            None if K is None else K.reshape(shape + (len(sup),)), objs=keep, exact=True)
 
     # --- readings -----------------------------------------------------------------------------------------------
     @property
@@ -300,7 +305,7 @@ class QuantityArray:
             K = self._K.reshape(n, -1)[i]
             beta = {int(self._bg[j]): float(B[j]) for j in np.flatnonzero(B)}
             kappa = {int(sup[j]): float(K[j]) for j in np.flatnonzero(K)}
-        return _new(self._m, float(self._v.ravel()[i]), s, a, z, beta, kappa)
+        return _new(self._m, float(self._v.ravel()[i]), s, a, z, beta, kappa, exact=True)
 
     def _gather(self, pos: np.ndarray):
         """Array (or quantity, for a 0-d pos) of the flat elements at positions pos."""
@@ -315,7 +320,7 @@ class QuantityArray:
             objs.setflags(write=False)
         return QuantityArray._make(self._m, self._v.ravel()[pos], take(self._S), self._sup, take(self._A),
                                    take(self._Z), self._zg, take(self._B), self._bg, take(self._K), objs=objs,
-                                   check=False)
+                                   check=False, exact=True)
 
     def _positions(self) -> np.ndarray:
         return np.arange(self.size).reshape(self.shape)
@@ -529,7 +534,7 @@ def _as_qa(o, m: Model) -> QuantityArray:
     return QuantityArray._make(m, v, np.zeros(sh + (0,)), _EMPTY_IDX, np.zeros(sh) if m._order == 2 else None,
                                np.zeros(sh + (0,), dtype=bool), _EMPTY_IDX,
                                np.zeros(sh + (0,)) if bb else None, _EMPTY_IDX, np.zeros(sh + (0,)) if bb else None,
-                               check=False)
+                               check=False, exact=True)
 
 
 def _contains_quantity(o) -> bool:
@@ -575,8 +580,10 @@ def _check_bias_at(name: str, where, *xs: QuantityArray) -> None:
 # ======================================================================================================================
 # Dense engine
 # ======================================================================================================================
-def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy, linear=False) -> QuantityArray:
-    """f(x, y) element by element (y None: one argument), with the propagation rules of the sharp and the bias (and of its breakdown)."""
+def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy, linear=False,
+            exact=False) -> QuantityArray:
+    """f(x, y) element by element (y None: one argument), with the propagation rules of the sharp and the bias (and of its breakdown).
+    ``exact``: every output is one rounding of an exact sum or product (certified mode; see ``apply_ufunc``)."""
     m = x._m
     f = np.asarray(f, dtype=float)
     shape = f.shape
@@ -600,7 +607,7 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
         S = _m0(fx[..., None], Sx)
     if m._order == 1:
         Zs = np.zeros(shape + (0,), dtype=bool)
-        return QuantityArray._make(m, f, S, sup, None, Zs, _EMPTY_IDX, None, _EMPTY_IDX, None)
+        return QuantityArray._make(m, f, S, sup, None, Zs, _EMPTY_IDX, None, _EMPTY_IDX, None, exact=exact)
     Ax = np.broadcast_to(x._A, shape)
     A = _m0(fx, Ax)
     if two:
@@ -648,7 +655,7 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
                 curvK = (curvK + 2.0 * _m0(fxy[..., None], Sx * Sy, (Sx != 0.0) & (Sy != 0.0))
                          + _m0(fyy[..., None], Sy * Sy, Sy != 0.0))
             K = K + 0.5 * curvK
-    return QuantityArray._make(m, f, S, sup, A, np.ascontiguousarray(Z), zg, B, bg, K)
+    return QuantityArray._make(m, f, S, sup, A, np.ascontiguousarray(Z), zg, B, bg, K, exact=exact)
 
 
 def _unary_array(name: str, x: QuantityArray) -> QuantityArray:
@@ -700,6 +707,13 @@ def _binary_fn_array(name: str, x: QuantityArray, y: QuantityArray) -> QuantityA
 
 def _is_exact_operand(o) -> bool:
     return not isinstance(o, (Quantity, QuantityArray))
+
+
+def _is_constant(x: QuantityArray) -> bool:
+    """No source, no bias and no bias breakdown: every term an operation forms from x is an exact 0 or an exact
+    product of its values."""
+    return (not _has_sources(x) and (x._A is None or not np.any(x._A))
+            and (x._B is None or not np.any(x._B)) and (x._K is None or not np.any(x._K)))
 
 
 def _pow_array(xo, yo, m: Model) -> QuantityArray:
@@ -789,7 +803,7 @@ def apply_ufunc(ufunc, operands):
         return _binary_fn_array(_BINARY_FN_UFUNCS[ufunc], _as_qa(operands[0], m), _as_qa(operands[1], m))
     if ufunc is np.negative:
         x = _as_qa(operands[0], m)
-        return _engine(x, None, -x._v, -1.0, 0.0, 0.0, 0.0, 0.0, linear=True)
+        return _engine(x, None, -x._v, -1.0, 0.0, 0.0, 0.0, 0.0, linear=True, exact=True)
     if ufunc is np.positive:
         return _as_qa(operands[0], m)
     if ufunc is np.square:
@@ -799,14 +813,18 @@ def apply_ufunc(ufunc, operands):
         sign = 1.0 if ufunc is np.add else -1.0
         with np.errstate(all="ignore"):
             f = x._v + y._v if sign > 0 else x._v - y._v
-        return _engine(x, y, f, 1.0, sign, 0.0, 0.0, 0.0, linear=True)
+        # every output is one sum of two floats (the factors ±1 are exact): certified
+        return _engine(x, y, f, 1.0, sign, 0.0, 0.0, 0.0, linear=True, exact=True)
     if ufunc is np.multiply:
         x, y = (_as_qa(o, m) for o in operands)
         xv, yv = np.broadcast_arrays(x._v, y._v)
         with np.errstate(all="ignore"):
             f, fx, fy, fxx, fxy, fyy = _rules.mul(xv, yv)
         linear = not (_has_sources(x) and _has_sources(y))
-        return _engine(x, y, f, fx, fy, fxx, fxy, fyy, linear=linear)
+        # by an exact constant (no sharp, no bias): every output is one product of two floats, added to an exact 0
+        # (certified)
+        exact = _is_constant(x) or _is_constant(y)
+        return _engine(x, y, f, fx, fy, fxx, fxy, fyy, linear=linear, exact=exact)
     if ufunc is np.true_divide:
         x, y = (_as_qa(o, m) for o in operands)
         if np.any(y._v == 0.0):
@@ -1032,7 +1050,7 @@ def _combine(arrays, how: str, axis: int):
         K = op([_expand(q._K, q._sup, sup) for q in qs], axis=ax)
     else:
         bg = _EMPTY_IDX
-    return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg, K, check=False)
+    return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg, K, check=False, exact=True)
 
 
 def _np_stack(arrays, axis=0, out=None, **kwargs):

@@ -21,6 +21,7 @@ __all__ = [
     "DomainError",
     "NonDifferentiableError",
     "NonFiniteError",
+    "UncertifiedError",
     "UnsupportedOperationError",
     "NotTrackedError",
     "NumericalDerivativeError",
@@ -83,6 +84,13 @@ class NonDifferentiableError(DomainError):
 
 class NonFiniteError(ErrorCalculusError, ArithmeticError):
     """A value, a coefficient of the sharp or a bias is not finite (overflow)."""
+
+
+class UncertifiedError(NonFiniteError):
+    """Certified mode (``Model(certified=True)``): the accuracy of a result cannot be certified, because the operation
+    is not one whose every output is the nearest floating-point number to the exact value of its rule (the operands
+    taken as exact), or because the exact computation would exceed its budget. Nothing is returned rather than a
+    result of unknown accuracy."""
 
 
 class UnsupportedOperationError(ErrorCalculusError, TypeError):
