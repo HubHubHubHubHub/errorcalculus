@@ -107,11 +107,24 @@ of `compare_methods` (arguments, refusals, first order, inputs without error, re
   uniform, signs, exponential and Mehler (both gauges) noises, in one and two dimensions, at the default scales: the
   real error of Γ or A never exceeded 10 indicators (0 of 37 424 estimates; at most 7.4 indicators). With 4 scales
   for an expansion in √s it did, in 10 of about 7 200 estimates under an asymmetric noise (up to 219 indicators):
-  hence the 6 scales of that default. An indicator rests on the smoothness of the quotients in s (or √s): for an F
-  that is not smooth enough at x, or scales not yet in the asymptotic regime, a `LimitWarning` on the observed order
-  is the signal (it was emitted on 0.2 % to 0.8 % of the regular cases above).
+  hence the 6 scales of that default. The indicator is the gap between the extrapolation over all scales and that
+  over all but the largest, enlarged by a fixed factor t₀/t_{m−1} (t = s or √s: 64 for 4 scales in s, 8 for 4 in √s,
+  32 for 6 in √s), which is the gap without the smallest scale, for any values: a measured margin of safety, not a
+  second independent check. It rests on the smoothness of the quotients in s (or √s): for an F that is not smooth
+  enough at x, or scales not yet in the asymptotic regime, a `LimitWarning` on the observed order is the usual signal
+  (it was emitted on 0.2 % to 0.8 % of the regular cases above), but an order that the values do not resolve is
+  reported (`resolved=False`), not warned, and a feature of F narrower than the spread of the nodes can stay unseen:
+  F(t) = t²(1 + exp(−(t/10⁻⁶)²)) at 0 gives A ≈ 1 instead of 2, with a small indicator and no warning.
 - **Layer 2: rounding indicator.** `rounding` counts F as computed with one rounding (and the rounding of x̃). On
   library functions g(x) it held (real error at most 1.6 × `rounding`, 13 000 points, s = 1e-14 … 1e-9); on composed
   functions it can be exceeded by orders of magnitude (up to 10³ measured on random compositions evaluated far from
   0; more for a function computed through a cancellation, such as 1 − cos t near 0). At the default scales the
-  rounding is negligible; below about s = 1e-8, an observed order below that of the expansion is then warned.
+  rounding is negligible; below about s = 1e-8, an observed order below that of the expansion is then usually warned
+  (a rounding noise may also leave the order unresolved, depending on the processor). The warnings on rounding (a
+  floor crossed; a bias "constant" within an indicator that is not small) use a natural size of A built from Γ, F(x)
+  and x: they can warn on a bias that is exactly 0 (F constant), and their silence does not certify the limit.
+- **Layer 2: increments lost in x + increment.** For the germs of `additive`, `mehler` and `Germ.from_inputs`, an
+  increment that x̃ − x keeps by less than half (x too large for it in double precision, e.g. x = 10¹⁶ with a unit
+  error) is warned (`LimitWarning`), unless it is below 2⁻²⁶ of the largest increment of its coordinate (a rounding
+  residue of an increment that is 0, as a matrix product can leave); Γ and A are then those of the floats, not of the germ. For a germ given by its own
+  `perturb`, the increment is unknown and this is not checked.

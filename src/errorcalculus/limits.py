@@ -51,6 +51,7 @@ _DEFAULT_NODES = 20             # nodes per dimension in dimension 1
 _MIN_NODES = 3                  # nodes per dimension at least (degree 5 exact)
 _MIN_CHECKED_NODES = 4          # the check with half the nodes needs at least 2 of them
 _ORDER_MARGIN = 0.1             # an observed order below that of the expansion by more than this is warned
+_LOST_FLOOR = 2.0 ** -26        # increments below this fraction of the largest of their coordinate: not checked for loss
 _FLAG_TOL = 1e-12               # tolerance of the computed properties of a discrete law
 _GEOMETRIC_TOL = 1e-9           # relative tolerance on the ratio of geometric scales
 _SECOND_SEQUENCE = 0.618        # factor of the second sequence of scales (germs without a declared expansion)
@@ -391,6 +392,19 @@ class Germ:
         self._expansion = expansion
         self._name = name
         self._inputs = None          # _Inputs, for a germ built by from_inputs
+        # for the germs of the factories, x̃ = x + D: the increment D, of shape (dim, N), as increment(x, z, s), or
+        # increment(x, s) without noise; emergence compares it with x̃ − x to detect increments lost in the addition
+        self._increment = None
+
+    def _perturb_and_increment(self, X, z, s):
+        """x̃ and, for a germ of the factories, its increment D (None otherwise), from one evaluation of D."""
+        if self._increment is None:
+            return self.perturb(X, z, s), None
+        X = np.asarray(X, dtype=float)
+        with np.errstate(all="ignore"):
+            D = self._increment(X, s) if self._noise is None else self._increment(X, np.asarray(z, dtype=float), s)
+            Xt = (X.reshape(D.shape[0], -1) + D).reshape(X.shape)
+        return Xt, D
 
     @property
     def noise(self) -> Law | None:
@@ -431,28 +445,38 @@ class Germ:
         if k == 0:
             if noise is not None:
                 raise GermError("these inputs carry no error source: the germ is a shift by s·b, without noise")
+            increment = None
             if has_b:
+                def increment(x, s):
+                    X = np.asarray(x, dtype=float)
+                    return np.broadcast_to(s * b[:, None], X.reshape(n, -1).shape)
+
                 def perturb(x, s):
                     X = np.asarray(x, dtype=float)
-                    return (X.reshape(n, -1) + s * b[:, None]).reshape(X.shape)
+                    return (X.reshape(n, -1) + increment(X, s)).reshape(X.shape)
             else:
                 def perturb(x, s):
                     return np.array(x, dtype=float)
             g = cls(perturb, noise=None, dim=n, expansion="scale", name="inputs")
+            g._increment = increment
         else:
             noise = Law.normal(dim=k) if noise is None else noise
             _check_noise(noise, k)
             L = inp.L.copy()
 
-            def perturb(x, z, s):
-                X = np.asarray(x, dtype=float)
+            def increment(x, z, s):
                 Z = np.asarray(z, dtype=float).reshape(k, -1)
                 D = math.sqrt(s) * (L @ Z)
                 if has_b:
                     D = s * b[:, None] + D
-                return (X.reshape(n, -1) + D).reshape(X.shape)
+                return D
+
+            def perturb(x, z, s):
+                X = np.asarray(x, dtype=float)
+                return (X.reshape(n, -1) + increment(X, z, s)).reshape(X.shape)
 
             g = cls(perturb, noise=noise, dim=n, expansion="scale" if noise.symmetric else "sqrt", name="inputs")
+            g._increment = increment
         g._inputs = inp
         return g
 
@@ -612,7 +636,7 @@ def additive(*, std=None, sharp=None, bias=None, noise=None, dim=None, n_sources
     noise = Law.normal(dim=k) if noise is None else noise
     _check_noise(noise, k)
 
-    def perturb(x, z, s):
+    def increment(x, z, s):
         X = np.asarray(x, dtype=float)
         Z = np.asarray(z, dtype=float).reshape(k, -1)
         N = Z.shape[1]
@@ -633,9 +657,16 @@ def additive(*, std=None, sharp=None, bias=None, noise=None, dim=None, n_sources
             else:
                 b_x = bc[:, None]
             D = s * b_x + D
-        return (X.reshape(n, N) + D).reshape(X.shape)
+        return D
 
-    return Germ(perturb, noise=noise, dim=n, expansion="scale" if noise.symmetric else "sqrt", name="additive")
+    def perturb(x, z, s):
+        X = np.asarray(x, dtype=float)
+        D = increment(X, z, s)
+        return (X.reshape(n, D.shape[1]) + D).reshape(X.shape)
+
+    g = Germ(perturb, noise=noise, dim=n, expansion="scale" if noise.symmetric else "sqrt", name="additive")
+    g._increment = increment
+    return g
 
 
 def _function_value(f, X, shape, what) -> np.ndarray:
@@ -664,7 +695,7 @@ def mehler(*, dim=1, mean=0.0, std=1.0, gauge="quadratic") -> Germ:
         raise InputError("gauge must be 'quadratic' or 'time'")
     noise = Law.normal(dim=dim)
 
-    def perturb(x, z, s):
+    def increment(x, z, s):
         X = np.asarray(x, dtype=float)
         Z = np.asarray(z, dtype=float).reshape(dim, -1)
         Xr = X.reshape(dim, -1)
@@ -676,9 +707,15 @@ def mehler(*, dim=1, mean=0.0, std=1.0, gauge="quadratic") -> Germ:
         else:
             drift = math.expm1(-0.5 * s) * (Xr - m[:, None])
             amp = math.sqrt(-math.expm1(-s))
-        return (Xr + (drift + amp * sd[:, None] * Z)).reshape(X.shape)
+        return drift + amp * sd[:, None] * Z
 
-    return Germ(perturb, noise=noise, dim=dim, expansion="scale", name=f"mehler ({gauge} gauge)")
+    def perturb(x, z, s):
+        X = np.asarray(x, dtype=float)
+        return (X.reshape(dim, -1) + increment(X, z, s)).reshape(X.shape)
+
+    g = Germ(perturb, noise=noise, dim=dim, expansion="scale", name=f"mehler ({gauge} gauge)")
+    g._increment = increment
+    return g
 
 
 # ======================================================================================================================
@@ -1109,8 +1146,12 @@ def emergence(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_
     ``variance_reduction``) are not implemented in this version. A germ without noise is evaluated once per scale.
 
     The limits are extrapolated to s = 0 when the germ declares its expansion (in powers of s or of √s); the error
-    indicators add the larger gap between the extrapolation over all scales and those over all but one end, the rounding
-    (:class:`ScaleResult`), and the quadrature error carried by the weights. In double precision the error of the bias
+    indicators add the larger gap between the extrapolation over all scales and those over all but one end (the gap
+    without the smallest scale is a fixed multiple of the gap without the largest, t₀/t_{m−1} with t = s or √s: the
+    indicator is that gap enlarged by a margin, not two independent checks, and it is not a bound), the rounding
+    (:class:`ScaleResult`), and the quadrature error carried by the weights. For a germ of :func:`additive`,
+    :func:`mehler` or :meth:`Germ.from_inputs`, a ``LimitWarning`` says when increments are lost in x + increment
+    (x too large for them in double precision). In double precision the error of the bias
     has a floor: decreasing s below about 1e-8 (in the units of the germ) makes it worse, and a
     :class:`~errorcalculus.LimitWarning` says so. A ``LimitWarning`` also says when an observed order is below the
     order of the declared expansion by more than 0.1 (or is not positive, without an expansion): the scales are then
@@ -1187,19 +1228,31 @@ def emergence(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_
     if not math.isfinite(F0):
         raise NonFiniteError("func is not finite at the point x")
     xnorm = float(np.max(np.abs(x)))
+    lost = {}            # coordinate -> scales at which an increment of the germ was lost in x + D
 
     def one_scale(sc, Zq, Wq):
         nonlocal n_eval
         if Zq is None:
             X0 = _replicate(x, 1)
-            Xt = germ.perturb(X0, None, sc)
+            Xt, D = germ._perturb_and_increment(X0, None, sc)
             Wq = np.ones(1)
         else:
             X0 = _replicate(x, Wq.size)
-            Xt = germ.perturb(X0, Zq[0] if Zq.shape[0] == 1 else Zq, sc)
+            Xt, D = germ._perturb_and_increment(X0, Zq[0] if Zq.shape[0] == 1 else Zq, sc)
         delta = Xt - X0
         if not np.all(np.isfinite(Xt)):
             raise NonFiniteError(f"the germ is not finite at scale {sc:.3g}")
+        if D is not None:
+            # an increment D of which x̃ − x keeps less than half: x is too large for it in double precision. Only the
+            # increments that are not negligible beside the largest of their coordinate count: one that is 0 in exact
+            # arithmetic can come out of a matrix product as a rounding residue (≈ 2⁻⁵³ of the others), and x + D = x
+            # then loses nothing
+            with np.errstate(invalid="ignore"):
+                aD = np.abs(D)
+                big = aD > _LOST_FLOOR * np.max(aD, axis=1, keepdims=True)
+                gone = big & ~(np.abs(delta.reshape(D.shape) - D) <= 0.5 * aD)
+            for i in np.nonzero(np.any(gone, axis=1))[0]:
+                lost.setdefault(int(i), set()).add(float(sc))
         Fv = _evaluate(func, germ, Xt, vectorized)
         n_eval += Fv.size
         if not np.all(np.isfinite(Fv)):
@@ -1249,9 +1302,11 @@ def emergence(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_
             return None, float(vals[-1]), err
         w = _extrapolation_weights(s, expansion)
         ext = _fsum(w * vals)
-        # the gap to the extrapolation over all scales but the largest estimates the error of that one, and is
-        # small by chance when its leading neglected coefficient nearly vanishes; the gap to the extrapolation over
-        # all scales but the smallest guards against that
+        # the gap to the extrapolation over all scales but the largest estimates the error of that one; the gap to the
+        # extrapolation over all scales but the smallest is t₀/t_{m−1} times it, for any values (t = s or √s:
+        # (t₀ − t_{m−1})E = t₀E_fine − t_{m−1}E_coarse, Lagrange), so their max is that gap enlarged by a fixed factor
+        # (64 for 4 scales in s, 8 for 4 in √s, 32 for 6 in √s): a margin of safety, measured, not a second
+        # independent check; both vanish together when the leading neglected coefficient nearly vanishes
         fine = _fsum(_extrapolation_weights(s[1:], expansion) * vals[1:])
         coarse = _fsum(_extrapolation_weights(s[:-1], expansion) * vals[:-1])
         aw = float(np.sum(np.abs(w)))
@@ -1276,6 +1331,17 @@ def emergence(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_
                 bias_err += gap
             else:
                 gamma_err += gap
+
+    # --- increments lost in x + D -------------------------------------------------------------------------------
+    if lost:
+        coords = sorted(lost)
+        at_s = sorted(set().union(*lost.values()), reverse=True)
+        which = (f"coordinate {coords[0]}" if len(coords) == 1 else
+                 "coordinates " + ", ".join(str(c) for c in coords))
+        warn.append(f"increments of the germ are lost in x + increment ({which}, at scale(s) "
+                    f"{', '.join(f'{v:.3g}' for v in at_s)}): x is too large for them in double precision (they are "
+                    "below about the spacing of the floats near x), so F(x̃) − F(x) misses them; Γ, A and their "
+                    "indicators are not reliable; centre the point (work with x − x₀) or use larger scales")
 
     # --- rounding -----------------------------------------------------------------------------------------------
     for name, o, vals, rnd in (("A", bias_order, bias_vals, bias_rnd), ("Γ", gamma_order, gam_vals, gam_rnd)):

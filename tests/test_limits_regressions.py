@@ -30,6 +30,35 @@ def test_scale_expansion_default_scales_unchanged():
     assert np.array_equal(r.scales, 1e-2 / 4.0 ** np.arange(4))
 
 
+# --- extrapolation indicator ----------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("expansion, m", [("scale", 4), ("sqrt", 4), ("sqrt", 6)])
+def test_the_two_extrapolation_gaps_are_proportional(expansion, m):
+    """The indicator takes the larger of |E − E_fine| (without the largest scale) and |E − E_coarse| (without the
+    smallest): for any values, E − E_coarse = (t₀/t_{m−1})(E − E_fine), t = s or √s. The second is a fixed margin on
+    the first, not an independent check (GUARANTEES, error indicators)."""
+    s = 1e-2 / 4.0 ** np.arange(m)
+    t = s if expansion == "scale" else np.sqrt(s)
+    w = lim._extrapolation_weights(s, expansion)
+    wf = lim._extrapolation_weights(s[1:], expansion)
+    wc = lim._extrapolation_weights(s[:-1], expansion)
+    rng = np.random.default_rng(7)
+    for _ in range(20):
+        v = rng.normal(size=m)
+        E = float(w @ v)
+        assert E - float(wc @ v[:-1]) == pytest.approx((t[0] / t[-1]) * (E - float(wf @ v[1:])), rel=1e-9, abs=1e-12)
+
+
+def test_a_feature_narrower_than_the_nodes_can_stay_unseen():
+    """A documented limit (GUARANTEES): F = t²(1 + exp(−(t/1e-6)²)) at 0 has A = 2; the nodes at the default scales do not
+    see the narrow term, and A ≈ 1 comes out with a small indicator. If this starts to warn or to be right, update the
+    documentation."""
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        r = lim.emergence(lambda t: t * t * (1.0 + np.exp(-(t / 1e-6) ** 2)), lim.additive(std=1.0), at=0.0)
+    assert abs(r.bias - 1.0) < 1e-6 and r.bias_error < 1e-6
+    assert not any(issubclass(w.category, LimitWarning) for w in rec)
+
+
 # --- observed order below the order of the expansion -------------------------------------------------------------------
 def test_order_below_the_expansion_warns():
     # F is not C³ at 0: order ¼ for A
@@ -68,6 +97,47 @@ def test_negative_gamma_is_within_its_indicator_or_warned():
         warnings.simplefilter("always")
         r = lim.emergence(lambda t: t, g, at=0.0)
     assert r.gamma + r.gamma_error >= 0.0 or any("negative" in str(w.message) for w in rec)
+
+
+# --- increments lost in x + D ------------------------------------------------------------------------------------------
+def test_increments_lost_in_the_addition_are_warned():
+    """x = 1e16: every increment √s·z (at most 0.66 at the default scales) is below half the spacing of the floats near x,
+    so x̃ = x at every node; Γ, A and their indicators came out 0 without a warning, where Γ = 1."""
+    with pytest.warns(LimitWarning, match="lost"):
+        r = lim.emergence(lambda t: t - 1e16, lim.additive(std=1.0), at=1e16)
+    assert r.gamma == 0.0 and r.gamma_error == 0.0          # the values are those of the floats; the warning says why
+    # dimension 2: the first coordinate alone is lost
+    with pytest.warns(LimitWarning, match=r"lost.*coordinate 0"):
+        lim.emergence(lambda X: X[0] + X[1], lim.additive(std=[1.0, 1.0]), at=[1e16, 1.0])
+    # through the inputs of a model, and through the Mehler germ (its drift is lost too when x = m)
+    from errorcalculus import Model
+    m = Model(order=2)
+    x = m.input(1e16, std=1.0)
+    with pytest.warns(LimitWarning, match="lost"):
+        lim.emergence(lambda t: t - 1e16, lim.Germ.from_inputs([x]))
+    with pytest.warns(LimitWarning, match="lost"):
+        lim.emergence(lambda t: t - 1e16, lim.mehler(mean=1e16, std=1.0), at=1e16)
+
+
+def test_a_rounding_residue_of_a_zero_increment_is_not_lost():
+    """An increment that is 0 in exact arithmetic can come out of a matrix product as a rounding residue (≈ 1e-17 on an
+    AVX-512 processor, for symmetric nodes); x + 1e-17 = x is not a lost increment. Here a node at 1e-30, beside nodes at
+    ±a: the increment there is negligible beside the others of its coordinate, and is not counted."""
+    a = 1.0 / math.sqrt(1.0 - 1e-6)
+    law = lim.Law.discrete([-a, 1e-30, a], weights=[0.5 - 0.5e-6, 1e-6, 0.5 - 0.5e-6])
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        lim.emergence(np.exp, lim.additive(std=1.0, noise=law), at=1.0)
+    assert not any("lost" in str(w.message) for w in rec)
+
+
+def test_increments_not_lost_are_not_warned():
+    """Regular points, and large points whose increments keep more than half of their size: no warning on that ground."""
+    for f, x, std in ((np.exp, 0.3, 1.0), (lambda t: t - 1e6, 1e6, 1.0), (lambda t: t - 1e12, 1e12, 1.0)):
+        with warnings.catch_warnings(record=True) as rec:
+            warnings.simplefilter("always")
+            lim.emergence(f, lim.additive(std=std), at=x)
+        assert not any("lost" in str(w.message) for w in rec)
 
 
 # --- rounding floor warning independent of F(x) ---------------------------------------------------------------------

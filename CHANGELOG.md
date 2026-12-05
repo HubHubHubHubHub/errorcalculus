@@ -12,7 +12,9 @@ signatures, and says so below.
   given by a sampler), germs (`Germ`, `additive`, `mehler`, and `Germ.from_inputs`, the germ of the inputs of a
   model), `emergence` by Gauss quadrature (the quotients E[Δ]/s and E[Δ²]/s at each scale, their limits extrapolated
   to s = 0 with error indicators, the measured order of convergence, a rounding indicator), and `fit_order`.
-  Guarantees G25, G26, G33, G36, G37 and G40. The estimators by sampling are not yet implemented.
+  Guarantees G25, G26, G33, G36, G37 and G40. The estimators by sampling are not yet implemented. For the germs of
+  `additive`, `mehler` and `Germ.from_inputs`, increments lost in x + increment (x too large for them in double
+  precision) are warned. The error indicators, their margin and their known silences are described in the guarantees.
 - `GermError` (an invalid germ or law) and `LimitWarning` (a scale below the rounding floor, an unresolved order, a
   quadrature that does not settle), exported at the top level.
 
