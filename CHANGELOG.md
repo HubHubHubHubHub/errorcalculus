@@ -12,7 +12,9 @@ signatures, and says so below.
   it, and an entry that is exactly 0 comes out as 0. In 0.1.4, above order 8, such an entry could come out as a
   rounding noise far below the other entries (from 1e-34 to 1e-137 next to 1). The exact solution is computed from
   the exact right-hand side by a fraction-free LU factorisation of the integer form of the matrix, done once per
-  matrix (in place of an inverse computed on fractions, from 5 to 10 times slower). It is used up to order 8, and
+  matrix (in place of an inverse computed on fractions, from 5 to 10 times slower), and, when the refinement of a
+  quantity with many sources solves many columns of one matrix, by the integer adjugate built once from that
+  factorisation (the same results). It is used up to order 8, and
   above while its estimated cost stays small (sparse integer matrices up to order about 100); otherwise the
   floating-point refinement of 0.1.4 is tried first, and the columns that it does not settle are solved exactly, as
   the rational retry of 0.1.4 did, up to order 32 (16 for a column with an entry, a term or a product out of range,

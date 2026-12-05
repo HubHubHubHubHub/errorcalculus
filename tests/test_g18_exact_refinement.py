@@ -112,7 +112,9 @@ def _check_zsolve(a, rng):
         t, d = eq._zsolve(c)
         assert d != 0
         assert all(sum(Z[i][j] * t[j] for j in range(n)) == d * c[i] for i in range(n)), c
+        assert eq._zadj(c) == (t, d), c                 # the adjugate, built from the factorisation: the same pair
     assert eq._lu() is eq._lu()                         # factorised once per matrix
+    assert eq._adjt() is eq._adjt()                     # its adjugate too
 
 
 @pytest.mark.parametrize("seed", range(12))
@@ -147,6 +149,30 @@ def test_exact_solve_with_row_swaps_and_a_zero_diagonal():
     np.fill_diagonal(a, 0.0)
     a[np.arange(12), (np.arange(12) + 1) % 12] = 2.0 ** 40 + 1.0
     _check_zsolve(a, rng)
+
+
+def test_exact_columns_switch_to_the_adjugate_for_many_columns():
+    """One column is solved on the factorisation directly (no adjugate built: n² operations instead of n³); many
+    columns of one matrix go through the adjugate, built once from the factorisation, each column then a product
+    without division. Same pair (t, d) either way, so the same bits."""
+    rng = np.random.default_rng(3)
+    n = 12
+    a = rng.standard_normal((n, n)) * np.ldexp(1.0, rng.integers(-300, 301, (n, n)))
+    one = linalg._Equilibrated(a)
+    many = linalg._Equilibrated(a)
+    _, lo, _ = one._zform()
+    cs = [[int(v) for v in rng.integers(-(2 ** 50), 2 ** 50, n)] for _ in range(n)]
+    xr1 = {(j, 0): (cs[0][j], lo[j]) for j in range(n)}
+    one._exact_columns(np.ones((n, 1)), xr1, np.ones((1, 1), dtype=bool))
+    assert not hasattr(one, "_adjd")
+    xr = {(j, c): (cs[c][j], lo[j]) for j in range(n) for c in range(n)}
+    XM, XE = many._exact_columns(np.ones((n, n)), xr, np.ones((1, n), dtype=bool))
+    assert hasattr(many, "_adjd")
+    for c in range(n):                                  # the same rounded entries as the direct solve, column by column
+        t, d = many._zsolve(cs[c])
+        for i in range(n):
+            if t[i]:
+                assert (XM[i, c], XE[i, c]) == linalg._ext.xdiv(t[i], d, int(many.ec[i])), (i, c)
 
 
 def test_exactly_singular_integer_form_refused_by_name():

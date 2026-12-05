@@ -249,7 +249,8 @@ class _Equilibrated:
         **Exact path** (``_exact_affordable``: always up to order 8, and above while the exact elimination is cheap
         enough): each column sent here is replaced by the exact solution a⁻¹ R of the system as formed (R summed
         exactly), a⁻¹ applied in integers (``_lu``: fraction-free LU factorisation of the integer form of S, done once
-        per matrix; ``_zsolve`` for each column), rounded once per entry (``_exact_columns``). Each entry is then the floating-point number nearest to it
+        per matrix; ``_zsolve`` for each column, or the adjugate built from it, ``_zadj``, when the columns are many),
+        rounded once per entry (``_exact_columns``). Each entry is then the floating-point number nearest to it
         (also below 2^-1022: ``_ext.xdiv``; as a pair, beyond the range), an exact zero included (+0): no residual and
         no further check are needed.
 
@@ -568,19 +569,49 @@ class _Equilibrated:
                 t[i] = s // Mi[i]
         return t, d
 
+    def _adjt(self) -> list:
+        """The columns of d Z⁻¹ (± the adjugate of Z, an integer matrix), each the ``_zsolve`` of a unit vector:
+        computed once per matrix, for the matrices whose refinement solves many columns exactly (``_exact_columns``).
+        About n³/2 exact divisions, where the Gauss–Jordan elimination of [Z | I] takes 2n³."""
+        if not hasattr(self, "_adjd"):
+            n = self.n
+            self._adjd = [self._zsolve([int(i == j) for i in range(n)])[0] for j in range(n)]
+        return self._adjd
+
+    def _zadj(self, c: list) -> tuple:
+        """(t, d) as ``_zsolve``, through the adjugate: t = Σ_j c_j (d Z⁻¹ e_j), products without division (each step of
+        ``_zsolve`` divides integers of the size of det Z, which costs as many products as their digits). The same
+        integers t, since Z t = d c has one solution."""
+        T = self._adjt()
+        n = self.n
+        t = [0] * n
+        for j, cj in enumerate(c):
+            if cj:
+                Tj = T[j]
+                for i in range(n):
+                    if Tj[i]:
+                        t[i] += Tj[i] * cj
+        return t, self._lu()[2]
+
     def _exact_columns(self, RM, xr, cols) -> tuple:
         """For the columns ``cols``: the exact solution a⁻¹R as pairs, rounded once per entry, from the right-hand side
         as formed D₁R (``xr`` maps (row, column) to its exact sum, an integer times a power of 2; ``RM``, its rounding,
         flags a sum that is not finite). a⁻¹R = D₂ S⁻¹ (D₁R), S⁻¹ = Z⁻¹ diag(2^-lo): with c the integer vector of
-        diag(2^-lo) D₁R (times 2^-F), Z⁻¹c = t / d (``_zsolve``). A column whose right-hand side is not finite comes
-        out not finite (refused by the caller); a zero entry is +0."""
+        diag(2^-lo) D₁R (times 2^-F), Z⁻¹c = t / d: on the factorisation (``_zsolve``, n² operations a column) while
+        the columns solved so far for this matrix stay fewer than n/2, through the adjugate (``_zadj``, built once
+        from the factorisation, n² products without division a column) from then on; the refinement of a quantity
+        with many sources can solve thousands of columns. The same pair (t, d) either way. A column whose right-hand
+        side is not finite comes out not finite (refused by the caller); a zero entry is +0."""
         _, lo, _ = self._zform()
         n = self.n
         RMf = RM.reshape(n, -1)
         XM = np.zeros(RMf.shape)
         XE = np.zeros(RMf.shape, dtype=np.int64)
         ec = [int(v) for v in self.ec]
-        for c in np.flatnonzero(cols.ravel()).tolist():
+        todo = np.flatnonzero(cols.ravel()).tolist()
+        self._ncols = getattr(self, "_ncols", 0) + len(todo)
+        solve = self._zadj if hasattr(self, "_adjd") or self._ncols >= max(2, n // 2) else self._zsolve
+        for c in todo:
             if not np.all(np.isfinite(RMf[:, c])):
                 XM[:, c] = np.nan
                 continue
@@ -591,7 +622,7 @@ class _Equilibrated:
             cv = [0] * n
             for j, s, e in rs:
                 cv[j] = s << (e - F)
-            t, d = self._zsolve(cv)
+            t, d = solve(cv)
             for i in range(n):
                 if t[i]:
                     XM[i, c], XE[i, c] = _ext.xdiv(t[i], d, F + ec[i])   # its float rounded once, even below 2^-1022
