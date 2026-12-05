@@ -28,7 +28,8 @@ entries of S that underflowed, a right-hand side out of range), the solution is 
 matrices up to order 96 or so), such a column is replaced by the exact solution of the system as formed, rounded once
 per entry: each entry is the floating-point number nearest to it (subnormal numbers included), an exact zero is +0.
 Beyond, it is refined by the factorisation; a column that does not settle is then solved exactly as well, up to order
-32 (16 if a column that does not settle has an entry out of range), whatever the cost; above, it is refused by
+32 (16 if a column that does not settle has an entry, a term or a product out of range, or if entries of the matrix
+underflow once scaled), whatever the cost; above, it is refused by
 :class:`~errorcalculus.NonFiniteError` unless it has an exact componentwise backward error of at most 2^-30 against
 the right-hand side as formed, or, for a matrix of ordinary scale, an exact normwise one (a solution accepted by the
 floating-point check carries an estimated ω).
@@ -78,7 +79,8 @@ _EXACT_BUDGET = 4.0e6     # above it, solved exactly while n³ (1 + (L/1000)²) 
 #                           else refined in floating point
 _RETRY_N = (32, 16)       # a column that the floating-point refinement does not settle is then solved exactly up to
 #                           these orders (all such columns in range; a column with an entry, a term or a product out of
-#                           range), whatever the cost, as earlier versions did in rational arithmetic
+#                           range, or a matrix whose entries underflow once scaled, ``lost``), whatever the cost, as
+#                           earlier versions did in rational arithmetic
 _GROUP = 64               # width (in binary orders of magnitude) of a group of rows of a residual solved together
 
 
@@ -106,8 +108,10 @@ def _split26(m: np.ndarray) -> tuple:
 
 def _outer(spec: str, A: np.ndarray, B: np.ndarray, op=np.multiply) -> np.ndarray:
     """``np.einsum(spec, A, B)`` for a spec that keeps every index (no sum), by broadcasting: each entry is then one
-    product A·B (or, with ``op=np.add``, one sum A + B), the same bits as einsum (a zero product is +0, as einsum, which
-    adds it to +0), at a fraction of its cost on integers and on large arrays."""
+    product A·B (or, with ``op=np.add``, one sum A + B), at a fraction of its cost on integers and on large arrays.
+    The bits are those of einsum for every product that does not underflow, which covers every use in this module
+    (products of mantissas of ``np.frexp``, |m| ≥ 1/2, or of their halves of 26 bits, whose only zero products have a
+    zero factor). A zero product is +0 here; einsum can return −0 for a negative product that underflows."""
     ins, out = spec.split("->")
     sa, sb = ins.split(",")
     if "." in spec or not set(sa + sb) <= set(out) or len(set(sa)) < len(sa) or len(set(sb)) < len(sb):
@@ -244,8 +248,8 @@ class _Equilibrated:
 
         **Exact path** (``_exact_affordable``: always up to order 8, and above while the exact elimination is cheap
         enough): each column sent here is replaced by the exact solution a⁻¹ R of the system as formed (R summed
-        exactly), a⁻¹ applied in integers (``_adj``: fraction-free elimination of the integer form of S, done once per
-        matrix), rounded once per entry (``_exact_columns``). Each entry is then the floating-point number nearest to it
+        exactly), a⁻¹ applied in integers (``_lu``: fraction-free LU factorisation of the integer form of S, done once
+        per matrix; ``_zsolve`` for each column), rounded once per entry (``_exact_columns``). Each entry is then the floating-point number nearest to it
         (also below 2^-1022: ``_ext.xdiv``; as a pair, beyond the range), an exact zero included (+0): no residual and
         no further check are needed.
 
@@ -255,7 +259,8 @@ class _Equilibrated:
         correction no longer changes X, or when ω ≤ 2^-30 no longer halves. A column that does not settle (a
         correction that leaves it unchanged while ω > 2^-30, 8 steps without stopping, or a final exact check above
         2^-30) sends every column of this solve that was sent here to the exact path, whatever its cost, up to order 32
-        (16 if a column that does not settle has an entry, a term or a product out of range: ``_RETRY_N``); above, it
+        (16 if a column that does not settle has an entry, a term or a product out of range, or if entries of S
+        underflowed, ``lost``: ``_RETRY_N``); above, it
         raises :class:`~errorcalculus.NonFiniteError`, unless it was sent here by the floating-point check alone
         (no entry, term or product out of range) and either the result of the factorisation has an exact ω of at most
         2^-30 (that result is then returned as it is, as in earlier versions), or the matrix is of ordinary scale (its
@@ -496,15 +501,20 @@ class _Equilibrated:
         L = sum(w) + n * n.bit_length()
         return float(n) ** 3 * (1.0 + (L / 1000.0) ** 2) <= _EXACT_BUDGET
 
-    def _adj(self) -> tuple:
-        """(adj, d): Z⁻¹ = adj / d, in integers, by the fraction-free Gauss–Jordan elimination (Bareiss: each step
-        divides exactly by the previous pivot, so that the integers stay of the size of the minors of Z, without any
-        greatest common divisor), computed once. :class:`~errorcalculus.DomainError` if Z is singular: its
-        floating-point condition number was accepted, but the exact matrix has no inverse."""
-        if not hasattr(self, "_adjd"):
+    def _lu(self) -> tuple:
+        """(M, perm, d): the fraction-free LU factorisation of Z (Bareiss: each step divides exactly by the previous
+        pivot, so that the integers stay of the size of the minors of Z, without any greatest common divisor), computed
+        once per matrix. Rows are exchanged to take, in each column, the non-zero pivot of fewest bits; ``perm`` lists
+        the rows of Z in their final order. On and above the diagonal, M holds the eliminated rows (row k as it is after
+        step k − 1; M[k][k] is the k-th pivot, d = M[n−1][n−1] = ± det Z); below it, the multiplier of each row at each
+        step, for the right-hand sides (``_zsolve``). About n³/3 operations on integers of the size of det Z, where the
+        Gauss–Jordan elimination of [Z | I] (the adjugate) takes 2n³. :class:`~errorcalculus.DomainError` if Z is
+        singular: its floating-point condition number was accepted, but the exact matrix has no inverse."""
+        if not hasattr(self, "_lud"):
             Z, _, _ = self._zform()
             n = self.n
-            M = [Z[i][:] + [int(i == j) for j in range(n)] for i in range(n)]
+            M = [row[:] for row in Z]
+            perm = list(range(n))
             prev = 1
             for k in range(n):
                 piv, best = -1, 0
@@ -514,33 +524,56 @@ class _Equilibrated:
                         piv, best = r, abs(v).bit_length()
                 if piv < 0:
                     raise DomainError("the matrix is singular (exactly: its exact elimination finds no pivot)")
-                if piv != k:
+                if piv != k:                           # whole rows, multipliers included (as LAPACK's getrf)
                     M[k], M[piv] = M[piv], M[k]
+                    perm[k], perm[piv] = perm[piv], perm[k]
                 Mk = M[k]
                 pk = Mk[k]
                 tail = Mk[k + 1:]
-                for i in range(n):
-                    if i == k:
-                        continue
+                for i in range(k + 1, n):
                     Mi = M[i]
-                    f = Mi[k]
+                    f = Mi[k]                          # kept in M[i][k]: the multiplier of row i at step k
                     if f:
                         Mi[k + 1:] = [(pk * u - f * v) // prev for u, v in zip(Mi[k + 1:], tail)]
-                    else:
+                    elif pk != prev:
                         Mi[k + 1:] = [(pk * u) // prev for u in Mi[k + 1:]]
-                    Mi[k] = 0
-                    if i < k:
-                        Mi[i] = pk                     # the left block is pk·I on its first k + 1 columns
                 prev = pk
-            self._adjd = ([row[n:] for row in M], prev)
-        return self._adjd
+            self._lud = (M, perm, prev)
+        return self._lud
+
+    def _zsolve(self, c: list) -> tuple:
+        """(t, d) with Z t = d c exactly, for an integer vector c (d = ± det Z, from ``_lu``): t = d Z⁻¹ c is an integer
+        vector (Cramer). The steps of the factorisation applied to c (each division exact: every entry is a minor of
+        [Z | c]), then the back substitution d y_i = (d c'_i − Σ_{j>i} M_ij d y_j) / M_ii, an exact division, since
+        the result is the integer t_i. About n² operations."""
+        M, perm, d = self._lu()
+        n = self.n
+        c = [c[p] for p in perm]
+        prev = 1
+        for k in range(n - 1):
+            pk = M[k][k]
+            ck = c[k]
+            for i in range(k + 1, n):
+                f = M[i][k]
+                if f and ck:
+                    c[i] = (pk * c[i] - f * ck) // prev
+                elif pk != prev:
+                    c[i] = (pk * c[i]) // prev
+            prev = pk
+        t = [0] * n
+        for i in range(n - 1, -1, -1):
+            Mi = M[i]
+            s = d * c[i] - sum(Mi[j] * t[j] for j in range(i + 1, n) if t[j] and Mi[j])
+            if s:
+                t[i] = s // Mi[i]
+        return t, d
 
     def _exact_columns(self, RM, xr, cols) -> tuple:
         """For the columns ``cols``: the exact solution a⁻¹R as pairs, rounded once per entry, from the right-hand side
         as formed D₁R (``xr`` maps (row, column) to its exact sum, an integer times a power of 2; ``RM``, its rounding,
-        flags a sum that is not finite). a⁻¹R = D₂ S⁻¹ (D₁R), S⁻¹ = Z⁻¹ diag(2^-lo) = adj diag(2^-lo) / d. A column
-        whose right-hand side is not finite comes out not finite (refused by the caller); a zero entry is +0."""
-        adj, d = self._adj()
+        flags a sum that is not finite). a⁻¹R = D₂ S⁻¹ (D₁R), S⁻¹ = Z⁻¹ diag(2^-lo): with c the integer vector of
+        diag(2^-lo) D₁R (times 2^-F), Z⁻¹c = t / d (``_zsolve``). A column whose right-hand side is not finite comes
+        out not finite (refused by the caller); a zero entry is +0."""
         _, lo, _ = self._zform()
         n = self.n
         RMf = RM.reshape(n, -1)
@@ -555,12 +588,13 @@ class _Equilibrated:
             if not rs:
                 continue                                   # a zero right-hand side: x = 0
             F = min(e for _, _, e in rs)
-            cs = [(j, s << (e - F)) for j, s, e in rs]
+            cv = [0] * n
+            for j, s, e in rs:
+                cv[j] = s << (e - F)
+            t, d = self._zsolve(cv)
             for i in range(n):
-                row = adj[i]
-                t = sum(row[j] * s for j, s in cs if row[j])
-                if t:
-                    XM[i, c], XE[i, c] = _ext.xdiv(t, d, F + ec[i])   # its float rounded once, even below 2^-1022
+                if t[i]:
+                    XM[i, c], XE[i, c] = _ext.xdiv(t[i], d, F + ec[i])   # its float rounded once, even below 2^-1022
         return XM, XE
 
     def _solve_by_scales(self, EM, EE, parts) -> None:

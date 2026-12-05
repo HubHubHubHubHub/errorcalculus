@@ -98,22 +98,28 @@ def test_solve_order_10_spanning_the_range_correctly_rounded():
         assert q.values[i] == float(x), i
 
 
-def _check_adj(a):
+def _check_zsolve(a, rng):
     eq = linalg._Equilibrated(np.asarray(a, dtype=float))
-    adj, d = eq._adj()
-    _, lo, _ = eq._zform()
+    Z, lo, _ = eq._zform()
     n = len(a)
     S = [[F(float(eq.a[i, j])) * F(2) ** int(eq.er[i] + eq.ec[j]) for j in range(n)] for i in range(n)]
-    for i in range(n):                                  # S · (adj diag(2^-lo) / d) = I, exactly
-        for k in range(n):
-            v = sum((S[i][j] * F(adj[j][k]) * F(2) ** -lo[k] for j in range(n)), F(0)) / d
-            assert v == (1 if i == k else 0), (i, k)
+    for i in range(n):                                  # S = diag(2^lo) Z, exactly
+        assert all(S[i][j] == F(Z[i][j]) * F(2) ** lo[i] for j in range(n)), i
+    cs = [[int(i == k) for i in range(n)] for k in range(n)]
+    cs += [[int(v) for v in rng.integers(-(2 ** 60), 2 ** 60, n)] for _ in range(3)]
+    cs.append([0] * n)
+    for c in cs:                                        # Z t = d c, exactly, with d = ± det Z ≠ 0
+        t, d = eq._zsolve(c)
+        assert d != 0
+        assert all(sum(Z[i][j] * t[j] for j in range(n)) == d * c[i] for i in range(n)), c
+    assert eq._lu() is eq._lu()                         # factorised once per matrix
 
 
 @pytest.mark.parametrize("seed", range(12))
 def test_exact_elimination_is_the_rational_inverse(seed):
-    """adj and d of the fraction-free elimination: S⁻¹ = adj diag(2^-lo) / d exactly, for integer matrices, floats of
-    ordinary scale and entries spread over 2^±600 (rows and columns), orders 1 to 10."""
+    """The fraction-free LU factorisation of the integer form Z of S and its solve: Z t = d c exactly, for unit vectors
+    (the columns of d Z⁻¹), random integers and 0, for integer matrices, floats of ordinary scale and entries spread
+    over 2^±600 (rows and columns), orders 1 to 10."""
     rng = np.random.default_rng(seed)
     n = 1 + seed % 10
     while True:
@@ -128,8 +134,19 @@ def test_exact_elimination_is_the_rational_inverse(seed):
         except DomainError:
             eq_ok = False
         if eq_ok:
-            _check_adj(a)
+            _check_zsolve(a, rng)
             return
+
+
+def test_exact_solve_with_row_swaps_and_a_zero_diagonal():
+    """Pivots taken off the diagonal (a zero diagonal, and a pivot of fewer bits lower in its column): the solve applies
+    the row permutation of the factorisation to the right-hand side."""
+    rng = np.random.default_rng(7)
+    _check_zsolve([[0.0, 3.0, 1.0, 0.0], [5.0, 0.0, 2.0, 1.0], [1.0, 1.0, 0.0, 7.0], [2.0, 0.0, 9.0, 0.0]], rng)
+    a = rng.integers(-9, 10, (12, 12)).astype(float)
+    np.fill_diagonal(a, 0.0)
+    a[np.arange(12), (np.arange(12) + 1) % 12] = 2.0 ** 40 + 1.0
+    _check_zsolve(a, rng)
 
 
 def test_exactly_singular_integer_form_refused_by_name():
@@ -138,7 +155,7 @@ def test_exactly_singular_integer_form_refused_by_name():
     eq = linalg._Equilibrated(np.eye(3))
     eq._z = ([[1, 2, 3], [2, 4, 6], [1, 0, 1]], [0, 0, 0], [2, 3, 1])
     with pytest.raises(DomainError):
-        eq._adj()
+        eq._lu()
 
 
 def _rat_solve(a, b):
@@ -223,7 +240,8 @@ def test_subnormal_results_rounded_once_sweep():
 
 def test_outer_products_have_the_bits_of_einsum():
     """The products of the right-hand side formed by broadcasting have the bits of einsum, signs of zeros included
-    (einsum gives +0 for (−0)·x)."""
+    (einsum gives +0 for (−0)·x), for products that do not underflow: every use in ``linalg`` multiplies mantissas
+    (|m| ≥ 1/2) or their halves of 26 bits."""
     rng = np.random.default_rng(0)
     A = rng.choice([-0.0, 0.0, 1.5, -2.0], (4, 5))
     B = rng.choice([-0.0, 0.0, 3.0, -1.0], (5, 3))

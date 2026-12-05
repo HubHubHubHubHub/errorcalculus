@@ -59,8 +59,8 @@ of `compare_methods` (arguments, refusals, first order, inputs without error, re
   as formed, rounded once (each entry is the nearest floating-point number, subnormal numbers included; an exact 0
   is +0), up to order 8 and above while the exact elimination stays cheap (about n³ (1 + (L/1000)²) ≤ 4·10⁶, L the
   number of bits of the integer form of the matrix). Beyond, the solution is refined in floating point, and the
-  columns that this does not settle are solved exactly as well up to order 32 (16 for a column with an entry out of
-  range), whatever the cost (seconds to minutes at order 32 for entries spanning the range); above order 32, for a
+  columns that this does not settle are solved exactly as well up to order 32 (16 for a column with an entry, a term
+  or a product out of range, or for a matrix whose entries underflow once scaled), whatever the cost (seconds to minutes at order 32 for entries spanning the range); above order 32, for a
   matrix of ordinary scale (its non-zero entries within a factor 2^100 of each
   other), a column whose normwise backward error is at most 2^-30 is returned as refined (a normwise backward error
   of at most 2^-30 is guaranteed, and a component that is exactly 0 can come out as a noise far below the others),
