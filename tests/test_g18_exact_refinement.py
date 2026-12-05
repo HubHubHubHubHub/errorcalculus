@@ -1,7 +1,7 @@
 """G18, ``linalg``: a column of ``solve`` / ``inv`` that the floating-point check sends to the refinement is replaced by
 the exact solution rounded once per entry (the floating-point number nearest to it), wherever the exact elimination is
-affordable: an exact zero comes out as 0, never as rounding noise. The exact elimination (fraction-free Gauss–Jordan on
-the integer form of the equilibrated matrix) is checked against rational arithmetic."""
+affordable: an exact zero comes out as 0, never as rounding noise. The exact elimination (fraction-free LU factorisation
+of the integer form of the equilibrated matrix, and the adjugate built from it) is checked against rational arithmetic."""
 
 from fractions import Fraction as F
 
@@ -173,6 +173,35 @@ def test_exact_columns_switch_to_the_adjugate_for_many_columns():
         for i in range(n):
             if t[i]:
                 assert (XM[i, c], XE[i, c]) == linalg._ext.xdiv(t[i], d, int(many.ec[i])), (i, c)
+
+
+def test_exact_columns_adjugate_threshold_counts_only_solved_columns():
+    """The adjugate costs about 0.8 n direct solves to build: it is built once the columns solved directly for the
+    matrix (over all calls) reach max(2, 4n/5), or when one call has that many columns left to solve. Zero and non-finite
+    right-hand sides are not solved, so they do not count."""
+    rng = np.random.default_rng(5)
+    n = 12                                              # threshold 9
+    a = rng.standard_normal((n, n)) * np.ldexp(1.0, rng.integers(-300, 301, (n, n)))
+    eq = linalg._Equilibrated(a)
+    _, lo, _ = eq._zform()
+    cs = [[int(v) for v in rng.integers(-(2 ** 50), 2 ** 50, n)] for _ in range(n)]
+    RM = np.ones((n, n))
+    RM[:, 1] = np.nan                                   # column 1: not finite; columns 2–11: zero (absent from xr)
+    xr = {(j, 0): (cs[0][j], lo[j]) for j in range(n)}
+    eq._exact_columns(RM, xr, np.ones((1, n), dtype=bool))
+    assert not hasattr(eq, "_adjd")                     # one column solved, not twelve
+    eq2 = linalg._Equilibrated(a)
+    got = []
+    for c in range(n):                                  # one column a call: direct until 9 solved, then the adjugate
+        XM, XE = eq2._exact_columns(np.ones((n, 1)), {(j, 0): (cs[c][j], lo[j]) for j in range(n)},
+                                    np.ones((1, 1), dtype=bool))
+        assert hasattr(eq2, "_adjd") == (c >= 9), c
+        got.append((XM[:, 0].tolist(), XE[:, 0].tolist()))
+    eq3 = linalg._Equilibrated(a)
+    for c in range(n):                                  # the same entries as the direct solve
+        t, d = eq3._zsolve(cs[c])
+        assert got[c] == ([linalg._ext.xdiv(v, d, int(eq3.ec[i]))[0] if v else 0.0 for i, v in enumerate(t)],
+                          [linalg._ext.xdiv(v, d, int(eq3.ec[i]))[1] if v else 0 for i, v in enumerate(t)]), c
 
 
 def test_exactly_singular_integer_form_refused_by_name():

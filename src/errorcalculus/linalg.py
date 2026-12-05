@@ -572,16 +572,17 @@ class _Equilibrated:
     def _adjt(self) -> list:
         """The columns of d Z⁻¹ (± the adjugate of Z, an integer matrix), each the ``_zsolve`` of a unit vector:
         computed once per matrix, for the matrices whose refinement solves many columns exactly (``_exact_columns``).
-        About n³/2 exact divisions, where the Gauss–Jordan elimination of [Z | I] takes 2n³."""
+        About n³/2 exact divisions (measured: the time of 0.7 to 0.9 n solves of dense columns), where the
+        Gauss–Jordan elimination of [Z | I] takes 2n³."""
         if not hasattr(self, "_adjd"):
             n = self.n
             self._adjd = [self._zsolve([int(i == j) for i in range(n)])[0] for j in range(n)]
         return self._adjd
 
     def _zadj(self, c: list) -> tuple:
-        """(t, d) as ``_zsolve``, through the adjugate: t = Σ_j c_j (d Z⁻¹ e_j), products without division (each step of
-        ``_zsolve`` divides integers of the size of det Z, which costs as many products as their digits). The same
-        integers t, since Z t = d c has one solution."""
+        """(t, d) as ``_zsolve``, through the adjugate: t = Σ_j c_j (d Z⁻¹ e_j), n·nnz(c) products without division
+        (each step of ``_zsolve`` divides integers of the size of det Z, which costs as many products as they have
+        digits). The same integers t, since Z t = d c has one solution."""
         T = self._adjt()
         n = self.n
         t = [0] * n
@@ -597,21 +598,23 @@ class _Equilibrated:
         """For the columns ``cols``: the exact solution a⁻¹R as pairs, rounded once per entry, from the right-hand side
         as formed D₁R (``xr`` maps (row, column) to its exact sum, an integer times a power of 2; ``RM``, its rounding,
         flags a sum that is not finite). a⁻¹R = D₂ S⁻¹ (D₁R), S⁻¹ = Z⁻¹ diag(2^-lo): with c the integer vector of
-        diag(2^-lo) D₁R (times 2^-F), Z⁻¹c = t / d: on the factorisation (``_zsolve``, n² operations a column) while
-        the columns solved so far for this matrix stay fewer than n/2, through the adjugate (``_zadj``, built once
-        from the factorisation, n² products without division a column) from then on; the refinement of a quantity
-        with many sources can solve thousands of columns. The same pair (t, d) either way. A column whose right-hand
-        side is not finite comes out not finite (refused by the caller); a zero entry is +0."""
+        diag(2^-lo) D₁R (times 2^-F), Z⁻¹c = t / d, on the factorisation (``_zsolve``) or through the adjugate
+        (``_zadj``), the same pair (t, d) either way. The refinement of a quantity with many sources can solve
+        thousands of columns of one matrix, and each ``_zsolve`` makes about n²/2 divisions of integers of the size of
+        det Z, where a ``_zadj`` column makes n·nnz(c) products; the adjugate costs about 0.8 n solves to build. It is
+        built (once) when the columns solved directly for this matrix, over all calls, reach max(2, 4n/5), or when this
+        call has that many columns left to solve (zero and non-finite right-hand sides are not solved, and do not
+        count). On a sparse factorisation with a small determinant, a dense column can be up to about 2 times slower
+        through the adjugate than on the factorisation (measured on Laplacians and tridiagonal matrices). A column
+        whose right-hand side is not finite comes out not finite (refused by the caller); a zero entry is +0."""
         _, lo, _ = self._zform()
         n = self.n
         RMf = RM.reshape(n, -1)
         XM = np.zeros(RMf.shape)
         XE = np.zeros(RMf.shape, dtype=np.int64)
         ec = [int(v) for v in self.ec]
-        todo = np.flatnonzero(cols.ravel()).tolist()
-        self._ncols = getattr(self, "_ncols", 0) + len(todo)
-        solve = self._zadj if hasattr(self, "_adjd") or self._ncols >= max(2, n // 2) else self._zsolve
-        for c in todo:
+        live = []
+        for c in np.flatnonzero(cols.ravel()).tolist():
             if not np.all(np.isfinite(RMf[:, c])):
                 XM[:, c] = np.nan
                 continue
@@ -622,7 +625,16 @@ class _Equilibrated:
             cv = [0] * n
             for j, s, e in rs:
                 cv[j] = s << (e - F)
-            t, d = solve(cv)
+            live.append((c, F, cv))
+        T = max(2, 4 * n // 5)
+        for k, (c, F, cv) in enumerate(live):
+            if not hasattr(self, "_adjd") and (getattr(self, "_ndirect", 0) >= T or len(live) - k >= T):
+                self._adjt()
+            if hasattr(self, "_adjd"):
+                t, d = self._zadj(cv)
+            else:
+                t, d = self._zsolve(cv)
+                self._ndirect = getattr(self, "_ndirect", 0) + 1
             for i in range(n):
                 if t[i]:
                     XM[i, c], XE[i, c] = _ext.xdiv(t[i], d, F + ec[i])   # its float rounded once, even below 2^-1022
