@@ -13,7 +13,7 @@ A[F] = \sum_i \partial_i F\, A[x_i] + \tfrac12 \sum_{i,j} \partial_{ij} F\, \Gam
 $$
 
 ```{note}
-Version 0.1.4 is an alpha release of the first layer of the library (finite dimension). The API of the 0.x series is
+Version 0.1.5 is an alpha release of the first layer of the library (finite dimension). The API of the 0.x series is
 not stable: names and signatures may still change, and every change is listed in the {doc}`changelog`.
 ```
 

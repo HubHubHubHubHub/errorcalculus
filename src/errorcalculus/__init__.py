@@ -10,6 +10,6 @@ from . import compare, linalg
 from .calculus import *  # noqa: F401,F403
 from .calculus import __all__ as _calculus_all
 
-__version__ = "0.1.4"
+__version__ = "0.1.5"
 
 __all__ = [*_calculus_all, "linalg", "compare", "__version__"]
