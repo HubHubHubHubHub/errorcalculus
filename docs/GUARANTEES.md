@@ -78,7 +78,7 @@ of `compare_methods` (arguments, refusals, first order, inputs without error, re
   much smaller than the terms it sums (a cofactor that vanishes, a curvature that cancels, entries of very different
   scales) can be far from exact, without an error, and differ from one BLAS library to another; so can an entry of
   the inverse that the factorisation flushed to zero (not detected). Measured on 1 500 random matrices of order 1 to 5
-  whose entries and sharps span 2^-1000 to 2^1000: 231 of 4 921 sharps and 65 of 2 198 terms of the breakdown were
+  whose entries and sharps span 2^-1000 to 2^1000: 234 of 4 921 sharps and 65 of 2 198 terms of the breakdown were
   more than 2^20 units in the last place from the exact value (369 and 144 in 0.1.5). The certified mode computes
   each of them exactly. Γ, the covariance matrix and the contributions are exactly rounded
   sums of products rounded one by one: a normal sum of products that underflowed one by one keeps only their digits.
