@@ -452,3 +452,47 @@ def test_certified_values_are_correctly_rounded_where_libm_is_not_required_to_be
         got = getattr(ec, name)(X).values.tolist()
         for v, g in zip(vals, got):
             assert g == _rn(_derivs(name, v)[0]), (name, v)
+
+
+# --- outputs far below the smallest float: zero, with the sign of the exact value -------------------------------------
+def _sign(v):
+    return math.copysign(1.0, v)
+
+
+@pytest.mark.parametrize("case", ["exp", "exp_moderate", "expm1", "tanh", "erf", "erfc", "pow_far", "pow_moderate",
+                                  "pow_k"])
+def test_certified_outputs_far_below_the_smallest_float_have_the_sign_of_the_exact_value(case):
+    """e^(−10^6), the derivatives of tanh at 10^5 or of erf at 300, x ** y near 2^-100000: each output rounds to zero,
+    with the sign of the exact value, at once (each factor such as e^y is bounded relative to its own scale 2^k, never
+    to an absolute precision that would have to reach 2^-100000)."""
+    m = ec.Model(order=2, certified=True)
+    t = m.input(0.0, std=1.0, bias=0.0)
+    neg = -0.5 * t                                    # a shared error of negative coefficient
+    if case in ("exp", "exp_moderate", "expm1"):
+        x = m.input(-1e6 if case != "exp_moderate" else -800.0, std=0.0) + neg
+        q = _timed(lambda: (ec.expm1 if case == "expm1" else ec.exp)(x))
+        signs = [(q.value, -1.0 if case == "expm1" else 1.0), (q.sharp, -1.0), (q.bias, 1.0)]
+        if case == "expm1":
+            assert q.value == -1.0
+            signs = signs[1:]
+    elif case == "tanh":
+        q = _timed(lambda: ec.tanh(m.input(1e5, std=0.0) + neg))
+        assert q.value == 1.0
+        signs = [(q.sharp, -1.0), (q.bias, -1.0)]            # ½ f″ Γ = −tanh·sech²·Γ
+    elif case in ("erf", "erfc"):
+        q = _timed(lambda: getattr(ec, case)(m.input(300.0, std=0.0) + neg))
+        assert q.value == (1.0 if case == "erf" else 0.0)
+        s = 1.0 if case == "erf" else -1.0
+        signs = [(q.sharp, -s), (q.bias, -s)]                # f′ = ±G, ½ f″ Γ = ∓x G Γ
+    elif case == "pow_k":
+        q = _timed(lambda: (m.input(0.5, std=0.0) + 2.0**-60 * t) ** 120001)
+        signs = [(q.value, 1.0), (q.sharp, 1.0), (q.bias, 1.0)]
+    else:
+        y0 = 100000.0 if case == "pow_far" else 2000.5
+        q = _timed(lambda: m.input(0.5, std=0.0) ** (m.input(y0, std=0.0) + t))
+        signs = [(q.value, 1.0), (q.sharp, -1.0), (q.bias, 1.0)]   # f_y = V ln 0.5 < 0, ½ f_yy Γ = ½ V ln² 0.5 Γ
+    for v, sg in signs:
+        if not isinstance(v, float):                  # a sharp: a coefficient that rounds to zero is not stored
+            assert dict(v) == {} or (len(v) == 1 and _sign(next(iter(v.values()))) == sg), (case, v)
+            continue
+        assert v == 0.0 and _sign(v) == sg, (case, v, sg)

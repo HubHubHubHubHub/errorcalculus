@@ -31,6 +31,7 @@ import numpy as np
 from .errors import NonFiniteError, UncertifiedError
 
 _PMAX = 1 << 16                    # precision beyond which an output is refused (UncertifiedError)
+_TINY = 1 << 16                    # a factor below 2^-_TINY enters by its sign only
 _HUGE = 1 << 14                    # an element beyond 2^_HUGE makes every output that uses it overflow
 _LN2F = math.log(2.0)
 _ONE = Fraction(1)
@@ -385,6 +386,8 @@ def _erf_pos(a: Fraction, P: int) -> tuple:
 
 
 def _erfc_pos(a: Fraction, P: int) -> tuple:
+    if a >= 1 and a * a > Fraction(6932, 10000) * (P + 8):    # erfc a < e^(−a²) < 2^-(P+8) (ln 2 < 0.6932)
+        return 0, 1
     b = _erfc_bound(a, P)
     if b <= 1:
         return 0, 1
@@ -434,15 +437,19 @@ def rational_power(B: float, a: float):
 # Elements of a basis, and the correctly rounded sum Σ c_j B_j
 # ======================================================================================================================
 class _El:
-    """One real number B: exact (a Fraction), or bounded at any precision by ``fn(P) -> (lo, hi)``; ``mag``: an estimate
-    of log2|B| (only for the starting precision)."""
+    """One real number B = 2^shift · B̃: exact (a Fraction, shift 0), or B̃ bounded at any precision by ``fn(P) -> (lo,
+    hi)``; ``mag``: an estimate of log2|B̃| (only for the starting precision); ``shift``: an exact integer scale, so that
+    a factor such as e^y is bounded relative to its own size; ``sgn``: the sign of B (used only when |B| < 2^-(2^16),
+    where B is never bounded: its sign and that bound suffice)."""
 
-    __slots__ = ("exact", "fn", "mag", "_cache")
+    __slots__ = ("exact", "fn", "mag", "shift", "sgn", "_cache")
 
-    def __init__(self, exact=None, fn=None, mag=0):
+    def __init__(self, exact=None, fn=None, mag=0, shift=0, sgn=1):
         self.exact = exact
         self.fn = fn
         self.mag = mag
+        self.shift = shift
+        self.sgn = sgn
         self._cache = {}
 
     def bounds(self, P: int) -> tuple:
@@ -479,18 +486,51 @@ def _mag(f) -> int:
     return math.frexp(f)[1]
 
 
+def _pow2(k: int) -> Fraction:
+    return Fraction(1 << k) if k >= 0 else Fraction(1, 1 << -k)
+
+
 def round_sum(els: list, coefs: list, est=None, what: str = "this operation") -> float:
-    """The float nearest to Σ_j c_j B_j (c_j exact rationals). Exact elements enter exactly; for the others, the bounds
-    at precision P until both round to the same float (sign of zero included)."""
+    """The float nearest to Σ_j c_j B_j (c_j exact rationals). Exact elements enter exactly; for the others, c_j 2^shift
+    times the bounds of B̃_j at precision P, until both bounds of the sum round to the same float (sign of zero
+    included). A term whose scale is below 2^-(2^16) enters by its sign and the bound |B̃| < 2^24 only; one beyond
+    2^(2^14) makes the output overflow (|c_j| > 2^-4500 for the coefficients that the rules form)."""
     Fe = _ZERO
     inex = []
+    tlo = thi = _ZERO
+    tiny = []
     for c, e in zip(coefs, els):
-        if c:
-            if e.exact is not None:
-                if e.exact:
-                    Fe += c * e.exact
+        if not c:
+            continue
+        if e.exact is not None:
+            if e.exact:
+                Fe += c * e.exact
+        elif e.shift > _HUGE:
+            raise NonFiniteError(f"certified mode: {what} overflows (a factor beyond 2^{_HUGE})")
+        elif e.shift < -_TINY:
+            t = c * e.sgn
+            tiny.append(t)
+            b = abs(t) * _pow2(24 - _TINY)                      # |c B| < |c| 2^(24 − 2^16)
+            if t > 0:
+                thi += b
             else:
-                inex.append((c, e))
+                tlo -= b
+        else:
+            inex.append((c * _pow2(e.shift), e))
+    if tiny and not inex:
+        # Fe plus terms of one sign s and total size below thi − tlo: the same float as Fe + s·2^-d as soon as no
+        # rounding boundary (a multiple of 2^-1076) lies within thi − tlo of Fe, which holds when thi − tlo < 2^-d,
+        # d = bits of the denominator of Fe + 1080
+        if min(tiny) < 0 < max(tiny):
+            raise UncertifiedError(f"certified mode: {what} could not be rounded correctly (terms far below the "
+                                   "smallest float, of opposite signs)")
+        sg = 1 if tiny[0] > 0 else -1
+        d = Fe.denominator.bit_length() + 1080
+        if thi - tlo >= _pow2(-d):                              # pragma: no cover - coefficients beyond 2^60000
+            raise UncertifiedError(f"certified mode: {what} could not be rounded correctly")
+        if Fe == 0:
+            return math.copysign(0.0, sg)
+        return _rn_fr(Fe + sg * _pow2(-d))
     if not inex:
         return _rn_fr(Fe)
     lc = max(_lg(c) for c, _ in inex)
@@ -513,8 +553,8 @@ def round_sum(els: list, coefs: list, est=None, what: str = "this operation") ->
                     Ln += m * hi
                     Hn += m * lo
             den = D << P
-            L = Fe + Fraction(Ln, den)
-            H = Fe + Fraction(Hn, den)
+            L = Fe + Fraction(Ln, den) + tlo
+            H = Fe + Fraction(Hn, den) + thi
             rl, rh = _rn_fr(L), _rn_fr(H)
             if rl == rh and math.copysign(1.0, rl) == math.copysign(1.0, rh):
                 return rl
@@ -568,11 +608,19 @@ def _est(f, *args):
             return 0
 
 
-def _exp_el(y: Fraction, mag=None) -> _El:
+def _exp_shift(y: Fraction) -> int:
+    """An integer k near y/ln 2 (e^y = 2^k e^r, |r| ≤ 1): the scale of e^y; ±2^40 beyond (never bounded)."""
+    if _lg(abs(y)) > 40:
+        return (1 << 40) if y > 0 else -(1 << 40)
+    return round(float(y) / _LN2F)
+
+
+def _exp_el(y: Fraction) -> _El:
+    """e^y as 2^k · (e^y 2^-k)."""
     if y == 0:
         return _exact_el(1)
-    m = mag if mag is not None else int(float(y) / _LN2F) if abs(y) < 1 << 40 else 0
-    return _El(fn=lambda P: _exp_fr(y, P), mag=m)
+    k = _exp_shift(y)
+    return _El(fn=lambda P: _exp_fr(y, P - k), mag=0, shift=k)
 
 
 def _sincos_els(x: float):
@@ -643,10 +691,8 @@ def point(name: str, x: float, singular: bool = False) -> Point:
         if x == 0.0:
             els = [_exact_el(0), _exact_el(1)]
         else:
-            Ep, Em = _exp_el(X), _exp_el(-X)
-
             def hyp(P, sgn):
-                a, b = Ep.bounds(P + 1), Em.bounds(P + 1)
+                a, b = _exp_fr(X, P + 1), _exp_fr(-X, P + 1)
                 if sgn > 0:
                     return _shrink((a[0] + b[0], a[1] + b[1]), 2)
                 return _shrink((a[0] - b[1], a[1] - b[0]), 2)
@@ -661,27 +707,28 @@ def point(name: str, x: float, singular: bool = False) -> Point:
             els = [_exact_el(0), _exact_el(1), _exact_el(0)]
         else:
             sg = 1 if x > 0 else -1
-            E = _exp_el(-2 * abs(X))                       # e^(−2|x|) ≤ 1
+            y2 = -2 * abs(X)                               # E = e^(−2|x|) ≤ 1; sech² = 4E/(1 + E)², scaled by 2^k
+            ks = _exp_shift(y2)
 
             def th(P, k):
                 G = _g(P) + 2
                 Q = P + G
-                e = E.bounds(Q)
+                e = _exp_fr(y2, Q)
                 one = 1 << Q
                 t = _idiv((one - e[1], one - e[0]), (one + e[0], one + e[1]), Q)      # tanh |x|
                 if k == 0:
                     r = t if sg > 0 else _ineg(t)
                 else:
-                    s2 = _idiv((4 * e[0], 4 * e[1]), _imul((one + e[0], one + e[1]), (one + e[0], one + e[1]), Q), Q)
+                    es = _exp_fr(y2, Q - ks)
+                    s2 = _idiv((4 * es[0], 4 * es[1]), _imul((one + e[0], one + e[1]), (one + e[0], one + e[1]), Q), Q)
                     if k == 1:
                         r = s2
                     else:
                         r = _imul(t, s2, Q)
                         r = r if sg > 0 else _ineg(r)
                 return _shrink(r, G)
-            ms = 2 - int(2 * abs(x) / _LN2F)
-            els = [_El(fn=lambda P: th(P, 0), mag=_est(math.tanh, x)), _El(fn=lambda P: th(P, 1), mag=ms),
-                   _El(fn=lambda P: th(P, 2), mag=ms + _est(math.tanh, x))]
+            els = [_El(fn=lambda P: th(P, 0), mag=_est(math.tanh, x)), _El(fn=lambda P: th(P, 1), mag=2, shift=ks),
+                   _El(fn=lambda P: th(P, 2), mag=2, shift=ks, sgn=sg)]
         return Point(els, [_ONE, Z, Z], [[Z, _ONE, Z]], {(0, 0): [Z, Z, -_ONE]}, vest, name)
     if name in ("asin", "acos"):
         w = (1 - X) * (1 + X)
@@ -783,11 +830,13 @@ def point(name: str, x: float, singular: bool = False) -> Point:
                 V = _El(fn=lambda P: (lambda e: ((1 << P) + e[0], (1 << P) + e[1]))(_erf_pos(a, P)), mag=1)
         x2 = X * X
 
+        kg = _exp_shift(-x2)
+
         def gfn(P):
             G = _g(P) + 2
             Q = P + G
-            return _shrink(_imul(_exp_fr(-x2, Q), _two_over_sqrt_pi(Q), Q), G)
-        Gel = _El(fn=gfn, mag=-int(float(x2) / _LN2F) if x2 < 1 << 40 else -(1 << 41))
+            return _shrink(_imul(_exp_fr(-x2, Q - kg), _two_over_sqrt_pi(Q), Q), G)
+        Gel = _El(fn=gfn, mag=1, shift=kg)
         s = _ONE if name == "erf" else -_ONE
         return Point([V, Gel], [_ONE, Z], [[Z, s]], {(0, 0): [Z, -s * X]}, vest, name)
     if name == "abs":
@@ -857,39 +906,36 @@ def _pow_els(Bf: float, af: float):
     if Bf == 1.0:
         return [_exact_el(1), _exact_el(0), _exact_el(0)]
     B, a = Fraction(Bf), Fraction(af)
-    mag = af * math.log2(Bf)
-    if mag > _HUGE:
-        def huge(P):
-            raise _Huge
-        return [_El(fn=huge, mag=_HUGE)] * 3
+    t = af * math.log2(Bf)
+    sh = round(t) if math.isfinite(t) and abs(t) < 2.0**40 else ((1 << 40) if t > 0 else -(1 << 40))
     r = rational_power(Bf, af)
     lmag = _mag(math.log(Bf))
-    m = int(mag) if mag > -(1 << 40) else -(1 << 40)
+    lsg = 1 if Bf > 1.0 else -1
 
     def lnb(P):
         return _ln_fr(B, P)
 
-    def V(P):
+    def V(P):                                               # B^a 2^-sh = e^(a ln B) 2^-sh
         G = _g(P) + 4
         Qe = P + G
-        QL = Qe + max(m, 0) + abs(a.numerator).bit_length() + 8
-        L = lnb(QL)
-        y = _iscale(L, a)                                   # a ln B at QL
-        lo = _exp_fr(Fraction(y[0], 1 << QL), Qe)[0]
-        hi = _exp_fr(Fraction(y[1], 1 << QL), Qe)[1]
+        QL = Qe + max(_lg(abs(a)), 0) + 4
+        y = _iscale(lnb(QL), a)                             # a ln B at QL, within |a| 2^-QL
+        lo = _exp_fr(Fraction(y[0], 1 << QL), Qe - sh)[0]
+        hi = _exp_fr(Fraction(y[1], 1 << QL), Qe - sh)[1]
         return _shrink((lo, hi), G)
-    Vel = _El(exact=r) if r is not None else _El(fn=V, mag=m)
+    Vel = _El(exact=r) if r is not None else _El(fn=V, mag=0, shift=sh)
 
     def VL(P, k):
         G = _g(P) + 4
         Q = P + G
-        v = (_fix(r, Q) if r is not None else Vel.bounds(Q))
+        v = (_fix(r * _pow2(-sh), Q) if r is not None else Vel.bounds(Q))
         L = lnb(Q)
         out = _imul(v, L, Q)
         if k == 2:
             out = _imul(out, L, Q)
         return _shrink(out, G)
-    return [Vel, _El(fn=lambda P: VL(P, 1), mag=m + lmag), _El(fn=lambda P: VL(P, 2), mag=m + 2 * lmag)]
+    return [Vel, _El(fn=lambda P: VL(P, 1), mag=lmag, shift=sh, sgn=lsg),
+            _El(fn=lambda P: VL(P, 2), mag=2 * lmag, shift=sh)]
 
 
 def point_qpow(x: float, y: float) -> Point:
