@@ -815,13 +815,13 @@ def _apply_unary(name: str, x: Quantity) -> Quantity:
     v = x._v
     if domain is not None and domain(v):
         raise DomainError(f"{name}({v!r}): the argument is outside the domain of the function")
+    if x._m._cert:
+        return _cert_array("unary", name, x)
     if nondiff is not None and nondiff(v):
         if _errorless(x):
             return _singular_exact(name, x._m, float(_rules.VALUE[name](v)), x._z, x)
         raise NonDifferentiableError(f"{name} is not twice differentiable at {v!r} (or has an infinite derivative) "
                                      "and the argument carries an error there")
-    if x._m._cert and name == "log":
-        return _cert("log", x)
     with np.errstate(all="ignore"):  # NumPy floats: an overflow gives inf, caught by _new (never ZeroDivisionError)
         f, f1, f2 = derivs(np.float64(v))
     return _unary(x, f, f1, f2)
@@ -832,6 +832,8 @@ def _apply_binary(name: str, x, y) -> Quantity:
     xq, yq = isinstance(x, Quantity), isinstance(y, Quantity)
     if xq and yq and x._m is not y._m:
         raise ModelMismatchError("these quantities belong to two different models")
+    if (x if xq else y)._m._cert:
+        return _cert_array("binary", name, x, y)
     xv = x._v if xq else float(x)
     yv = y._v if yq else float(y)
     ex = _errorless(x)
@@ -867,6 +869,20 @@ def _cert(kind: str, a, b=None, k: int | None = None) -> Quantity:
     return cert_scalar(kind, a, b, k)
 
 
+def _cert_array(kind: str, name, a, b=None) -> Quantity:
+    """A function of scalar operands in the certified mode, by the engine of the arrays (0-d): one implementation
+    for both storages. kind 'unary' (name), 'binary' (atan2, hypot) or 'pow' (a ** b, b a number or a quantity)."""
+    from . import _array
+
+    q = a if isinstance(a, Quantity) else b
+    m = q._m
+    if kind == "unary":
+        return _array._unary_array(name, _array._as_qa(a, m))._element(0)
+    if kind == "binary":
+        return _array._binary_fn_array(name, _array._as_qa(a, m), _array._as_qa(b, m))._element(0)
+    return _array._pow_array(a, b, m)._element(0)
+
+
 def _pow_number(x: Quantity, p: float) -> Quantity:
     if not _isfinite(p):
         raise DomainError("the exponent must be finite")
@@ -878,6 +894,8 @@ def _pow_number(x: Quantity, p: float) -> Quantity:
         if p < 0.0 and x._v == 0.0:
             raise DomainError(f"{x._v!r} ** {p!r} is outside the domain of the power function")
         return _cert("pow", x, None, int(p))
+    if x._m._cert:
+        return _cert_array("pow", None, x, p)
     domain, nondiff, zero_ok = (bool(t) for t in _rules.pow_number_masks(x._v, p))
     if domain:
         raise DomainError(f"{x._v!r} ** {p!r} is outside the domain of the power function")
@@ -1131,6 +1149,8 @@ class Quantity:
                 raise ModelMismatchError("these quantities belong to two different models")
             if not self._v > 0.0:
                 raise DomainError("x ** y with an exponent carrying errors requires x > 0")
+            if self._m._cert:
+                return _cert_array("pow", None, self, o)
             with np.errstate(all="ignore"):
                 d = _rules.pow_qq(self._v, o._v)
             return _binary(self, o, *d)
@@ -1142,9 +1162,11 @@ class Quantity:
 
     def __rpow__(self, o):
         if _is_number(o):
-            b = float(o)
+            b = _num(self._m, o) if self._m._cert else float(o)
             if not b > 0.0 or not _isfinite(b):
                 raise DomainError("b ** y with an exponent carrying errors requires b > 0")
+            if self._m._cert:
+                return _cert_array("pow", None, b, self)
             lb = math.log(b)
             with np.errstate(all="ignore"):
                 f = np.power(b, self._v)

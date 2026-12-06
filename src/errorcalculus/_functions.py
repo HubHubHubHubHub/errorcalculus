@@ -25,8 +25,10 @@ from ._core import (
 from .errors import (
     InputError,
     ModelMismatchError,
+    NonFiniteError,
     NumericalDerivativeError,
     NumericalDerivativeWarning,
+    UncertifiedError,
     UnsupportedOperationError,
 )
 
@@ -243,6 +245,8 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         for q in qs[1:]:
             if q._m is not m:
                 raise ModelMismatchError("these quantities belong to two different models")
+        if m._cert:
+            return _certified_call(m, args)
         x = np.array([a._v if isinstance(a, Quantity) else _finite_real(a, "argument") for a in args])
         n = len(x)
         y = values(x)
@@ -283,6 +287,57 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
                     H2 = 0.5 * (H2 + np.swapaxes(H2, 1, 2))
                     _report("Hessian", H, H2, fscale / xscale ** 2, hessian_rtol, check, strict)
         outs = [_rule_n(m, list(args), float(y[o]), G[o], None if H is None else H[o]) for o in range(mo)]
+        return outs[0] if n_outputs is None else tuple(outs)
+
+    def exact_floats(r, shape, what):
+        """The numbers returned by the user's code as floats, each exactly (certified mode)."""
+        raw = np.asarray(r, dtype=object)
+        if raw.shape != shape:
+            raise InputError(f"{what} must return an array of shape {shape}")
+        out = np.empty(shape)
+        for i, v in np.ndenumerate(raw):
+            if not _is_number(v):
+                raise InputError(f"{what} must return numbers")
+            f = float(v)
+            if not math.isfinite(f):
+                raise NonFiniteError(f"{what} returned a number that is not finite ({v!r})")
+            if f != (v.item() if isinstance(v, np.generic) else v):
+                raise UncertifiedError(f"certified mode: {what} returned {v!r}, which is not a floating-point "
+                                       "number; it would be rounded")
+            out[i] = f
+        return out
+
+    def _certified_call(m, args):
+        """The certified mode: the value, the gradient and (order 2) the Hessian that the user's functions return are
+        taken as exact, and each output is the float nearest to the rule they define; numerical derivatives are not
+        certified."""
+        from . import _certmath
+        from ._array import _cert_apply
+
+        if gradient is None or (m._order == 2 and hessian is None):
+            raise UncertifiedError("certified mode: a wrapped function needs its gradient (and, at order 2, its "
+                                   "Hessian): numerical derivatives are not certified")
+        x = [a._v if isinstance(a, Quantity) else _finite_real(a, "argument") for a in args]
+        xs = [float(t) for t in x]
+        n = len(xs)
+        mo = 1 if n_outputs is None else n_outputs
+        r = func(*xs)
+        y = exact_floats(r if n_outputs is not None else [r], (mo,), "the wrapped function")
+        g = np.asarray(gradient(*xs), dtype=object)
+        if g.shape == (n,) and mo == 1:
+            g = g[None, :]
+        G = exact_floats(g, (mo, n), "gradient")
+        H = None
+        if m._order == 2:
+            h = np.asarray(hessian(*xs), dtype=object)
+            if h.shape == (n, n) and mo == 1:
+                h = h[None]
+            H = exact_floats(h, (mo, n, n), "hessian")
+        qa = [_as_qa(a, m) for a in args]
+        outs = []
+        for o in range(mo):
+            pt = _certmath.point_wrap(float(y[o]), G[o].tolist(), None if H is None else H[o].tolist())
+            outs.append(_cert_apply([pt], qa, ())._element(0))
         return outs[0] if n_outputs is None else tuple(outs)
 
     functools.update_wrapper(wrapped, func)

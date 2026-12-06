@@ -8,6 +8,7 @@ with NumPy broadcasting; results agree with the scalar (sparse) engine to roundi
 
 from __future__ import annotations
 
+import math
 import numbers
 import operator
 
@@ -739,8 +740,10 @@ def _cert_engine(kind: str, x: QuantityArray, y: QuantityArray | None = None, k:
     return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg if bb else _EMPTY_IDX, K, exact=True)
 
 
-def _cert_pow(x: QuantityArray, p: np.ndarray) -> QuantityArray:
-    """x ** p for an array p of integers (as floats, exactly): each distinct exponent on its elements."""
+def _cert_pow(x: QuantityArray, p: np.ndarray, singular=None) -> QuantityArray:
+    """x ** p for an array p of exponents (floats, exactly): each distinct exponent on its elements; an integer by the
+    rational rule (_certified.power), another float by the rule of x^p (_certmath; singular: x = 0, errorless, where
+    the result is an exact 0)."""
     m = x._m
     _cert_check(m)
     shape = np.broadcast_shapes(x._v.shape, p.shape)
@@ -750,12 +753,11 @@ def _cert_pow(x: QuantityArray, p: np.ndarray) -> QuantityArray:
     n = int(np.prod(shape))
     flat = [None if P is None else P.reshape((n,) + P.shape[len(shape):]) for P in parts]
     kf = np.broadcast_to(p, shape).reshape(n)
+    sg = np.zeros(n, dtype=bool) if singular is None else np.broadcast_to(singular, shape).reshape(n)
     out = [None if P is None else np.zeros(P.shape) for P in flat]
-    from . import _certified
+    from . import _certified, _certmath
 
-    ks = [int(k) for k in np.unique(kf).tolist()]
-    _certified.check_power_budget(sum(_certified.power_bits(flat[0][kf == k], k) for k in ks if k not in (0, 1)),
-                                  "this power")
+    ks = [int(k) if k == math.floor(k) else k for k in np.unique(kf).tolist()]
     for k in ks:
         idx = np.flatnonzero(kf == k)
         sub = [None if P is None else P[idx] for P in flat]
@@ -763,8 +765,11 @@ def _cert_pow(x: QuantityArray, p: np.ndarray) -> QuantityArray:
             res = [np.ones(len(idx))] + [None if P is None else np.zeros(P.shape) for P in sub[1:]]
         elif k == 1:                     # x itself
             res = sub
+        elif isinstance(k, int):
+            res = _cert_int_pow(sub, k, order2, bb)
         else:
-            res = _certified.power(sub, k, order2, bb)
+            pts = [_certmath.point_fpow(float(t), k, bool(z)) for t, z in zip(sub[0].tolist(), sg[idx].tolist())]
+            res = _certmath.apply(pts, [sub], order2, bb)
         for o, r in zip(out, res):
             if o is not None:
                 o[idx] = r
@@ -773,9 +778,49 @@ def _cert_pow(x: QuantityArray, p: np.ndarray) -> QuantityArray:
     return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg if bb else _EMPTY_IDX, K, exact=True)
 
 
+_EXACT_POW_BITS = 4096           # an element whose exact x^|k| would be longer takes the bounds of e^(k ln|x|)
+
+
+def _cert_int_pow(sub: list, k: int, order2: bool, bb: bool) -> list:
+    """x ** k for an integer k (not 0, 1) on the flat parts sub: from the exact integer x^|k| (_certified.power) on the
+    elements where it stays short, in parts within the budget of one exact computation; elsewhere by the bounds of
+    _certmath (x^k is then a rational whose odd part has far more than 54 bits: neither a float nor halfway between
+    two, so its bounds separate)."""
+    from . import _certified, _certmath
+
+    vals = sub[0].tolist()
+    bits = [_certified.power_bits([t], k) for t in vals]
+    res = [None if P is None else np.zeros(P.shape) for P in sub]
+    chunk, total = [], 0
+    chunks = []
+    for i, b in enumerate(bits):
+        if b <= _EXACT_POW_BITS:
+            if total + b > _certified._POW_BUDGET:
+                chunks.append(chunk)
+                chunk, total = [], 0
+            chunk.append(i)
+            total += b
+    chunks.append(chunk)
+    for c in chunks:
+        if c:
+            idx = np.asarray(c)
+            r = _certified.power([None if P is None else P[idx] for P in sub], k, order2, bb)
+            for o, t in zip(res, r):
+                if o is not None:
+                    o[idx] = t
+    far = np.asarray([i for i, b in enumerate(bits) if b > _EXACT_POW_BITS], dtype=int)
+    if far.size:
+        pts = [_certmath.point_fpow(vals[i], float(k)) for i in far.tolist()]
+        r = _certmath.apply(pts, [[None if P is None else P[far] for P in sub]], order2, bb)
+        for o, t in zip(res, r):
+            if o is not None:
+                o[far] = t
+    return res
+
+
 def _exact_exponents(m: Model, yo) -> np.ndarray:
-    """The exponents of a power as floats; in the certified mode only integers that are floats exactly (otherwise
-    ``UncertifiedError``: a fractional exponent is not a rational rule)."""
+    """The exponents of a power as floats; in the certified mode only numbers that are floats exactly (otherwise
+    UncertifiedError: the exponent would be rounded before the power)."""
     if not m._cert:
         return np.asarray(yo, dtype=float)
     if isinstance(yo, numbers.Real) or (isinstance(yo, np.ndarray) and yo.dtype.kind in "biuf"):
@@ -784,8 +829,14 @@ def _exact_exponents(m: Model, yo) -> np.ndarray:
         raw = np.asarray(yo, dtype=object)
     p = raw.astype(float)
     for f, i in zip(p.ravel().tolist(), raw.ravel().tolist()):
-        if f != i or not (np.isfinite(f) and f == np.floor(f)):
-            raise UncertifiedError(_UNCERTIFIED)
+        if not np.isfinite(f):
+            raise DomainError("the exponent must be finite")
+        if f != i:
+            raise UncertifiedError(f"certified mode: the exponent {i!r} is not a floating-point number; it would be "
+                                   "rounded twice")
+    if raw.dtype.kind == "f" and raw.dtype.itemsize > 8 and not np.all(p.astype(raw.dtype) == raw):
+        raise UncertifiedError("certified mode: an exponent of extended precision is not a floating-point number of "
+                               "double precision; it would be rounded twice")
     return p
 
 
@@ -795,7 +846,61 @@ def cert_scalar(kind: str, a, b=None, k: int | None = None) -> Quantity:
     m = _model_of((a, b))
     x = _as_qa(a, m)
     y = None if b is None else _as_qa(b, m)
+    if kind == "pow":
+        return _cert_pow(x, np.asarray(float(k)))._element(0)
     return _cert_engine(kind, x, y, k)._element(0)
+
+
+def _cert_apply(points: list, xs: list, shape: tuple) -> QuantityArray:
+    """The certified rule of one point per element (_certmath) applied to the operands xs (one or two arrays of one
+    model, broadcast to shape)."""
+    from . import _certmath
+
+    m = xs[0]._m
+    _cert_check(m)
+    for q in xs[1:]:
+        if q._m is not m:
+            raise ModelMismatchError("these quantities belong to two different models")
+    sup, bg = xs[0]._sup, xs[0]._bg
+    for q in xs[1:]:
+        sup, bg = _union(sup, q._sup), _union(bg, q._bg)
+    order2, bb = m._order == 2, m._bb
+    n = int(np.prod(shape))
+    ops = []
+    for q in xs:
+        P = _cert_parts(q, shape, sup, bg)
+        ops.append([None if t is None else np.asarray(t).reshape((n,) + np.shape(t)[len(shape):]) for t in P])
+    v, S, A, B, K = _certmath.apply(points, ops, order2, bb)
+    v = v.reshape(shape)
+    S = S.reshape(shape + (len(sup),))
+    if A is not None:
+        A = A.reshape(shape)
+    if bb:
+        B = B.reshape(shape + (len(bg),))
+        K = K.reshape(shape + (len(sup),))
+    Z, zg = _cert_zstruct(m, xs, shape)
+    return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg if bb else _EMPTY_IDX, K, exact=True)
+
+
+def _cert_unary(name: str, x: QuantityArray) -> QuantityArray:
+    """A one-argument function in the certified mode (its domain already checked): log by its rational rule, the
+    others by _certmath; at a point where the function is not differentiable, an errorless element gets the value and
+    zero derivatives, as in the default mode."""
+    from . import _certmath
+
+    if name == "log":
+        return _cert_engine("log", x)
+    _, _, nondiff = _rules.UNARY[name]
+    v = x._v
+    nd = np.zeros(v.shape, dtype=bool) if nondiff is None else np.broadcast_to(np.asarray(nondiff(v), dtype=bool),
+                                                                               v.shape)
+    if np.any(nd):
+        if np.any(nd & ~_errorless_mask(x)):
+            raise NonDifferentiableError(f"{name} is not twice differentiable (or has an infinite derivative) "
+                                         "at an element that carries an error")
+        _check_bias_at(name, nd, x)
+    pts = [_certmath.point(name, t, z) for t, z in zip(v.ravel().tolist(), nd.ravel().tolist())]
+    return _cert_apply(pts, [x], v.shape)
 
 
 def _cert_reduce(x: QuantityArray, ax: tuple, count: int | None):
@@ -812,8 +917,8 @@ def _unary_array(name: str, x: QuantityArray) -> QuantityArray:
     v = x._v
     if domain is not None and np.any(domain(v)):
         raise DomainError(f"{name}: an argument is outside the domain of the function")
-    if x._m._cert and name == "log":
-        return _cert_engine("log", x)
+    if x._m._cert:
+        return _cert_unary(name, x)
     with np.errstate(all="ignore"):
         f, f1, f2 = derivs(v)
     f = np.broadcast_to(np.asarray(f, dtype=float), v.shape)
@@ -848,6 +953,12 @@ def _binary_fn_array(name: str, x: QuantityArray, y: QuantityArray) -> QuantityA
     _check_bias_at(name, origin, x, y)
     if name == "atan2":
         _check_bias_at(name, (xv == 0.0) & (yv < 0.0), x)
+    if x._m._cert or y._m._cert:
+        from . import _certmath
+
+        pts = [_certmath.point2(name, a, b, o) for a, b, o in zip(xv.ravel().tolist(), yv.ravel().tolist(),
+                                                                  origin.ravel().tolist())]
+        return _cert_apply(pts, [x, y], xv.shape)
     with np.errstate(all="ignore"):
         f, fx, fy, fxx, fxy, fyy = _rules.BINARY[name](xv, yv)
         if np.any(origin):
@@ -885,7 +996,7 @@ def _pow_array(xo, yo, m: Model) -> QuantityArray:
             raise DomainError("0 ** p is not defined for p < 0")
         _check_bias_at("pow", nondiff, x)
         if m._cert:
-            return _cert_pow(x, pv)
+            return _cert_pow(x, pv, nondiff)
         with np.errstate(all="ignore"):
             f, f1, f2 = _rules.pow_number(xv, pv)
         f1 = np.where(nondiff, 0.0, f1)
@@ -897,6 +1008,11 @@ def _pow_array(xo, yo, m: Model) -> QuantityArray:
     if not np.all(x._v > 0.0):
         raise DomainError("x ** y with an exponent carrying errors requires x > 0")
     xv, yv = np.broadcast_arrays(x._v, y._v)
+    if m._cert:
+        from . import _certmath
+
+        pts = [_certmath.point_qpow(a, b) for a, b in zip(xv.ravel().tolist(), yv.ravel().tolist())]
+        return _cert_apply(pts, [x, y], xv.shape)
     with np.errstate(all="ignore"):
         d = _rules.pow_qq(xv, yv)
     return _engine(x, y, *d)

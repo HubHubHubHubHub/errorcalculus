@@ -437,25 +437,45 @@ def test_certified_log_refuses_the_domain_as_the_default_mode():
 
 
 # --- what stays refused, budgets, the default mode --------------------------------------------------------------------------
-def test_certified_mode_still_refuses_the_transcendental_functions_and_wrap():
+def test_certified_mode_still_refuses_wrap_without_its_derivatives():
     m = ec.Model(order=2, bias_breakdown=True, certified=True)
     x = m.input(2.0, std=0.5, bias=0.25)
-    y = m.input(3.0, std=0.25, bias=0.0)
-    X = m.input_array([[1.0, 2.0], [3.0, 4.0]], std=0.1, bias=0.01)
-    for f in [lambda: ec.exp(x), lambda: ec.sqrt(x), lambda: x**0.5, lambda: x**y, lambda: 2.0**x, lambda: ec.log1p(x),
-              lambda: ec.log2(x), lambda: ec.log10(x), lambda: ec.atan2(x, y), lambda: ec.hypot(x, y),
-              lambda: ec.exp(X), lambda: X**0.5, lambda: X**X, lambda: ec.log10(X),
-              lambda: ec.wrap(lambda u: 2.0 * u, gradient=lambda u: [2.0], hessian=lambda u: [[0.0]])(x)]:
+    for f in [lambda: ec.wrap(lambda u: 2.0 * u)(x), lambda: ec.wrap(lambda u: 2.0 * u, gradient=lambda u: [2.0])(x)]:
         with pytest.raises(ec.UncertifiedError):
             f()
 
 
-def test_certified_power_refuses_an_exponent_beyond_its_budget():
-    """x ** k is computed from the exact integer x^k: an exponent that would make it millions of digits long is refused
-    at once, not computed for minutes."""
-    x = ec.Model(order=1, certified=True).input(1.0 + 2.0**-52, std=1e-3)
-    with pytest.raises(ec.UncertifiedError, match="budget"):
-        x ** 10**7
+def test_certified_power_with_a_large_integer_exponent_is_computed_not_refused():
+    """x ** k is computed from the exact integer x^k while it stays short; beyond, from bounds of e^(k ln|x|) (x^k is
+    then a rational whose odd part has far more than 54 bits: never a float nor halfway between two, so the bounds
+    separate). Either way the outputs are the floats nearest to the exact rule, in seconds at most."""
+    import mpmath as mp
+
+    m = ec.Model(order=2, certified=True)
+    for v, k in [(1.0 + 2.0**-52, 10**7), (-(1.0 + 2.0**-52), 10**7 + 1), (1.0 - 2.0**-53, -(10**9)), (3.0, 600)]:
+        x = m.input(v, std=1e-3, bias=2.0**-20)
+        q = x ** k
+        with mp.workprec(4000):
+            X = mp.mpf(v)
+            f = X ** k
+            d1 = k * X ** (k - 1)
+            d2 = k * (k - 1) * X ** (k - 2)
+            assert q.value == float(f)
+            (sh,) = q.sharp.values()
+            assert sh == float(d1 * mp.mpf(1e-3))
+            assert q.bias == float(d1 * mp.mpf(2.0**-20) + d2 / 2 * mp.mpf(1e-3) ** 2)
+
+
+def test_certified_power_of_many_elements_beyond_the_budget_of_one_operation():
+    """4 400 elements whose exact x^80 has about 4 000 bits each (18 million together, beyond the budget of a single
+    exact computation): computed exactly, in parts."""
+    r = np.random.default_rng(3)
+    v = 1.0 + np.floor(r.uniform(0.0, 1.0, size=4400) * 2.0**52) * 2.0**-52
+    v = np.where(np.floor(v * 2.0**52) % 2 == 0, v + 2.0**-52, v)          # odd 53-bit integers: 53 bits each
+    X = ec.Model(order=1, certified=True).input_array(v, std=0.0)
+    got = (X ** 80).values
+    for i in range(0, 4400, 211):
+        assert got[i] == float(F(v[i]) ** 80)
 
 
 def test_certified_division_by_a_number_that_is_not_a_float_is_refused():
@@ -519,13 +539,16 @@ def test_certified_operations_refuse_a_non_finite_number_with_a_library_error():
             f()
 
 
-def test_certified_power_budget_counts_all_the_exponents_of_an_array_together():
-    """The budget of x ** k bounds the integers formed by the whole operation: an array of distinct exponents, each
-    under the budget but together far beyond it, is refused at once."""
+def test_certified_power_of_an_array_of_large_exponents_is_quick():
+    """An array of distinct large exponents (exact powers of millions of bits together) is computed from bounds, in
+    well under two seconds, never by forming the integers."""
     import time
+
+    import mpmath as mp
 
     a = ec.Model(order=1, certified=True).input_array([1.0 + 2.0**-52] * 6, std=1e-3)
     t0 = time.perf_counter()
-    with pytest.raises(ec.UncertifiedError, match="budget"):
-        a ** np.arange(300000, 300006)
+    got = (a ** np.arange(300000, 300006)).values
     assert time.perf_counter() - t0 < 2.0
+    with mp.workprec(2000):
+        assert got.tolist() == [float(mp.mpf(1.0 + 2.0**-52) ** k) for k in range(300000, 300006)]

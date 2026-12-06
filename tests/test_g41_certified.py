@@ -305,14 +305,16 @@ def _models():
 
 
 def _uncertified_operations(x, y, X, Y):
-    # x·y, x/y, x/c, c/x, x**k (k an integer), sum, mean, matmul, dot and log are certified since S07f
-    # (tests/test_g41_certified_rules.py)
+    # the functions, the powers, atan2, hypot and wrap with its derivatives are certified
+    # (tests/test_g41_certified_rules.py, tests/test_g41_certified_functions.py); what stays refused: a wrapped function
+    # without its derivatives, and numbers that are not floats exactly
     return {
-        "x ** 0.5": lambda: x**0.5, "x ** y": lambda: x**y, "2 ** x": lambda: 2.0**x, "abs": lambda: abs(x),
-        "exp": lambda: ec.exp(x), "log1p": lambda: ec.log1p(x), "log10": lambda: ec.log10(x),
-        "sqrt": lambda: ec.sqrt(x), "atan2": lambda: ec.atan2(x, y), "hypot": lambda: ec.hypot(x, y),
-        "X ** 0.5": lambda: X**0.5, "X ** Y": lambda: X**Y, "exp(X)": lambda: ec.exp(X), "abs(X)": lambda: abs(X),
-        "wrap": lambda: ec.wrap(lambda u: 2.0 * u, gradient=lambda u: [2.0], hessian=lambda u: [[0.0]])(x),
+        "wrap without derivatives": lambda: ec.wrap(lambda u: 2.0 * u)(x),
+        "wrap without its Hessian": lambda: ec.wrap(lambda u: 2.0 * u, gradient=lambda u: [2.0])(x),
+        "wrap returning a fraction": lambda: ec.wrap(lambda u: F(1, 3), gradient=lambda u: [2.0],
+                                                     hessian=lambda u: [[0.0]])(x),
+        "x ** (1/3)": lambda: x ** F(1, 3), "X ** (1/3)": lambda: X ** F(1, 3),
+        "x * (1/3)": lambda: x * F(1, 3),
     }
 
 
