@@ -29,6 +29,15 @@ signatures, and says so below.
   small, no longer changes with the unit of x or of F; a function constant on the perturbed points is not warned (a
   note says so); the rounding indicator of Γ keeps the spacing of the floats near F(x) when every F(x̃) − F(x) rounds
   to 0.
+- `errorcalculus.limits`, averaged limits and finite forms: `weak_limits` (the brackets averaged over a law of x: the
+  theoretical, practical, symmetric and singular biases of φ against a test function χ, the energy ℰ[φ, χ], the
+  variances weighted by ψ, and the fourth moment of Δφ, with their limits, indicators, orders and, under sampling,
+  standard errors; by the tensor quadrature of the law and the noise, or by sampling with antithetic pairs, the noise
+  integrated for each draw, or plain means; a discontinuous germ such as a graduation is averaged by sampling, and has
+  an averaged limit where it has none at a point), `WeakLimits`, `MehlerGauge` (time, quadratic gauge and correlation
+  of a Mehler coupling, composition), `finite_form` (ℰ_τ of the Ornstein–Uhlenbeck semigroup of a normal law, with a
+  warning when the quadrature does not settle) and `ou_semigroup` (P_τ f at a point). Guarantees G27–G32 and the
+  averaged part of G39.
 - `GermError` (an invalid germ or law) and `LimitWarning` (a scale below the rounding floor, an unresolved order, a
   quadrature that does not settle), exported at the top level.
 

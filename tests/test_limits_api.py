@@ -328,8 +328,8 @@ def test_against_and_table():
 
 def test_names():
     assert set(lim.__all__) == {"Law", "Germ", "additive", "mehler", "check_germ", "GermReport", "RandomFunction",
-                                "emergence", "Emergence", "ScaleResult", "fit_order", "OrderFit", "GermError",
-                                "LimitWarning"}
+                                "emergence", "Emergence", "ScaleResult", "fit_order", "OrderFit", "weak_limits",
+                                "WeakLimits", "MehlerGauge", "finite_form", "ou_semigroup", "GermError", "LimitWarning"}
     assert lim.GermError is ec.GermError and lim.LimitWarning is ec.LimitWarning
     assert issubclass(GermError, ec.ErrorCalculusError) and issubclass(GermError, ValueError)
     assert issubclass(LimitWarning, UserWarning)

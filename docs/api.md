@@ -114,6 +114,17 @@ The names of `errorcalculus.limits` stay in that module (only its two exceptions
 
 .. autoclass:: errorcalculus.limits.Law
    :members: normal, uniform, exponential, signs, sigma_points, discrete, from_sampler, nodes, sample
+
+.. autofunction:: errorcalculus.limits.weak_limits
+
+.. autoclass:: errorcalculus.limits.WeakLimits
+   :members: at_scale, table
+
+.. autoclass:: errorcalculus.limits.MehlerGauge
+   :members: from_scale, from_tau, from_noise, tau, scale, one_minus_r, r, compose
+
+.. autofunction:: errorcalculus.limits.finite_form
+.. autofunction:: errorcalculus.limits.ou_semigroup
 ```
 
 ## Exceptions and warnings
