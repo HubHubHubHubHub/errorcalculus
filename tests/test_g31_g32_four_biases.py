@@ -1,9 +1,9 @@
 """G31 and G32: the four biases (theoretical, practical, symmetric, singular) as averaged limits.
 
 For a germ ỹ = y + s z(y) + √s T(y) G with θ = T Tᵀ and ∂(θ P_Y) = ρ P_Y (N. Bouleau, *The Mathematics of Errors*,
-2021, Prop. 10.18–10.20, p. 222–224), the theoretical bias is A[φ] = z φ′ + ½ θ φ″, the symmetric one
-Ã[φ] = ½ θ φ″ + ½ ρ φ′, the practical one Ā = 2Ã − A and the singular one A\\ = A − Ã; ``weak_limits`` returns
-E_Y[A[φ] χ] and the others. Under Y ~ N(0, 1): additive germ (z = 0, θ = 1, ρ = −y), the same for a centred reduced
+2021, Prop. 10.18–10.20, p. 223–224; Bouleau's notation), the theoretical bias is Ā[φ] = z φ′ + ½ θ φ″, the
+symmetric one Ã[φ] = ½ θ φ″ + ½ ρ φ′, the practical one A̲ = 2Ã − Ā and the singular one A\\ = Ā − Ã; ``weak_limits``
+returns E_Y[Ā[φ] χ] and the others. Under Y ~ N(0, 1): additive germ (z = 0, θ = 1, ρ = −y), the same for a centred reduced
 exponential noise; Mehler germ (z = −y/2, θ = 1): the four are ½(φ″ − yφ′), singular 0. Oracle: sympy derivatives,
 mpmath quadrature against the Gaussian density. For the empirical approximation of Glivenko–Cantelli, Ỹ = Bin(n, Y)/n,
 s = 1/n, Y uniform on [0, 1] (2021, section 10.2, p. 221–222), the four brackets at each n are computed exactly from the

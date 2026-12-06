@@ -12,11 +12,13 @@ $$
 
 ([Bouleau 2003](references.md), chap. I § 2.1, p. 3, and chap. II, eq. (13), p. 27).
 
-**Whose method.** Estimating the bias by drawing points in a neighbourhood of x, averaging F(X) − F(x) and letting the
-size of the neighbourhood go to 0 is the method of N. Bouleau, *The Mathematics of Errors* ([Bouleau 2021](references.md),
-section 11.1, p. 249–251); section 18.2.1, p. 406, leaves open which distribution to take for the points. What the
-library adds is that distribution as an argument (a germ, with its noise), the measured order of convergence, the
-extrapolation to s = 0, the error indicators and, under sampling, standard errors.
+**Whose method.** Estimating the bias by drawing points in a neighbourhood of x, averaging F(X) − F(x) (and, for Γ,
+its square) and letting the radius of the neighbourhood go to 0 is the method of N. Bouleau, *The Mathematics of
+Errors* ([Bouleau 2021](references.md), section 11.1, "The Bias Simulated by Clusters", p. 249–251). Bouleau suggests
+drawing the points under several laws to see whether the choice matters (p. 250), and section 18.2.1, p. 406, leaves
+open "what distribution to take for the cluster". What the library adds is that distribution as an argument of a
+function (a germ, with its noise), the measured order of convergence, the extrapolation to s = 0, the error indicators
+and, under sampling, standard errors.
 
 ## 1. The limits at a point
 
@@ -79,12 +81,14 @@ print(q.bias, e.bias)           # 0.05362560368285116 0.05362560368279756
 
 ## 4. Checking a germ
 
-{func}`~errorcalculus.limits.check_germ` checks at a point the three conditions of an error germ (E[δ]/s and
-E[δδᵀ]/s have limits, E|δ|⁴/s goes to 0, with δ = x̃ − x), then tells its regime: *strongly random* when the variance
+{func}`~errorcalculus.limits.check_germ` checks at a point the three conditions that the library asks of an error
+germ (E[δ]/s and E[δδᵀ]/s have limits, E|δ|⁴/s goes to 0, with δ = x̃ − x), then tells its regime: *strongly random* when the variance
 of δ is of the order of s (the additive and Mehler germs), *weakly random* when it vanishes faster than s while the
 drift E[δ]/s has a non-zero limit (a shift s·b alone: the sensitivity calculus suffices), *negligible* when both vanish
-faster than s (Γ = 0 and A = 0 at this gauge), and *not resolved* when the numbers do not settle. The regimes follow
-[Bouleau 2021](references.md), chap. 4, p. 41–44.
+faster than s (Γ = 0 and A = 0 at this gauge), and *not resolved* when the numbers do not settle. Weakly and strongly
+random are the classes of [Bouleau 2021](references.md), chap. 4, § 4.1, p. 41–43, who compares the conditional bias
+and variance of the error; reading them at the gauge s, and the classes negligible and not resolved, are the
+library's.
 
 ```python
 for name, germ in [("additive", lim.additive(std=1.0)), ("mehler", lim.mehler()),

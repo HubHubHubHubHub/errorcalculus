@@ -9,13 +9,16 @@ read against a test function χ, and there are four ways to do it, named in [Bou
 Let Y follow the law of x, Ỹ be the point perturbed by the germ at the scale s, Δφ = φ(Ỹ) − φ(Y) and Δχ likewise.
 As s → 0:
 
-| Name | Limit of | Operator |
+| Name | Limit of | Operator (Bouleau's notation) |
 |---|---|---|
-| `theoretical` | E[Δφ · χ(Y)]/s | E[A[φ] χ]: the bias seen from the limit model, the point Y |
-| `practical` | E[(φ(Y) − φ(Ỹ)) · χ(Ỹ)]/s | E[Ā[φ] χ]: the bias seen from the approximating model, the point Ỹ |
-| `symmetric` | −½ E[Δφ Δχ]/s | E[Ã[φ] χ], Ã = (A + Ā)/2 |
-| `singular` | ½ (E[Δφ χ(Y)] + E[Δφ χ(Ỹ)])/s | E[A\\[φ] χ], A\\ = (A − Ā)/2 |
+| `theoretical` | E[Δφ · χ(Y)]/s | E[Ā[φ] χ]: the bias seen from the limit model, the point Y |
+| `practical` | E[(φ(Y) − φ(Ỹ)) · χ(Ỹ)]/s | E[A̲[φ] χ]: the bias seen from the approximating model, the point Ỹ |
+| `symmetric` | −½ E[Δφ Δχ]/s | E[Ã[φ] χ], Ã = (Ā + A̲)/2 |
+| `singular` | ½ (E[Δφ χ(Y)] + E[Δφ χ(Ỹ)])/s | E[A\\[φ] χ], A\\ = (Ā − A̲)/2 |
 | `energy` | ½ E[Δφ Δχ]/s | the bilinear form ℰ[φ, χ] |
+
+The definitions and the names are those of [Bouleau 2021](references.md), section 10.1, p. 209–211 and 215–216 (hypotheses
+(H1)–(H3), Theorem 10.3, the singular operator, Proposition 10.8 for the two weighted variances).
 
 At every scale, symmetric = (theoretical + practical)/2, singular = (theoretical − practical)/2, and
 energy = −symmetric (guarantee G31). The singular bias is 0 when the germ is reversible with respect to the law (the
@@ -26,10 +29,11 @@ These are numbers, one element of a matrix (φ against χ), not operators.
 
 ## The Gaussian atom
 
-Under Y ~ N(0, 1), take φ(y) = y² and χ(y) = y² + y³. The additive Gaussian germ has A[φ] = ½φ″ = 1, so that the
+Under Y ~ N(0, 1), take φ(y) = y² and χ(y) = y² + y³. The additive Gaussian germ has Ā[φ] = ½φ″ = 1, so that the
 theoretical bias is E[y² + y³] = 1; its energy is ½E[φ′χ′] = ½E[2y(2y + 3y²)] = 2. The Ornstein–Uhlenbeck germ of
-{func}`~errorcalculus.limits.mehler` has the same Γ, hence the same energy, but A[φ] = 1 − y², so that its theoretical
-bias is E[(1 − y²)(y² + y³)] = −2; it is reversible with respect to N(0, 1), so that its singular bias is 0.
+{func}`~errorcalculus.limits.mehler` has the same Γ, hence the same energy, but Ā[φ] = 1 − y², so that its theoretical
+bias is E[(1 − y²)(y² + y³)] = −2; it is reversible with respect to N(0, 1), so that its singular bias is 0 (a
+symmetric semigroup: [Bouleau 2021](references.md), Remark 10.17).
 
 ```python
 from errorcalculus import limits as lim

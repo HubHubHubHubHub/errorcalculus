@@ -8,28 +8,32 @@ the additive germ, x̃ = x + s·b + √s·L z. Then, with Δ = F(x̃) − F(x),
 
     E[Δ]/s → A[F](x)   and   E[Δ²]/s → Γ[F](x)   as s → 0,
 
-the bias (generator) and the error variance of F at x (Bouleau 2003, chap. I § 2.1, p. 3, and chap. II, eq. (13),
-p. 27). :func:`emergence` computes the two quotients at several scales, by Gauss quadrature of the noise or by sampling
-(antithetic pairs, a linear control variate, or plain means, with standard errors), measures the order of convergence
-(:func:`fit_order`), extrapolates to s = 0, and returns an indicator of the error of the limit. It also takes a random
-simulator F(x, ω) (:class:`RandomFunction`), and a germ given as a black box (:meth:`Germ.from_sampler`).
-:func:`check_germ` checks numerically, at a point, the three conditions of an error germ and tells its regime.
+the bias (generator) and the error variance of F at x (Bouleau 2003, chap. I, § 2.1, p. 3, and chap. II, p. 26–27,
+eq. (10) and (13)). :func:`emergence` computes the two quotients at several scales, by Gauss quadrature of the noise
+or by sampling (antithetic pairs, a linear control variate, or plain means, with standard errors), measures the order
+of convergence (:func:`fit_order`), extrapolates to s = 0, and returns an indicator of the error of the limit. It also
+takes a random simulator F(x, ω) (:class:`RandomFunction`), and a germ given as a black box
+(:meth:`Germ.from_sampler`). :func:`check_germ` checks numerically, at a point, the three conditions that this library
+asks of an error germ, and tells its regime.
 
 **The method is Bouleau's.** N. Bouleau, *The Mathematics of Errors*, Springer, 2021, section 11.1 "The Bias Simulated
-by Clusters", p. 249–251: draw points in a neighbourhood of x, average F(X) − F(x), and take the equivalent as the size
-of the neighbourhood goes to 0; section 18.2.1, p. 406, leaves open which distribution to take for the points. Here that
-distribution is an input (a :class:`Germ`, with its noise a :class:`Law`); what this module adds is the germ as an
-argument, the measured order, the extrapolation and the error indicators. A centred noise of any law gives only the
-curvature part ½ tr(C ∇²F) of A, plus the drift of the germ: Γ depends on the noise only through its covariance, A
-also through its mean at order s, so that two germs with the same Γ may have different biases (the Ornstein–Uhlenbeck
-germ :func:`mehler` adds the drift −x/2).
+by Clusters", p. 249–251: draw points in a neighbourhood of x, average F(X) − F(x) (and, for Γ, its square), and take
+the equivalent as the radius of the neighbourhood goes to 0. Bouleau suggests drawing the points under several laws to
+see whether the choice matters (p. 250); section 18.2.1, "The Cluster-Based Simulation Method", p. 406, leaves open
+"what distribution to take for the cluster". Here that distribution is an argument (a :class:`Germ`, with its noise a
+:class:`Law`); what this module adds is the germ as an argument of a function, the measured order, the extrapolation,
+the standard errors and the error indicators. A centred noise of any law gives only the curvature part ½ tr(C ∇²F) of
+A, plus the drift of the germ: Γ depends on the noise only through its covariance, A also through its mean at order s,
+so that two germs with the same Γ may have different biases (the Ornstein–Uhlenbeck germ :func:`mehler` adds the drift
+−x/2). Averaged over a law of x, this is Bouleau 2021, Propositions 10.18–10.20, p. 223–224, for
+Y + εZ + √ε T G with ε the scale s: the theoretical bias involves E[Z | Y] and E[T² | Y], the symmetric bias only T.
 
-Averaged over a law of x, the brackets may converge where the limits at a point do not (a graduation):
-:func:`weak_limits` gives the four biases of φ against a test function χ (theoretical, practical, symmetric,
-singular), the energy ℰ[φ, χ] and the weighted variances, after N. Bouleau, *The Mathematics of Errors*, Springer,
-2021, chap. 10. :func:`finite_form` and :func:`ou_semigroup` give the finite forms ℰ_τ and the semigroup P_τ of the
-Ornstein–Uhlenbeck structure on a normal law, and :class:`MehlerGauge` the three parametrisations of a Mehler
-coupling (time, quadratic gauge, correlation).
+Averaged over a law of x, the brackets may converge where the limits at a point do not (a graduation; Bouleau 2021,
+Theorem 4.1, p. 44): :func:`weak_limits` gives the four biases of φ against a test function χ (theoretical, practical,
+symmetric, singular), the energy ℰ[φ, χ] and the weighted variances, after N. Bouleau, *The Mathematics of Errors*,
+Springer, 2021, chap. 10, section 10.1, p. 209–216. :func:`finite_form` and :func:`ou_semigroup` give the finite forms ℰ_τ
+and the semigroup P_τ of the Ornstein–Uhlenbeck structure on a normal law, and :class:`MehlerGauge` the three
+parametrisations of a Mehler coupling (time, quadratic gauge, correlation).
 
 A number is not a proof: a convergent quotient does not show that the limit exists for every function, nor that the
 error structure is closable. Nothing here is called ``closable`` or ``is_dirichlet``.
@@ -741,7 +745,8 @@ def mehler(*, dim=1, mean=0.0, std=1.0, gauge="quadratic") -> Germ:
 
     ``gauge="quadratic"``: r = 1 − s/2, so that E(x̃ − x)² = σ² s per coordinate under that law; it requires s < 2.
     ``gauge="time"``: r = e^{−s/2}, s being the time of the semigroup. Both have the same limits,
-    Γ[F] = Σ σᵢ² (∂ᵢF)² and A[F] = ½ Σ (σᵢ² ∂ᵢᵢF − (xᵢ − mᵢ) ∂ᵢF) (Bouleau 2003, chap. II, eq. (10)–(13), p. 27), since
+    Γ[F] = Σ σᵢ² (∂ᵢF)² and A[F] = ½ Σ (σᵢ² ∂ᵢᵢF − (xᵢ − mᵢ) ∂ᵢF) (Bouleau 2003, chap. II, p. 26–27, eq. (10)–(13),
+    for the law N(0, 1) in dimension 1; the form above follows by the affine change x ↦ m + σx and by products), since
     the time is s + s²/4 + O(s³) in the quadratic gauge. The moments divided by s expand in powers of s. 1 − r² is
     computed as s(1 − s/4) (quadratic) or −expm1(−s) (time), without passing through r.
     """
@@ -2102,10 +2107,12 @@ def _cov_between_scales(us):
 
 
 def check_germ(germ, *, at=None, scales=None, n_samples=200_000, nodes=None, seed=None) -> GermReport:
-    """Numerical check, at a point x, of the three conditions of an error germ (δ = x̃ − x): (T1) E[δ]/s has a limit,
-    (T2) E[δ δᵀ]/s has a limit, (T3) E|δ|⁴ = O(s²), hence E|δ|⁴/s → 0 (locality); and the regime (Bouleau 2021, chap. 4,
-    p. 41–43): **weakly random** when Var δ/s → 0 while E[δ]/s has a non-zero limit (the bias dominates the
-    variance; a sensitivity calculus suffices), **strongly random** when Var δ/s does not go to 0, **negligible**
+    """Numerical check, at a point x, of the three conditions that this library asks of an error germ (δ = x̃ − x):
+    (T1) E[δ]/s has a limit, (T2) E[δ δᵀ]/s has a limit, (T3) E|δ|⁴ = O(s²), hence E|δ|⁴/s → 0 (locality; compare the
+    fourth-moment condition of Bouleau 2021, Theorem 10.3 (d), p. 211); and the regime (Bouleau 2021, chap. 4, § 4.1,
+    p. 41–43, who compares the conditional bias and variance of the error; reading them at the gauge s, and the classes
+    "negligible" and "not resolved", are this library's): **weakly random** when Var δ/s → 0 while E[δ]/s has a
+    non-zero limit (the bias dominates the variance; a sensitivity calculus suffices), **strongly random** when Var δ/s does not go to 0, **negligible**
     when E[δ]/s and Var δ/s both go to 0 (Γ = 0 and A = 0 at this scale: a germ that vanishes at order s, such as
     δ = s², or a germ that vanishes at the point x; its regime in Bouleau's sense, the variance against the bias, is
     read at another gauge, and a note gives the observed orders), **not resolved** when a limit is not seen. The
@@ -2326,12 +2333,14 @@ class WeakLimits:
     observed orders (in s) and, under sampling, standard errors.
 
     With Y ~ ``law``, Ỹ the point perturbed by the germ at the scale s, Δφ = φ(Ỹ) − φ(Y) and Δχ likewise, the limits are
-    those of (N. Bouleau, *The Mathematics of Errors*, Springer, 2021, chap. 10, p. 209–210 and 215):
+    those of (N. Bouleau, *The Mathematics of Errors*, Springer, 2021, chap. 10, p. 209–211 and 215–216: hypotheses
+    (H1)–(H3), Theorem 10.3, the singular operator and Proposition 10.8), in Bouleau's notation, where Ā is the
+    theoretical bias operator (the A of the first layer, for the germ of the inputs) and A̲ the practical one:
 
-    - ``theoretical`` = lim E[Δφ χ(Y)]/s = E_Y[A[φ] χ], the theoretical bias (seen from the limit model);
-    - ``practical`` = lim E[(φ(Y) − φ(Ỹ)) χ(Ỹ)]/s = E_Y[Ā[φ] χ], the practical bias (seen from the approximating model);
-    - ``symmetric`` = −½ lim E[Δφ Δχ]/s = E_Y[Ã[φ] χ], Ã = (A + Ā)/2;
-    - ``singular`` = lim ½(E[Δφ χ(Y)] + E[Δφ χ(Ỹ)])/s = E_Y[A\\[φ] χ], A\\ = (A − Ā)/2: half the difference of the two
+    - ``theoretical`` = lim E[Δφ χ(Y)]/s = E_Y[Ā[φ] χ], the theoretical bias (seen from the limit model);
+    - ``practical`` = lim E[(φ(Y) − φ(Ỹ)) χ(Ỹ)]/s = E_Y[A̲[φ] χ], the practical bias (seen from the approximating model);
+    - ``symmetric`` = −½ lim E[Δφ Δχ]/s = E_Y[Ã[φ] χ], Ã = (Ā + A̲)/2;
+    - ``singular`` = lim ½(E[Δφ χ(Y)] + E[Δφ χ(Ỹ)])/s = E_Y[A\\[φ] χ], A\\ = (Ā − A̲)/2: half the difference of the two
       brackets above, scale by scale;
     - ``energy`` = ½ lim E[Δφ Δχ]/s = −symmetric, the bilinear form ℰ[φ, χ];
     - ``theoretical_variance`` = lim E[Δφ Δχ ψ(Y)]/s and ``practical_variance`` = lim E[Δφ Δχ ψ(Ỹ)]/s, ψ the
@@ -2549,9 +2558,11 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
     averaged over Y ~ ``law`` and the noise of the germ.
 
     They may exist where the limits at a point (:func:`emergence`) do not: a graduation of step a has no limit at a
-    point, but E[(Δ(x²))²]/s → 4 under X ~ N(0, 1) (s = a²/12). The theoretical bias depends on the germ (the additive
-    and Mehler germs have the same energy and different theoretical biases); hence the four names, after
-    N. Bouleau, *The Mathematics of Errors*, Springer, 2021, chap. 10.
+    point, but E[(Δ(x²))²]/s → 4 under X ~ N(0, 1) (s = a²/12; Bouleau 2021, Theorem 4.1, p. 44). The theoretical bias
+    depends on the germ (the additive and Mehler germs have the same energy and different theoretical biases); hence
+    the four names, after N. Bouleau, *The Mathematics of Errors*, Springer, 2021, chap. 10 (section 10.1; Propositions
+    10.18–10.20 for the dependence on the germ, Remark 10.17 for a symmetric semigroup, where the four biases reduce
+    to two).
 
     ``phi``, ``chi`` and ``weight`` are functions of x (the axis of the points last, or one point at a time with
     ``vectorized=False``); ``law`` is a :class:`Law` of the dimension of the germ. ``scales`` as for
