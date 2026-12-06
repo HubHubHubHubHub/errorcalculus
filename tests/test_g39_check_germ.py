@@ -92,7 +92,7 @@ def test_black_box_glivenko_cantelli():
 
 def test_black_box_refusals():
     germ = lim.Germ.from_sampler(gc_sampler)
-    with pytest.raises(GermError, match="sampler"):
+    with pytest.raises(InputError, match="sampler"):
         lim.emergence(np.exp, germ, at=0.3, method="quadrature")
     with pytest.raises(GermError, match="sampler"):
         lim.emergence(np.exp, germ, at=0.3, variance_reduction="pairs")

@@ -119,7 +119,12 @@ class UnsupportedDistributionError(ComparisonError):
 
 class GermError(ErrorCalculusError, ValueError):
     """An inconsistent error germ or law (:mod:`errorcalculus.limits`): a noise that is not centred or not reduced in
-    an additive germ, a perturbed point of the wrong shape, a law without a quadrature rule asked for one."""
+    an additive germ, a perturbed point of the wrong shape, declared properties of a law that its draws contradict.
+
+    The rule: a germ or a law that is ill-formed, inconsistent with what it declares, or whose declared properties
+    do not allow what is asked of its noise (antithetic pairs of a noise not declared symmetric, a control variate on a
+    noise not declared centred) raises ``GermError``; a method that a valid object does not have at all (a quadrature
+    asked of a law or of a germ given by a sampler) raises :class:`InputError`, like any other invalid argument."""
 
 
 class NumericalDerivativeWarning(UserWarning):

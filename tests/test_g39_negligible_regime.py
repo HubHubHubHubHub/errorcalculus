@@ -30,7 +30,7 @@ _NEGLIGIBLE = {
     "s^1.5": (_det(lambda x, s: s**1.5 + 0.0 * x), {}),
     "0.7 s^2 + 0.3 s z": (_noisy(lambda x, z, s: 0.7 * s * s + 0.3 * s * z), {}),
     "0.7 s^2 + 0.3 s^1.5 z": (_noisy(lambda x, z, s: 0.7 * s * s + 0.3 * s**1.5 * z), {}),
-    "0.3 s^0.75 z": (_noisy(lambda x, z, s: 0.3 * s**0.75 * z), {}),
+    "0.3 s^0.8 z": (_noisy(lambda x, z, s: 0.3 * s**0.8 * z), {}),
 }
 
 
@@ -57,7 +57,7 @@ def test_exactly_zero_increments_are_said():
 
 @pytest.mark.parametrize("case,expected", [("0.7 s^2 + 0.3 s^1.5 z", "weakly random"),
                                            ("0.7 s^2 + 0.3 s z", "strongly random"),
-                                           ("0.3 s^0.75 z", "strongly random"), ("s^2", "weakly random")])
+                                           ("0.3 s^0.8 z", "strongly random"), ("s^2", "weakly random")])
 def test_the_regime_at_the_observed_gauge_is_given(case, expected):
     germ, kw = _NEGLIGIBLE[case]
     rep = lim.check_germ(germ, at=X, **kw)

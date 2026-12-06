@@ -31,6 +31,7 @@ def _path_exact(s):
 
 
 def _quiet(*args, **kwargs):
+    kwargs.setdefault("keep_samples", True)       # the tests read the samples
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", LimitWarning)
         return lim.emergence(*args, **kwargs)

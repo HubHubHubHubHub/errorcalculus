@@ -29,7 +29,7 @@ def test_identity_at_every_scale(germ_name, case):
         # large scales on purpose (up to 0.1): the quadrature may warn (the pole of 1/(2 + t) within reach of the
         # Mehler nodes); the identity holds whatever the accuracy of the quadrature
         warnings.simplefilter("ignore", lim.LimitWarning)
-        r = lim.emergence(f, GERMS[germ_name](), at=x0, scales=[0.1, 0.01, 0.001, 1e-4])
+        r = lim.emergence(f, GERMS[germ_name](), at=x0, scales=[0.1, 0.01, 0.001, 1e-4], keep_samples=True)
     for res in r.results:
         scale_F2 = max(np.max(res.samples ** 2), r.value**2) / res.scale
         gap = res.square_bias_rate - 2.0 * r.value * res.bias_rate - res.second_moment_rate
@@ -38,7 +38,7 @@ def test_identity_at_every_scale(germ_name, case):
 
 def test_identity_in_two_dimensions():
     L = np.array([[0.2, 0.0, 0.1], [0.1, 0.3, -0.2]])
-    r = lim.emergence(lambda X: np.exp(X[0]) * np.cos(X[1]), lim.additive(sharp=L), at=[0.1, 0.6])
+    r = lim.emergence(lambda X: np.exp(X[0]) * np.cos(X[1]), lim.additive(sharp=L), at=[0.1, 0.6], keep_samples=True)
     for res in r.results:
         gap = res.square_bias_rate - 2.0 * r.value * res.bias_rate - res.second_moment_rate
         assert abs(gap) <= 1e-12 * np.max(res.samples ** 2) / res.scale

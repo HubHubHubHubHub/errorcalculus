@@ -68,7 +68,7 @@ def test_sampler_law():
     law = lim.Law.from_sampler(lambda rng, shape: rng.standard_normal(shape), dim=2, centred=True, symmetric=True,
                                reduced=True)
     assert not law.has_quadrature and law.sample(5, rng=0).shape == (2, 5)
-    with pytest.raises(GermError, match="no quadrature"):
+    with pytest.raises(InputError, match="no quadrature"):
         law.nodes(5)
     bad = lim.Law.from_sampler(lambda rng, shape: np.zeros(3))
     with pytest.raises(GermError, match="shape"):
@@ -81,7 +81,7 @@ def test_sampler_law():
     assert r.method == "sampling" and abs(r.gamma - 1.0) <= 5 * r.gamma_error
     with pytest.raises(InputError, match="10000"):                         # a sampler law: 10⁴ samples at least
         lim.emergence(np.exp, germ, at=0.0, n_samples=1_000, seed=0)
-    with pytest.raises(GermError, match="no quadrature"):
+    with pytest.raises(InputError, match="no quadrature"):
         lim.emergence(np.exp, germ, at=0.0, method="quadrature")
 
 
@@ -329,7 +329,8 @@ def test_against_and_table():
 def test_names():
     assert set(lim.__all__) == {"Law", "Germ", "additive", "mehler", "check_germ", "GermReport", "RandomFunction",
                                 "emergence", "Emergence", "ScaleResult", "fit_order", "OrderFit", "weak_limits",
-                                "WeakLimits", "MehlerGauge", "finite_form", "ou_semigroup", "GermError", "LimitWarning"}
+                                "WeakLimits", "MehlerGauge", "finite_form", "FiniteFormResult", "ou_semigroup", "GermError",
+                                "LimitWarning"}
     assert lim.GermError is ec.GermError and lim.LimitWarning is ec.LimitWarning
     assert issubclass(GermError, ec.ErrorCalculusError) and issubclass(GermError, ValueError)
     assert issubclass(LimitWarning, UserWarning)

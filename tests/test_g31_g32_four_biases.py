@@ -147,7 +147,10 @@ def test_g32_glivenko_cantelli_black_box():
             assert se > 0.0
             assert abs(w.table_values[k][i] - exact[k]) <= 4.0 * se, (n, k, w.table_values[k][i], exact[k], se)
     # the operators of the book, ½(y − y²)φ″ and its practical, symmetric, singular forms, are approached at order 1
-    # in 1/n: the brackets at n = 160 are within a few hundredths of them
+    # in 1/n. Without a declared expansion the limit retained is the value at n = 160: it is within 4 standard errors
+    # of the exact bracket at n = 160 (the binomial oracle), and within 4 standard errors plus that known finite bias
+    # of the operator of the book (1e-12 for the rounding of the oracle, stable to 8e-15 between 60 and 80 nodes)
+    finite160 = exact_brackets(160, f1, f2)
     yl, wy = np.polynomial.legendre.leggauss(60)
     yl, wy = (yl + 1) / 2, wy / 2
     d1 = -2 * np.pi * np.sin(2 * np.pi * yl)
@@ -157,4 +160,7 @@ def test_g32_glivenko_cantelli_black_box():
             "symmetric": np.sum(wy * (a * d2 + (1 - 2 * yl) / 2 * d1) * f2(yl)),
             "singular": np.sum(wy * (yl - 0.5) * d1 * f2(yl))}
     for k in NAMES:
-        assert abs(getattr(w, k) - book[k]) <= w.errors[k] + 0.1, (k, getattr(w, k), book[k], w.errors[k])
+        se = w.limit_stderrs[k]
+        bias_finite = abs(finite160[k] - book[k])
+        assert abs(getattr(w, k) - finite160[k]) <= 4.0 * se + 1e-12, (k, getattr(w, k), finite160[k], se)
+        assert abs(getattr(w, k) - book[k]) <= 4.0 * se + bias_finite + 1e-12, (k, getattr(w, k), book[k], se)

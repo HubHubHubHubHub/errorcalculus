@@ -150,13 +150,16 @@ def test_rounding_floor_warning_does_not_depend_on_the_value_at_x(f):
 # --- few nodes -----------------------------------------------------------------------------------------------------------
 def test_dimension_ten_default_nodes_no_spurious_quadrature_warning():
     """3 nodes per coordinate in dimension 10: the check with half the nodes used a 1-node rule (Δ = 0), warned on every
-    run and added an indicator of 200 % of Γ."""
+    run and added an indicator of 200 % of Γ. The rule is not checked: that is warned (as in weak_limits and
+    finite_form), and nothing else."""
     k = 10
     c = np.linspace(0.05, 0.14, k)
     G = float(c @ c)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", LimitWarning)
+    with warnings.catch_warnings(record=True) as ws:
+        warnings.simplefilter("always")
         r = lim.emergence(lambda X: np.exp(np.tensordot(c, X, axes=1)), lim.additive(std=np.ones(k)), at=np.zeros(k))
+    msgs = [str(w.message) for w in ws if issubclass(w.category, LimitWarning)]
+    assert len(msgs) == 1 and "not checked" in msgs[0], msgs
     assert abs(r.gamma - G) <= 10.0 * r.gamma_error and r.gamma_error <= 1e-6 * G
     assert any("not checked" in n for n in r.notes)
 

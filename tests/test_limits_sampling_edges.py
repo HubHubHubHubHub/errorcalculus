@@ -43,7 +43,7 @@ def test_check_germ_two_dimensions_black_box(sampler):
     """Each checked quantity has its own standard error: no false "not resolved" in dimension 2."""
     germ = lim.Germ.from_sampler(sampler, dim=2)
     regimes = [lim.check_germ(germ, at=[0.2, 0.3], n_samples=10_000, seed=k).regime for k in range(20)]
-    assert regimes.count("strongly random") >= 19, regimes
+    assert regimes == ["strongly random"] * 20, regimes
 
 
 def test_against_under_sampling():

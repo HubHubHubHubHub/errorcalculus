@@ -79,6 +79,13 @@ ufuncs (`np.exp`, …, `np.arctan2`, `np.hypot`, and the arithmetic ufuncs) are 
 
 ## Limits (layer 2, in development)
 
+**Provisional API (0.2).** This module is published for the first time. Its indicators are estimates and numerical
+diagnostics, not certified bounds. Until the API review announced for 1.0, a minor version may change exception types
+for unsupported combinations, default values, the strings of `method`, which conditions are notes and which are
+warnings, and the thresholds of `check_germ` and of the rejection of an extrapolation; the changelog will say so, with
+a migration note. Germs are not picklable in this version. Numerical results are covered by the guarantees G25–G40;
+names of functions and of result fields are not expected to change.
+
 The names of `errorcalculus.limits` stay in that module (only its two exceptions are also at the root).
 
 ```{eval-rst}
@@ -88,7 +95,7 @@ The names of `errorcalculus.limits` stay in that module (only its two exceptions
 .. autofunction:: errorcalculus.limits.emergence
 
 .. autoclass:: errorcalculus.limits.Emergence
-   :members: against, table
+   :members: against, table, limit_stderrs
 
 .. autoclass:: errorcalculus.limits.ScaleResult
    :no-members:
@@ -124,6 +131,10 @@ The names of `errorcalculus.limits` stay in that module (only its two exceptions
    :members: from_scale, from_tau, from_noise, tau, scale, one_minus_r, r, compose
 
 .. autofunction:: errorcalculus.limits.finite_form
+
+.. autoclass:: errorcalculus.limits.FiniteFormResult
+   :no-members:
+
 .. autofunction:: errorcalculus.limits.ou_semigroup
 ```
 

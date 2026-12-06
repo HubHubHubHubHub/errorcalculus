@@ -1,5 +1,12 @@
 """Layer 2: limits. From an error germ to (Γ, A).
 
+**Provisional API (0.2).** This module is published for the first time. Its indicators are estimates and numerical
+diagnostics, not certified bounds. Until the API review announced for 1.0, a minor version may change exception types
+for unsupported combinations, default values, the strings of ``method``, which conditions are notes and which are
+warnings, and the thresholds of :func:`check_germ` and of the rejection of an extrapolation; the changelog will say so,
+with a migration note. Germs are not picklable in this version. Numerical results are covered by the guarantees
+G25–G40; names of functions and of result fields are not expected to change.
+
 A germ is given (a law of the error, or a perturbed simulator); the scale goes to 0; the result is (Γ, A), with a
 measured order of convergence.
 
@@ -56,7 +63,7 @@ from .errors import GermError, InputError, LimitWarning, NonFiniteError
 
 __all__ = ["Law", "Germ", "additive", "mehler", "check_germ", "GermReport", "RandomFunction", "emergence",
            "Emergence", "ScaleResult", "fit_order", "OrderFit", "weak_limits", "WeakLimits", "MehlerGauge",
-           "finite_form", "ou_semigroup", "GermError", "LimitWarning"]
+           "finite_form", "FiniteFormResult", "ou_semigroup", "GermError", "LimitWarning"]
 
 _U = 2.0 ** -53                 # unit roundoff of binary64
 _MAX_NODES = 100_000            # largest number of quadrature nodes (tensor product)
@@ -313,7 +320,7 @@ class Law:
         """Nodes (dim, m) and weights (m,), of sum 1: the Gauss rule of n nodes per coordinate (Hermite, Legendre,
         Laguerre), tensor product over the coordinates; a discrete law returns its own points (n is ignored)."""
         if self._kind == "sampler":
-            raise GermError("a law given by a sampler has no quadrature rule")
+            raise InputError("a law given by a sampler has no quadrature rule")
         if self._kind == "discrete":
             return self._points.copy(), self._weights.copy()
         if isinstance(n, bool) or not isinstance(n, numbers.Integral) or n < 1:
@@ -395,6 +402,11 @@ class Germ:
     ``expansion`` declares in which powers the moments divided by s expand for a smooth F: ``"scale"`` (1, s, s², …),
     ``"sqrt"`` (1, √s, s, …), or ``None`` (unknown: no extrapolation, and a second sequence of scales checks that the
     limit is the same). The factories :func:`additive` and :func:`mehler` set it.
+
+    Germs are not picklable in this version (those of the factories, of :meth:`from_inputs` and of
+    :meth:`from_sampler` hold closures, even with numerical parameters or a sampler defined at module level): for
+    separate processes, pass the parameters and the seed, and rebuild the germ in each process. That laws and results
+    pickle does not mean that germs do.
     """
 
     def __init__(self, perturb, *, noise, dim: int = 1, expansion=None, name: str | None = None) -> None:
@@ -464,6 +476,7 @@ class Germ:
         variate (:func:`emergence` samples it by plain means, and the standard error of the bias then grows as
         1/√s). The sampler receives a generator of the same seed at every scale, but nothing makes its draws the same
         across scales. Its expansion is unknown: no extrapolation, and a second sequence of scales checks the limit.
+        The germ is not picklable, even with a sampler defined at module level (see :class:`Germ`).
         """
         if not callable(sampler):
             raise InputError("sampler must be a callable (rng, x, scale) -> x̃")
@@ -495,7 +508,8 @@ class Germ:
 
         ``inputs`` is a list of arguments, each an input or an array of inputs of one model, as for
         :func:`~errorcalculus.compare_methods`; the function given to :func:`emergence` then receives one argument per
-        element of ``inputs``, as numbers or arrays with the axis of the points last, and ``at`` is not given.
+        element of ``inputs``, as numbers or arrays with the axis of the points last, and ``at`` is not given. The germ
+        is not picklable (see :class:`Germ`).
         """
         inp = _Inputs(inputs)
         n, k = inp.n, inp.k
@@ -630,7 +644,8 @@ def additive(*, std=None, sharp=None, bias=None, noise=None, dim=None, n_sources
     ``noise`` is a centred reduced :class:`Law` of dimension k, normal by default (L carries the scale).
 
     Limits: Γ[F] = ∇Fᵀ L Lᵀ ∇F and A[F] = ∇F·b + ½ tr(L Lᵀ ∇²F). The moments divided by s expand in powers of s if the
-    noise is symmetric, of √s otherwise (``expansion`` is set accordingly).
+    noise is symmetric, of √s otherwise (``expansion`` is set accordingly). The germ is not picklable, even with
+    numerical parameters (see :class:`Germ`).
     """
     if (std is None) == (sharp is None):
         raise InputError("give exactly one of std (diagonal) and sharp (matrix n × k)")
@@ -751,7 +766,8 @@ def mehler(*, dim=1, mean=0.0, std=1.0, gauge="quadratic") -> Germ:
     Γ[F] = Σ σᵢ² (∂ᵢF)² and A[F] = ½ Σ (σᵢ² ∂ᵢᵢF − (xᵢ − mᵢ) ∂ᵢF) (Bouleau 2003, chap. II, p. 26–27, eq. (10)–(13),
     for the law N(0, 1) in dimension 1; the form above follows by the affine change x ↦ m + σx and by products), since
     the time is s + s²/4 + O(s³) in the quadratic gauge. The moments divided by s expand in powers of s. 1 − r² is
-    computed as s(1 − s/4) (quadratic) or −expm1(−s) (time), without passing through r.
+    computed as s(1 − s/4) (quadratic) or −expm1(−s) (time), without passing through r. The germ is not picklable
+    (see :class:`Germ`).
     """
     dim = _check_dim(dim)
     m = _params(mean, dim, "mean")
@@ -1002,6 +1018,20 @@ def _extrapolation_weights(s, expansion) -> np.ndarray:
     return _lagrange_at_zero(s if expansion == "scale" else np.sqrt(s))
 
 
+def _pure_power_ratio(s, expansion) -> float:
+    """R*: the ratio spread / first-order step at the smallest scale (as in :func:`_limit_of`) of the pure power
+    t^(m−1) on the scales s (t = s or √s, m scales), which the extrapolation through m points reproduces exactly; it
+    depends only on the ratios of the scales (internal)."""
+    t = s if expansion == "scale" else np.sqrt(s)
+    t = t / t[0]
+    v = t ** (t.size - 1)
+    ext = _fsum(_lagrange_at_zero(t) * v)
+    fine = _fsum(_lagrange_at_zero(t[1:]) * v[1:])
+    coarse = _fsum(_lagrange_at_zero(t[:-1]) * v[:-1])
+    step = abs(v[-2] - v[-1]) / (t[-2] / t[-1] - 1.0)
+    return max(abs(ext - fine), abs(ext - coarse)) / step
+
+
 def _limit_of(name, vals, rnd, quad_gap, C, s, expansion, notes, kept_se, apart=True, warn=None):
     """The limit of the values ``vals`` at the scales ``s``: (extrapolated value or None, retained value, indicator).
     ``rnd``: rounding per value; ``quad_gap``: the quadrature check at the largest scale; ``C``: covariance between
@@ -1038,22 +1068,31 @@ def _limit_of(name, vals, rnd, quad_gap, C, s, expansion, notes, kept_se, apart=
     err = spread + _fsum(np.abs(w) * rnd) + aw * quad_gap        # the same sum as before, to the bit
     p = 1.0 if expansion == "scale" else 0.5
     if C is None:
-        # quadrature: the extrapolation is kept, unless it moves the limit by more than _ABSURD times the error of the
-        # value at the smallest scale (first-order Richardson step, with its rounding): the expansion does not hold on
-        # these scales (typically a moment of the germ infinite at the largest ones, which the Gauss rule turns into a
-        # huge finite number; the rounding indicators and the gap of the quadrature check at the largest scale are
-        # then huge too, and are left out of this comparison); measured on 2 000 random exponential polynomials under
-        # four germs: at most 4.1, no rejection
+        # quadrature: the extrapolation is kept, unless its spread exceeds max(_ABSURD, 3 R*) times the first-order
+        # Richardson step at the smallest scale (with its rounding), R* the same ratio for a pure power t^(m−1) on
+        # these scales: an empirical criterion of stability, invariant under the set of scales (a remainder that the
+        # extrapolation reproduces exactly gives at most R*), and the same as a fixed 10³ on the default scales in s
+        # (R* = 195). Typical triggers: terms beyond the degree m − 1 that are not small on these scales, a moment of
+        # the germ infinite at the largest ones (which the Gauss rule turns into a huge finite number; the rounding
+        # indicators and the gap of the quadrature check at the largest scale are then huge too, and are left out of
+        # this comparison), increments lost at the smallest; a last difference small by cancellation may trigger it
+        # on an exact extrapolation, which no finite threshold excludes. Measured on 2 000 random exponential
+        # polynomials under four germs: ratio at most 4.1, no rejection
         step_fin = abs(vals[-2] - vals[-1]) / (rho ** p - 1.0) + rnd[-1]
         err_fin = step_fin + quad_gap
-        if spread > _ABSURD * step_fin:
-            msg = (f"{name}: the extrapolation to s = 0 ({ext:.3g}) is rejected: it differs from the extrapolations "
-                   f"over fewer scales by {spread:.3g}, more than {_ABSURD:g} times the error of the value at the "
-                   f"smallest scale ({step_fin:.3g}); the values do not follow the declared expansion on these scales "
-                   "(higher-order terms dominate, a moment of the germ is infinite at the largest ones, or its "
-                   "increments are lost at the smallest); the limit is "
-                   "the value at the smallest scale, with an indicator that also covers the rejected extrapolation: "
-                   "use other scales")
+        threshold = max(_ABSURD, 3.0 * _pure_power_ratio(s, expansion))
+        if spread > threshold * step_fin:
+            m = vals.size
+            var = "s" if expansion == "scale" else "√s"
+            msg = (f"{name}: the extrapolation to s = 0 ({ext:.3g}) is rejected by an empirical criterion of "
+                   f"stability: it differs from the extrapolations over fewer scales by {spread:.3g}, more than "
+                   f"{threshold:.4g} times the first-order Richardson error of the value at the smallest scale "
+                   f"({step_fin:.3g}). Possible causes: terms of the expansion beyond degree {m - 1} in {var} that are "
+                   "not small on these scales (scales too large for this function, or F flat at x to a high order), a "
+                   "moment of the germ infinite at the largest scales, increments of the germ lost at the smallest, "
+                   "or a last difference small by cancellation; this does not prove that the expansion is invalid. "
+                   "The limit is the value at the smallest scale, with an indicator that also covers the rejected "
+                   "extrapolation (given apart): use smaller scales (or centre the point if increments are lost)")
             (warn if warn is not None else notes).append(msg)
             # the rejection changes the value kept, never narrows the indicator: it covers both readings
             last = float(vals[-1])
@@ -1135,15 +1174,23 @@ class Emergence:
 
     ``bias`` is the **theoretical** bias A[F](x), the limit of E[Δ]/s seen from x: other biases (practical,
     symmetric) are averaged quantities, and the bias depends on the germ (two germs of the same Γ may differ in A).
-    ``gamma`` is the limit of the non-centred second moment E[Δ²]/s. Each limit is the extrapolation to s = 0 when the
-    germ declares its expansion (``*_extrapolated``), otherwise the value at the smallest scale (``*_finest``).
+    ``gamma`` is the limit of the non-centred second moment E[Δ²]/s. Without a declared expansion each limit is the
+    value at the smallest scale (``*_finest``). When the germ declares its expansion, the extrapolation to s = 0
+    (``*_extrapolated``) is computed, and it is the limit, except: under quadrature, when it is rejected by the
+    empirical criterion of stability (a ``LimitWarning`` says so), and under sampling, when it does not reduce the
+    estimated error; the limit is then the value at the smallest scale (``*_finest`` and ``*_extrapolated`` are given
+    in either case, and :meth:`table` says which is kept).
     ``gamma_error`` and ``bias_error`` are indicators, not proven bounds: the larger gap between the extrapolation
     over all scales and those over all but the largest or all but the smallest, plus the rounding and the quadrature
     error carried by the weights; without a declared expansion, the gap between the two smallest scales, the rounding,
-    the quadrature error and the gap to the smallest scale of a second sequence. Under sampling they add one
-    standard error of the retained value (not a confidence bound: about two times in three it covers the noise
-    alone), and the retained value is the extrapolation only when it reduces the estimated error, else the value at
-    the smallest scale (``*_finest`` and ``*_extrapolated`` are given in either case).
+    the quadrature error and the gap to the smallest scale of a second sequence; after a rejection, an indicator that
+    covers both the value kept and the rejected extrapolation. Under sampling they add one standard error of the
+    retained value (not a confidence bound: about two times in three it covers the noise alone).
+
+    ``limit_stderrs`` (a read-only mapping, empty under quadrature; keys ``"gamma"`` and ``"bias"`` under sampling)
+    gives the standard error of the value retained as each limit: it is conditional on the choice between the value at
+    the smallest scale and the extrapolation, does not include the error of discretisation nor that of quadrature, and
+    is not a confidence interval after selection.
     """
 
     value: float
@@ -1168,6 +1215,13 @@ class Emergence:
     @property
     def scales(self) -> np.ndarray:
         return np.array([r.scale for r in self.results])
+
+    @property
+    def limit_stderrs(self) -> Mapping:
+        """The standard errors of the retained limits under sampling (``"gamma"``, ``"bias"``); empty under
+        quadrature."""
+        return _FrozenMap({} if self._sampling is None else
+                          {name: float(data[1]) for name, data in self._sampling.items()})
 
     def against(self, *, gamma=None, bias=None) -> dict:
         """Convergence towards known limits (a closed form, or the error calculus of layer 1): the observed order of
@@ -1540,7 +1594,7 @@ def _lost_check(D, delta, lost, sc) -> None:
 
 
 def emergence(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_samples=200_000, seed=None,
-              variance_reduction="auto", keep_samples=True, vectorized=True) -> Emergence:
+              variance_reduction="auto", keep_samples=False, vectorized=True) -> Emergence:
     """(Γ, A) of ``func`` at the point ``at``, as the limits of E[Δ²]/s and E[Δ]/s when the scale s of ``germ`` goes
     to 0 (Δ = F(x̃) − F(x)), with the observed orders of convergence and error indicators.
 
@@ -1552,8 +1606,9 @@ def emergence(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_
     empirical: it guarantees neither the domain of F nor the asymptotic regime.
 
     ``method="quadrature"`` integrates the noise by its Gauss rule (``nodes`` per coordinate, at least 2: 20 up
-    to dimension 3, fewer beyond, 3 in dimensions 9 and 10, at most 10⁵ nodes in all), and checks it at the largest scale with half the nodes (from
-    4 nodes on; below, a note says that the rule is not checked). ``method="sampling"`` draws ``n_samples`` perturbed
+    to dimension 3, fewer beyond, 3 in dimensions 9 and 10, at most 10⁵ nodes in all), and checks it at the largest
+    scale with half the nodes (from 4 nodes on; below, a ``LimitWarning`` says that the rule is not checked; a discrete
+    noise has its exact rule). ``method="sampling"`` draws ``n_samples`` perturbed
     points per scale (``seed``: the same draws at every scale), at least 400 for the symmetric laws of the library
     and 10⁴ for any other law, a germ given by a sampler, or a random function (and 100 per source of noise under the
     control variate). ``"auto"`` chooses the quadrature whenever the noise has a rule of at most 10⁵ nodes and
@@ -1576,9 +1631,20 @@ def emergence(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_
     without the smallest scale is a fixed multiple of the gap without the largest, t₀/t_{m−1} with t = s or √s: the
     indicator is that gap enlarged by a margin, not two independent checks, and it is not a bound), the rounding
     (:class:`ScaleResult`), the quadrature error carried by the weights, and, under sampling, the standard error of
-    the extrapolation. Under sampling the extrapolation is kept only if its estimated error is smaller than that of
-    the value at the smallest scale; ``gamma_finest``, ``gamma_extrapolated`` (and those of the bias) are given in
-    either case, and the statistical statements hold for them, not for the choice.
+    the extrapolation. The extrapolation is not always the limit. Under quadrature it is rejected, with a
+    ``LimitWarning``, when that gap exceeds max(10³, 3 R*) times the first-order Richardson step at the smallest
+    scale, R* the same ratio for a pure power t^(m−1) on the given scales (an empirical criterion of stability,
+    invariant under the set of scales; 10³ on the default scales in s): the limit is then the value at the smallest
+    scale, with an indicator that also covers the rejected extrapolation. It is typically triggered by terms beyond the
+    degree m − 1 that are not small on these scales, by a moment of the germ infinite at the largest scales, or by
+    increments lost at the smallest; a last difference small by cancellation may trigger it on an exact
+    extrapolation, so it does not prove that the expansion is invalid. Under sampling the extrapolation is kept only
+    if its estimated error is smaller than that of the value at the smallest scale. ``gamma_finest``,
+    ``gamma_extrapolated`` (and those of the bias) are given in either case, and the statistical statements hold for
+    them, not for the choice; ``Emergence.limit_stderrs`` gives the standard error of the value retained.
+
+    ``keep_samples=True`` keeps every evaluation (and, under sampling, the draws) in the :class:`ScaleResult` of each
+    scale; by default they are not kept (the values and the indicators are the same).
 
     Warnings (:class:`~errorcalculus.LimitWarning`): increments of a germ of :func:`additive`, :func:`mehler` or
     :meth:`Germ.from_inputs` lost in x + increment (x too large for them in double precision); the last difference
@@ -1588,7 +1654,8 @@ def emergence(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_
     smallest of ``|Γ|/|F(x)|`` and ``|Γ|/(‖x‖∞·max|ΔF|/max|δ|)`` when Γ is not negligible, and of ``max|ΔF|/s`` at
     the largest scale; each the same under a change of unit of x); an observed order
     below the order of the declared expansion by more than 0.1 (or not positive, without an expansion); an
-    extrapolated Γ negative beyond its indicator. A function constant on the perturbed points (every F(x̃) − F(x)
+    extrapolated Γ negative beyond its indicator; an extrapolation rejected under quadrature; a quadrature rule that is
+    not checked (2 or 3 nodes per coordinate of a continuous noise). A function constant on the perturbed points (every F(x̃) − F(x)
     exactly 0) is not warned: a note says so, and the indicators keep the rounding of F. These diagnostics can warn
     on a bias that is exactly 0, and their silence does not certify the limit. ``func`` receives the perturbed points
     with the axis of the points last (``vectorized=True``) or one point at a time, and returns a scalar per point.
@@ -1629,7 +1696,7 @@ def emergence(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_
     Z = W = None
     if black_box:
         if method == "quadrature":
-            raise GermError("a germ given by a sampler has no quadrature rule (method='sampling')")
+            raise InputError("a germ given by a sampler has no quadrature rule (method='sampling')")
         chosen = "sampling"
     elif noise is None:
         if rf is not None:
@@ -1656,7 +1723,7 @@ def emergence(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_
             chosen = method
         if chosen == "quadrature":
             if not noise.has_quadrature:
-                raise GermError("this noise is given by a sampler: it has no quadrature rule (method='sampling')")
+                raise InputError("this noise is given by a sampler: it has no quadrature rule (method='sampling')")
             Z, W = noise.nodes(n if n is not None else 1)
             if noise.is_discrete:
                 notes.append(f"quadrature: the noise is discrete, its {W.size} points (exact)")
@@ -1864,8 +1931,8 @@ def emergence(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_
     # quadrature check at the largest scale, with half the nodes
     quad_gap_b = quad_gap_g = 0.0
     if not sampled and noise is not None and not noise.is_discrete and n < _MIN_CHECKED_NODES:
-        notes.append(f"quadrature: {n} nodes per coordinate, not checked (the check with half the nodes needs at "
-                     f"least {_MIN_CHECKED_NODES})")
+        warn.append(f"quadrature: {n} nodes per coordinate, not checked (the check with half the nodes needs at "
+                    f"least {_MIN_CHECKED_NODES}); the limits may be wrong by much: use more nodes")
     elif not sampled and noise is not None and not noise.is_discrete:
         n2 = n // 2
         if n2 < n:
@@ -2071,15 +2138,21 @@ class GermReport:
     ``drift`` = E[δ]/s, shape (m, dim); ``covariance`` = E[δ δᵀ]/s (non-centred), shape (m, dim, dim); ``fourth`` =
     E|δ|⁴/s, shape (m,). ``drift_order`` is the order of convergence of the coordinate of the drift largest at the
     smallest scale, ``drift_orders`` those of every coordinate, ``covariance_order`` that of the trace of the
-    covariance (all from successive differences), and ``fourth_order`` that of E|δ|⁴/s towards 0. ``regime`` is
+    covariance (all from successive differences), and ``fourth_order`` that of E|δ|⁴/s towards 0. ``drift_limit`` is
+    the estimated limit of each coordinate of E[δ]/s (a Richardson step at its observed order), shape (dim,), and
+    ``drift_limit_radius`` its **decision radius**: 4 times the rounding and the standard error of that step, plus its
+    gap to the step one scale earlier (at the order fitted without the smallest scale); a radius conditional on the
+    fitted orders, not a bound (infinite when the earlier step is not available). ``regime`` is
     ``"not resolved"`` when a limit of (T1) (for some coordinate) or of (T2) (the trace, or some diagonal entry) is
     not seen, when (T3) is not seen (the germ may not be local), when the second sequence of scales disagrees with the
-    first, or when increments of the germ are lost in x + increment (a :class:`~errorcalculus.LimitWarning` says so);
-    otherwise
-    ``"negligible"`` when E[δ]/s and Var δ/s both go to 0 (Γ = 0 and A = 0 at this scale), ``"weakly random"`` when
-    Var δ/s goes to 0 while E[δ]/s has a non-zero limit (the bias dominates: a sensitivity calculus suffices), and
-    ``"strongly random"`` when Var δ/s does not go to 0. ``notes`` give the reasons; :meth:`table` prints them. The
-    arrays are read-only.
+    first, when increments of the germ are lost in x + increment (a :class:`~errorcalculus.LimitWarning` says so), or
+    when the two Richardson steps of a drift that would otherwise be negligible disagree; otherwise
+    ``"negligible"`` when Var δ/s goes to 0 and every ``drift_limit`` is within its radius of 0, ``"weakly random"``
+    when Var δ/s goes to 0 while E[δ]/s has a non-zero limit (the bias dominates: a sensitivity calculus suffices),
+    and ``"strongly random"`` when Var δ/s does not go to 0. Under sampling, "negligible" means that the drift limit is
+    not distinguished from 0 at 4 standard errors, not that it is 0: with n draws and a noise σ·s, a drift limit below
+    about 4σ/√n is read negligible. The regimes are diagnostics on the scales and the draws given. ``notes`` give the
+    reasons; :meth:`table` prints them. The arrays are read-only.
     """
 
     scales: np.ndarray
@@ -2093,6 +2166,8 @@ class GermReport:
     method: str
     notes: tuple = ()
     drift_orders: tuple = ()
+    drift_limit: np.ndarray | None = None
+    drift_limit_radius: np.ndarray | None = None
 
     def __post_init__(self):
         _freeze_fields(self)
@@ -2102,7 +2177,7 @@ class GermReport:
 
     def table(self) -> str:
         """One line per scale (first coordinate of the drift and of the covariance, trace, E|δ|⁴/s), then the orders,
-        the regime and the notes."""
+        the drift limit and its decision radius, the regime and the notes."""
         head = f"{'scale':>11} {'drift[0]':>16} {'cov[0,0]':>16} {'trace cov':>16} {'fourth':>12}"
         lines = [head, "-" * len(head)]
         for i, sc in enumerate(self.scales):
@@ -2110,6 +2185,9 @@ class GermReport:
                          f"{float(np.trace(self.covariance[i])):>16.10g} {self.fourth[i]:>12.4g}")
         lines.append(f"order in s: drift {_fmt_order(self.drift_order)}   covariance "
                      f"{_fmt_order(self.covariance_order)}   fourth to 0 {_fmt_order(self.fourth_order)}")
+        if self.drift_limit is not None:
+            lines.append("drift limit (decision radius): " + ", ".join(
+                f"{a:.6g} (± {r:.2g})" for a, r in zip(self.drift_limit, self.drift_limit_radius)))
         lines.append(f"regime: {self.regime}")
         lines.extend(f"note: {n}" for n in self.notes)
         return "\n".join(lines)
@@ -2199,18 +2277,30 @@ def check_germ(germ, *, at=None, scales=None, n_samples=200_000, nodes=None, see
     p. 41–43, who compares the conditional bias and variance of the error; reading them at the gauge s, and the classes
     "negligible" and "not resolved", are this library's): **weakly random** when Var δ/s → 0 while E[δ]/s has a
     non-zero limit (the bias dominates the variance; a sensitivity calculus suffices), **strongly random** when Var δ/s
-    does not go to 0, **negligible** when E[δ]/s and Var δ/s both go to 0 (Γ = 0 and A = 0 at this scale: a germ that
-    vanishes at order s, such as δ = s², or a germ that vanishes at the point x; its regime in Bouleau's sense, the
-    variance against the bias, is read at another gauge, and a note gives the observed orders), **not resolved** when
-    a limit of (T1) or (T2) is not seen, when (T3) is not seen (a germ that is not local is not an error germ), or when
-    increments of the germ are lost in x + increment (x too large for them in double precision; a
-    :class:`~errorcalculus.LimitWarning` says so). The regime is read in that order: first the conditions, then the
-    regime. (T1) is checked on every coordinate of the drift, (T2) on the trace and on every diagonal entry. Var δ/s
-    → 0 is read as an order of at least 0.5 in s (Var δ of order at least 1.5 times that of E δ), or values within
-    rounding of 0; an order between 0.1 and 0.5 is read as not going to 0, with a note (four scales do not tell a slow
-    decrease from a small positive limit); the limit of each coordinate of E[δ]/s is estimated by a Richardson step at
-    its observed order, and is called 0 when it is within 4 times its rounding and standard error plus its gap to the
-    same step one scale earlier.
+    does not go to 0, **negligible** when Var δ/s goes to 0 and the limit of E[δ]/s is 0 within its decision radius
+    (numerically Γ = 0 and A = 0 at this scale: a germ that vanishes at order s, such as δ = s², or a germ that
+    vanishes at the point x; its regime in Bouleau's sense, the variance against the bias, is read at another gauge,
+    and a note gives the observed orders), **not resolved** when a limit of (T1) or (T2) is not seen, when (T3) is not
+    seen (a germ that is not local is not an error germ), when increments of the germ are lost in x + increment (x too
+    large for them in double precision; a :class:`~errorcalculus.LimitWarning` says so), or when the drift would be
+    negligible but its two Richardson steps disagree. The regime is read in that order: first the conditions, then
+    the regime. (T1) is checked on every coordinate of the drift, (T2) on the trace and on every diagonal entry. Var
+    δ/s → 0 is read as an order of at least 0.5 in s (Var δ of order at least 1.5 times that of E δ), or values within
+    rounding of 0: the order 0.5 is a sharp frontier (a variance of order exactly s^1.5 is read on one side or the
+    other by its rounding); an order between 0.1 and 0.5 is read as not going to 0, with a note (four scales do not
+    tell a slow decrease from a small positive limit). The limit of each coordinate of E[δ]/s
+    (``GermReport.drift_limit``) is estimated by a Richardson step at its observed order on the two smallest scales;
+    the error of that step is estimated by its gap to the step one scale earlier, at the order fitted without the
+    smallest scale (at the order fitted on the last three values the two steps would coincide by construction), and
+    the two must agree within 4 times their rounding and standard errors, else the regime is "not resolved" (also
+    with three scales only, where that earlier fit is not available). The limit is called 0 when it is within its
+    decision radius (``GermReport.drift_limit_radius``): 4 times the rounding and the standard error of the step plus
+    the gap between the two steps.
+
+    Under sampling, "negligible" means that the drift limit is not distinguished from 0 at 4 standard errors, not
+    that it is 0: with n draws and a noise σ·s, a drift limit below about 4σ/√n is read negligible (the germ may then
+    be weakly random, A ≠ 0), and the notes say so; more draws lower the radius as 1/√n. The regimes are diagnostics on
+    the scales and the draws given, not proofs.
 
     A constant sequence does not suffice: a drift that oscillates in log s, such as δ = s·(1 + ½ sin(2π log₄(s/0.01))),
     is exactly s on the default scales 1e-2/4^k, a false limit; so the check is redone on a second sequence of scales,
@@ -2255,7 +2345,7 @@ def check_germ(germ, *, at=None, scales=None, n_samples=200_000, nodes=None, see
             method = "quadrature"
             notes.append(f"quadrature of the noise: {W.size} nodes")
     if method is None and not black_box and noise is None:
-        method = "deterministic"
+        method = "quadrature"            # a degenerate quadrature, of one point
         notes.append("germ without noise: one evaluation per scale")
     elif method is None:
         method = "sampling"
@@ -2346,6 +2436,53 @@ def check_germ(germ, *, at=None, scales=None, n_samples=200_000, nodes=None, see
                "them; no regime is given; centre the point (work with x − x₀) or use larger scales")
         notes.append(msg)
         warnings.warn(msg, LimitWarning, stacklevel=2)
+    # the limit of E[δ]/s, coordinate by coordinate: a Richardson step at the observed order of that coordinate (1 if
+    # not resolved) on the last two scales. Its error is estimated by its gap to the step one scale earlier; when the
+    # order is fitted, that earlier step takes the order fitted without the smallest scale (at the order fitted on the
+    # last three values, the two steps coincide by construction, whatever the values: their gap would say nothing),
+    # and the two steps must agree within 4 times their rounding and the standard error of their difference, else the
+    # limit is not resolved (also when that earlier fit is not available: fewer than four scales). The decision radius
+    # is 4 times (rounding + standard error) of the step, plus the gap between the two steps.
+    drift_limit = np.zeros(germ.dim)
+    drift_radius = np.zeros(germ.dim)
+    drift_se = np.zeros(germ.dim)
+    steps_disagree = False
+    for i in range(germ.dim):
+        oi = drift_orders[i]
+        v, Ci = m1[:, i], C1s[i]
+        fitted = oi.resolved and oi.order > 0.0
+        r = (float(s[-2]) / float(s[-1])) ** (oi.order if fitted else 1.0) - 1.0
+        lim_a = float(v[-1]) - float(v[-2] - v[-1]) / r
+        wa = np.zeros(s.size)
+        wa[-1], wa[-2] = 1.0 + 1.0 / r, -1.0 / r
+        se_lim = 0.0 if Ci is None else math.sqrt(max(float(wa @ Ci @ wa), 0.0))
+        rnd_lim = float(rnd[-1, 0]) * (1.0 + 1.0 / r) + float(rnd[-2, 0]) / r
+        ob = None
+        if fitted and s.size >= 4:
+            ob = fit_order(s[:-1], v[:-1], rounding=rnd[:-1, 0], covariance=None if Ci is None else Ci[:-1, :-1])
+            if not (ob.resolved and ob.order > 0.0):
+                ob = None
+        if fitted and ob is None:
+            gap = math.inf
+            steps_disagree = True
+        else:
+            rb = (float(s[-3]) / float(s[-2])) ** ob.order - 1.0 if fitted else r
+            lim_b = float(v[-2]) - float(v[-3] - v[-2]) / rb
+            gap = abs(lim_a - lim_b)
+            if fitted:
+                wb = np.zeros(s.size)
+                wb[-2], wb[-3] = 1.0 + 1.0 / rb, -1.0 / rb
+                rnd_b = float(rnd[-2, 0]) * (1.0 + 1.0 / rb) + float(rnd[-3, 0]) / rb
+                dw = wa - wb
+                se_d = 0.0 if Ci is None else math.sqrt(max(float(dw @ Ci @ dw), 0.0))
+                if gap > 4.0 * (rnd_lim + rnd_b + se_d):
+                    steps_disagree = True
+        drift_limit[i] = lim_a
+        drift_radius[i] = 4.0 * (rnd_lim + se_lim) + gap
+        drift_se[i] = se_lim
+    drift_zero = bool(np.all(np.abs(drift_limit) <= drift_radius))
+    under_draws = bool(np.any(drift_se > 0.0))
+
     if not (t1 and t2 and t3 and agree) or lost:
         regime = "not resolved"
         if not (t1 and t2 and agree):
@@ -2358,27 +2495,27 @@ def check_germ(germ, *, at=None, scales=None, n_samples=200_000, nodes=None, see
         o = fit_order(s, vr, limit=0.0, rounding=rvr, covariance=Ctr)
         to_zero = (o.resolved and o.order >= _WEAK_ORDER) or (not o.resolved and o.reason in ("constant",
                                                                                               "below rounding"))
-        # the limit of E[δ]/s, coordinate by coordinate, by a Richardson step at the observed order of that
-        # coordinate (1 if not resolved) on the last two scales; it is zero within 4 times (rounding + standard error)
-        # of that step, plus its gap to the same step on the previous two scales (the error of the step)
-        drift_zero = True
-        for i in range(germ.dim):
-            oi = drift_orders[i]
-            p = oi.order if oi.resolved and oi.order > 0.0 else 1.0
-            r = (float(s[-2]) / float(s[-1])) ** p - 1.0
-            v = m1[:, i]
-            lim_a = float(v[-1]) - float(v[-2] - v[-1]) / r
-            lim_b = float(v[-2]) - float(v[-3] - v[-2]) / r
-            wv = np.zeros(s.size)
-            wv[-1], wv[-2] = 1.0 + 1.0 / r, -1.0 / r
-            se_lim = 0.0 if C1s[i] is None else math.sqrt(max(float(wv @ C1s[i] @ wv), 0.0))
-            rnd_lim = float(rnd[-1, 0]) * (1.0 + 1.0 / r) + float(rnd[-2, 0]) / r
-            if abs(lim_a) > 4.0 * (rnd_lim + se_lim) + abs(lim_a - lim_b):
-                drift_zero = False
-        if to_zero and drift_zero:
+        R = float(np.max(drift_radius))
+        if to_zero and drift_zero and steps_disagree:
+            regime = "not resolved"
+            notes.append("E[δ δᵀ]/s goes to 0 and E[δ]/s is 0 within its decision radius, but the Richardson step of the "
+                         "drift at the order fitted on the smallest scales and the step one scale earlier at the order "
+                         "fitted without the smallest scale disagree beyond their rounding and standard errors (or the "
+                         "second is not available: fewer than four scales): the limit of the drift is not resolved; "
+                         "smaller scales would tell")
+        elif to_zero and drift_zero:
             regime = "negligible"
-            notes.append("E[δ]/s and E[δ δᵀ]/s both go to 0: at this scale the germ carries no error (Γ = 0 and "
-                         "A = 0); its regime in the sense of the bias against the variance is read at another gauge")
+            if under_draws:
+                notes.append(f"E[δ δᵀ]/s goes to 0 and E[δ]/s is 0 within its uncertainty: |lim E[δ]/s| ≤ {R:.3g} "
+                             f"(decision radius: 4 times the rounding and the standard error of the Richardson step, "
+                             f"plus the gap between two steps; {units} draws); a drift below that radius is not "
+                             "excluded (the germ would then be weakly random, A ≠ 0); more draws lower the radius as "
+                             "1/√n")
+            else:
+                notes.append(f"E[δ]/s and E[δ δᵀ]/s both go to 0 (|lim E[δ]/s| ≤ {R:.3g}: rounding and the gap between "
+                             "two Richardson steps): numerically, at this scale the germ carries no error (Γ = 0 and "
+                             "A = 0; a diagnostic on these scales, not a proof); its regime in the sense of the bias "
+                             "against the variance is read at another gauge")
             if not np.any(m1) and not np.any(m2) and not np.any(n1) and not np.any(n2):
                 notes.append("x̃ = x at every scale")
             elif o.resolved and drift_order.resolved:
@@ -2391,8 +2528,14 @@ def check_germ(germ, *, at=None, scales=None, n_samples=200_000, nodes=None, see
                 notes.append(f"Var δ/s is 0 within rounding: the germ is deterministic on these scales, E[δ] of order "
                              f"s^{1.0 + drift_order.order:.3g} (weakly random at that gauge)")
             elif o.resolved and not drift_order.resolved:
-                notes.append(f"E[δ]/s does not resolve from 0 on these scales, Var δ is of order s^{1.0 + o.order:.3g} "
-                             "(strongly random at that gauge: the bias is negligible beside the variance)")
+                if under_draws:
+                    notes.append(f"Var δ is of order s^{1.0 + o.order:.3g}; E[δ]/s does not resolve from 0 on these "
+                                 "scales and draws: the regime at another gauge is not resolved (the drift is below "
+                                 "its standard error)")
+                else:
+                    notes.append(f"E[δ]/s does not resolve from 0 on these scales, Var δ is of order "
+                                 f"s^{1.0 + o.order:.3g} (strongly random at that gauge: the bias is negligible beside "
+                                 "the variance)")
         else:
             regime = "weakly random" if to_zero else "strongly random"
             if not to_zero and o.resolved and _WEAK_BAND <= o.order < _WEAK_ORDER:
@@ -2400,7 +2543,8 @@ def check_germ(germ, *, at=None, scales=None, n_samples=200_000, nodes=None, see
                              "not going to 0 (strongly random); smaller scales would tell")
     return GermReport(scales=s.copy(), drift=m1, covariance=m2, fourth=m4, drift_order=drift_order,
                       covariance_order=cov_order, fourth_order=fourth_order, regime=regime, method=method,
-                      notes=tuple(notes), drift_orders=drift_orders)
+                      notes=tuple(notes), drift_orders=drift_orders, drift_limit=drift_limit,
+                      drift_limit_radius=drift_radius)
 
 
 # ======================================================================================================================
@@ -2794,7 +2938,7 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
 
     if why_not is not None:
         if method == "quadrature":
-            raise GermError(why_not + " (method='sampling')")
+            raise InputError(why_not + " (method='sampling')")
         chosen = "sampling"
     else:
         n_rule, size, cont = rule_size(nodes)
@@ -3186,8 +3330,24 @@ def _tau_of(tau) -> float:
     return _positive(tau, "tau")
 
 
+@dataclass(frozen=True)
+class FiniteFormResult:
+    """The result of :func:`finite_form` with ``full_output=True``: ``value`` (the float returned by default),
+    ``method`` (``"quadrature"`` or ``"sampling"``), ``stderr`` (the standard error under sampling, None under
+    quadrature), ``quadrature_error`` (the absolute gap between the rule and the rule with half the nodes; None under
+    sampling or when the rule is not checked), ``rounding`` (the rounding indicator of the value) and ``notes`` (the
+    method, and the text of every warning emitted)."""
+
+    value: float
+    method: str
+    stderr: float | None
+    quadrature_error: float | None
+    rounding: float
+    notes: tuple = ()
+
+
 def finite_form(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto", nodes=None, n_samples=1_000_000,
-                seed=None) -> float:
+                seed=None, full_output=False):
     """The finite form of the Ornstein–Uhlenbeck semigroup of N(mean, std²): ℰ_τ[f, g] = ⟨f − P_τ f, g⟩/τ =
     E[(f(X̃) − f(X))(g(X̃) − g(X))]/(2τ), with X ~ N(m, σ²) and X̃ = m + r(X − m) + σ√(1 − r²) Z, r = e^{−τ/2}
     (``g=None``: g = f). ``tau`` is a positive number (the time of the semigroup) or a :class:`MehlerGauge`.
@@ -3209,9 +3369,15 @@ def finite_form(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto", node
     lost in x + increment, or when the rounding indicator of the differences is not small against the value (a τ too
     small for the points of the law in double precision). ``f`` and ``g`` receive the points with their axis last
     ((N,) in dimension 1, (dim, N) otherwise).
+
+    Returns a float; with ``full_output=True``, a :class:`FiniteFormResult` that also gives the method, the standard
+    error under sampling, the gap of the check with half the nodes under quadrature, the rounding indicator and the
+    notes (the value is the same float).
     """
     if not callable(f) or (g is not None and not callable(g)):
         raise InputError("f and g must be callables")
+    if not isinstance(full_output, bool):
+        raise InputError("full_output must be True or False")
     t = _tau_of(tau)
     dim = _check_dim(dim)
     if method not in _METHODS:
@@ -3277,11 +3443,13 @@ def finite_form(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto", node
                          mode="quadrature")
 
     msgs = []
+    se = quad_error = None
     if chosen == "quadrature":
         if size > _MAX_NODES:
             raise InputError(f"{size} points in the tensor product (at most {_MAX_NODES}): use fewer nodes, or "
                              "method='sampling'")
         val, rnd, rnd1, lost, _ = energy(plan_of(n))
+        about = f"quadrature: Gauss–Hermite, {n} nodes per coordinate of X and of Z ({size} points)"
         msg = rounding(val, rnd1, lost)
         if msg:
             msgs.append(msg)
@@ -3292,6 +3460,7 @@ def finite_form(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto", node
         else:
             half, rnd_h, _, _, _ = energy(plan_of(n // 2))
             gap = abs(half - val)
+            quad_error = float(gap)
             if gap > _FINITE_CHECK * max(abs(val), abs(half)) + 4.0 * (rnd + rnd_h):
                 msgs.append(f"finite_form: {n} and {n // 2} nodes per coordinate differ by {gap:.3g} "
                             f"({gap / max(abs(val), abs(half)):.2g} relatively): f or g may not be smooth enough for "
@@ -3304,6 +3473,7 @@ def finite_form(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto", node
         Y = law.sample(U, rng=np.random.default_rng(s_y))
         Z = Law.normal(dim=dim).sample(U, rng=np.random.default_rng(s_z))
         val, rnd, rnd1, lost, se = energy(_WeakPlan(Y, Z=Z, mode="plain"))
+        about = f"sampling: {U} draws of (X, Z), plain means"
         if why_sampled:
             msgs.append(f"finite_form: sampling instead of the quadrature ({why_sampled}): the value has a standard "
                         f"error of {se:.3g}" + (f" ({se / abs(val):.2g} relatively)" if val != 0 else "")
@@ -3313,6 +3483,10 @@ def finite_form(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto", node
             msgs.append(msg)
     for m in msgs:
         warnings.warn(m, LimitWarning, stacklevel=2)
+    if full_output:
+        return FiniteFormResult(value=float(val), method=chosen, stderr=None if se is None else float(se),
+                                quadrature_error=quad_error, rounding=float(rnd),
+                                notes=(about,) + tuple(f"warning: {m}" for m in msgs))
     return float(val)
 
 
@@ -3321,9 +3495,17 @@ def ou_semigroup(f, *, tau, at, nodes=None) -> float:
     reduced normal law, at the point ``at`` (a number, or a vector), by Gauss–Hermite quadrature (``nodes`` per
     coordinate, at least 2: by default 40 up to dimension 3, fewer beyond, 3 in dimensions 9 and 10; at most 10⁵
     points in all, so that beyond dimension 10 the default is refused and ``nodes=2`` is possible up to dimension 16).
-    ``tau``: a
-    positive number or a :class:`MehlerGauge`. On the normalised Hermite polynomials P_τ h_q = e^{−qτ/2} h_q. ``f``
-    receives the points with their axis last."""
+    ``tau``: a positive number or a :class:`MehlerGauge`. On the normalised Hermite polynomials P_τ h_q = e^{−qτ/2}
+    h_q. ``f`` receives the points with their axis last.
+
+    The rule is checked with half the nodes (from 4 nodes per coordinate on): a ``LimitWarning`` when the two values
+    differ by more than 1e-6 relatively, beyond 4 times their rounding indicators (2u Σ|wᵢ f(xᵢ)|, which does not
+    bound the error of f itself); with 2 or 3 nodes, a ``LimitWarning`` says that the rule is not checked (t⁴ at
+    τ = 1 with 2 nodes is wrong by 67 %). The check costs the evaluations of the half rule, and it is a precaution,
+    not a proof of accuracy.
+
+    Only the standard normal law N(0, I) is covered. For N(m, σ²) (coordinate by coordinate, σ > 0), apply it to
+    g(z) = f(m + σ z) at the point (x − m)/σ."""
     if not callable(f):
         raise InputError("f must be a callable")
     t = _tau_of(tau)
@@ -3345,13 +3527,29 @@ def ou_semigroup(f, *, tau, at, nodes=None) -> float:
         raise InputError("nodes must be an integer of at least 2 (per coordinate)")
     if int(nodes) ** d > _MAX_NODES:
         raise InputError(f"{int(nodes) ** d} points (at most {_MAX_NODES}): use fewer nodes")
-    Z, W = Law.normal(dim=d).nodes(int(nodes))
-    with np.errstate(all="ignore"):
-        Xt = math.exp(-0.5 * t) * x[:, None] + math.sqrt(-math.expm1(-t)) * Z
-        v = _call(f, _layout(Xt, d), W.size, True, None, offer=False)
-    if not np.all(np.isfinite(v)):
-        raise NonFiniteError("f is not finite at some points of the quadrature")
-    out = _sum_or_inf(W * v)
-    if not math.isfinite(out):
-        raise NonFiniteError("P_τ f overflows: rescale f")
+    def rule(k):
+        Z, W = Law.normal(dim=d).nodes(k)
+        with np.errstate(all="ignore"):
+            Xt = math.exp(-0.5 * t) * x[:, None] + math.sqrt(-math.expm1(-t)) * Z
+            v = _call(f, _layout(Xt, d), W.size, True, None, offer=False)
+        if not np.all(np.isfinite(v)):
+            raise NonFiniteError("f is not finite at some points of the quadrature")
+        out = _sum_or_inf(W * v)
+        if not math.isfinite(out):
+            raise NonFiniteError("P_τ f overflows: rescale f")
+        return out, 2.0 * _U * _fsum(np.abs(W * v))
+
+    n = int(nodes)
+    out, rnd = rule(n)
+    if n < _MIN_CHECKED_NODES:
+        warnings.warn(f"ou_semigroup: {n} nodes per coordinate, not checked (the check with half the nodes needs at "
+                      f"least {_MIN_CHECKED_NODES}); the value may be wrong by much: use more nodes",
+                      LimitWarning, stacklevel=2)
+    else:
+        half, rnd_h = rule(n // 2)
+        gap = abs(out - half)
+        if gap > _FINITE_CHECK * max(abs(out), abs(half)) + 4.0 * (rnd + rnd_h):
+            warnings.warn(f"ou_semigroup: {n} and {n // 2} nodes per coordinate differ by {gap:.3g} "
+                          f"({gap / max(abs(out), abs(half)):.2g} relatively): f may not be smooth enough for Gauss "
+                          "quadrature at this point; use more nodes", LimitWarning, stacklevel=2)
     return float(out)

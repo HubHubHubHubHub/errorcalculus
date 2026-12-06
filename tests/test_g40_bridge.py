@@ -17,7 +17,7 @@ from errorcalculus import limits as lim
 
 
 def check_bridge(F, inputs, q):
-    r = lim.emergence(F, lim.Germ.from_inputs(inputs))
+    r = lim.emergence(F, lim.Germ.from_inputs(inputs), keep_samples=True)
     assert abs(r.gamma - q.gamma) <= 10.0 * r.gamma_error + 1e-15 * abs(q.gamma), (r.gamma, q.gamma, r.gamma_error)
     assert abs(r.bias - q.bias) <= 10.0 * r.bias_error + 1e-15 * abs(q.bias), (r.bias, q.bias, r.bias_error)
     assert r.value == q.value
@@ -56,7 +56,7 @@ def test_first_order_model():
     a = m.input(0.4, std=0.2, name="a")
     b = m.input(1.1, std=0.1, name="b")
     F = lambda u, v: ec.exp(u * v)  # noqa: E731
-    r = lim.emergence(F, lim.Germ.from_inputs([a, b]))
+    r = lim.emergence(F, lim.Germ.from_inputs([a, b]), keep_samples=True)
     q2 = ec.Model(order=2)
     a2 = q2.input(0.4, std=0.2, name="a", bias=0.0)
     b2 = q2.input(1.1, std=0.1, name="b", bias=0.0)
@@ -97,7 +97,7 @@ def test_at_is_refused_with_inputs():
                                   lambda: lim.additive(sharp=[[0.2, 0.1]])])
 def test_fields_recomputed_from_samples_and_weights(make):
     f, x0 = np.sin, 0.8
-    r = lim.emergence(f, make(), at=x0)
+    r = lim.emergence(f, make(), at=x0, keep_samples=True)
     F0 = r.value
     for res in r.results:
         Fv, w, s = res.samples, res.weights, res.scale

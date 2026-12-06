@@ -97,11 +97,11 @@ def test_refusals():
         lim.weak_limits(np.sin, np.cos, g, law=law, method="sampling", n_samples=100)
     with pytest.raises(InputError):
         lim.weak_limits(np.sin, np.cos, g, law=law, method="sampling", seed=np.random.default_rng(1))
-    with pytest.raises(GermError):
+    with pytest.raises(InputError):
         lim.weak_limits(np.sin, np.cos, graduation(), law=law, method="quadrature")
-    with pytest.raises(GermError):
+    with pytest.raises(InputError):
         lim.weak_limits(np.sin, np.cos, lim.Germ.from_sampler(lambda rng, x, s: x), law=law, method="quadrature")
-    with pytest.raises(GermError):
+    with pytest.raises(InputError):
         lim.weak_limits(np.sin, np.cos, g, law=lim.Law.from_sampler(lambda rng, sh: rng.standard_normal(sh)),
                         method="quadrature")
     with pytest.raises(NonFiniteError):
