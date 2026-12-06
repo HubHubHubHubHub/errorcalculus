@@ -114,9 +114,21 @@ def test_weak_limits_pickles_and_is_read_only():
                         n_samples=1000, seed=1)
     w2 = pickle.loads(pickle.dumps(w))
     assert w2.theoretical == w.theoretical and np.array_equal(w2.table_values["energy"], w.table_values["energy"])
-    for arr in (w.scales, w.table_values["energy"], w.stderrs["theoretical"]):
-        with pytest.raises(ValueError):
-            arr[0] = 5.0
+    for obj in (w, w2):
+        for arr in (obj.scales, obj.table_values["energy"], obj.stderrs["theoretical"], obj.orders["energy"].local):
+            with pytest.raises(ValueError):
+                arr[0] = 5.0
+    assert np.array_equal(w2.scales, w.scales)
+    assert np.array_equal(w2.orders["energy"].local, w.orders["energy"].local, equal_nan=True)
+    assert dict(w2.limit_stderrs) == dict(w.limit_stderrs)
+
+
+def test_no_value_is_said_given_apart():
+    # the limit kept at the smallest scale: the extrapolation is not exposed by WeakLimits, and no note says it is
+    w = lim.weak_limits(lambda x: x, lambda x: x, lim.additive(std=1.0), law=lim.Law.normal(), method="sampling",
+                        n_samples=1000, seed=1)
+    assert any("the limit is the value at the smallest scale" in n for n in w.notes)
+    assert not any("given apart" in n for n in w.notes)
 
 
 def test_limit_stderrs():

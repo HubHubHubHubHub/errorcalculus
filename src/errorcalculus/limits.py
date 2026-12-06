@@ -41,7 +41,7 @@ import math
 import numbers
 import warnings
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 import numpy as np
 
@@ -970,7 +970,7 @@ def _extrapolation_weights(s, expansion) -> np.ndarray:
     return _lagrange_at_zero(s if expansion == "scale" else np.sqrt(s))
 
 
-def _limit_of(name, vals, rnd, quad_gap, C, s, expansion, notes, kept_se):
+def _limit_of(name, vals, rnd, quad_gap, C, s, expansion, notes, kept_se, apart=True):
     """The limit of the values ``vals`` at the scales ``s``: (extrapolated value or None, retained value, indicator).
     ``rnd``: rounding per value; ``quad_gap``: the quadrature check at the largest scale; ``C``: covariance between
     scales under sampling (None under quadrature). Appends to ``notes`` and records the standard error of the retained
@@ -1006,7 +1006,7 @@ def _limit_of(name, vals, rnd, quad_gap, C, s, expansion, notes, kept_se):
         kept_se[name] = se(w)
         return ext, ext, err
     notes.append(f"{name}: the limit is the value at the smallest scale (estimated error {err_fin:.3g}); the "
-                 f"extrapolation to s = 0 would not reduce it ({err:.3g}): it is given apart")
+                 f"extrapolation to s = 0 would not reduce it ({err:.3g})" + (": it is given apart" if apart else ""))
     kept_se[name] = se(last)
     return ext, float(vals[-1]), err_fin
 
@@ -2259,15 +2259,22 @@ _WEAK_MIN_SAMPLES_LIGHT = 400   # draws of Y at least, for light laws of Y and o
 _WEAK_PRINCIPAL = ("theoretical", "practical", "energy")
 
 
+def _freeze(v):
+    """Make an array, or the local orders of an OrderFit, read-only (internal)."""
+    if isinstance(v, np.ndarray):
+        v.setflags(write=False)
+    elif isinstance(v, OrderFit) and isinstance(v.local, np.ndarray):
+        v.local.setflags(write=False)
+
+
 class _FrozenMap(Mapping):
-    """A read-only mapping that pickles (internal); its arrays are read-only too."""
+    """A read-only mapping that pickles (internal); its arrays (and the local orders of its OrderFit) are read-only."""
 
     __slots__ = ("_d",)
 
     def __init__(self, d):
         for v in d.values():
-            if isinstance(v, np.ndarray):
-                v.setflags(write=False)
+            _freeze(v)
         object.__setattr__(self, "_d", dict(d))
 
     def __getitem__(self, k):
@@ -2309,9 +2316,13 @@ class WeakLimits:
     singular = (theoretical − practical)/2 and energy = −symmetric hold at every scale (the first two up to rounding,
     the third exactly); each limit is estimated from its own sequence, as in :func:`emergence`, so that under sampling
     the first two hold for the limits only within their indicators. ``table_values``, ``errors``, ``orders``,
-    ``stderrs`` (per scale) and ``limit_stderrs`` (the standard error of the value retained as the limit,
-    extrapolated or not) are keyed by these names (no key for a limit that is None; no standard error under
-    quadrature). The mappings and their arrays are read-only. ``at_scale(i)`` returns the points of the i-th scale when
+    ``stderrs`` (per scale) and ``limit_stderrs`` are keyed by these names (no key for a limit that is None; no
+    standard error under quadrature). ``limit_stderrs``: the sampling standard error of the value retained as the
+    limit, from the independent units, with the covariance between scales for an extrapolation; the variance of the
+    branch retained is used without correcting for the choice between the value at the smallest scale and the
+    extrapolation, and it covers neither the bias of the approximation nor the numerical error (no coverage is
+    guaranteed after that choice). The mappings, their arrays and the arrays of the orders are read-only, also after
+    pickling. ``at_scale(i)`` returns the points of the i-th scale when
     ``keep_samples=True``.
     """
 
@@ -2344,6 +2355,14 @@ class WeakLimits:
             raise InputError(f"i must be an integer in [0, {len(self._kept)})")
         return {k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in self._kept[int(i)].items()}
 
+    def __post_init__(self):
+        _freeze(self.scales)
+
+    def __reduce__(self):
+        # rebuilt by its constructor, so that the arrays are read-only again after pickling
+        return (_rebuild_weak_limits, (tuple((f.name, getattr(self, f.name)) for f in fields(self)),))
+
+
     def table(self) -> str:
         """One line per scale (the brackets divided by s), then the limits, their indicators and their orders."""
         cols = [n for n in ("theoretical", "practical", "symmetric", "singular", "energy", "fourth")]
@@ -2357,6 +2376,10 @@ class WeakLimits:
                 continue
             lines.append(f"{n:>20}: {v:.12g} ± {self.errors[n]:.2g}   order in s {_fmt_order(self.orders[n])}")
         return "\n".join(lines)
+
+
+def _rebuild_weak_limits(items):
+    return WeakLimits(**dict(items))
 
 
 class _WeakPlan:
@@ -2528,7 +2551,9 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
     symmetric noise of the library, the noise integrated for each Y, or no noise; 10⁴ otherwise. The standard errors
     of ``fourth`` are not reliable at small numbers of draws (heavy tails). ``"auto"`` chooses the quadrature whenever
     the law and the noise have rules of at most 10⁵ points in all and of at least 4 nodes per coordinate (so that the
-    check can run), the sampling otherwise. A germ without noise and without a declared expansion (a discontinuous
+    check can run; a discrete law keeps its exact rule), the sampling otherwise, whose result depends on ``seed``
+    (``method`` and ``notes`` say which was chosen; ``nodes`` alone does not force the quadrature, and the check is a
+    precaution, not a proof of accuracy). A germ without noise and without a declared expansion (a discontinuous
     one, such as a graduation) is sampled only; so is a germ given by a sampler (:meth:`Germ.from_sampler`). A
     :class:`RandomFunction` is not accepted. φ, χ and ψ receive copies of the points: one that changes its argument
     changes nothing else.
@@ -2786,7 +2811,8 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
         if k not in keys:
             continue
         C = covs.get(k)
-        _, limits[name], errors[name] = _limit_of(name, vals[k], rnds[k], quad_gap[k], C, s, expansion, notes, kept_se)
+        _, limits[name], errors[name] = _limit_of(name, vals[k], rnds[k], quad_gap[k], C, s, expansion, notes, kept_se,
+                                                   apart=False)
         orders[name] = fit_order(s, vals[k], rounding=rnds[k], covariance=C)
 
     if expansion is None:
@@ -2867,7 +2893,6 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
                 del d_[k]
     ordered = (lambda d_: _FrozenMap({n: d_[n] for n in order_names if n in d_}))
     scales_out = s.copy()
-    scales_out.setflags(write=False)
     return WeakLimits(scales=scales_out, table_values=ordered(table_values), theoretical=float(limits["theoretical"]),
                       practical=float(limits["practical"]), symmetric=float(limits["symmetric"]),
                       singular=float(limits["singular"]), energy=float(limits["energy"]),
@@ -3128,7 +3153,9 @@ def finite_form(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto", node
 def ou_semigroup(f, *, tau, at, nodes=None) -> float:
     """P_τ f(x) = E f(e^{−τ/2} x + √(1 − e^{−τ}) Z), Z ~ N(0, I), the Ornstein–Uhlenbeck (Mehler) semigroup of the
     reduced normal law, at the point ``at`` (a number, or a vector), by Gauss–Hermite quadrature (``nodes`` per
-    coordinate, at least 2: by default 40 up to dimension 3, fewer beyond; at most 10⁵ points in all). ``tau``: a
+    coordinate, at least 2: by default 40 up to dimension 3, fewer beyond, 3 in dimensions 9 and 10; at most 10⁵
+    points in all, so that beyond dimension 10 the default is refused and ``nodes=2`` is possible up to dimension 16).
+    ``tau``: a
     positive number or a :class:`MehlerGauge`. On the normalised Hermite polynomials P_τ h_q = e^{−qτ/2} h_q. ``f``
     receives the points with their axis last."""
     if not callable(f):

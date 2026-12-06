@@ -2,7 +2,8 @@
 
 The Euler scheme X_{k+1} = X_k (1 − h/2) + √h ξ_{k+1}, X_0 = x, h = T/N, is affine in the draws ξ: X_N = m_N + Σ b_k ξ_k,
 m_N = (1 − h/2)^N x, b_k = √h (1 − h/2)^{N−k}, v_N = Σ b_k². When the draws are perturbed by a germ at the scale s = ε²,
-e(x²) = E[(X̃_N² − X_N²)²] has the closed forms, with L = 4(m_N² + v_N) v_N, c₃ = Σ b_k³, c₄ = Σ b_k⁴:
+e(x²) = E[(X̃_N² − X_N²)²] has the closed forms below for e(x²)/s, with L = 4(m_N² + v_N) v_N, c₃ = Σ b_k³,
+c₄ = Σ b_k⁴:
 
 - additive Gaussian germ: L + 3 v_N² s;
 - additive centred exponential germ: L + 8 √s m_N c₃ + s (3 v_N² + 6 c₄);
