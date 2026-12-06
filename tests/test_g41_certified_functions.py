@@ -496,3 +496,31 @@ def test_certified_outputs_far_below_the_smallest_float_have_the_sign_of_the_exa
             assert dict(v) == {} or (len(v) == 1 and _sign(next(iter(v.values()))) == sg), (case, v)
             continue
         assert v == 0.0 and _sign(v) == sg, (case, v, sg)
+
+
+# --- terms far below the smallest float, of opposite signs ------------------------------------------------------------
+@pytest.mark.parametrize("case", ["tanh_far", "tanh_near", "pow_far", "pow_far_bias"])
+def test_certified_outputs_far_below_with_terms_of_opposite_signs(case):
+    """Below 2^-(2^16), the terms of an output that share one scale (sech² and tanh·sech²; x^y, x^y ln x, x^y ln² x)
+    may have opposite signs: the sign of their sum is decided from their bounds, not refused; where the bias of tanh
+    is A·sech²·(1 − tanh x) (A = Γ), it comes at once, not after about 2.9 x bits."""
+    m = ec.Model(order=2, certified=True)
+    t = m.input(0.0, std=1.0, bias=0.0)
+    if case == "tanh_far":
+        x = m.input(30000.0, std=0.1, bias=0.01)
+        _expect(lambda: _timed(lambda: ec.tanh(x), 2.0), _unary_oracle("tanh", x))
+    elif case == "tanh_near":
+        x = m.input(12000.0, std=0.125, bias=2.0**-6)          # A = Γ: the bias is Γ sech² (1 − tanh x) > 0
+        _expect(lambda: _timed(lambda: ec.tanh(x), 2.0), _unary_oracle("tanh", x))
+    else:
+        x = m.input(0.5, std=0.0) + 0.001 * t
+        y = m.input(1e5, std=0.0, bias=0.25 if case == "pow_far_bias" else 0.0) + t
+        _expect(lambda: _timed(lambda: x**y, 2.0), _binary_oracle("pow", x, y))
+
+
+def test_certified_wrap_refuses_an_integer_beyond_the_floats_by_name():
+    x = ec.Model(order=1, certified=True).input(2.0, std=0.5)
+    with pytest.raises(ec.NonFiniteError):
+        ec.wrap(lambda u: 10**400, gradient=lambda u: [1.0])(x)
+    with pytest.raises(ec.NonFiniteError):
+        ec.wrap(lambda u: 1.0, gradient=lambda u: [10**400])(x)

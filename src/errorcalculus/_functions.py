@@ -298,7 +298,10 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         for i, v in np.ndenumerate(raw):
             if not _is_number(v):
                 raise InputError(f"{what} must return numbers")
-            f = float(v)
+            try:
+                f = float(v)
+            except OverflowError:
+                raise NonFiniteError(f"{what} returned a number beyond the largest float") from None
             if not math.isfinite(f):
                 raise NonFiniteError(f"{what} returned a number that is not finite ({v!r})")
             if f != (v.item() if isinstance(v, np.generic) else v):

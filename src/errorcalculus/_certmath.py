@@ -411,7 +411,8 @@ def _root(n: int, F: int):
 def rational_power(B: float, a: float):
     """B^a as a Fraction when it is rational and of moderate size, else None (B > 0, a a float). B = n·2^e (n odd),
     a = p/2^F (p odd): B^a is rational iff n is a 2^F-th power w^(2^F) and 2^F divides e·p; then B^a = w^p·2^(ep/2^F).
-    None also when |p|·bitlen(w) or |e·a| exceed 2^16: then |B^a| lies beyond 2^±(2^15) unless w = 1."""
+    None also when |p|·bitlen(w) or |e·a| exceed 2^16 (B^a may then be rational, of a numerator or a denominator too
+    large to form; it is computed as a transcendental power, from bounds, which also end since it is not a float)."""
     qa = Fraction(a)
     p, q = qa.numerator, qa.denominator
     F = q.bit_length() - 1
@@ -490,11 +491,56 @@ def _pow2(k: int) -> Fraction:
     return Fraction(1 << k) if k >= 0 else Fraction(1, 1 << -k)
 
 
+_TINY_BOUNDED = 1 << 19        # below 2^-(2^19), the bounds of a factor are not formed (their exponent itself is huge)
+
+
+def _tiny_sign(tiny: list, what: str) -> int:
+    """The sign of Σ c_j B_j over terms below 2^-(2^16) (``tiny``: (c_j·sign B_j, c_j, B_j)): the common sign of the
+    terms if they have one; else that of the sum S̃ of the terms of the largest scale 2^k (S̃ = Σ c_j B̃_j over them,
+    bounded at growing precision until its bounds exclude 0), when |S̃| exceeds the bound Σ |c_j| 2^(24 − (k − k_j))
+    of the others; else ``UncertifiedError``."""
+    if all(t > 0 for t, _, _ in tiny):
+        return 1
+    if all(t < 0 for t, _, _ in tiny):
+        return -1
+    top = max(e.shift for _, _, e in tiny)
+    group = [(c, e) for _, c, e in tiny if e.shift == top]
+    rest = _ZERO
+    for _, c, e in tiny:
+        if e.shift != top:
+            rest += abs(c) * _pow2(24 - min(top - e.shift, _TINY))
+    if top >= -_TINY_BOUNDED:
+        P = 64
+        while P <= _PMAX:
+            try:
+                L = H = _ZERO
+                for c, e in group:
+                    lo, hi = e.bounds(P)
+                    if c > 0:
+                        L += c * lo
+                        H += c * hi
+                    else:
+                        L += c * hi
+                        H += c * lo
+                L, H = L / (1 << P), H / (1 << P)
+                if L > rest:
+                    return 1
+                if H < -rest:
+                    return -1
+            except _Wide:
+                pass
+            P += P // 2 + 16
+    raise UncertifiedError(f"certified mode: {what} could not be rounded correctly (terms far below the smallest "
+                           "float, of opposite signs, whose sum did not separate from zero)")
+
+
 def round_sum(els: list, coefs: list, est=None, what: str = "this operation") -> float:
     """The float nearest to Σ_j c_j B_j (c_j exact rationals). Exact elements enter exactly; for the others, c_j 2^shift
     times the bounds of B̃_j at precision P, until both bounds of the sum round to the same float (sign of zero
-    included). A term whose scale is below 2^-(2^16) enters by its sign and the bound |B̃| < 2^24 only; one beyond
-    2^(2^14) makes the output overflow (|c_j| > 2^-4500 for the coefficients that the rules form)."""
+    included). A term whose scale is below 2^-(2^16) enters by its sign and the bound |B̃| < 2^24 only (the
+    coefficients that the rules form are far above 2^-(2^15)); when such terms have opposite signs, the sign of their sum
+    is that of the terms of the largest scale, decided from their bounds, provided they outweigh the others. A term
+    beyond 2^(2^14) makes the output overflow."""
     Fe = _ZERO
     inex = []
     tlo = thi = _ZERO
@@ -509,7 +555,7 @@ def round_sum(els: list, coefs: list, est=None, what: str = "this operation") ->
             raise NonFiniteError(f"certified mode: {what} overflows (a factor beyond 2^{_HUGE})")
         elif e.shift < -_TINY:
             t = c * e.sgn
-            tiny.append(t)
+            tiny.append((t, c, e))
             b = abs(t) * _pow2(24 - _TINY)                      # |c B| < |c| 2^(24 − 2^16)
             if t > 0:
                 thi += b
@@ -521,10 +567,7 @@ def round_sum(els: list, coefs: list, est=None, what: str = "this operation") ->
         # Fe plus terms of one sign s and total size below thi − tlo: the same float as Fe + s·2^-d as soon as no
         # rounding boundary (a multiple of 2^-1076) lies within thi − tlo of Fe, which holds when thi − tlo < 2^-d,
         # d = bits of the denominator of Fe + 1080
-        if min(tiny) < 0 < max(tiny):
-            raise UncertifiedError(f"certified mode: {what} could not be rounded correctly (terms far below the "
-                                   "smallest float, of opposite signs)")
-        sg = 1 if tiny[0] > 0 else -1
+        sg = _tiny_sign(tiny, what)
         d = Fe.denominator.bit_length() + 1080
         if thi - tlo >= _pow2(-d):                              # pragma: no cover - coefficients beyond 2^60000
             raise UncertifiedError(f"certified mode: {what} could not be rounded correctly")
@@ -709,6 +752,7 @@ def point(name: str, x: float, singular: bool = False) -> Point:
             sg = 1 if x > 0 else -1
             y2 = -2 * abs(X)                               # E = e^(−2|x|) ≤ 1; sech² = 4E/(1 + E)², scaled by 2^k
             ks = _exp_shift(y2)
+            k4 = _exp_shift(2 * y2)                        # W = sech² (1 − tanh|x|) = 8E²/(1 + E)³, scaled by 2^k4
 
             def th(P, k):
                 G = _g(P) + 2
@@ -719,16 +763,18 @@ def point(name: str, x: float, singular: bool = False) -> Point:
                 if k == 0:
                     r = t if sg > 0 else _ineg(t)
                 else:
-                    es = _exp_fr(y2, Q - ks)
-                    s2 = _idiv((4 * es[0], 4 * es[1]), _imul((one + e[0], one + e[1]), (one + e[0], one + e[1]), Q), Q)
+                    d2 = _imul((one + e[0], one + e[1]), (one + e[0], one + e[1]), Q)       # (1 + E)²
                     if k == 1:
-                        r = s2
+                        es = _exp_fr(y2, Q - ks)
+                        r = _idiv((4 * es[0], 4 * es[1]), d2, Q)
                     else:
-                        r = _imul(t, s2, Q)
-                        r = r if sg > 0 else _ineg(r)
+                        es = _exp_fr(2 * y2, Q - k4)
+                        r = _idiv((8 * es[0], 8 * es[1]), _imul(d2, (one + e[0], one + e[1]), Q), Q)
                 return _shrink(r, G)
             els = [_El(fn=lambda P: th(P, 0), mag=_est(math.tanh, x)), _El(fn=lambda P: th(P, 1), mag=2, shift=ks),
-                   _El(fn=lambda P: th(P, 2), mag=2, shift=ks, sgn=sg)]
+                   _El(fn=lambda P: th(P, 2), mag=3, shift=k4)]
+            # ½ f″ = −tanh x sech² x = −sg (sech² − W): the cancellation of A sech² − Γ tanh sech² is exact on the basis
+            return Point(els, [_ONE, Z, Z], [[Z, _ONE, Z]], {(0, 0): [Z, -sg * _ONE, sg * _ONE]}, vest, name)
         return Point(els, [_ONE, Z, Z], [[Z, _ONE, Z]], {(0, 0): [Z, Z, -_ONE]}, vest, name)
     if name in ("asin", "acos"):
         w = (1 - X) * (1 + X)
