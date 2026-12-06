@@ -36,8 +36,11 @@ signatures, and says so below.
   integrated for each draw, or plain means; a discontinuous germ such as a graduation is averaged by sampling, and has
   an averaged limit where it has none at a point), `WeakLimits`, `MehlerGauge` (time, quadratic gauge and correlation
   of a Mehler coupling, composition), `finite_form` (ℰ_τ of the Ornstein–Uhlenbeck semigroup of a normal law, with a
-  warning when the quadrature does not settle) and `ou_semigroup` (P_τ f at a point). Guarantees G27–G32 and the
-  averaged part of G39.
+  warning when the quadrature does not settle, when the rule cannot be checked, or when rounding or lost increments
+  spoil the differences) and `ou_semigroup` (P_τ f at a point). Under quadrature, `weak_limits` warns when the
+  brackets fall faster than the germ allows (a function with a corner that the rule no longer sees), and `"auto"`
+  samples when the rule would be too coarse to be checked. `Law.nodes` refuses a Gauss rule that is not finite in
+  double precision (Gauss–Laguerre beyond 180 nodes). Guarantees G27–G32 and the averaged part of G39.
 - `GermError` (an invalid germ or law) and `LimitWarning` (a scale below the rounding floor, an unresolved order, a
   quadrature that does not settle), exported at the top level.
 

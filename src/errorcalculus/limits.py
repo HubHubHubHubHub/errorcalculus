@@ -42,7 +42,6 @@ import numbers
 import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from types import MappingProxyType
 
 import numpy as np
 
@@ -108,6 +107,9 @@ def _rule_1d(kind, p, n):
         z = x - 1.0
     else:  # signs: the law itself, two points
         z, w = np.array([-1.0, 1.0]), np.array([0.5, 0.5])
+    if not (np.all(np.isfinite(z)) and np.all(np.isfinite(w))):
+        raise InputError(f"the Gauss rule of {n} nodes of this law is not finite in double precision (Gauss–Laguerre: "
+                         "at most 180 nodes); use fewer nodes")
     return z, w / w.sum()
 
 
@@ -2251,8 +2253,37 @@ _WEAK_KEYS = {"theoretical": "th", "practical": "pr", "energy": "en", "singular"
               "practical_variance": "pv", "fourth": "fo"}
 _INNER_MAX = 1_000              # nodes of the noise integrated for each draw of Y (asymmetric noise, under sampling)
 _LAW_NODES = 200                # nodes per coordinate of the law of X at most, by default (within 10⁵ points in all)
+_LAW_NODES_KIND = {"exponential": 150}   # Gauss–Laguerre: NaN weights from 190 nodes on
+_FAST_ORDER = 2.0               # an observed order above that of the expansion by more than this is warned
 _WEAK_MIN_SAMPLES_LIGHT = 400   # draws of Y at least, for light laws of Y and of the noise (pairs or inner quadrature)
 _WEAK_PRINCIPAL = ("theoretical", "practical", "energy")
+
+
+class _FrozenMap(Mapping):
+    """A read-only mapping that pickles (internal); its arrays are read-only too."""
+
+    __slots__ = ("_d",)
+
+    def __init__(self, d):
+        for v in d.values():
+            if isinstance(v, np.ndarray):
+                v.setflags(write=False)
+        object.__setattr__(self, "_d", dict(d))
+
+    def __getitem__(self, k):
+        return self._d[k]
+
+    def __iter__(self):
+        return iter(self._d)
+
+    def __len__(self):
+        return len(self._d)
+
+    def __repr__(self):
+        return repr(self._d)
+
+    def __reduce__(self):
+        return (_FrozenMap, (self._d,))
 
 
 @dataclass(frozen=True, eq=False)
@@ -2266,18 +2297,22 @@ class WeakLimits:
     - ``theoretical`` = lim E[Δφ χ(Y)]/s = E_Y[A[φ] χ], the theoretical bias (seen from the limit model);
     - ``practical`` = lim E[(φ(Y) − φ(Ỹ)) χ(Ỹ)]/s = E_Y[Ā[φ] χ], the practical bias (seen from the approximating model);
     - ``symmetric`` = −½ lim E[Δφ Δχ]/s = E_Y[Ã[φ] χ], Ã = (A + Ā)/2;
-    - ``singular`` = ½(theoretical − practical) = E_Y[A\\[φ] χ], A\\ = (A − Ā)/2;
+    - ``singular`` = lim ½(E[Δφ χ(Y)] + E[Δφ χ(Ỹ)])/s = E_Y[A\\[φ] χ], A\\ = (A − Ā)/2: half the difference of the two
+      brackets above, scale by scale;
     - ``energy`` = ½ lim E[Δφ Δχ]/s = −symmetric, the bilinear form ℰ[φ, χ];
     - ``theoretical_variance`` = lim E[Δφ Δχ ψ(Y)]/s and ``practical_variance`` = lim E[Δφ Δχ ψ(Ỹ)]/s, ψ the
       ``weight`` (None without one);
     - ``fourth`` = lim E[(Δφ)⁴]/s, which is 0 for every φ if and only if the form is local (one φ can disprove the
       locality, not prove it).
 
-    These are numbers (one element of a matrix), not operators. The identities symmetric = (theoretical + practical)/2
-    and energy = −symmetric hold at every scale (the first up to rounding, the second exactly); each limit is
-    estimated from its own sequence, as in :func:`emergence`. ``table_values``, ``errors``, ``orders`` and
-    ``stderrs`` (per scale, under sampling only) are keyed by these names (no key for a limit that is None).
-    ``at_scale(i)`` returns the points of the i-th scale when ``keep_samples=True``.
+    These are numbers (one element of a matrix), not operators. The identities symmetric = (theoretical + practical)/2,
+    singular = (theoretical − practical)/2 and energy = −symmetric hold at every scale (the first two up to rounding,
+    the third exactly); each limit is estimated from its own sequence, as in :func:`emergence`, so that under sampling
+    the first two hold for the limits only within their indicators. ``table_values``, ``errors``, ``orders``,
+    ``stderrs`` (per scale) and ``limit_stderrs`` (the standard error of the value retained as the limit,
+    extrapolated or not) are keyed by these names (no key for a limit that is None; no standard error under
+    quadrature). The mappings and their arrays are read-only. ``at_scale(i)`` returns the points of the i-th scale when
+    ``keep_samples=True``.
     """
 
     scales: np.ndarray
@@ -2293,6 +2328,7 @@ class WeakLimits:
     errors: Mapping
     orders: Mapping
     stderrs: Mapping
+    limit_stderrs: Mapping
     method: str
     n_evaluations: int
     notes: tuple = ()
@@ -2371,7 +2407,7 @@ def _weak_scale(plan, sc, *, germ, phi, chi, psi, base, vectorized, lost, keep, 
     U = plan.U
     keys = ("th", "pr", "en", "fo") + (("tv", "pv") if psi is not None else ())
     acc = {k: np.zeros(U) for k in keys}
-    rac = {k: np.zeros(U) for k in ("th", "en", "fo") + (("tv",) if psi is not None else ())}
+    rac = {k: np.zeros(U) for k in ("th", "en", "en1", "fo") + (("tv",) if psi is not None else ())}
     n_eval = 0
     kept = {"y": [], "t": [[] for _ in range(2)], "w": []}
     black_box = germ._sampler is not None
@@ -2392,14 +2428,15 @@ def _weak_scale(plan, sc, *, germ, phi, chi, psi, base, vectorized, lost, keep, 
                 raise NonFiniteError(f"the germ is not finite at scale {sc:.3g}")
             delta = Xt - Yl
             _lost_check(D, delta, lost, sc)
-            pT = _evaluate(phi, germ, Xt, vectorized)
-            cT = _evaluate(chi, germ, Xt, vectorized)
+            # each function receives its own copy of the points: one that changes its argument cannot change the others
+            pT = _evaluate(phi, germ, Xt.copy(), vectorized)
+            cT = _evaluate(chi, germ, Xt.copy(), vectorized)
             n_eval += 2 * (hi - lo)
             _finite_or_raise(pT, "phi", sc)
             _finite_or_raise(cT, "chi", sc)
             sT = None
             if psi is not None:
-                sT = _evaluate(psi, germ, Xt, vectorized)
+                sT = _evaluate(psi, germ, Xt.copy(), vectorized)
                 n_eval += hi - lo
                 _finite_or_raise(sT, "the weight", sc)
             with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
@@ -2423,6 +2460,7 @@ def _weak_scale(plan, sc, *, germ, phi, chi, psi, base, vectorized, lost, keep, 
                 en_r = 0.5 * (_U * (Rp * adc + Rc * adp) + _U * _U * Rp * Rc)
                 rac["th"][lo:hi] += om * (_U * (Rp * ac + adp * Rc))
                 rac["en"][lo:hi] += om * en_r
+                rac["en1"][lo:hi] += om * (0.5 * _U * (Rp * adc + Rc * adp))
                 rac["fo"][lo:hi] += om * (4.0 * _U * Rp * adp * adp * adp)
                 if psi is not None:
                     rac["tv"][lo:hi] += om * (2.0 * en_r * np.maximum(np.abs(sY), np.abs(sT)))
@@ -2472,24 +2510,35 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
     ``method="quadrature"``: the tensor product of the Gauss rules of the law and of the noise (``nodes`` per
     coordinate of both, at least 2; by default, the noise has the nodes of :func:`emergence` for the total dimension,
     20 in two dimensions and fewer beyond, and the law as many more as 10⁵ points in all allow, up to 200 per
-    coordinate: the integral over the law dominates the error, and Gauss–Hermite converges slowly for functions with
-    poles near the real axis, such as tanh), checked at the largest scale with half the nodes. ``method="sampling"``: ``n_samples`` draws of Y (``seed``: the same draws at every
-    scale), with antithetic pairs (z, −z) for a symmetric noise, the noise integrated by its Gauss rule for each Y for
-    an asymmetric noise that has one (the term of order √s of the theoretical bracket has a random coefficient, which
-    a regression on z cannot remove; at most 1 000 nodes of the noise, else plain means), and plain means otherwise
-    (a noise given by a sampler, a germ given by a sampler, a germ without noise: the standard error of the biases
-    then grows as 1/√s). At least 400 draws for the normal, uniform, signs and discrete laws of Y with a symmetric
-    noise of the library, the noise integrated for each Y, or no noise; 10⁴ otherwise. ``"auto"`` chooses the
-    quadrature whenever the law and the noise have rules of at most 10⁵ points in all, the sampling otherwise. A
-    germ without noise and without a declared expansion (a discontinuous one, such as a graduation) is sampled only;
-    so is a germ given by a sampler (:meth:`Germ.from_sampler`). A :class:`RandomFunction` is not accepted.
+    coordinate (150 for the exponential law): the integral over the law dominates the error, and Gauss–Hermite
+    converges slowly for functions with poles near the real axis, such as tanh), checked at the largest scale with
+    half the nodes (from 4 nodes per coordinate on; below, a warning says that the rule is not checked). **The
+    quadrature assumes φ, χ and ψ smooth**: on a function with a corner or a jump (``abs``, an indicator) it is wrong
+    without a warning of the check, because once √s times the noise falls below the spacing of the nodes of the law
+    the rule no longer sees the corner and the brackets fall to 0 (an observed order far above that of the expansion
+    is then warned); use the sampling for such functions.
+
+    ``method="sampling"``: ``n_samples`` draws of Y (``seed``: the same draws at every scale; with pairs,
+    2·``n_samples`` perturbed points), with antithetic pairs (z, −z) for a symmetric noise, the noise integrated by
+    its Gauss rule for each Y for an asymmetric noise that has one (the term of order √s of the theoretical bracket has
+    a random coefficient, which a regression on z cannot remove; ``nodes`` of the noise, by default 20 in dimension 1,
+    at most 1 000 nodes in all, else plain means; this rule is not checked with half the nodes), and plain means
+    otherwise (a noise given by a sampler, a germ given by a sampler, a germ without noise: the standard error of the
+    biases then grows as 1/√s). At least 400 draws for the normal, uniform, signs and discrete laws of Y with a
+    symmetric noise of the library, the noise integrated for each Y, or no noise; 10⁴ otherwise. The standard errors
+    of ``fourth`` are not reliable at small numbers of draws (heavy tails). ``"auto"`` chooses the quadrature whenever
+    the law and the noise have rules of at most 10⁵ points in all and of at least 4 nodes per coordinate (so that the
+    check can run), the sampling otherwise. A germ without noise and without a declared expansion (a discontinuous
+    one, such as a graduation) is sampled only; so is a germ given by a sampler (:meth:`Germ.from_sampler`). A
+    :class:`RandomFunction` is not accepted. φ, χ and ψ receive copies of the points: one that changes its argument
+    changes nothing else.
 
     The limits are extrapolated, their indicators computed, and under sampling the extrapolation kept or not, as in
     :func:`emergence`; without a declared expansion, the smallest scale of a second sequence (× 0.618) checks the
-    limits. Warnings (:class:`~errorcalculus.LimitWarning`): the quadrature check, the increments lost in x +
-    increment, a floor of rounding, an observed order below that of the expansion, and the kurtosis of the samples,
-    for the theoretical and practical biases and the energy. A number is not a proof: a bracket that converges for
-    some φ, χ does not show (H1)–(H3), nor that the form is closable.
+    limits. Warnings (:class:`~errorcalculus.LimitWarning`): the quadrature check, a rule not checked, the increments
+    lost in x + increment, a floor of rounding, an observed order below that of the expansion or far above it, and the
+    kurtosis of the samples, for the theoretical and practical biases and the energy. A number is not a proof: a
+    bracket that converges for some φ, χ does not show (H1)–(H3), nor that the form is closable.
     """
     if isinstance(phi, RandomFunction) or isinstance(chi, RandomFunction):
         raise InputError("weak_limits does not take a RandomFunction (use emergence for a random simulator)")
@@ -2550,7 +2599,7 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
             if not law.is_discrete:
                 _, size_z = sizes(nx, nz)
                 more = int(math.floor((_MAX_NODES / size_z) ** (1.0 / law.dim) + 1e-9))
-                nx = max(nx, min(_LAW_NODES, more))
+                nx = max(nx, min(_LAW_NODES_KIND.get(law._kind, _LAW_NODES), more))
         size_l, size_z = sizes(nx, nz)
         return (nx, nz), size_l * size_z, cont
 
@@ -2560,8 +2609,16 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
         chosen = "sampling"
     else:
         n_rule, size, cont = rule_size(nodes)
+        checked = all(n >= _MIN_CHECKED_NODES for n, c in zip(n_rule, (not law.is_discrete,
+                                                                      noise is not None and not noise.is_discrete))
+                      if c)
         if method == "auto":
-            chosen = "quadrature" if size <= _MAX_NODES else "sampling"
+            # a rule that the check with half the nodes cannot test (3 nodes per coordinate from dimension 5 on) may
+            # be wrong by a large amount with a tiny indicator: sample instead
+            chosen = "quadrature" if size <= _MAX_NODES and checked else "sampling"
+            if size <= _MAX_NODES and not checked:
+                notes.append("auto: the quadrature would have fewer than 4 nodes per coordinate, which the check with "
+                             "half the nodes cannot test: sampling instead")
         else:
             chosen = method
         if chosen == "quadrature" and size > _MAX_NODES:
@@ -2576,10 +2633,10 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
     def base_values(plan):
         nonlocal n_eval
         Yl = _layout(plan.Y, germ.dim)
-        b = {"phi": _evaluate(phi, germ, Yl, vectorized), "chi": _evaluate(chi, germ, Yl, vectorized)}
+        b = {"phi": _evaluate(phi, germ, Yl.copy(), vectorized), "chi": _evaluate(chi, germ, Yl.copy(), vectorized)}
         n_eval += 2 * plan.U
         if psi is not None:
-            b["psi"] = _evaluate(psi, germ, Yl, vectorized)
+            b["psi"] = _evaluate(psi, germ, Yl.copy(), vectorized)
             n_eval += plan.U
         for k, v in b.items():
             if not np.all(np.isfinite(v)):
@@ -2664,7 +2721,7 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
         else:
             mean = (lambda u: _sum_or_inf(u) / pl.U / sc)
         means = {k: mean(u) for k, u in acc.items()}
-        rnd = {k: mean(u) for k, u in rac.items()}
+        rnd = {k: mean(u) for k, u in rac.items() if k != "en1"}
         if not all(math.isfinite(v) for v in means.values()):
             raise NonFiniteError(f"the brackets overflow at scale {sc:.3g}: rescale phi or chi, or use smaller scales")
         return means, acc, rnd, kp
@@ -2681,8 +2738,9 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
         n_min = min(n for n, c in zip(n_rule, (not law.is_discrete, noise is not None and not noise.is_discrete)) if c) \
             if cont else 0
         if cont and n_min < _MIN_CHECKED_NODES:
-            notes.append(f"quadrature: {n_min} nodes per coordinate, not checked (the check with half the nodes needs "
-                         f"at least {_MIN_CHECKED_NODES})")
+            warn.append(f"quadrature: {n_min} nodes per coordinate, not checked (the check with half the nodes needs "
+                        f"at least {_MIN_CHECKED_NODES}); the integral over the law may be wrong by much more than "
+                        "the indicator: use more nodes, or method='sampling'")
         elif cont:
             half_plan = quadrature_plan((n_rule[0] // 2, n_rule[1] // 2))
             half, _, _, _ = run(float(s[0]), pl=half_plan, bs=base_values(half_plan))
@@ -2741,7 +2799,9 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
             gap = abs(vals[k][-1] - last2[k])
             tol = 2.0 * abs(vals[k][-1] - vals[k][-2]) + 4.0 * (rnds[k][-1] + rnd2[k])
             if sampled:
-                tol += 4.0 * math.hypot(ses[k][-1], _stderr(acc2[k] / (float(s[-1]) * _SECOND_SEQUENCE), 1))
+                # the same draws at both scales: the standard error of the difference, unit by unit
+                diff = rows[-1][1][k] / float(s[-1]) - acc2[k] / (float(s[-1]) * _SECOND_SEQUENCE)
+                tol += 4.0 * _stderr(diff, 1)
             if name in _WEAK_PRINCIPAL and gap > tol:
                 warn.append(f"{name}: the two sequences of scales disagree ({vals[k][-1]:.6g} and {last2[k]:.6g}): the "
                             "limit may not exist")
@@ -2772,6 +2832,13 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
                     else "not positive: the values do not converge")
             warn.append(f"{name}: the observed order {o.order:.3g} is {what}; the scales may not yet be in the "
                         "asymptotic regime, or φ, χ may not be smooth enough; the limit is not reliable")
+        elif o.resolved and expansion is not None and o.order > expected + _FAST_ORDER:
+            hint = (" Under quadrature, a corner or a jump of φ or χ is no longer seen by the rule of the law once "
+                    "√s times the noise falls below the spacing of its nodes, and the brackets fall to 0: use "
+                    "method='sampling'." if chosen == "quadrature" else "")
+            warn.append(f"{name}: the observed order {o.order:.3g} is far above the order {expected:g} of the declared "
+                        f"expansion; the brackets fall faster than the germ allows, and the limit is not reliable."
+                        + hint)
 
     for msg in warn:
         warnings.warn(msg, LimitWarning, stacklevel=2)
@@ -2783,34 +2850,41 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
     limits["symmetric"] = -limits["energy"]
     errors["symmetric"] = errors["energy"]
     orders["symmetric"] = orders["energy"]
-    stderrs = {}
+    stderrs, limit_stderrs = {}, {}
     if sampled:
         stderrs = {n: ses[_WEAK_KEYS[n]].copy() for n in _WEAK_KEYS if _WEAK_KEYS[n] in keys}
-        stderrs["symmetric"] = stderrs["energy"]
+        stderrs["symmetric"] = stderrs["energy"].copy()
+        limit_stderrs = {n: float(kept_se[n]) for n in _WEAK_KEYS if _WEAK_KEYS[n] in keys}
+        limit_stderrs["symmetric"] = limit_stderrs["energy"]
+    errors = {n: float(v) for n, v in errors.items()}
     order_names = [n for n in _WEAK_NAMES if n in table_values]
     for n in order_names:
         if not (math.isfinite(limits[n]) and math.isfinite(errors[n])):
             raise NonFiniteError(f"the {n} limit or its indicator is not finite (overflow); rescale the problem")
-    for d_ in (table_values, errors, orders, stderrs):
+    for d_ in (table_values, errors, orders, stderrs, limit_stderrs):
         for k in list(d_):
             if k not in order_names:
                 del d_[k]
-    ordered = (lambda d_: MappingProxyType({n: d_[n] for n in order_names if n in d_}))
-    return WeakLimits(scales=s.copy(), table_values=ordered(table_values), theoretical=float(limits["theoretical"]),
+    ordered = (lambda d_: _FrozenMap({n: d_[n] for n in order_names if n in d_}))
+    scales_out = s.copy()
+    scales_out.setflags(write=False)
+    return WeakLimits(scales=scales_out, table_values=ordered(table_values), theoretical=float(limits["theoretical"]),
                       practical=float(limits["practical"]), symmetric=float(limits["symmetric"]),
                       singular=float(limits["singular"]), energy=float(limits["energy"]),
                       theoretical_variance=(float(limits["theoretical_variance"]) if psi is not None else None),
                       practical_variance=(float(limits["practical_variance"]) if psi is not None else None),
                       fourth=float(limits["fourth"]), errors=ordered(errors), orders=ordered(orders),
-                      stderrs=ordered(stderrs), method=chosen, n_evaluations=int(n_eval), notes=tuple(notes),
+                      stderrs=ordered(stderrs), limit_stderrs=ordered(limit_stderrs), method=chosen, n_evaluations=int(n_eval), notes=tuple(notes),
                       _kept=tuple(r[3] for r in rows) if keep_samples else None)
 
 
 # ======================================================================================================================
 # Finite forms and the Ornstein–Uhlenbeck semigroup
 # ======================================================================================================================
-_FINITE_NODES = 40              # Gauss–Hermite nodes per coordinate of finite_form in dimension 1 (fewer beyond)
+_FINITE_NODES = 80              # Gauss–Hermite nodes per coordinate of finite_form in dimension 1 (fewer beyond)
+_OU_NODES = 40                  # Gauss–Hermite nodes per coordinate of ou_semigroup up to dimension 3 (fewer beyond)
 _FINITE_CHECK = 1e-6            # relative gap between n and n/2 nodes above which finite_form warns
+_TINY = 2.0 ** -1022            # the smallest normal number: the time of a Mehler coupling is at least this
 
 
 def _positive(value, name) -> float:
@@ -2844,8 +2918,9 @@ class MehlerGauge:
 
     @classmethod
     def _make(cls, tau) -> MehlerGauge:
-        if not (math.isfinite(tau) and tau > 0.0):
-            raise InputError("the time of the coupling must be positive and finite")
+        if not (math.isfinite(tau) and tau >= _TINY):
+            raise InputError(f"the coupling is degenerate: its time τ = {tau!r} is not a positive normal number "
+                             "(the scale, the time or the noise variance is too small, or infinite)")
         self = object.__new__(cls)
         object.__setattr__(self, "_tau", float(tau))
         return self
@@ -2860,7 +2935,9 @@ class MehlerGauge:
         return (MehlerGauge.from_tau, (self._tau,))
 
     def __eq__(self, other):
-        return isinstance(other, MehlerGauge) and other._tau == self._tau
+        if not isinstance(other, MehlerGauge):
+            return NotImplemented
+        return other._tau == self._tau
 
     def __hash__(self):
         return hash(("MehlerGauge", self._tau))
@@ -2931,12 +3008,17 @@ def finite_form(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto", node
     ℰ_τ[T∘f] ≤ ℰ_τ[f] for T 1-Lipschitz, at every τ; on the normalised Hermite polynomials,
     ℰ_τ[h_q] = (1 − e^{−qτ/2})/τ. A sup over a finite grid of τ does not decide whether f is in the domain.
 
-    ``method="quadrature"``: Gauss–Hermite in X and Z (``nodes`` per coordinate: 40 in dimension 1, fewer beyond, at
-    most 10⁵ points), recomputed with half the nodes: a ``LimitWarning`` when the two differ by more than 1e-6
-    relatively. Gauss quadrature assumes a smooth f: on ``abs`` it is wrong by 1 to 4 % with 40 nodes, and the check
-    does not always see it (at τ = 0.001, 20, 40 and 80 nodes agree on a value 1.4 % too large); use ``method="sampling"`` (``n_samples`` draws of
-    (X, Z), ``seed``) for a function with a corner. ``"auto"``: the quadrature, when it has at most 10⁵ points.
-    ``f`` and ``g`` receive the points with their axis last ((N,) in dimension 1, (dim, N) otherwise).
+    ``method="quadrature"``: Gauss–Hermite in X and Z (``nodes`` per coordinate: 80 in dimension 1, fewer beyond, at
+    most 10⁵ points), recomputed with half the nodes (from 4 nodes on; below, a ``LimitWarning`` says that the rule is
+    not checked): a ``LimitWarning`` when the two differ by more than 1e-6 relatively, beyond the rounding. Gauss
+    quadrature assumes a smooth f: on ``abs`` it is wrong by 1 to 2 % with 80 nodes, and the check does not always see
+    it (at τ = 0.001, 20, 40 and 80 nodes agree on a value 1.4 % too large); use ``method="sampling"``
+    (``n_samples`` draws of (X, Z), ``seed``) for a function with a corner. ``"auto"``: the quadrature, when it has at
+    most 10⁵ points and at least 4 nodes per coordinate (up to dimension 4 by default); the sampling otherwise, with a
+    ``LimitWarning`` that gives its standard error. A ``LimitWarning`` also when the increments of the coupling are
+    lost in x + increment, or when the rounding indicator of the differences is not small against the value (a τ too
+    small for the points of the law in double precision). ``f`` and ``g`` receive the points with their axis last
+    ((N,) in dimension 1, (dim, N) otherwise).
     """
     if not callable(f) or (g is not None and not callable(g)):
         raise InputError("f and g must be callables")
@@ -2954,21 +3036,47 @@ def finite_form(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto", node
     n = nodes if nodes is not None else min(_FINITE_NODES, max(_MIN_NODES, int(math.floor(
         _MAX_NODES ** (1.0 / (2 * dim)) + 1e-9))))
     size = n ** (2 * dim)
-    chosen = method if method != "auto" else ("quadrature" if size <= _MAX_NODES else "sampling")
+    why_sampled = None
+    if method == "auto":
+        if size > _MAX_NODES:
+            why_sampled = f"{size} points in the tensor product of {n} nodes per coordinate, more than {_MAX_NODES}"
+        elif n < _MIN_CHECKED_NODES:
+            why_sampled = (f"{n} nodes per coordinate, which the check with half the nodes cannot test (dimension "
+                           f"{dim})")
+        chosen = "sampling" if why_sampled else "quadrature"
+    else:
+        chosen = method
 
     def energy(plan):
         Yl = _layout(plan.Y, dim)
-        base = {"phi": _evaluate(f, germ, Yl, True), "chi": _evaluate(gg, germ, Yl, True)}
+        base = {"phi": _evaluate(f, germ, Yl.copy(), True), "chi": _evaluate(gg, germ, Yl.copy(), True)}
         for v in base.values():
             if not np.all(np.isfinite(v)):
                 raise NonFiniteError("f or g is not finite at some points of the law")
-        acc, _, _, _ = _weak_scale(plan, t, germ=germ, phi=f, chi=gg, psi=None, base=base, vectorized=True, lost={},
-                                   keep=False, chunk=_CHUNK)
+        lost = {}
+        acc, rac, _, _ = _weak_scale(plan, t, germ=germ, phi=f, chi=gg, psi=None, base=base, vectorized=True,
+                                     lost=lost, keep=False, chunk=_CHUNK)
+        if plan.W is not None:
+            mean_ = (lambda a: _sum_or_inf(plan.W * a))
+        else:
+            mean_ = (lambda a: _sum_or_inf(a) / plan.U)
         u = acc["en"]
-        v = (_sum_or_inf(plan.W * u) if plan.W is not None else _sum_or_inf(u) / plan.U) / t
+        v = mean_(u) / t
         if not math.isfinite(v):
             raise NonFiniteError("the finite form overflows: rescale f or g")
-        return v
+        se = None if plan.W is not None else _stderr(u / t, 1)
+        return v, mean_(rac["en"]) / t, mean_(rac["en1"]) / t, lost, se
+
+    def rounding(v, rnd1, lost):
+        if lost:
+            return (f"finite_form: increments of the coupling are lost in x + increment at τ = {t:.3g}: the points "
+                    "of the law are too large for them in double precision, and the form misses them; use a larger "
+                    "τ, or centre the law")
+        if rnd1 > _FINITE_CHECK * abs(v):
+            return (f"finite_form: the rounding indicator {rnd1:.3g} is not small against the value {v:.6g} at "
+                    f"τ = {t:.3g}: the differences f(X̃) − f(X) keep few digits in double precision; use a larger τ, "
+                    "or centre the law")
+        return None
 
     def plan_of(k):
         Yn, Wy = law.nodes(k)
@@ -2977,46 +3085,73 @@ def finite_form(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto", node
         return _WeakPlan(np.repeat(Yn, mz, axis=1), Z=np.tile(Zn, (1, my)), W=np.repeat(Wy, mz) * np.tile(Wz, my),
                          mode="quadrature")
 
+    msgs = []
     if chosen == "quadrature":
         if size > _MAX_NODES:
             raise InputError(f"{size} points in the tensor product (at most {_MAX_NODES}): use fewer nodes, or "
                              "method='sampling'")
-        val = energy(plan_of(n))
-        if n // 2 >= 1 and n >= _MIN_CHECKED_NODES:
-            half = energy(plan_of(n // 2))
-            if abs(half - val) > _FINITE_CHECK * max(abs(val), abs(half)):
-                warnings.warn(f"finite_form: {n} and {n // 2} nodes per coordinate differ by {abs(half - val):.3g} "
-                              f"({abs(half - val) / max(abs(val), abs(half)):.2g} relatively): f or g may not be smooth "
-                              "enough for Gauss quadrature; use method='sampling'", LimitWarning, stacklevel=2)
-        return float(val)
-    if n_samples < _WEAK_MIN_SAMPLES_LIGHT:
-        raise InputError(f"n_samples must be at least {_WEAK_MIN_SAMPLES_LIGHT} under sampling")
-    s_y, s_z = _seed_sequence(seed).spawn(2)
-    U = int(n_samples)
-    Y = law.sample(U, rng=np.random.default_rng(s_y))
-    Z = Law.normal(dim=dim).sample(U, rng=np.random.default_rng(s_z))
-    return float(energy(_WeakPlan(Y, Z=Z, mode="plain")))
+        val, rnd, rnd1, lost, _ = energy(plan_of(n))
+        msg = rounding(val, rnd1, lost)
+        if msg:
+            msgs.append(msg)
+        if n < _MIN_CHECKED_NODES:
+            msgs.append(f"finite_form: {n} nodes per coordinate, not checked (the check with half the nodes needs at "
+                        f"least {_MIN_CHECKED_NODES}); the value may be wrong by much: use more nodes, or "
+                        "method='sampling'")
+        else:
+            half, rnd_h, _, _, _ = energy(plan_of(n // 2))
+            gap = abs(half - val)
+            if gap > _FINITE_CHECK * max(abs(val), abs(half)) + 4.0 * (rnd + rnd_h):
+                msgs.append(f"finite_form: {n} and {n // 2} nodes per coordinate differ by {gap:.3g} "
+                            f"({gap / max(abs(val), abs(half)):.2g} relatively): f or g may not be smooth enough for "
+                            "Gauss quadrature; use method='sampling'")
+    else:
+        if n_samples < _WEAK_MIN_SAMPLES_LIGHT:
+            raise InputError(f"n_samples must be at least {_WEAK_MIN_SAMPLES_LIGHT} under sampling")
+        s_y, s_z = _seed_sequence(seed).spawn(2)
+        U = int(n_samples)
+        Y = law.sample(U, rng=np.random.default_rng(s_y))
+        Z = Law.normal(dim=dim).sample(U, rng=np.random.default_rng(s_z))
+        val, rnd, rnd1, lost, se = energy(_WeakPlan(Y, Z=Z, mode="plain"))
+        if why_sampled:
+            msgs.append(f"finite_form: sampling instead of the quadrature ({why_sampled}): the value has a standard "
+                        f"error of {se:.3g}" + (f" ({se / abs(val):.2g} relatively)" if val != 0 else "")
+                        + "; give method='sampling' to silence this warning")
+        msg = rounding(val, rnd1, lost)
+        if msg:
+            msgs.append(msg)
+    for m in msgs:
+        warnings.warn(m, LimitWarning, stacklevel=2)
+    return float(val)
 
 
-def ou_semigroup(f, *, tau, at, nodes=40) -> float:
+def ou_semigroup(f, *, tau, at, nodes=None) -> float:
     """P_τ f(x) = E f(e^{−τ/2} x + √(1 − e^{−τ}) Z), Z ~ N(0, I), the Ornstein–Uhlenbeck (Mehler) semigroup of the
     reduced normal law, at the point ``at`` (a number, or a vector), by Gauss–Hermite quadrature (``nodes`` per
-    coordinate, at most 10⁵ in all). ``tau``: a positive number or a :class:`MehlerGauge`. On the normalised Hermite
-    polynomials P_τ h_q = e^{−qτ/2} h_q. ``f`` receives the points with their axis last."""
+    coordinate, at least 2: by default 40 up to dimension 3, fewer beyond; at most 10⁵ points in all). ``tau``: a
+    positive number or a :class:`MehlerGauge`. On the normalised Hermite polynomials P_τ h_q = e^{−qτ/2} h_q. ``f``
+    receives the points with their axis last."""
     if not callable(f):
         raise InputError("f must be a callable")
     t = _tau_of(tau)
     if isinstance(at, bool):
         raise InputError("at must be a number or a vector of numbers")
     try:
-        x = np.array(at, dtype=float).reshape(-1)
+        x = np.array(at, dtype=float)
     except (TypeError, ValueError) as exc:
         raise InputError("at must be a number or a vector of numbers") from exc
+    if x.ndim > 1:
+        raise InputError("at must be a number or a vector of numbers (one point)")
+    x = x.reshape(-1)
     if x.size == 0 or not np.all(np.isfinite(x)):
         raise InputError("at must be finite (a number, or a vector of numbers)")
-    if isinstance(nodes, bool) or not isinstance(nodes, numbers.Integral) or nodes < 1:
-        raise InputError("nodes must be a positive integer")
     d = x.size
+    if nodes is None:
+        nodes = min(_OU_NODES, max(_MIN_NODES, int(math.floor(_MAX_NODES ** (1.0 / d) + 1e-9))))
+    if isinstance(nodes, bool) or not isinstance(nodes, numbers.Integral) or nodes < 2:
+        raise InputError("nodes must be an integer of at least 2 (per coordinate)")
+    if int(nodes) ** d > _MAX_NODES:
+        raise InputError(f"{int(nodes) ** d} points (at most {_MAX_NODES}): use fewer nodes")
     Z, W = Law.normal(dim=d).nodes(int(nodes))
     with np.errstate(all="ignore"):
         Xt = math.exp(-0.5 * t) * x[:, None] + math.sqrt(-math.expm1(-t)) * Z
