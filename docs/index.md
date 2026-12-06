@@ -13,10 +13,12 @@ A[F] = \sum_i \partial_i F\, A[x_i] + \tfrac12 \sum_{i,j} \partial_{ij} F\, \Gam
 $$
 
 ```{note}
-Version 0.1.5 is an alpha release of the first layer of the library (finite dimension). The second layer,
-`errorcalculus.limits` (from an error germ to Γ and A, {doc}`tutorial-limits`), and the certified mode are in
-development and are not part of 0.1.5. The API of the 0.x series is not stable: names and signatures may still change,
-and every change is listed in the {doc}`changelog`.
+Version 0.2.0 is an alpha release with two layers: the calculus in finite dimension, with a certified mode
+(`Model(certified=True)`: each output the floating-point number nearest to the exact value of its rule), and the
+limits, `errorcalculus.limits` (from an error germ to Γ and A as the scale goes to 0, {doc}`tutorial-limits`;
+the averaged biases and the energy, {doc}`four-biases`), whose API is provisional: published for the first time, it
+may still change in a minor version, with a migration note. The API of the 0.x series is not stable: names and
+signatures may still change, and every change is listed in the {doc}`changelog`.
 ```
 
 ```{toctree}

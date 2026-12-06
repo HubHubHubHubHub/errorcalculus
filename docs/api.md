@@ -77,7 +77,7 @@ ufuncs (`np.exp`, …, `np.arctan2`, `np.hypot`, and the arithmetic ufuncs) are 
 .. autofunction:: errorcalculus.compare.taylor2_variance
 ```
 
-## Limits (layer 2, in development)
+## Limits (layer 2, provisional API)
 
 **Provisional API (0.2).** This module is published for the first time. Its indicators are estimates and numerical
 diagnostics, not certified bounds. Until the API review announced for 1.0, a minor version may change exception types

@@ -80,6 +80,9 @@ print(q.gamma, e.gamma)         # 0.08087921354109989 0.08087921354110247
 print(q.bias, e.bias)           # 0.05362560368285116 0.05362560368279756
 ```
 
+The limits of `emergence` agree with the first layer to about twelve digits here; their last digits come from
+quadrature and extrapolation, and they can differ from one machine to another with its mathematical library.
+
 ## 4. Checking a germ
 
 {func}`~errorcalculus.limits.check_germ` checks at a point the three conditions that the library asks of an error

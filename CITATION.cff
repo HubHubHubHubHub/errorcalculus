@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use errorcalculus, please cite it as below."
 title: "errorcalculus: Bouleau's error calculus for Python"
 type: software
-version: 0.1.5
-date-released: 2026-12-05
+version: 0.2.0
+date-released: 2026-12-06
 authors:
   - family-names: Rabiet
     given-names: Victor
@@ -16,7 +16,8 @@ abstract: >-
   order, biases (A) through computations, following the error calculus of
   N. Bouleau: explicit first- or second-order models, correlated inputs, NumPy
   arrays, linear algebra, user functions, the bias operator and its transport,
-  and a comparison with sigma points, Monte Carlo and second-order Taylor moments.
+  a comparison with sigma points, Monte Carlo and second-order Taylor moments, a
+  certified mode, and the limits from an error germ to (Γ, A) as the scale goes to 0.
 keywords:
   - error calculus
   - uncertainty propagation

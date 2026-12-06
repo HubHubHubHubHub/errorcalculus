@@ -12,8 +12,9 @@ F♯   = Σᵢ ∂ᵢF · xᵢ♯                                    (the "sharp
 A[F] = Σᵢ ∂ᵢF A[xᵢ] + ½ Σᵢⱼ ∂ᵢⱼF Γ[xᵢ, xⱼ]
 ```
 
-> **Status: 0.1.5, alpha.** This is the first layer of the library (finite dimension). The API of the 0.x series is
-> not stable: names and signatures may still change, and every change is listed in the [changelog](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/CHANGELOG.md).
+> **Status: 0.2.0, alpha.** Two layers: the calculus in finite dimension, with a certified mode, and the limits
+> (`errorcalculus.limits`, from an error germ to Γ and A; its API is provisional). The API of the 0.x series is not
+> stable: names and signatures may still change, and every change is listed in the [changelog](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/CHANGELOG.md).
 
 ## Install
 
@@ -46,11 +47,17 @@ print(f.summary(scale=1.0))         # ... (bias assumed zero for: y)
 In a first-order model, asking for a bias raises `FirstOrderError` instead of returning 0 or `None`: Gauss's calculus
 excludes biases by construction, and the library says so.
 
-## What is in 0.1
+## What is in 0.2
+
+Layer 1, the calculus in finite dimension:
 
 - `Model`, `Quantity`, `QuantityArray`: independent and correlated inputs (Cholesky, or a spectral factorisation for
   singular covariances), NumPy arrays of quantities, 23 elementary functions with their domain rules, linear algebra
   (`errorcalculus.linalg.solve`, `inv`, `det`);
+- a certified mode, `Model(certified=True)`: each output of a certified operation (the value, each coefficient of the
+  sharp, the bias) is the floating-point number nearest to the exact value of its rule, computed on integers; the
+  arithmetic, `sum`, `mean`, `@`, the elementary functions and the powers listed in guarantee G41, `wrap` given its
+  derivatives and `linalg` are certified, and any other operation raises `UncertifiedError`;
 - user functions: `wrap` (with given or numerical derivatives, checked by step halving) and `sensitivities` (exact
   gradient and Hessian);
 - readings: `gamma`, `covariance_matrix`, `correlation_matrix`, `contributions` (of the error variance, and of the
@@ -60,7 +67,18 @@ excludes biases by construction, and the library says so.
 - `compare_methods`: the same model computed by several methods (error calculus, first order, sensitivities, sigma
   points, Monte Carlo, second-order Taylor moments), side by side.
 
-Every guarantee is tested; the register of the 24 guarantees, each with its test file, is
+Layer 2, the limits (`errorcalculus.limits`, provisional API), after N. Bouleau, *The Mathematics of Errors*
+(section 11.1):
+
+- laws of the error and error germs (`Law`, `Germ`, `additive`, `mehler`, `Germ.from_inputs`, `Germ.from_sampler`);
+- `emergence`: the quotients E[Δ]/s and E[Δ²]/s at each scale, by Gauss quadrature or by sampling, and their limits
+  Γ and A as s → 0, with error indicators, the measured order of convergence and a rounding indicator;
+- `check_germ`: the conditions of an error germ at a point and its regime (strongly random, weakly random,
+  negligible); `RandomFunction` for a random simulator;
+- `weak_limits`: the theoretical, practical, symmetric and singular biases and the energy, averaged over a law of x;
+  `finite_form`, `ou_semigroup` and `MehlerGauge` for the Ornstein–Uhlenbeck semigroup.
+
+Every guarantee is tested; the register of the 41 guarantees, each with its test file, is
 [docs/GUARANTEES.md](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/docs/GUARANTEES.md).
 
 ## Relation to other libraries

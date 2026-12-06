@@ -3,11 +3,20 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
-## Unreleased
+## 0.2.0 — 2026-12-06
+
+This version adds the second layer of the library, `errorcalculus.limits`, and a certified mode for the first.
+
+**Provisional API (0.2).** `errorcalculus.limits` is published for the first time. Its indicators are estimates and
+numerical diagnostics, not certified bounds. Until the API review announced for 1.0, a minor version may change
+exception types for unsupported combinations, default values, the strings of `method`, which conditions are notes and
+which are warnings, and the thresholds of `check_germ` and of the rejection of an extrapolation; this changelog will
+say so, with a migration note. Germs are not picklable in this version. Numerical results are covered by the
+guarantees G25–G40; names of functions and of result fields are not expected to change.
 
 ### Added
 
-- `errorcalculus.limits` (layer 2, in development): from an error germ to (Γ, A), after N. Bouleau, *The Mathematics
+- `errorcalculus.limits` (layer 2): from an error germ to (Γ, A), after N. Bouleau, *The Mathematics
   of Errors*, section 11.1. Laws of the error (`Law`: normal, uniform, exponential, signs, sigma points, discrete, or
   given by a sampler), germs (`Germ`, `additive`, `mehler`, and `Germ.from_inputs`, the germ of the inputs of a
   model), `emergence` by Gauss quadrature (the quotients E[Δ]/s and E[Δ²]/s at each scale, their limits extrapolated
@@ -116,6 +125,15 @@ signatures, and says so below.
 - Certified mode with NumPy older than 1.25: `linalg.solve` with the bias, on inputs that carry no source of error,
   raised `TypeError`, and `@` over an empty inner axis could too; these empty sums are now exact zeros, whatever the
   NumPy version. Other results are unchanged, bit for bit.
+
+### Known limitations
+
+- `errorcalculus.limits`: the error indicators are estimates, not bounds (see the guarantees). Under the Mehler germ
+  at a point far from the mean of its law (a drift s·|x − m|/2 that is not small at the given scales), A can be
+  wrong with a small indicator and without a warning (measured: 77 of 772 such cases, at |x − m| from 10⁶ σ); in that
+  regime lost increments are not warned either. A warning is planned for a minor version.
+- The averaged brackets of `weak_limits` under sampling, at the smallest number of draws admitted, have
+  underestimated standard errors for test functions with a heavy tail under the law (see the guarantees).
 
 ## 0.1.5 — 2026-12-05
 
