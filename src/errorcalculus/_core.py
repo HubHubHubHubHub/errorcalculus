@@ -633,8 +633,10 @@ def _num(m: Model, o) -> float:
     fraction would be rounded before the operation, which rounds again)."""
     f = float(o)
     if m._cert:
+        if not _isfinite(f):
+            raise NonFiniteError(f"certified mode: the operand {o!r} is not finite")
         v = o.item() if isinstance(o, np.generic) else o
-        if not (f == v or f != f):
+        if f != v:
             raise UncertifiedError(f"certified mode: the operand {o!r} is not a floating-point number; it would be "
                                    "rounded twice")
     return f

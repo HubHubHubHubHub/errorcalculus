@@ -22,6 +22,7 @@ from ._core import (
     _apply_binary,
     _apply_unary,
     _is_number,
+    _isfinite,
     _new,
     contributions,
 )
@@ -536,11 +537,17 @@ def _as_qa(o, m: Model) -> QuantityArray:
     if raw.dtype.kind not in "biuf":  # complex, strings, objects: not supported, never truncated
         raise UnsupportedOperationError(f"unsupported operand of dtype {raw.dtype} (real numbers only)")
     v = raw.astype(float)
-    if m._cert and raw.dtype.kind in "iu" and v.size and not np.all(np.abs(v) <= 2.0**53):
-        for f, i in zip(v.ravel().tolist(), raw.ravel().tolist()):
-            if f != i:
-                raise UncertifiedError(f"certified mode: the operand {i!r} is not a floating-point number; it would "
-                                       "be rounded twice")
+    if m._cert and v.size:
+        if raw.dtype.kind in "iu" and not np.all(np.abs(v) < 2.0**53):  # 2^53 + 1 rounds to 2^53: strict bound
+            for f, i in zip(v.ravel().tolist(), raw.ravel().tolist()):
+                if f != i:
+                    raise UncertifiedError(f"certified mode: the operand {i!r} is not a floating-point number; it "
+                                           "would be rounded twice")
+        if raw.dtype.kind == "f" and raw.dtype.itemsize > 8 and not np.all(v.astype(raw.dtype) == raw):
+            raise UncertifiedError("certified mode: an operand of extended precision is not a floating-point number "
+                                   "of double precision; it would be rounded twice")
+        if not np.all(np.isfinite(v)):
+            raise NonFiniteError("certified mode: an operand is not finite")
     sh = v.shape
     bb = m._bb
     return QuantityArray._make(m, v, np.zeros(sh + (0,)), _EMPTY_IDX, np.zeros(sh) if m._order == 2 else None,
@@ -744,17 +751,19 @@ def _cert_pow(x: QuantityArray, p: np.ndarray) -> QuantityArray:
     flat = [None if P is None else P.reshape((n,) + P.shape[len(shape):]) for P in parts]
     kf = np.broadcast_to(p, shape).reshape(n)
     out = [None if P is None else np.zeros(P.shape) for P in flat]
-    for k in np.unique(kf).tolist():
+    from . import _certified
+
+    ks = [int(k) for k in np.unique(kf).tolist()]
+    _certified.check_power_budget(sum(_certified.power_bits(flat[0][kf == k], k) for k in ks if k not in (0, 1)),
+                                  "this power")
+    for k in ks:
         idx = np.flatnonzero(kf == k)
         sub = [None if P is None else P[idx] for P in flat]
-        k = int(k)
         if k == 0:                       # an exact 1: no sharp, no bias, no breakdown
             res = [np.ones(len(idx))] + [None if P is None else np.zeros(P.shape) for P in sub[1:]]
         elif k == 1:                     # x itself
             res = sub
         else:
-            from . import _certified
-
             res = _certified.power(sub, k, order2, bb)
         for o, r in zip(out, res):
             if o is not None:
@@ -921,11 +930,24 @@ def array_ufunc(ufunc, method, inputs, kwargs):
     return apply_ufunc(ufunc, inputs)
 
 
-def _scalar_operand(o):
+def _scalar_operand(o, cert: bool = False):
+    """A scalar operand of a ufunc: a Quantity, or a number as a float. When ``cert`` (an arithmetic ufunc of a
+    certified model), the number must be a floating-point number already (no rounding before the operation), and
+    finite."""
     if isinstance(o, Quantity):
         return o
     if _is_number(o):
-        return float(o)
+        v = o.item() if isinstance(o, (np.ndarray, np.generic)) else o
+        f = float(v)
+        if cert:
+            if not _isfinite(f):
+                raise NonFiniteError(f"certified mode: the operand {o!r} is not finite")
+            if f != v:
+                raise UncertifiedError(f"certified mode: the operand {o!r} is not a floating-point number; it would "
+                                       "be rounded twice")
+        return f
+    if isinstance(o, np.ndarray) and o.ndim == 0 and o.dtype == object and _is_number(o.item()):
+        return _scalar_operand(o.item(), cert)
     return None
 
 
@@ -933,7 +955,9 @@ def apply_ufunc(ufunc, operands):
     """Apply a supported ufunc to operands among quantities, quantity arrays, ndarray and numbers."""
     if ufunc is np.matmul:
         return matmul(*operands)
-    scal = [_scalar_operand(o) for o in operands]
+    cert = ufunc not in _CMP and ufunc not in (np.equal, np.not_equal) and any(
+        isinstance(o, (Quantity, QuantityArray)) and o._m._cert for o in operands)
+    scal = [_scalar_operand(o, cert) for o in operands]
     if all(s is not None for s in scal):
         return _apply_scalar(ufunc, scal)
     if ufunc in (np.equal, np.not_equal):

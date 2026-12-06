@@ -60,25 +60,41 @@ def _obj(shape) -> np.ndarray:
 def ints(V) -> _X:
     """A finite float array as integers times one power of 2, exactly (k = 0)."""
     V = np.asarray(V, dtype=float)
-    flat = V.ravel().tolist()
-    terms = []
-    E = None
-    for v in flat:
-        if v:
-            n, e = _ext._int53(v, 0)
-            t = (n & -n).bit_length() - 1             # trailing zero bits: the integers stay small
-            n >>= t
-            e += t
-            terms.append((n, e))
-            if E is None or e < E:
-                E = e
-        else:
-            terms.append((0, 0))
-    if E is None:
+    if V.size < 64:                                   # small arrays: a loop costs less than the vectorized form
+        terms = []
+        E = None
+        for v in V.ravel().tolist():
+            if v:
+                n, e = _ext._int53(v, 0)
+                t = (n & -n).bit_length() - 1         # trailing zero bits: the integers stay small
+                terms.append((n >> t, e + t))
+                if E is None or e + t < E:
+                    E = e + t
+            else:
+                terms.append((0, 0))
+        if E is None:
+            return _X(_obj(V.shape), 0, 0)
+        N = _obj(len(terms))
+        N[:] = [n << (e - E) if n else 0 for n, e in terms]
+        return _X(N.reshape(V.shape), E, 0)
+    n, e = _odd(V)
+    nz = n != 0
+    if not nz.any():
         return _X(_obj(V.shape), 0, 0)
-    N = _obj(len(flat))
-    N[:] = [n << (e - E) if n else 0 for n, e in terms]
-    return _X(N.reshape(V.shape), E, 0)
+    E = int(e[nz].min())
+    sh = np.where(nz, e - E, 0).astype(object)
+    return _X(np.left_shift(n.astype(object), sh), E, 0)
+
+
+def _odd(V: np.ndarray):
+    """Each finite float of V as n·2^e, n an odd int64 (0 for 0), vectorized and exact: frexp gives |m| in [1/2, 1),
+    m·2^53 is an integer below 2^53."""
+    m, e = np.frexp(V)
+    n = (m * 2.0**53).astype(np.int64)
+    e = e.astype(np.int64) - 53
+    low = n & -n                                       # lowest set bit (0 for 0)
+    t = np.where(n != 0, np.frexp(low.astype(float))[1] - 1, 0)
+    return n >> t, e + t
 
 
 def _pow2_column(v: list, ndim: int):
@@ -431,6 +447,24 @@ def div(x, y, order2: bool, bb: bool):
     return out
 
 
+def power_bits(v, k: int) -> int:
+    """Bits of the integers n^j that x ** k forms (n the odd integer of each element, j = |k − 2|), for the floats v:
+    the measure of the power budget, counted over the whole operation."""
+    j = k - 2 if k >= 2 else 2 - k
+    total = 0
+    for t in np.asarray(v, dtype=float).ravel().tolist():
+        if t:
+            n = abs(_ext._int53(t, 0)[0])
+            total += (n >> ((n & -n).bit_length() - 1)).bit_length()
+    return j * total
+
+
+def check_power_budget(bits: int, what: str) -> None:
+    if bits > _POW_BUDGET:
+        raise UncertifiedError(f"certified mode: {what} forms integers of more than {_POW_BUDGET} bits, beyond the "
+                               "budget of the mode")
+
+
 def power(x, k: int, order2: bool, bb: bool):
     """x^k element by element, k an integer other than 0 and 1 (x ≠ 0 when k < 0). With P = x^(k−2), Q = 1 (k ≥ 2), or
     P = 1, Q = x^(2−k) (k < 0), each output is an exact polynomial times P/Q: P (or Q) is formed per element from the odd
@@ -445,9 +479,7 @@ def power(x, k: int, order2: bool, bb: bool):
             terms.append((n >> z, e + z))
         else:
             terms.append((0, 0))
-    if sum(abs(n).bit_length() for n, _ in terms) * j > _POW_BUDGET:
-        raise UncertifiedError(f"certified mode: x ** {k} forms integers of more than {_POW_BUDGET} bits, beyond the "
-                               "budget of the mode")
+    check_power_budget(sum(abs(n).bit_length() for n, _ in terms) * j, f"x ** {k}")
     F = _obj(len(terms))
     F[:] = [n**j for n, _ in terms]
     sh = np.array([e * j for _, e in terms], dtype=object).reshape(v.shape)
@@ -503,12 +535,29 @@ def reduce(parts, axes: tuple, count: int | None = None):
         den = _D(c, 0)
     out = []
     for P in parts:
-        if P is None:
-            out.append(None)
-            continue
-        D = _dy(P)
-        out.append(_rnd(_D(np.asarray(D.N.sum(axis=axes), dtype=object), D.E), den))
+        out.append(None if P is None else _sparse_sum(np.asarray(P, dtype=float), axes, 1 if count is None else count))
     return out
+
+
+def _sparse_sum(P: np.ndarray, axes: tuple, count: int) -> np.ndarray:
+    """Σ over ``axes`` of P, divided by ``count``, each output the float nearest to the exact value; only the nonzero
+    entries are read (a sharp of n inputs on n sources is n² entries, n of them nonzero)."""
+    keep = tuple(a for a in range(P.ndim) if a not in axes)
+    shape = tuple(P.shape[a] for a in keep)
+    out = np.zeros(int(np.prod(shape)))
+    idx = np.nonzero(P)
+    if idx[0].size:
+        key = np.ravel_multi_index(tuple(idx[a] for a in keep), shape) if keep else np.zeros(idx[0].size, dtype=np.intp)
+        n, e = _odd(P[idx])
+        order = np.argsort(key, kind="stable")
+        key, n, e = key[order], n[order].tolist(), e[order].tolist()
+        starts = np.flatnonzero(np.r_[True, key[1:] != key[:-1]]).tolist() + [len(n)]
+        for a, b in zip(starts[:-1], starts[1:]):
+            E = min(e[a:b])
+            s = sum(n[i] << (e[i] - E) for i in range(a, b))
+            if s:
+                out[int(key[a])] = _rn1(s, count, E)
+    return out.reshape(shape)
 
 
 def matmul(a, b, order2: bool, bb: bool):

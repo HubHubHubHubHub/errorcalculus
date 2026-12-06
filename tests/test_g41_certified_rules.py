@@ -474,3 +474,58 @@ def test_certified_overflow_is_refused_not_infinite():
         x * x
     with pytest.raises(ec.NonFiniteError):
         m.input_array([2.0**600, 1.0], std=1.0) @ m.input_array([2.0**600, 1.0], std=1.0)
+
+
+# --- operands that are not floating-point numbers, through every path -------------------------------------------------
+_BIG = 2**53 + 1  # an integer that is not a float: rounding it first, then operating, rounds twice
+
+
+def test_certified_numpy_ufuncs_refuse_a_number_that_is_not_a_float():
+    """np.true_divide(x, c) and the other ufuncs reach the scalar engine through their own conversion of c: it must
+    not round c before the certified operation (a double rounding, wrong in the last bit)."""
+    x = ec.Model(order=2, certified=True).input(1.0, std=0.5, bias=0.25)
+    for f in [lambda: np.true_divide(x, F(3, 11)), lambda: np.true_divide(F(3, 11), x),
+              lambda: np.true_divide(x, _BIG), lambda: np.true_divide(_BIG, x), lambda: np.multiply(x, F(1, 3)),
+              lambda: np.multiply(_BIG, x), lambda: np.add(x, _BIG), lambda: np.subtract(F(1, 3), x),
+              lambda: np.divide(x, np.array(F(1, 3), dtype=object))]:
+        with pytest.raises(ec.UncertifiedError):
+            f()
+    assert np.true_divide(x, F(1, 4)).value == 4.0
+    assert np.multiply(x, 2**53).value == 2.0**53
+    y = ec.Model(order=2).input(1.0, std=0.5, bias=0.25)  # the default mode rounds the number once, as before
+    assert np.true_divide(y, F(3, 11)).value == 1.0 / float(F(3, 11))
+
+
+def test_certified_arrays_refuse_an_integer_just_beyond_two_to_the_53():
+    a = ec.Model(order=2, certified=True).input_array([1.5, 2.5], std=0.25, bias=0.125)
+    for f in [lambda: a / _BIG, lambda: _BIG / a, lambda: a / -_BIG, lambda: a * _BIG, lambda: a + _BIG,
+              lambda: a * np.array([_BIG, 1], dtype=np.int64), lambda: a @ np.array([_BIG, 1], dtype=np.int64)]:
+        with pytest.raises(ec.UncertifiedError):
+            f()
+    assert (a * 2**53).values.tolist() == [1.5 * 2.0**53, 2.5 * 2.0**53]
+    assert (a * np.array([-(2**53), 1], dtype=np.int64)).values.tolist() == [-1.5 * 2.0**53, 2.5]
+
+
+def test_certified_operations_refuse_a_non_finite_number_with_a_library_error():
+    m = ec.Model(order=2, certified=True)
+    x = m.input(3.0, std=0.5, bias=0.25)
+    a = m.input_array([1.5, 2.5], std=0.25, bias=0.125)
+    inf, nan = math.inf, math.nan
+    for f in [lambda: x / inf, lambda: inf / x, lambda: x / nan, lambda: nan / x, lambda: x * inf, lambda: x + nan,
+              lambda: np.true_divide(x, inf), lambda: a / inf, lambda: inf / a, lambda: a / nan,
+              lambda: a / np.array([inf, 1.0]), lambda: a @ np.array([inf, 1.0]), lambda: np.array([inf, 1.0]) @ a,
+              lambda: a * x * np.array([inf, 1.0])]:
+        with pytest.raises(ec.NonFiniteError):
+            f()
+
+
+def test_certified_power_budget_counts_all_the_exponents_of_an_array_together():
+    """The budget of x ** k bounds the integers formed by the whole operation: an array of distinct exponents, each
+    under the budget but together far beyond it, is refused at once."""
+    import time
+
+    a = ec.Model(order=1, certified=True).input_array([1.0 + 2.0**-52] * 6, std=1e-3)
+    t0 = time.perf_counter()
+    with pytest.raises(ec.UncertifiedError, match="budget"):
+        a ** np.arange(300000, 300006)
+    assert time.perf_counter() - t0 < 2.0
