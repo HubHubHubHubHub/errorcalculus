@@ -124,7 +124,10 @@ of `compare_methods` (arguments, refusals, first order, inputs without error, re
   2.1 s for the sum of 10 000 independent inputs (0.08 s). A power x**k is computed from the exact integer x^|k| while
   it has at most 4 096 bits, from bounds of e^(k ln|x|) beyond (in parts when the exact integers of an array would
   exceed 2^24 bits in all). The transcendental functions and the powers with a fractional or a quantity exponent
-  work element by element from integer bounds (see the measured costs below).
+  work element by element from integer bounds: measured on the same servers, 0.8 to 1.5 ms for a function of a scalar
+  quantity with two error sources at order 2 with the breakdown (40 to 80 times the default mode), about 2 ms for x**y,
+  0.4 to 0.7 ms for the value alone; outputs far below the smallest float (tanh at 3·10^4, x**y near 2^-100000) take
+  up to about a second.
 - **The certified mode** certifies each operation, not a composition: an output is the nearest float to the exact
   value of its rule for the operands it receives, themselves rounded results. Its loop of tightened bounds ends
   because, outside the exact cases that it recognises, a combination with rational coefficients of the numbers it

@@ -524,3 +524,12 @@ def test_certified_wrap_refuses_an_integer_beyond_the_floats_by_name():
         ec.wrap(lambda u: 10**400, gradient=lambda u: [1.0])(x)
     with pytest.raises(ec.NonFiniteError):
         ec.wrap(lambda u: 1.0, gradient=lambda u: [10**400])(x)
+
+
+def test_certified_output_with_terms_on_both_sides_of_the_tiny_threshold():
+    """tanh at 22 709.8, A = −Γ: the bias −2Γ sech² + Γ sech² (1 − tanh x) has a term near 2^-65527, bounded, and one
+    near 2^-131054, below the threshold; the bound of the latter must not hide the sign of the former."""
+    m = ec.Model(order=2, bias_breakdown=True, certified=True)
+    sd = 0.2643406885507958
+    x = m.input(22709.8119247029, std=sd, bias=-0.06987599962350882)
+    _expect(lambda: _timed(lambda: ec.tanh(x), 2.0), _unary_oracle("tanh", x))

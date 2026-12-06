@@ -537,8 +537,10 @@ def _tiny_sign(tiny: list, what: str) -> int:
 def round_sum(els: list, coefs: list, est=None, what: str = "this operation") -> float:
     """The float nearest to Σ_j c_j B_j (c_j exact rationals). Exact elements enter exactly; for the others, c_j 2^shift
     times the bounds of B̃_j at precision P, until both bounds of the sum round to the same float (sign of zero
-    included). A term whose scale is below 2^-(2^16) enters by its sign and the bound |B̃| < 2^24 only (the
-    coefficients that the rules form are far above 2^-(2^15)); when such terms have opposite signs, the sign of their sum
+    included). When no term is above 2^-(2^16), the terms enter by their sign and the bound |B̃| < 2^24 only (the
+    coefficients that the rules form are far above 2^-(2^15)); next to a term above that scale, the terms down to
+    2^-(2^19) are bounded like it, those below by |B̃| < 2^24 at 2^-(2^19). When terms below 2^-(2^16) alone have
+    opposite signs, the sign of their sum
     is that of the terms of the largest scale, decided from their bounds, provided they outweigh the others. A term
     beyond 2^(2^14) makes the output overflow."""
     Fe = _ZERO
@@ -554,16 +556,28 @@ def round_sum(els: list, coefs: list, est=None, what: str = "this operation") ->
         elif e.shift > _HUGE:
             raise NonFiniteError(f"certified mode: {what} overflows (a factor beyond 2^{_HUGE})")
         elif e.shift < -_TINY:
-            t = c * e.sgn
-            tiny.append((t, c, e))
-            b = abs(t) * _pow2(24 - _TINY)                      # |c B| < |c| 2^(24 − 2^16)
+            tiny.append((c * e.sgn, c, e))
+        else:
+            inex.append((c * _pow2(e.shift), e))
+    if tiny and inex:
+        # next to a bounded term (scale ≥ 2^-(2^16)), a term just below the threshold is bounded too: its crude bound
+        # |c| 2^(24 − 2^16) could exceed the bounded term and hide the sign of a result far below the smallest float
+        for t, c, e in tiny:
+            if e.shift >= -_TINY_BOUNDED:
+                inex.append((c * _pow2(e.shift), e))
+            else:
+                b = abs(t) * _pow2(24 - _TINY_BOUNDED)      # |c B| < |c| 2^(24 − 2^19)
+                if t > 0:
+                    thi += b
+                else:
+                    tlo -= b
+    elif tiny:
+        for t, _, _ in tiny:
+            b = abs(t) * _pow2(24 - _TINY)                  # |c B| < |c| 2^(24 − 2^16)
             if t > 0:
                 thi += b
             else:
                 tlo -= b
-        else:
-            inex.append((c * _pow2(e.shift), e))
-    if tiny and not inex:
         # Fe plus terms of one sign s and total size below thi − tlo: the same float as Fe + s·2^-d as soon as no
         # rounding boundary (a multiple of 2^-1076) lies within thi − tlo of Fe, which holds when thi − tlo < 2^-d,
         # d = bits of the denominator of Fe + 1080
