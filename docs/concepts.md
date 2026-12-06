@@ -131,10 +131,18 @@ to the same float. Exact cases (a perfect square, a rational power, log2 of a po
 A factor such as e^y carries its own scale 2^k, so that an output far below the smallest float comes out at once as
 a zero with the sign of the exact value.
 
+A value that is exactly zero has the sign that IEEE 754 gives to the operation, as in the default mode: x·y and x/y
+take the exclusive or of the signs, (−0)**3 = −0, sqrt(−0) = −0, an odd function keeps the sign of ±0, and
+atan2(±0, x > 0) = ±0; `x * 2.0` and `x * y` with y = 2 give the same zero. An exact zero of the sharp, of the bias
+or of a result of `linalg` is +0: these are sums of several terms, with no single IEEE operation to follow (the
+default mode keeps −0 in `solve([[1]], [−0])`). `sum`, `mean` and `@` give +0 for a sum of zeros, as NumPy does.
+
 The operations that are not certified raise {class}`~errorcalculus.UncertifiedError`, a subclass of
 {class}`~errorcalculus.NonFiniteError`, rather than return a result of unknown accuracy: correlated inputs, `wrap`
 without its derivatives (numerical derivatives), a matrix whose exact computation would exceed the budget of the
-mode, and an output of `erf` or `erfc` whose bounds would not separate at 2^16 bits (none is known).
+mode, an output of `erf` or `erfc` whose bounds would not separate at 2^16 bits (none is known), and an output far
+below 2^-(2^19) whose terms have opposite signs, whose sign is not decided (the bias of `tanh` at |x| beyond about
+1.8·10^5, with an error).
 
 The mode certifies each operation, not a composition: `solve` certified on a matrix computed by certified
 additions is the nearest float to the exact solution of the system as formed. Its results do not depend on the

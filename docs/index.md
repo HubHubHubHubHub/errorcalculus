@@ -23,6 +23,8 @@ not stable: names and signatures may still change, and every change is listed in
 getting-started
 concepts
 comparison
+tutorial-limits
+four-biases
 api
 GUARANTEES
 references

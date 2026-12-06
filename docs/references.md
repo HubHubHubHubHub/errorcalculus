@@ -5,6 +5,12 @@
   Cited: chap. I § 2.1, p. 3 (error variance and bias at a gauge ε); chap. II, eq. (13), p. 27 (Γ from the
   generator); chap. II–III (generator and error structures); chap. V § 1.2, p. 71, and the preface (classification of
   error calculi); chap. V § 2, p. 78–80 (gradient and sharp).
+- **Bouleau 2021.** N. Bouleau, *The Mathematics of Errors*, Springer, Cham, 2021, doi:10.1007/978-3-030-88575-5.
+  Cited: chap. 4, p. 41–44 (weakly and strongly random errors); chap. 10, p. 209–210 and 215 (the theoretical,
+  practical, symmetric and singular biases), section 10.2 (the empirical approximation of Glivenko–Cantelli);
+  section 11.1, "The Bias Simulated by Clusters", p. 249–251 (estimating the bias by drawing points in a neighbourhood
+  of x; chapter doi:10.1007/978-3-030-88575-5_11); section 18.2.1, p. 406 (which distribution to take for the
+  points, left open). A French version: N. Bouleau, *Théorie des erreurs*, Spartacus-IDH, 2019.
 - **Li et al. 2024.** R. Li, H. Ye, D. Jiang, X. Wen, C. Wang, Z. Li, X. Li, D. He, J. Chen, W. Ren, L. Wang,
   "A computational framework for neural network-based variational Monte Carlo with Forward Laplacian",
   *Nature Machine Intelligence* 6(2), 209–219, 2024, doi:10.1038/s42256-024-00794-x (preprint arXiv:2307.08214, 2023,

@@ -79,10 +79,11 @@ def test_random_function_not_finite_at_x():
 
 
 def test_vanishing_germ_is_not_weakly_random():
-    """Weakly random needs a non-zero limit of E[δ]/s (the bias dominates); a germ that vanishes at order s is not."""
+    """Weakly random needs a non-zero limit of E[δ]/s (the bias dominates); a germ that vanishes at order s is
+    neither weakly nor strongly random at this gauge: it is negligible."""
     rep = lim.check_germ(lim.Germ(lambda x, s: x + s * s, noise=None), at=0.4)
-    assert rep.regime == "strongly random"
-    assert any("vanishes" in n for n in rep.notes)
+    assert rep.regime == "negligible"
+    assert any("Γ = 0 and A = 0" in n for n in rep.notes)
 
 
 def test_seed_as_generator_is_refused_clearly():

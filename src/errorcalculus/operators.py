@@ -61,6 +61,12 @@ class BiasOperator:
 
     ``apply``, ``gamma`` and ``gamma_via_bias`` take functions of m positional arguments written with the functions of
     errorcalculus; ``transport`` gives θ_u(L) for a diffeomorphism u of R^m with inverse ``inverse``.
+
+    ``BiasOperator.from_inputs(xs)`` is the *theoretical* bias operator of the germ that perturbs the inputs additively:
+    ``limits.emergence(F, limits.Germ.from_inputs(xs))`` recovers L F and Γ[F] as the limits of E[ΔF]/s and E[(ΔF)²]/s
+    (guarantee G40). Another germ at the same point (Mehler, an asymmetric noise) can have the same Γ and another bias,
+    and the practical, symmetric and singular biases are averages over a law of x: they are computed by
+    ``errorcalculus.limits.weak_limits``, not by this class (see the page on the four biases).
     """
 
     def __init__(self, *, drift, diffusion, dimension: int) -> None:

@@ -415,13 +415,29 @@ def _parts(p, order2: bool, bb: bool):
     return (_dy(v), _dy(S), _dy(A) if order2 else None, _dy(B) if bb else None, _dy(K) if bb else None)
 
 
+def _signed_zeros(val: np.ndarray, zero, ieee) -> np.ndarray:
+    """The value ``val`` with, where it is an exact zero (``zero``), the signed zero ``ieee`` that IEEE 754 gives to
+    the operation on the same operands (the exclusive or of the signs for a product or a quotient, the sign of the
+    base for an odd power). A value that underflows already carries the sign of its exact value."""
+    zero = np.broadcast_to(zero, val.shape)
+    if not zero.any():
+        return val
+    out = np.array(val, dtype=float)
+    out[zero] = np.broadcast_to(ieee, val.shape)[zero]
+    return out
+
+
 def mul(x, y, order2: bool, bb: bool):
     """x·y element by element; x, y: (value, sharp, bias, β, κ) float arrays broadcast to one shape (sharps, β and κ on
     common supports). Returns the floats (value, sharp, bias, β, κ) (None where not tracked)."""
     X, SX, AX, BX, KX = _parts(x, order2, bb)
     Y, SY, AY, BY, KY = _parts(y, order2, bb)
     Xc, Yc = _x(X), _x(Y)
-    out = [_rnd(_m(X, Y)), _rnd(_s((1, _m(Yc, SX)), (1, _m(Xc, SY)))), None, None, None]
+    xv, yv = np.asarray(x[0], dtype=float), np.asarray(y[0], dtype=float)
+    with np.errstate(all="ignore"):
+        p = xv * yv
+    out = [_signed_zeros(_rnd(_m(X, Y)), (xv == 0.0) | (yv == 0.0), p),
+           _rnd(_s((1, _m(Yc, SX)), (1, _m(Xc, SY)))), None, None, None]
     if order2:
         out[2] = _rnd(_s((1, _m(Y, AX)), (1, _m(X, AY)), (1, _phi(SX, SY))))
     if bb:
@@ -437,7 +453,11 @@ def div(x, y, order2: bool, bb: bool):
     Xc, Yc = _x(X), _x(Y)
     Y2 = _m(Y, Y)
     Y3 = _m(Y2, Y)
-    out = [_rnd(X, Y), _rnd(_s((1, _m(Yc, SX)), (-1, _m(Xc, SY))), _x(Y2)), None, None, None]
+    xv, yv = np.asarray(x[0], dtype=float), np.asarray(y[0], dtype=float)
+    with np.errstate(all="ignore"):
+        q = xv / yv
+    out = [_signed_zeros(_rnd(X, Y), xv == 0.0, q), _rnd(_s((1, _m(Yc, SX)), (-1, _m(Xc, SY))), _x(Y2)), None, None,
+           None]
     if order2:
         out[2] = _rnd(_s((1, _m(Y2, AX)), (-1, _m(X, Y, AY)), (-1, _m(Y, _phi(SX, SY))), (1, _m(X, _phi(SY, SY)))), Y3)
     if bb:
@@ -500,7 +520,9 @@ def power(x, k: int, order2: bool, bb: bool):
 
     X, SX, AX, BX, KX = _parts(x, order2, bb)
     Xc = _x(X)
-    res = [out_of(_m(X, X)), out_of(_s((k, _m(Xc, SX))), trailing=True), None, None, None]
+    neg_zero = np.signbit(v) if k % 2 else np.zeros(v.shape, dtype=bool)      # (−0)^k = −0 for an odd k > 0
+    res = [_signed_zeros(out_of(_m(X, X)), v == 0.0, np.where(neg_zero, -0.0, 0.0)),
+           out_of(_s((k, _m(Xc, SX))), trailing=True), None, None, None]
     c2 = k * (k - 1)
     if order2:
         res[2] = out_of(_s((2 * k, _m(X, AX)), (c2, _phi(SX, SX))), half=True)

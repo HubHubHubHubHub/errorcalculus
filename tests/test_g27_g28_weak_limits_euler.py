@@ -73,6 +73,41 @@ def test_g27_three_draws_by_quadrature(name):
     assert abs(2.0 * w.energy - euler(3)[5]) <= 1e-12 * euler(3)[5]
 
 
+EPS_CRITERION = np.array([0.4, 0.2, 0.1, 0.05])
+
+
+@pytest.mark.parametrize("name", ["additive", "exponential", "mehler"])
+def test_end_criterion_euler_three_draws(name):
+    """The numerical end criterion of the averaged limits, point 2: at N = 3 on ε = 0.4, 0.2, 0.1, 0.05, twice the energy
+    equals its closed form at every scale and its limit L, within 1e-12 relatively; the order of the energy in s is
+    resolved and in [0.95, 1.05] for the additive Gaussian and Mehler germs. For the exponential noise the gap to L is
+    c₁ε + c₂ε² (c₁ = 8 m c₃ ≠ 0): not a straight line on this grid, its local orders in ε decrease towards 1 (1.31,
+    1.19, 1.10), and no order ½ in s is required."""
+    m, b, v, c3, c4, L = euler(3)
+
+    def phi(xi):
+        out = m + b @ xi
+        return out * out
+
+    scales = EPS_CRITERION**2
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", lim.LimitWarning)
+        w = lim.weak_limits(phi, phi, germ_of(name, 3), law=lim.Law.normal(dim=3), scales=scales)
+    q = 2.0 * np.asarray(w.table_values["energy"])
+    for i, s in enumerate(scales):
+        assert abs(q[i] - closed(name, s, 3)) <= 1e-12 * L, (name, s)
+    assert abs(2.0 * w.energy - L) <= 1e-12 * L
+    if name == "exponential":
+        gap = q - L
+        exact = 8.0 * EPS_CRITERION * m * c3 + EPS_CRITERION**2 * (3.0 * v * v + 6.0 * c4)
+        assert np.max(np.abs(gap - exact)) <= 1e-12 * L
+        local = np.log(gap[:-1] / gap[1:]) / np.log(EPS_CRITERION[:-1] / EPS_CRITERION[1:])
+        assert np.all(np.diff(local) < 0) and 1.0 < local[-1] < 1.15 and local[0] > 1.25, local
+    else:
+        o = w.orders["energy"]
+        assert o.resolved and 0.95 <= o.order <= 1.05, (name, o)
+
+
 @pytest.mark.parametrize("name", ["additive", "mehler"])
 def test_g27_hundred_draws_by_reduction_to_dimension_one(name):
     m, _, v, *_ = euler(100)

@@ -23,8 +23,10 @@ signatures, and says so below.
   error unreliable; the declared properties of a law given by a sampler are checked on the draws. `RandomFunction`
   (a random simulator F(x, ω), with the error along a path or that of the mean function), `Germ.from_sampler` (a germ
   given as a black box, such as the empirical approximation of Glivenko–Cantelli), and `check_germ` (the three
-  conditions of an error germ at a point, and its regime: strongly random, weakly random, or not resolved, with a
-  second sequence of scales). Guarantees G34, G35, G38, G39, and the sampling parts of G33 and G40.
+  conditions of an error germ at a point, and its regime: strongly random, weakly random, negligible — drift and
+  variance both vanish faster than s, so that Γ = 0 and A = 0 at that gauge, with the regime at the observed gauge in
+  a note — or not resolved, with a second sequence of scales; `GermReport.table()` prints the notes). Guarantees G34,
+  G35, G38, G39, and the sampling parts of G33 and G40.
 - `errorcalculus.limits`, rounding warnings: the natural size of A, against which a rounding indicator is called not
   small, no longer changes with the unit of x or of F; a function constant on the perturbed points is not warned (a
   note says so); the rounding indicator of Γ keeps the spacing of the floats near F(x) when every F(x̃) − F(x) rounds
@@ -63,8 +65,13 @@ signatures, and says so below.
   float; exact cases (a perfect square, a rational power, a power halfway between two floats, log2 of 2^k, log10 of
   10^k) are computed exactly; an output far below the smallest float is a zero with the sign of the exact value.
   `wrap` without its derivatives still raises `UncertifiedError`, as does an output of `erf` or `erfc` whose bounds
-  would not separate at 2^16 bits. A power x**k with a large integer k, refused before beyond a budget, is now
+  would not separate at 2^16 bits, and an output far below 2^-(2^19) whose terms have opposite signs (the bias of
+  `tanh` beyond |x| ≈ 1.8·10^5). A power x**k with a large integer k, refused before beyond a budget, is now
   computed.
+- Signed zeros in the certified mode: a value that is exactly 0 carries the sign that IEEE 754 gives to the
+  operation, as in the default mode (x·y and x/y by the exclusive or of the signs, (−0)**3 = −0, sqrt(−0) = −0,
+  f(±0) = ±0 for the odd functions, atan2(±0, x > 0) = ±0); `x * 2.0` and `x * y` with y = 2 now give the same zero.
+  The exact zeros of the sharp, of the bias and its breakdown, of `sum`, `mean`, `@` and of `linalg` are +0.
 
 ### Fixed
 

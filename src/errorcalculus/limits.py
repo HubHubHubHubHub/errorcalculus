@@ -103,7 +103,8 @@ def _rule_1d(kind, p, n):
         x, w = np.polynomial.legendre.leggauss(n)
         z = 0.5 * (p[0] + p[1]) + 0.5 * (p[1] - p[0]) * x
     elif kind == "exponential":
-        x, w = np.polynomial.laguerre.laggauss(n)
+        with np.errstate(all="ignore"):  # beyond 180 nodes the rule is not finite: refused below
+            x, w = np.polynomial.laguerre.laggauss(n)
         z = x - 1.0
     else:  # signs: the law itself, two points
         z, w = np.array([-1.0, 1.0]), np.array([0.5, 0.5])
@@ -1984,6 +1985,7 @@ def _default_scales(expansion=None) -> np.ndarray:
 # check_germ
 # ======================================================================================================================
 _WEAK_ORDER = 0.5        # Var δ/s → 0 with at least this order in s: Var δ of order ≥ 1.5 when E δ is of order 1
+_WEAK_BAND = 0.1         # an order of Var δ/s in [0.1, 0.5[: a decrease too slow to call, said in a note
 
 
 @dataclass(frozen=True, eq=False)
@@ -1994,8 +1996,10 @@ class GermReport:
     E|δ|⁴/s, shape (m,). ``drift_order`` is the order of convergence of the coordinate of the drift largest at the
     smallest scale, ``covariance_order`` that of the trace of the covariance (both from successive differences), and
     ``fourth_order`` that of E|δ|⁴/s towards 0. ``regime`` is ``"not resolved"`` when a limit of (T1) or (T2) is not
-    seen, or when the second sequence of scales disagrees with the first; otherwise ``"weakly random"`` when Var δ/s
-    goes to 0 (the bias dominates: a sensitivity calculus suffices) and ``"strongly random"`` when it does not.
+    seen, or when the second sequence of scales disagrees with the first; otherwise ``"negligible"`` when E[δ]/s and
+    Var δ/s both go to 0 (Γ = 0 and A = 0 at this scale), ``"weakly random"`` when Var δ/s goes to 0 while E[δ]/s has
+    a non-zero limit (the bias dominates: a sensitivity calculus suffices), and ``"strongly random"`` when Var δ/s
+    does not go to 0. ``notes`` give the reasons; :meth:`table` prints them.
     """
 
     scales: np.ndarray
@@ -2010,8 +2014,8 @@ class GermReport:
     notes: tuple = ()
 
     def table(self) -> str:
-        """One line per scale (first coordinate of the drift and of the covariance, trace, E|δ|⁴/s), then the orders
-        and the regime."""
+        """One line per scale (first coordinate of the drift and of the covariance, trace, E|δ|⁴/s), then the orders,
+        the regime and the notes."""
         head = f"{'scale':>11} {'drift[0]':>16} {'cov[0,0]':>16} {'trace cov':>16} {'fourth':>12}"
         lines = [head, "-" * len(head)]
         for i, sc in enumerate(self.scales):
@@ -2020,6 +2024,7 @@ class GermReport:
         lines.append(f"order in s: drift {_fmt_order(self.drift_order)}   covariance "
                      f"{_fmt_order(self.covariance_order)}   fourth to 0 {_fmt_order(self.fourth_order)}")
         lines.append(f"regime: {self.regime}")
+        lines.extend(f"note: {n}" for n in self.notes)
         return "\n".join(lines)
 
 
@@ -2100,11 +2105,14 @@ def check_germ(germ, *, at=None, scales=None, n_samples=200_000, nodes=None, see
     """Numerical check, at a point x, of the three conditions of an error germ (δ = x̃ − x): (T1) E[δ]/s has a limit,
     (T2) E[δ δᵀ]/s has a limit, (T3) E|δ|⁴ = O(s²), hence E|δ|⁴/s → 0 (locality); and the regime (Bouleau 2021, chap. 4,
     p. 41–43): **weakly random** when Var δ/s → 0 while E[δ]/s has a non-zero limit (the bias dominates the
-    variance; a sensitivity calculus suffices), **strongly random** otherwise (a germ that vanishes at order s
-    included, with a note), **not resolved** when a limit is not seen. The regime is read in that order: first the
-    limits, then the regime. Var δ/s → 0 is read as an order of at least 0.5 in s (Var δ of order at least 1.5 times
-    that of E δ), or values within rounding of 0; the limit of E[δ]/s is estimated by one Richardson step at the
-    observed order.
+    variance; a sensitivity calculus suffices), **strongly random** when Var δ/s does not go to 0, **negligible**
+    when E[δ]/s and Var δ/s both go to 0 (Γ = 0 and A = 0 at this scale: a germ that vanishes at order s, such as
+    δ = s², or a germ that vanishes at the point x; its regime in Bouleau's sense, the variance against the bias, is
+    read at another gauge, and a note gives the observed orders), **not resolved** when a limit is not seen. The
+    regime is read in that order: first the limits, then the regime. Var δ/s → 0 is read as an order of at least 0.5
+    in s (Var δ of order at least 1.5 times that of E δ), or values within rounding of 0; an order between 0.1 and 0.5
+    is read as not going to 0, with a note (four scales do not tell a slow decrease from a small positive limit); the
+    limit of E[δ]/s is estimated by one Richardson step at the observed order.
 
     A constant sequence does not suffice: at x = 1/3, a graduation of step 0.4/2^k gives (Δx)²/s = 4/3 at every step,
     a wrong limit; so the check is redone on a second sequence of scales, the first × 0.618, and a regime is given only
@@ -2234,10 +2242,29 @@ def check_germ(germ, *, at=None, scales=None, n_samples=200_000, nodes=None, see
             lim_i = float(m1[-1, i]) - d / rho
             if abs(lim_i) > 4.0 * (float(rnd[-1, 0]) + se1[i]) + abs(d):
                 drift_zero = False
-        regime = "weakly random" if to_zero and not drift_zero else "strongly random"
         if to_zero and drift_zero:
-            notes.append("E[δ]/s and Var δ/s both go to 0: the germ vanishes at order s (weakly random needs a "
-                         "non-zero limit of E[δ]/s)")
+            regime = "negligible"
+            notes.append("E[δ]/s and E[δ δᵀ]/s both go to 0: at this scale the germ carries no error (Γ = 0 and "
+                         "A = 0); its regime in the sense of the bias against the variance is read at another gauge")
+            if not np.any(m1) and not np.any(m2) and not np.any(n1) and not np.any(n2):
+                notes.append("x̃ = x at every scale")
+            elif o.resolved and drift_order.resolved:
+                p, q = drift_order.order, o.order
+                notes.append(f"observed: E[δ] of order s^{1.0 + p:.3g}, Var δ of order s^{1.0 + q:.3g}; at the gauge "
+                             f"s^{1.0 + min(p, q):.3g} the germ is "
+                             + ("weakly random (the variance is negligible beside the bias)" if q > p + 0.1 else
+                                "strongly random (the variance is not negligible beside the bias)"))
+            elif not o.resolved and drift_order.resolved:
+                notes.append(f"Var δ/s is 0 within rounding: the germ is deterministic on these scales, E[δ] of order "
+                             f"s^{1.0 + drift_order.order:.3g} (weakly random at that gauge)")
+            elif o.resolved and not drift_order.resolved:
+                notes.append(f"E[δ]/s does not resolve from 0 on these scales, Var δ is of order s^{1.0 + o.order:.3g} "
+                             "(strongly random at that gauge: the bias is negligible beside the variance)")
+        else:
+            regime = "weakly random" if to_zero else "strongly random"
+            if not to_zero and o.resolved and _WEAK_BAND <= o.order < _WEAK_ORDER:
+                notes.append(f"Var δ/s decreases at order {o.order:.3g}, below the threshold {_WEAK_ORDER}: read as "
+                             "not going to 0 (strongly random); smaller scales would tell")
     return GermReport(scales=s.copy(), drift=m1, covariance=m2, fourth=m4, drift_order=drift_order,
                       covariance_order=cov_order, fourth_order=fourth_order, regime=regime, method=method,
                       notes=tuple(notes))

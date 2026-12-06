@@ -631,12 +631,36 @@ def round_sum(els: list, coefs: list, est=None, what: str = "this operation") ->
 class Point:
     """``els``: the basis; ``v``: the value (coefficients on the basis); ``g``: one row per operand (first
     derivatives); ``h``: {(i, j): row} for i ≤ j, the coefficient of Γ[x_i, x_j] in A (½ f_ii, f_ij); ``vest``:
-    log2|value| (estimate), ``name``: for the messages."""
+    log2|value| (estimate), ``name``: for the messages; ``zero``: the signed zero that IEEE 754 gives to the
+    operation, used when the value is an exact zero (None: +0)."""
 
-    __slots__ = ("els", "v", "g", "h", "vest", "name")
+    __slots__ = ("els", "v", "g", "h", "vest", "name", "zero")
 
     def __init__(self, els, v, g, h, vest=None, name="this function"):
         self.els, self.v, self.g, self.h, self.vest, self.name = els, v, g, h, vest, name
+        self.zero = None
+
+
+def _with_zero(pt: Point, ieee) -> Point:
+    """``pt`` with the signed zero of the IEEE value ``ieee`` of the operation, when that value is a zero."""
+    try:
+        z = float(ieee)
+    except (OverflowError, ValueError, TypeError):
+        return pt
+    if z == 0.0:
+        pt.zero = z
+    return pt
+
+
+def _value_is_exact_zero(pt: Point) -> bool:
+    """The value Σ v_j B_j is exactly 0 by its exact elements alone (not a value that underflows)."""
+    total = _ZERO
+    for c, e in zip(pt.v, pt.els):
+        if c:
+            if e.exact is None:
+                return False
+            total += c * e.exact
+    return total == 0
 
 
 def _F(v) -> Fraction:
@@ -702,7 +726,17 @@ def _value_point(name: str, els, v, n=1, vest=None) -> Point:
 
 def point(name: str, x: float, singular: bool = False) -> Point:
     """The point of a one-argument function at x (``singular``: a point where it is not differentiable and the
-    argument is errorless: the value only, the derivatives taken as 0)."""
+    argument is errorless: the value only, the derivatives taken as 0). An exact zero value carries the sign that
+    IEEE 754 gives to the function at x (f(±0) = ±0 for an odd f, sqrt(−0) = −0)."""
+    with np.errstate(all="ignore"):
+        try:
+            ieee = _VALUE[name](x)
+        except (OverflowError, ValueError):
+            ieee = None
+    return _with_zero(_point(name, x, singular), ieee)
+
+
+def _point(name: str, x: float, singular: bool) -> Point:
     X = Fraction(x)
     Z = _ZERO
     vest = _est(_VALUE[name], x)
@@ -924,7 +958,14 @@ def _exact_log(X: Fraction, b: int):
 
 
 def point2(name: str, a: float, b: float, origin: bool = False) -> Point:
-    """atan2(a, b) (a the ordinate) or hypot(a, b); ``origin``: both are 0 and errorless (value only)."""
+    """atan2(a, b) (a the ordinate) or hypot(a, b); ``origin``: both are 0 and errorless (value only). An exact zero
+    value carries the sign that IEEE 754 gives (atan2(±0, x > 0) = ±0, atan2(±0, +0) = ±0)."""
+    with np.errstate(all="ignore"):
+        ieee = _VALUE[name](a, b)
+    return _with_zero(_point2(name, a, b, origin), ieee)
+
+
+def _point2(name: str, a: float, b: float, origin: bool) -> Point:
     A, B = Fraction(a), Fraction(b)
     Z = _ZERO
     if origin:                                            # atan2: ±0 or ±π (the signs of the zeros, as IEEE 754)
@@ -1013,8 +1054,9 @@ def point_qpow(x: float, y: float) -> Point:
 def point_fpow(x: float, p: float, singular: bool = False) -> Point:
     """x ** p for a number p (x > 0; x < 0 for an integer p, by (−1)^p |x|^p; x = 0 errorless: 0):
     f′ = (p/x) x^p, ½f″ = p(p − 1)/(2x²) x^p."""
-    if singular:
-        return _value_point("x ** p", [_exact_el(0)], [_ONE])
+    if singular:                                         # x = ±0: the zero of pow (−0 for an odd integer p > 0;
+        # math.pow, not np.power, which takes p = 0.5 as sqrt and gives sqrt(−0) = −0)
+        return _with_zero(_value_point("x ** p", [_exact_el(0)], [_ONE]), math.pow(x, p))
     X, Pp = Fraction(x), Fraction(p)
     s = _ONE
     if x < 0:                                            # an integer p (the domain has been checked)
@@ -1037,7 +1079,7 @@ def point_wrap(f: float, g: list, H) -> Point:
                 h[i, j] = [Fraction(H[i][i]) / 2]
             else:
                 h[i, j] = [(Fraction(H[i][j]) + Fraction(H[j][i])) / 2]
-    return Point(one, [Fraction(f)], [[Fraction(c)] for c in g], h, None, "the wrapped function")
+    return _with_zero(Point(one, [Fraction(f)], [[Fraction(c)] for c in g], h, None, "the wrapped function"), f)
 
 
 _VALUE = {
@@ -1094,6 +1136,8 @@ def apply(points: list, ops: list, order2: bool, bb: bool) -> list:
         pt = points[e]
         els = pt.els
         vals[e] = round_sum(els, pt.v, pt.vest, f"the value of {pt.name}")
+        if pt.zero is not None and vals[e] == 0.0 and _value_is_exact_zero(pt):
+            vals[e] = pt.zero                        # an exact zero: the sign that IEEE 754 gives to the operation
         g = pt.g
         rowsS = [[Fraction(c) for c in np.asarray(o[1][e], dtype=float).tolist()] for o in ops]
         live_g = any(any(r) for r in g)
