@@ -135,7 +135,9 @@ A value that is exactly zero has the sign that IEEE 754 gives to the operation, 
 take the exclusive or of the signs, (−0)**3 = −0, sqrt(−0) = −0, an odd function keeps the sign of ±0, and
 atan2(±0, x > 0) = ±0; `x * 2.0` and `x * y` with y = 2 give the same zero. An exact zero of the sharp, of the bias
 or of a result of `linalg` is +0: these are sums of several terms, with no single IEEE operation to follow (the
-default mode keeps −0 in `solve([[1]], [−0])`). `sum`, `mean` and `@` give +0 for a sum of zeros, as NumPy does.
+default mode keeps −0 in `solve([[1]], [−0])`). `sum`, `mean` and `@` give +0 when the exact sum is zero, as IEEE 754
+gives x + (−x) = +0; when the exact value is not zero but rounds to zero, the zero keeps its sign: the dot product of
+(5e-324, 0) with (−0.5, 0) is −0. The default mode gives +0 there, since it rounds each term before summing.
 
 The operations that are not certified raise {class}`~errorcalculus.UncertifiedError`, a subclass of
 {class}`~errorcalculus.NonFiniteError`, rather than return a result of unknown accuracy: correlated inputs, `wrap`

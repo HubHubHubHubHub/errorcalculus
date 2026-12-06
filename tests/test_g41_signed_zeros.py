@@ -198,6 +198,22 @@ def test_linalg_zeros_are_plus_zero_in_the_certified_mode():
     assert q.value.hex() == "0x0.0p+0"
 
 
+@pytest.mark.parametrize("op", ["dot", "mean"])
+def test_a_tiny_negative_exact_sum_keeps_its_sign_in_the_certified_mode(op):
+    """The exact value is negative and rounds to zero: −0 in the certified mode (correct rounding); the default mode,
+    which rounds each term first, gives +0 (the example of concepts.md)."""
+    d, c = _models()
+    out = {}
+    for name, m in (("default", d), ("certified", c)):
+        if op == "dot":
+            q = np.dot(m.input_array([5e-324, 0.0], std=0.0), m.input_array([-0.5, 0.0], std=0.0))
+        else:
+            q = m.input_array([-5e-324, 0.0, -1.0, 1.0], std=0.0).mean()
+        out[name] = float(q.value)
+    assert out["certified"] == 0.0 and _sign(out["certified"]) == -1.0
+    assert out["default"] == 0.0 and _sign(out["default"]) == 1.0
+
+
 def test_sums_of_zeros_are_plus_zero_as_in_numpy():
     d, c = _models()
     for m in (d, c):
