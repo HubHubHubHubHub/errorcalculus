@@ -49,7 +49,7 @@ signatures, and says so below.
   the error of its Richardson step (a drift with a small non-zero limit is weakly random, not negligible); without a
   declared expansion, a slow observed order (below 0.5 in s) sets the error indicator, with a note; under quadrature,
   an extrapolation that moves the limit by more than 10³ times the error of the value at the smallest scale is
-  rejected and warned; the same `SeedSequence` gives the same draws at every call; `Emergence.table()` says which of
+  rejected and warned, with an indicator that covers both readings; the same `SeedSequence` gives the same draws at every call; `Emergence.table()` says which of
   A and Γ is extrapolated; the arrays of `ScaleResult`, `OrderFit` and `GermReport` are read-only, also after
   pickling; `Law.discrete` judges `centred` and `reduced` coordinate by coordinate.
 - `GermError` (an invalid germ or law) and `LimitWarning` (a scale below the rounding floor, an order below that of

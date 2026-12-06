@@ -117,6 +117,30 @@ def test_an_absurd_extrapolation_is_rejected_and_warned(f, germ, G):
         e = lim.emergence(f, germ, at=0.0)
     assert e.gamma == e.gamma_finest
     assert e.gamma >= 0.0
+    # the rejection changes the value kept, never makes the indicator smaller: it still covers the rejected limit
+    assert e.gamma_error >= abs(e.gamma_extrapolated - e.gamma_finest)
+
+
+def test_a_rejection_on_lost_increments_keeps_a_wide_indicator():
+    """At x = 1e15 (float spacing 0.125) the increments ±√s of signs noise are lost below s = 1e-2 (the values there are
+    0): the extrapolation may be rejected, and the indicator is then not the rounding of a lost value."""
+    with pytest.warns(LimitWarning, match="lost"):
+        e = lim.emergence(lambda t: np.sin(t - 1e15), lim.additive(std=1.0, noise=lim.Law.signs()), at=1e15,
+                          scales=1e-2 / 10.0 ** np.arange(4))
+    assert e.gamma_finest == 0.0
+    assert e.gamma_error >= abs(e.gamma_extrapolated - e.gamma_finest)
+    assert e.bias_error >= abs(e.bias_extrapolated - e.bias_finest)
+
+
+def test_a_rate_of_order_s4_keeps_the_value_at_the_smallest_scale():
+    """F = t⁵ at 0: Γ_s = 945 s⁴ exactly (limit 0), which the cubic extrapolation misses by 945·∏ sᵢ; the value at the
+    smallest scale is the better one, and the indicator still covers the exact limit and the rejected extrapolation."""
+    with pytest.warns(LimitWarning, match="rejected"):
+        e = lim.emergence(lambda t: t ** 5, lim.additive(std=1.0), at=0.0)
+    s = np.array([r.scale for r in e.results])
+    assert e.gamma == e.gamma_finest == pytest.approx(945.0 * s[-1] ** 4, rel=1e-9)
+    assert abs(e.gamma_extrapolated) == pytest.approx(945.0 * np.prod(s), rel=1e-6)
+    assert abs(e.gamma) <= e.gamma_error and e.gamma_error >= abs(e.gamma_extrapolated - e.gamma_finest)
 
 
 def test_a_regular_extrapolation_is_kept_under_quadrature():

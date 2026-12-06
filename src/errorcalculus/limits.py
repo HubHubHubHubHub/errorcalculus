@@ -1042,17 +1042,22 @@ def _limit_of(name, vals, rnd, quad_gap, C, s, expansion, notes, kept_se, apart=
         # value at the smallest scale (first-order Richardson step, with its rounding): the expansion does not hold on
         # these scales (typically a moment of the germ infinite at the largest ones, which the Gauss rule turns into a
         # huge finite number; the rounding indicators and the gap of the quadrature check at the largest scale are
-        # then huge too, and are left out of this comparison); measured on regular cases: at most 1.6
+        # then huge too, and are left out of this comparison); measured on 2 000 random exponential polynomials under
+        # four germs: at most 4.1, no rejection
         step_fin = abs(vals[-2] - vals[-1]) / (rho ** p - 1.0) + rnd[-1]
         err_fin = step_fin + quad_gap
         if spread > _ABSURD * step_fin:
             msg = (f"{name}: the extrapolation to s = 0 ({ext:.3g}) is rejected: it differs from the extrapolations "
                    f"over fewer scales by {spread:.3g}, more than {_ABSURD:g} times the error of the value at the "
-                   f"smallest scale ({step_fin:.3g}); the declared expansion does not hold on these scales (a moment of "
-                   "the germ may be infinite at the largest ones); the limit is the value at the smallest scale, not "
-                   "reliable either: use smaller scales")
+                   f"smallest scale ({step_fin:.3g}); the values do not follow the declared expansion on these scales "
+                   "(higher-order terms dominate, a moment of the germ is infinite at the largest ones, or its "
+                   "increments are lost at the smallest); the limit is "
+                   "the value at the smallest scale, with an indicator that also covers the rejected extrapolation: "
+                   "use other scales")
             (warn if warn is not None else notes).append(msg)
-            return ext, float(vals[-1]), err_fin
+            # the rejection changes the value kept, never narrows the indicator: it covers both readings
+            last = float(vals[-1])
+            return ext, last, max(err_fin, abs(ext - last) + err)
         return ext, ext, err
     # sampling: the extrapolation is kept only if it reduces the estimated error; the value at the smallest scale
     # has the error of a first-order Richardson step, |d|/(ρ^p − 1), plus its rounding and standard error

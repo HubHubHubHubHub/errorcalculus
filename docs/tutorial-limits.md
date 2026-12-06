@@ -46,7 +46,7 @@ to s = 0 with their indicators, and the observed order of convergence: 1 in s fo
      0.0025       0.24000625     0.8103195131     0.8101755056     0.004929    3.2e-13
    0.000625     0.2400015625     0.8100798758     0.8100438754     0.001231    1.2e-12
   0.0001563     0.2400003906     0.8100199688     0.8100109688    0.0003076    4.9e-12
-limit: A = 0.239999999998 ± 9.2e-12   Γ = 0.81 ± 1.5e-12   (extrapolated)
+limit: A = 0.239999999998 ± 9.2e-12   Γ = 0.81 ± 1.5e-12   (A extrapolated, Γ extrapolated)
 order in s: A 1.000   Γ 1.000
 ```
 
