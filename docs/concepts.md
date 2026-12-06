@@ -114,11 +114,15 @@ to the exact value of the rule of the operation, its operands taken as exact (gu
 operations are those for which this holds: the independent inputs (`input`, `input_array`); −x, x + y, x − y,
 x ± c and c·x, for a number or an array of numbers c that are floating-point numbers exactly (a single rounding per
 output, the same bits as in the default mode; an integer beyond 2^53 or a fraction would be rounded twice, and is
-refused); the structural operations on arrays;
-and `linalg.solve`, `inv` and `det`, computed exactly from the integer form of the matrix and rounded once. Every
-other operation raises {class}`~errorcalculus.UncertifiedError`, a subclass of
-{class}`~errorcalculus.NonFiniteError`, rather than return a result of unknown accuracy; so does a matrix whose exact
-computation would exceed the budget of the mode.
+refused); the rational rules x·y, x/y, x/c, c/x and x**k for an integer k, `sum`, `mean`, `@` (`np.matmul`,
+`np.dot`), and `log`, on quantities and on arrays, each output computed exactly on integers (the rule of x/y, for
+instance, divides a polynomial in the operands by y², y³), then rounded once; the value of `log` is the float
+nearest to ln x, from integer bounds tightened until both round to the same float; the structural operations on
+arrays; and `linalg.solve`, `inv` and `det`, computed exactly from the integer form of the matrix and rounded once.
+Every other operation (the other functions, a fractional exponent or one that carries an error, `wrap`) raises
+{class}`~errorcalculus.UncertifiedError`, a subclass of {class}`~errorcalculus.NonFiniteError`, rather than return
+a result of unknown accuracy; so do a matrix and a power x**k whose exact computation would exceed the budget of the
+mode.
 
 The mode certifies each operation, not a composition: `solve` certified on a matrix computed by certified
 additions is the nearest float to the exact solution of the system as formed. Its results do not depend on the

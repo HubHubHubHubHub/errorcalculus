@@ -388,6 +388,9 @@ class QuantityArray:
     def sum(self, axis=None):
         """Sum (linear, exact rule) over the given axes (all by default)."""
         ax = self._axes(axis)
+        if self._m._cert:
+            res = _cert_reduce(self, ax, None)
+            return res._element(0) if res.ndim == 0 else res
         red = lambda C: None if C is None else C.sum(axis=ax)  # noqa: E731
         v = self._v.sum(axis=ax)
         res = QuantityArray._make(self._m, v, red(self._S), self._sup, red(self._A), self._Z.any(axis=ax), self._zg,
@@ -400,6 +403,9 @@ class QuantityArray:
         count = int(np.prod([self.shape[a] for a in ax])) if ax else 1
         if count == 0:
             raise DomainError("mean of an empty array")
+        if self._m._cert:
+            res = _cert_reduce(self, ax, count)
+            return res._element(0) if res.ndim == 0 else res
         red = lambda C: None if C is None else C.sum(axis=ax) / count  # noqa: E731
         v = self._v.sum(axis=ax) / count
         res = QuantityArray._make(self._m, v, red(self._S), self._sup, red(self._A), self._Z.any(axis=ax), self._zg,
@@ -664,11 +670,141 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
     return QuantityArray._make(m, f, S, sup, A, np.ascontiguousarray(Z), zg, B, bg, K, exact=exact)
 
 
+# ======================================================================================================================
+# Certified engine (Model(certified=True)): the rational rules and log, computed exactly and rounded once per output
+# ======================================================================================================================
+def _cert_parts(x: QuantityArray, shape: tuple, sup: np.ndarray, bg: np.ndarray) -> tuple:
+    """(value, sharp, bias, β, κ) of x broadcast to shape, the sharp and κ on the support sup, β on the groups bg."""
+    v = np.broadcast_to(x._v, shape)
+    S = np.broadcast_to(_expand(x._S, x._sup, sup), shape + (len(sup),))
+    A = None if x._A is None else np.broadcast_to(x._A, shape)
+    B = K = None
+    if x._B is not None:
+        B = np.broadcast_to(_expand(x._B, x._bg, bg), shape + (len(bg),))
+        K = np.broadcast_to(_expand(x._K, x._sup, sup), shape + (len(sup),))
+    return v, S, A, B, K
+
+
+def _cert_zstruct(m: Model, xs: list, shape: tuple) -> tuple:
+    """(Z, zg) of a result that depends on the operands xs, as in ``_engine``."""
+    if m._order == 1:
+        return np.zeros(shape + (0,), dtype=bool), _EMPTY_IDX
+    zg = xs[0]._zg
+    for q in xs[1:]:
+        zg = _union(zg, q._zg)
+    Z = np.zeros(shape + (len(zg),), dtype=bool)
+    for q in xs:
+        Z = Z | np.broadcast_to(_expand(q._Z, q._zg, zg, bool), shape + (len(zg),))
+    return np.ascontiguousarray(Z), zg
+
+
+def _cert_check(m: Model) -> None:
+    if m._pair is not None:  # pragma: no cover - the paired mode belongs to internal models, never certified
+        raise UncertifiedError(_UNCERTIFIED)
+
+
+def _cert_engine(kind: str, x: QuantityArray, y: QuantityArray | None = None, k: int | None = None) -> QuantityArray:
+    """kind 'mul', 'div' (two operands), 'pow' (k an integer other than 0 and 1) or 'log', element by element, each
+    output the float nearest to the exact value of the rule (``_certified``)."""
+    from . import _certified
+
+    m = x._m
+    _cert_check(m)
+    if y is not None and y._m is not m:
+        raise ModelMismatchError("these quantities belong to two different models")
+    xs = [x] if y is None else [x, y]
+    shape = np.broadcast_shapes(*[q._v.shape for q in xs])
+    sup, bg = x._sup, x._bg
+    if y is not None:
+        sup, bg = _union(sup, y._sup), _union(bg, y._bg)
+    order2, bb = m._order == 2, m._bb
+    px = _cert_parts(x, shape, sup, bg)
+    if kind == "mul":
+        out = _certified.mul(px, _cert_parts(y, shape, sup, bg), order2, bb)
+    elif kind == "div":
+        out = _certified.div(px, _cert_parts(y, shape, sup, bg), order2, bb)
+    elif kind == "pow":
+        out = _certified.power(px, k, order2, bb)
+    else:
+        out = _certified.log(px, order2, bb)
+    v, S, A, B, K = out
+    Z, zg = _cert_zstruct(m, xs, shape)
+    return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg if bb else _EMPTY_IDX, K, exact=True)
+
+
+def _cert_pow(x: QuantityArray, p: np.ndarray) -> QuantityArray:
+    """x ** p for an array p of integers (as floats, exactly): each distinct exponent on its elements."""
+    m = x._m
+    _cert_check(m)
+    shape = np.broadcast_shapes(x._v.shape, p.shape)
+    sup, bg = x._sup, x._bg
+    order2, bb = m._order == 2, m._bb
+    parts = _cert_parts(x, shape, sup, bg)
+    n = int(np.prod(shape))
+    flat = [None if P is None else P.reshape((n,) + P.shape[len(shape):]) for P in parts]
+    kf = np.broadcast_to(p, shape).reshape(n)
+    out = [None if P is None else np.zeros(P.shape) for P in flat]
+    for k in np.unique(kf).tolist():
+        idx = np.flatnonzero(kf == k)
+        sub = [None if P is None else P[idx] for P in flat]
+        k = int(k)
+        if k == 0:                       # an exact 1: no sharp, no bias, no breakdown
+            res = [np.ones(len(idx))] + [None if P is None else np.zeros(P.shape) for P in sub[1:]]
+        elif k == 1:                     # x itself
+            res = sub
+        else:
+            from . import _certified
+
+            res = _certified.power(sub, k, order2, bb)
+        for o, r in zip(out, res):
+            if o is not None:
+                o[idx] = r
+    v, S, A, B, K = (None if o is None else o.reshape(shape + o.shape[1:]) for o in out)
+    Z, zg = _cert_zstruct(m, [x], shape)
+    return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg if bb else _EMPTY_IDX, K, exact=True)
+
+
+def _exact_exponents(m: Model, yo) -> np.ndarray:
+    """The exponents of a power as floats; in the certified mode only integers that are floats exactly (otherwise
+    ``UncertifiedError``: a fractional exponent is not a rational rule)."""
+    if not m._cert:
+        return np.asarray(yo, dtype=float)
+    if isinstance(yo, numbers.Real) or (isinstance(yo, np.ndarray) and yo.dtype.kind in "biuf"):
+        raw = np.asarray(yo)
+    else:
+        raw = np.asarray(yo, dtype=object)
+    p = raw.astype(float)
+    for f, i in zip(p.ravel().tolist(), raw.ravel().tolist()):
+        if f != i or not (np.isfinite(f) and f == np.floor(f)):
+            raise UncertifiedError(_UNCERTIFIED)
+    return p
+
+
+def cert_scalar(kind: str, a, b=None, k: int | None = None) -> Quantity:
+    """The certified engine on scalar operands (quantities and numbers): one implementation of each rule for both
+    storages."""
+    m = _model_of((a, b))
+    x = _as_qa(a, m)
+    y = None if b is None else _as_qa(b, m)
+    return _cert_engine(kind, x, y, k)._element(0)
+
+
+def _cert_reduce(x: QuantityArray, ax: tuple, count: int | None):
+    from . import _certified
+
+    _cert_check(x._m)
+    parts = (x._v, x._S, x._A, x._B, x._K)
+    v, S, A, B, K = _certified.reduce(parts, ax, count)
+    return QuantityArray._make(x._m, v, S, x._sup, A, x._Z.any(axis=ax), x._zg, B, x._bg, K, exact=True)
+
+
 def _unary_array(name: str, x: QuantityArray) -> QuantityArray:
     derivs, domain, nondiff = _rules.UNARY[name]
     v = x._v
     if domain is not None and np.any(domain(v)):
         raise DomainError(f"{name}: an argument is outside the domain of the function")
+    if x._m._cert and name == "log":
+        return _cert_engine("log", x)
     with np.errstate(all="ignore"):
         f, f1, f2 = derivs(v)
     f = np.broadcast_to(np.asarray(f, dtype=float), v.shape)
@@ -725,7 +861,7 @@ def _is_constant(x: QuantityArray) -> bool:
 def _pow_array(xo, yo, m: Model) -> QuantityArray:
     x = _as_qa(xo, m)
     if _is_exact_operand(yo):
-        p = np.asarray(yo, dtype=float)
+        p = _exact_exponents(m, yo)
         if not np.all(np.isfinite(p)):
             raise DomainError("the exponent must be finite")
         xv, pv = np.broadcast_arrays(x._v, p)
@@ -739,6 +875,8 @@ def _pow_array(xo, yo, m: Model) -> QuantityArray:
         if np.any(nondiff & ~zero_ok):
             raise DomainError("0 ** p is not defined for p < 0")
         _check_bias_at("pow", nondiff, x)
+        if m._cert:
+            return _cert_pow(x, pv)
         with np.errstate(all="ignore"):
             f, f1, f2 = _rules.pow_number(xv, pv)
         f1 = np.where(nondiff, 0.0, f1)
@@ -830,11 +968,15 @@ def apply_ufunc(ufunc, operands):
         # by an exact constant (no sharp, no bias): every output is one product of two floats, added to an exact 0
         # (certified)
         exact = _is_constant(x) or _is_constant(y)
+        if m._cert and not exact:
+            return _cert_engine("mul", x, y)
         return _engine(x, y, f, fx, fy, fxx, fxy, fyy, linear=linear, exact=exact)
     if ufunc is np.true_divide:
         x, y = (_as_qa(o, m) for o in operands)
         if np.any(y._v == 0.0):
             raise DomainError("division by an element of nominal value 0")
+        if m._cert:
+            return _cert_engine("div", x, y)
         xv, yv = np.broadcast_arrays(x._v, y._v)
         with np.errstate(all="ignore"):
             d = _rules.div(xv, yv)
@@ -921,6 +1063,40 @@ def matmul(a, b):
     if xa.shape[1] != yb.shape[0]:
         raise InputError(f"matmul: shapes {x.shape} and {y.shape} are not aligned")
     sup = _union(xa._sup, yb._sup)
+    if m._cert:
+        res = _cert_matmul(xa, yb, sup)
+    else:
+        res = _matmul_float(m, xa, yb, sup)
+    if x.ndim == 1 and y.ndim == 1:
+        return res[0, 0]
+    if x.ndim == 1:
+        return res[0]
+    if y.ndim == 1:
+        return res[:, 0]
+    return res
+
+
+def _cert_matmul(xa: QuantityArray, yb: QuantityArray, sup: np.ndarray) -> QuantityArray:
+    """The certified matrix product (``_certified.matmul``): each output rounded once."""
+    from . import _certified
+
+    m = xa._m
+    _cert_check(m)
+    bg = _union(xa._bg, yb._bg)
+    order2, bb = m._order == 2, m._bb
+    v, S, A, B, K = _certified.matmul(_cert_parts(xa, xa._v.shape, sup, bg), _cert_parts(yb, yb._v.shape, sup, bg),
+                                      order2, bb)
+    if order2:
+        zg = _union(xa._zg, yb._zg)
+        za = _expand(xa._Z, xa._zg, zg, bool).any(axis=1)
+        zb = _expand(yb._Z, yb._zg, zg, bool).any(axis=0)
+        Z = za[:, None, :] | zb[None, :, :]
+    else:
+        zg, Z = _EMPTY_IDX, np.zeros(v.shape + (0,), dtype=bool)
+    return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg if bb else _EMPTY_IDX, K, exact=True)
+
+
+def _matmul_float(m: Model, xa: QuantityArray, yb: QuantityArray, sup: np.ndarray) -> QuantityArray:
     Sa = _expand(xa._S, xa._sup, sup)
     Sb = _expand(yb._S, yb._sup, sup)
     av, bv = xa._v, yb._v
@@ -946,14 +1122,7 @@ def matmul(a, b):
             Kb = _expand(yb._K, yb._sup, sup)
             K = (np.einsum("imk,mp->ipk", Ka, bv) + np.einsum("im,mpk->ipk", av, Kb)
                  + np.einsum("imk,mpk->ipk", Sa, Sb))
-    res = QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg, K)
-    if x.ndim == 1 and y.ndim == 1:
-        return res[0, 0]
-    if x.ndim == 1:
-        return res[0]
-    if y.ndim == 1:
-        return res[:, 0]
-    return res
+    return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg, K)
 
 
 def elementwise_gamma(f, g=None):

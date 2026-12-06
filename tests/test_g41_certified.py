@@ -305,13 +305,13 @@ def _models():
 
 
 def _uncertified_operations(x, y, X, Y):
+    # x·y, x/y, x/c, c/x, x**k (k an integer), sum, mean, matmul, dot and log are certified since S07f
+    # (tests/test_g41_certified_rules.py)
     return {
-        "x * y": lambda: x * y, "x / 2": lambda: x / 2.0, "2 / x": lambda: 2.0 / x, "x ** 2": lambda: x**2,
-        "x ** 0": lambda: x**0, "abs": lambda: abs(x), "log": lambda: ec.log(x), "exp": lambda: ec.exp(x),
+        "x ** 0.5": lambda: x**0.5, "x ** y": lambda: x**y, "2 ** x": lambda: 2.0**x, "abs": lambda: abs(x),
+        "exp": lambda: ec.exp(x), "log1p": lambda: ec.log1p(x), "log10": lambda: ec.log10(x),
         "sqrt": lambda: ec.sqrt(x), "atan2": lambda: ec.atan2(x, y), "hypot": lambda: ec.hypot(x, y),
-        "X * Y": lambda: X * Y, "X / 2": lambda: X / 2.0, "X ** 2": lambda: X**2, "square": lambda: np.square(X),
-        "sum": lambda: X.sum(), "mean": lambda: X.mean(), "np.sum": lambda: np.sum(X), "matmul": lambda: X @ Y.T,
-        "dot": lambda: np.dot(X[0], Y[0]), "log(X)": lambda: ec.log(X),
+        "X ** 0.5": lambda: X**0.5, "X ** Y": lambda: X**Y, "exp(X)": lambda: ec.exp(X), "abs(X)": lambda: abs(X),
         "wrap": lambda: ec.wrap(lambda u: 2.0 * u, gradient=lambda u: [2.0], hessian=lambda u: [[0.0]])(x),
     }
 

@@ -20,11 +20,14 @@ signatures, and says so below.
 - A certified mode, `Model(certified=True)` (guarantee G41): every output of a certified operation (value, each
   coefficient of the sharp, bias, each term of the bias breakdown) is the floating-point number nearest to the exact
   value of its rule, the operands taken as exact. Certified: the independent inputs, −x, x + y, x − y, x ± c, c·x
-  (c a number or an array of numbers that are floats exactly), the structural operations on arrays, and `linalg.solve`, `inv` and `det`, computed exactly
-  from the integer form of the matrix (`det` and its sharp without any division, its bias with one), and rounded
-  once. Any other operation (correlated inputs included) raises the new `UncertifiedError` (a subclass of
-  `NonFiniteError`), as do a number that is not exactly a float and a matrix whose exact computation exceeds the
-  budget of the mode. `Model.certified` reads the mode.
+  (c a number or an array of numbers that are floats exactly), the structural operations on arrays; x·y, x/y, x/c,
+  c/x, x**k for an integer k, `sum`, `mean`, `@` (`np.matmul`, `np.dot`) and `log`, on quantities and on arrays,
+  computed exactly on integers (the value of `log` from integer bounds of ln x tightened until they round to the
+  same float); and `linalg.solve`, `inv` and `det`, computed exactly
+  from the integer form of the matrix (`det` and its sharp without any division, its bias with one); each output is
+  rounded once. Any other operation (correlated inputs included) raises the new `UncertifiedError` (a subclass of
+  `NonFiniteError`), as do a number that is not exactly a float and a matrix or a power whose exact computation
+  exceeds the budget of the mode. `Model.certified` reads the mode.
 
 ### Fixed
 

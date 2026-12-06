@@ -212,12 +212,15 @@ class Model:
         ``bias_breakdown``, each term of the breakdown) is the floating-point number nearest to the exact value of
         the rule of that operation, its operands taken as exact; otherwise :class:`UncertifiedError` is raised
         (never a result of unknown accuracy). Certified in this version: the independent inputs (``input``,
-        ``input_array``; not ``correlated``), ``-x``, ``x + y``, ``x - y``, ``x ± c`` and ``c * x`` for a number or an
-        array of numbers ``c`` that are floats exactly (one rounding per output), the structural
-        operations on arrays (indexing, ``array``, ``reshape``, ``transpose``, ``stack``, ``concatenate``), and
-        :func:`linalg.solve`, :func:`linalg.inv`, :func:`linalg.det` (computed exactly, then rounded once). Every
-        other operation raises :class:`UncertifiedError` in this mode. The readings (Γ, ``std``, the covariance
-        matrix, ``contributions``) are computed from the certified quantities as in the default mode.
+        ``input_array``; not ``correlated``); ``-x``, ``x + y``, ``x - y``, ``x * y``, ``x / y``, the same with a number
+        or an array of numbers that are floats exactly, ``x ** k`` for an integer ``k`` (``np.square``), ``log``,
+        ``sum``, ``mean``, ``@`` (``np.matmul``, ``np.dot``), on quantities and on arrays; the structural operations on
+        arrays (indexing, ``array``, ``reshape``, ``transpose``, ``stack``, ``concatenate``); :func:`linalg.solve`,
+        :func:`linalg.inv`, :func:`linalg.det`. Each output is computed exactly on integers, then rounded once (the
+        value of ``log`` from integer bounds tightened until they round to the same float). Every other operation
+        (the other functions, a fractional or a quantity exponent, ``wrap``) raises :class:`UncertifiedError` in this
+        mode. The readings (Γ, ``std``, the covariance matrix, ``contributions``) are computed from the certified
+        quantities as in the default mode.
     """
 
     # Private paired mode: None, or the two source ids (u, v) whose indefinite form replaces Γ in the
@@ -620,8 +623,9 @@ _set = object.__setattr__
 
 
 _UNCERTIFIED = ("certified mode: the accuracy of this operation is not certified in this version (certified: the inputs, "
-                "-x, x + y, x - y, x ± c, c * x for numbers c, structural operations on arrays, and linalg.solve, inv "
-                "and det); declare the model without certified=True to compute it")
+                "-x, x + y, x - y, x * y, x / y and the same with numbers, x ** k for an integer k, log, sum, mean, "
+                "matmul, dot, structural operations on arrays, and linalg.solve, inv and det); declare the model "
+                "without certified=True to compute it")
 
 
 def _num(m: Model, o) -> float:
@@ -677,10 +681,11 @@ def _new_input(m, v, s, b, z, beta, kappa) -> Quantity:
     return q
 
 
-def _const(m: Model, v, z: frozenset) -> Quantity:
-    """An exact result (empty sharp, A = 0), still carrying the structural dependency z."""
+def _const(m: Model, v, z: frozenset, exact: bool = False) -> Quantity:
+    """An exact result (empty sharp, A = 0), still carrying the structural dependency z (``exact``: v is the exact
+    value, certified)."""
     bb = m._bb
-    return _new(m, v, {}, None if m._order == 1 else 0.0, z, {} if bb else None, {} if bb else None)
+    return _new(m, v, {}, None if m._order == 1 else 0.0, z, {} if bb else None, {} if bb else None, exact=exact)
 
 
 def _is_exact(x: Quantity) -> bool:
@@ -813,6 +818,8 @@ def _apply_unary(name: str, x: Quantity) -> Quantity:
             return _singular_exact(name, x._m, float(_rules.VALUE[name](v)), x._z, x)
         raise NonDifferentiableError(f"{name} is not twice differentiable at {v!r} (or has an infinite derivative) "
                                      "and the argument carries an error there")
+    if x._m._cert and name == "log":
+        return _cert("log", x)
     with np.errstate(all="ignore"):  # NumPy floats: an overflow gives inf, caught by _new (never ZeroDivisionError)
         f, f1, f2 = derivs(np.float64(v))
     return _unary(x, f, f1, f2)
@@ -851,13 +858,24 @@ def _apply_binary(name: str, x, y) -> Quantity:
     return _unary(y, f, fy, fyy)
 
 
+def _cert(kind: str, a, b=None, k: int | None = None) -> Quantity:
+    """The certified engine (``_array.cert_scalar``): x·y, x/y, x^k, log x, each output rounded once."""
+    from ._array import cert_scalar
+
+    return cert_scalar(kind, a, b, k)
+
+
 def _pow_number(x: Quantity, p: float) -> Quantity:
     if not _isfinite(p):
         raise DomainError("the exponent must be finite")
     if p == 0.0:
-        return _const(x._m, 1.0, x._z)
+        return _const(x._m, 1.0, x._z, exact=True)
     if p == 1.0:
         return x
+    if x._m._cert and p == math.floor(p):
+        if p < 0.0 and x._v == 0.0:
+            raise DomainError(f"{x._v!r} ** {p!r} is outside the domain of the power function")
+        return _cert("pow", x, None, int(p))
     domain, nondiff, zero_ok = (bool(t) for t in _rules.pow_number_masks(x._v, p))
     if domain:
         raise DomainError(f"{x._v!r} ** {p!r} is outside the domain of the power function")
@@ -1050,6 +1068,8 @@ class Quantity:
         if isinstance(o, Quantity):
             if o._m is not self._m:
                 raise ModelMismatchError("these quantities belong to two different models")
+            if self._m._cert:
+                return _cert("mul", self, o)
             f, fx, fy, fxx, fxy, fyy = _rules.mul(self._v, o._v)
             return _binary(self, o, f, fx, fy, fxx, fxy, fyy)
         if _is_number(o):
@@ -1071,13 +1091,17 @@ class Quantity:
                 raise ModelMismatchError("these quantities belong to two different models")
             if o._v == 0.0:
                 raise DomainError("division by a quantity of nominal value 0")
+            if self._m._cert:
+                return _cert("div", self, o)
             with np.errstate(all="ignore"):
                 d = _rules.div(self._v, o._v)
             return _binary(self, o, *d)
         if _is_number(o):
-            c = float(o)
+            c = _num(self._m, o)
             if c == 0.0:
                 raise DomainError("division by zero")
+            if self._m._cert:
+                return _cert("div", self, c)
             return _new_div_number(self, c)
         if _is_arraylike(o):
             return self._delegate(np.true_divide, self, o)
@@ -1087,7 +1111,9 @@ class Quantity:
         if _is_number(o):
             if self._v == 0.0:
                 raise DomainError("division by a quantity of nominal value 0")
-            c = float(o)
+            c = _num(self._m, o)
+            if self._m._cert:
+                return _cert("div", c, self)
             with np.errstate(all="ignore"):
                 f, _, fy, _, _, fyy = _rules.div(c, self._v)
             return _unary(self, f, fy, fyy)
@@ -1107,7 +1133,7 @@ class Quantity:
                 d = _rules.pow_qq(self._v, o._v)
             return _binary(self, o, *d)
         if _is_number(o):
-            return _pow_number(self, float(o))
+            return _pow_number(self, _num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.power, self, o)
         return NotImplemented
