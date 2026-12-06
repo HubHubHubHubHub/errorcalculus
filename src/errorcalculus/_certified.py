@@ -226,7 +226,10 @@ def solve(eq, m, av, Sa, bv, Sb, Aa=None, Ab=None, Ba=None, Bb=None, Ka=None, Kb
     if Aa is None:
         return out
     XsP = _partner_obj(m, Xs.N, sup)
-    g = _X(np.tensordot(aS.N, XsP, axes=([1, 2], [0, 2])), aS.E + Xs.E, Xs.k)     # (n, p): k = 2
+    # an empty sum over the sources (k = 0) is written as zeros: NumPy < 1.25 fills an object product over an empty
+    # axis with None
+    gN = np.tensordot(aS.N, XsP, axes=([1, 2], [0, 2])) if k else _obj((n, p))
+    g = _X(gN, aS.E + Xs.E, Xs.k)                                           # (n, p): k = 2
     aA = ints(Aa)
     AaX = _X(np.dot(aA.N, X.N), aA.E + X.E, X.k)
     out[2] = M.round(M.inv(M.sub(M.sub(ints(Ab), AaX), g)))              # A[x]: k = 3
@@ -582,6 +585,13 @@ def _sparse_sum(P: np.ndarray, axes: tuple, count: int) -> np.ndarray:
     return out.reshape(shape)
 
 
+def _omatmul(P: np.ndarray, Q: np.ndarray) -> np.ndarray:
+    """np.matmul of integer (object) arrays; an empty inner axis gives zeros (NumPy < 1.25 gives None there)."""
+    if P.shape[-1] == 0:
+        return _obj(np.broadcast_shapes(P.shape[:-2], Q.shape[:-2]) + (P.shape[-2], Q.shape[-1]))
+    return np.matmul(P, Q)
+
+
 def matmul(a, b, order2: bool, bb: bool):
     """a @ b for a (n, m) and b (m, p): (value, sharp, bias, β, κ) of each, sharps and κ on a common support, β on
     common groups; the sums over m of the terms of the product rule, each output rounded once."""
@@ -589,17 +599,18 @@ def matmul(a, b, order2: bool, bb: bool):
     W, SB, AB, BB, KB = _parts(b, order2, bb)
 
     def left(T: _D) -> _D:                 # Σ_m T[i, m, s] w[m, j]
-        return _D(np.matmul(T.N.transpose(2, 0, 1), W.N).transpose(1, 2, 0), T.E + W.E)
+        return _D(_omatmul(T.N.transpose(2, 0, 1), W.N).transpose(1, 2, 0), T.E + W.E)
 
     def right(T: _D) -> _D:                # Σ_m v[i, m] T[m, j, s]
-        return _D(np.matmul(V.N, T.N.transpose(2, 0, 1)).transpose(1, 2, 0), V.E + T.E)
+        return _D(_omatmul(V.N, T.N.transpose(2, 0, 1)).transpose(1, 2, 0), V.E + T.E)
 
-    out = [_rnd(_D(np.matmul(V.N, W.N), V.E + W.E)), _rnd(_s((1, left(SA)), (1, right(SB)))), None, None, None]
+    out = [_rnd(_D(_omatmul(V.N, W.N), V.E + W.E)), _rnd(_s((1, left(SA)), (1, right(SB)))), None, None, None]
     if order2 or bb:
-        pair = np.matmul(SA.N.transpose(2, 0, 1), SB.N.transpose(2, 0, 1))    # (s, i, j): Σ_m a♯_ims b♯_mjs
+        pair = _omatmul(SA.N.transpose(2, 0, 1), SB.N.transpose(2, 0, 1))    # (s, i, j): Σ_m a♯_ims b♯_mjs
     if order2:
-        cross = _D(np.asarray(pair.sum(axis=0), dtype=object), SA.E + SB.E)
-        out[2] = _rnd(_s((1, _D(np.matmul(AA.N, W.N), AA.E + W.E)), (1, _D(np.matmul(V.N, AB.N), V.E + AB.E)),
+        cross = _D(np.asarray(pair.sum(axis=0), dtype=object) if pair.shape[0] else _obj(pair.shape[1:]),
+                   SA.E + SB.E)
+        out[2] = _rnd(_s((1, _D(_omatmul(AA.N, W.N), AA.E + W.E)), (1, _D(_omatmul(V.N, AB.N), V.E + AB.E)),
                          (1, cross)))
     if bb:
         out[3] = _rnd(_s((1, left(BA)), (1, right(BB))))

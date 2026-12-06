@@ -94,6 +94,9 @@ signatures, and says so below.
   such a determinant raises `NonFiniteError`. An output that loses its digits to the rounding of the floating-point
   inverse, without any intermediate result out of range (a cofactor that vanishes, entries of very different
   scales), is unchanged: the certified mode computes it exactly (see the guarantees).
+- Certified mode with NumPy older than 1.25: `linalg.solve` with the bias, on inputs that carry no source of error,
+  raised `TypeError`, and `@` over an empty inner axis could too; these empty sums are now exact zeros, whatever the
+  NumPy version. Other results are unchanged, bit for bit.
 
 ## 0.1.5 — 2026-12-05
 
