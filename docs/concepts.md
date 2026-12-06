@@ -116,14 +116,25 @@ x ± c and c·x, for a number or an array of numbers c that are floating-point n
 output, the same bits as in the default mode; an integer beyond 2^53, a fraction or an extended-precision float would
 be rounded twice, and is refused, through the operators as through the NumPy functions; a number that is not finite
 raises {class}`~errorcalculus.NonFiniteError`); the rational rules x·y, x/y, x/c, c/x and x**k for an integer k, `sum`, `mean`, `@` (`np.matmul`,
-`np.dot`), and `log`, on quantities and on arrays, each output computed exactly on integers (the rule of x/y, for
-instance, divides a polynomial in the operands by y², y³), then rounded once; the value of `log` is the float
-nearest to ln x, from integer bounds tightened until both round to the same float; the structural operations on
-arrays; and `linalg.solve`, `inv` and `det`, computed exactly from the integer form of the matrix and rounded once.
-Every other operation (the other functions, a fractional exponent or one that carries an error, `wrap`) raises
-{class}`~errorcalculus.UncertifiedError`, a subclass of {class}`~errorcalculus.NonFiniteError`, rather than return
-a result of unknown accuracy; so do a matrix and a power x**k whose exact computation would exceed the budget of the
-mode.
+`np.dot`), on quantities and on arrays, each output computed exactly on integers (the rule of x/y, for
+instance, divides a polynomial in the operands by y², y³), then rounded once; the functions (`exp`, `log`, `sqrt`,
+`sin`, `atan2`, `hypot`, `erf` and the others), x**p for a fractional p, x**y and c**y with an exponent that carries
+an error; `wrap` given its gradient (and its Hessian at order 2), whose numbers are taken as exact; the structural
+operations on arrays; and `linalg.solve`, `inv` and `det`, computed exactly from the integer form of the matrix and
+rounded once.
+
+For a function, each output is a combination, with exact rational coefficients, of a few real numbers attached to
+the function at the point: e^x for `exp`, sin x and cos x for `sin` and `cos`, √(1 − x²) for the derivatives of
+`asin`, x^y, x^y ln x and x^y ln² x for a power. These are bounded by integers, from series whose truncation and
+rounding errors are bounded alongside the computation, and the precision grows until both bounds of the output round
+to the same float. Exact cases (a perfect square, a rational power, log2 of a power of 2, x = 0) are computed exactly.
+A factor such as e^y carries its own scale 2^k, so that an output far below the smallest float comes out at once as
+a zero with the sign of the exact value.
+
+The operations that are not certified raise {class}`~errorcalculus.UncertifiedError`, a subclass of
+{class}`~errorcalculus.NonFiniteError`, rather than return a result of unknown accuracy: correlated inputs, `wrap`
+without its derivatives (numerical derivatives), a matrix whose exact computation would exceed the budget of the
+mode, and an output of `erf` or `erfc` whose bounds would not separate at 2^16 bits (none is known).
 
 The mode certifies each operation, not a composition: `solve` certified on a matrix computed by certified
 additions is the nearest float to the exact solution of the system as formed. Its results do not depend on the

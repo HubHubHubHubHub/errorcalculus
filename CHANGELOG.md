@@ -27,8 +27,18 @@ signatures, and says so below.
   from the integer form of the matrix (`det` and its sharp without any division, its bias with one); each output is
   rounded once. Any other operation (correlated inputs included) raises the new `UncertifiedError` (a subclass of
   `NonFiniteError`), as do a number that is not exactly a float (through the operators, the NumPy functions or an
-  array of numbers) and a matrix or a power whose exact computation exceeds the budget of the mode; a number operand
+  array of numbers) and a matrix whose exact computation exceeds the budget of the mode; a number operand
   that is not finite raises `NonFiniteError`. `Model.certified` reads the mode.
+- The certified mode also covers the functions (`exp`, `expm1`, `log1p`, `log2`, `log10`, `sqrt`, `sin`, `cos`,
+  `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `erf`, `erfc`, `abs`, `atan2`,
+  `hypot`, and their NumPy ufuncs), the powers x**p for any float p, x**y and c**y with a quantity exponent, and
+  `wrap` given its gradient (and its Hessian at order 2), whose numbers are taken as exact. Each output is computed
+  from integer bounds of e^x, ln x, π, sin x, cos x, atan, erf..., tightened until both bounds round to the same
+  float; exact cases (a perfect square, a rational power, a power halfway between two floats, log2 of 2^k, log10 of
+  10^k) are computed exactly; an output far below the smallest float is a zero with the sign of the exact value.
+  `wrap` without its derivatives still raises `UncertifiedError`, as does an output of `erf` or `erfc` whose bounds
+  would not separate at 2^16 bits. A power x**k with a large integer k, refused before beyond a budget, is now
+  computed.
 
 ### Fixed
 

@@ -213,14 +213,20 @@ class Model:
         the rule of that operation, its operands taken as exact; otherwise :class:`UncertifiedError` is raised
         (never a result of unknown accuracy). Certified in this version: the independent inputs (``input``,
         ``input_array``; not ``correlated``); ``-x``, ``x + y``, ``x - y``, ``x * y``, ``x / y``, the same with a number
-        or an array of numbers that are floats exactly, ``x ** k`` for an integer ``k`` (``np.square``), ``log``,
-        ``sum``, ``mean``, ``@`` (``np.matmul``, ``np.dot``), on quantities and on arrays; the structural operations on
-        arrays (indexing, ``array``, ``reshape``, ``transpose``, ``stack``, ``concatenate``); :func:`linalg.solve`,
-        :func:`linalg.inv`, :func:`linalg.det`. Each output is computed exactly on integers, then rounded once (the
-        value of ``log`` from integer bounds tightened until they round to the same float). Every other operation
-        (the other functions, a fractional or a quantity exponent, ``wrap``) raises :class:`UncertifiedError` in this
-        mode. The readings (Γ, ``std``, the covariance matrix, ``contributions``) are computed from the certified
-        quantities as in the default mode.
+        or an array of numbers that are floats exactly; ``x ** p`` for any float ``p``, ``x ** y`` and ``c ** y`` with
+        a quantity exponent; the functions of the package (``exp``, ``expm1``, ``log``, ``log1p``, ``log2``,
+        ``log10``, ``sqrt``, ``sin``, ``cos``, ``tan``, ``asin``, ``acos``, ``atan``, ``sinh``, ``cosh``, ``tanh``,
+        ``asinh``, ``acosh``, ``atanh``, ``erf``, ``erfc``, ``abs``, ``atan2``, ``hypot``) and their NumPy ufuncs;
+        ``wrap`` given its gradient (and, at order 2, its Hessian), whose numbers are taken as exact; ``sum``,
+        ``mean``, ``@`` (``np.matmul``, ``np.dot``), on quantities and on arrays; the structural operations on arrays
+        (indexing, ``array``, ``reshape``, ``transpose``, ``stack``, ``concatenate``); :func:`linalg.solve`,
+        :func:`linalg.inv`, :func:`linalg.det`. The rational rules are computed exactly on integers and rounded once;
+        the transcendental ones from integer bounds of e^x, ln x, π, atan, sin and cos, erf..., tightened until both
+        bounds of each output round to the same float. ``wrap`` without its derivatives (numerical derivatives),
+        correlated inputs, and a number that is not exactly a float raise :class:`UncertifiedError` in this mode, as
+        does an output of ``erf`` or ``erfc`` whose bounds would not separate at 2^16 bits (none is known). The
+        readings (Γ, ``std``, the covariance matrix, ``contributions``) are computed from the certified quantities as
+        in the default mode.
     """
 
     # Private paired mode: None, or the two source ids (u, v) whose indefinite form replaces Γ in the
@@ -622,10 +628,10 @@ def _factorize(C: np.ndarray) -> np.ndarray:
 _set = object.__setattr__
 
 
-_UNCERTIFIED = ("certified mode: the accuracy of this operation is not certified in this version (certified: the inputs, "
-                "-x, x + y, x - y, x * y, x / y and the same with numbers, x ** k for an integer k, log, sum, mean, "
-                "matmul, dot, structural operations on arrays, and linalg.solve, inv and det); declare the model "
-                "without certified=True to compute it")
+_UNCERTIFIED = ("certified mode: the accuracy of this operation is not certified in this version (certified: the "
+                "independent inputs, the arithmetic operations and the powers, the elementary functions, atan2, hypot, "
+                "wrap with its derivatives, sum, mean, matmul, dot, the structural operations on arrays, and "
+                "linalg.solve, inv and det); declare the model without certified=True to compute it")
 
 
 def _num(m: Model, o) -> float:
