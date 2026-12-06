@@ -113,8 +113,9 @@ value, each coefficient of the sharp, the bias, each term of the bias breakdown)
 to the exact value of the rule of the operation, its operands taken as exact (guarantee G41). The certified
 operations are those for which this holds: the independent inputs (`input`, `input_array`); −x, x + y, x − y,
 x ± c and c·x, for a number or an array of numbers c that are floating-point numbers exactly (a single rounding per
-output, the same bits as in the default mode; an integer beyond 2^53 or a fraction would be rounded twice, and is
-refused); the rational rules x·y, x/y, x/c, c/x and x**k for an integer k, `sum`, `mean`, `@` (`np.matmul`,
+output, the same bits as in the default mode; an integer beyond 2^53, a fraction or an extended-precision float would
+be rounded twice, and is refused, through the operators as through the NumPy functions; a number that is not finite
+raises {class}`~errorcalculus.NonFiniteError`); the rational rules x·y, x/y, x/c, c/x and x**k for an integer k, `sum`, `mean`, `@` (`np.matmul`,
 `np.dot`), and `log`, on quantities and on arrays, each output computed exactly on integers (the rule of x/y, for
 instance, divides a polynomial in the operands by y², y³), then rounded once; the value of `log` is the float
 nearest to ln x, from integer bounds tightened until both round to the same float; the structural operations on

@@ -26,8 +26,9 @@ signatures, and says so below.
   same float); and `linalg.solve`, `inv` and `det`, computed exactly
   from the integer form of the matrix (`det` and its sharp without any division, its bias with one); each output is
   rounded once. Any other operation (correlated inputs included) raises the new `UncertifiedError` (a subclass of
-  `NonFiniteError`), as do a number that is not exactly a float and a matrix or a power whose exact computation
-  exceeds the budget of the mode. `Model.certified` reads the mode.
+  `NonFiniteError`), as do a number that is not exactly a float (through the operators, the NumPy functions or an
+  array of numbers) and a matrix or a power whose exact computation exceeds the budget of the mode; a number operand
+  that is not finite raises `NonFiniteError`. `Model.certified` reads the mode.
 
 ### Fixed
 
