@@ -22,8 +22,10 @@ guarantees G25–G40; names of functions and of result fields are not expected t
   model), `emergence` by Gauss quadrature (the quotients E[Δ]/s and E[Δ²]/s at each scale, their limits extrapolated
   to s = 0 with error indicators, the measured order of convergence, a rounding indicator), and `fit_order`.
   Guarantees G25, G26, G33, G36, G37 and G40. For the germs of `additive`, `mehler` and `Germ.from_inputs`, increments
-  lost in x + increment (x too large for them in double precision) are warned. The error indicators, their margin and
-  their known silences are described in the guarantees.
+  lost in x + increment (x too large for them in double precision) are warned, and so is a Mehler germ far from its
+  mean (s·(x − m)²/σ² > 1 at the largest scale: its drift is not small beside its noise, and Γ and A can be wrong
+  with small indicators). The error indicators, their margin and their known silences are described in the
+  guarantees.
 - `errorcalculus.limits`, sampling: `emergence(method="sampling")` draws the same noise at every scale and estimates
   the quotients by antithetic pairs (symmetric noise), a linear control variate on the noise (centred noise) or plain
   means, with standard errors per scale, their covariance between scales in the fitted order and in the error
@@ -129,9 +131,8 @@ guarantees G25–G40; names of functions and of result fields are not expected t
 ### Known limitations
 
 - `errorcalculus.limits`: the error indicators are estimates, not bounds (see the guarantees). Under the Mehler germ
-  at a point far from the mean of its law (a drift s·|x − m|/2 that is not small at the given scales), A can be
-  wrong with a small indicator and without a warning (measured: 77 of 772 such cases, at |x − m| from 10⁶ σ); in that
-  regime lost increments are not warned either. A warning is planned for a minor version.
+  far from its mean the results of `emergence` are warned, not corrected: use scales with s·(x − m)²/σ² below 1;
+  `weak_limits` does not make this check.
 - The averaged brackets of `weak_limits` under sampling, at the smallest number of draws admitted, have
   underestimated standard errors for test functions with a heavy tail under the law (see the guarantees).
 

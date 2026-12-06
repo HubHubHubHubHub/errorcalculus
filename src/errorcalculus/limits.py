@@ -80,6 +80,7 @@ _ABSURD = 1e3                   # under quadrature, an extrapolation whose sprea
                                 # fewer scales) exceeds max(this, 3 R*) times the first-order Richardson step at the
                                 # smallest scale is rejected and warned (R*: the same ratio for a pure power; _limit_of)
 _CHUNK = 1 << 18                # points per vectorised call of func
+_MEHLER_DRIFT = 1.0             # Mehler germ: s·(x − m)²/σ² at the largest scale above this is warned (drift beyond noise)
 
 
 # ======================================================================================================================
@@ -429,6 +430,7 @@ class Germ:
         # increment(x, s) without noise; emergence compares it with x̃ − x to detect increments lost in the addition
         self._increment = None
         self._sampler = None         # sampler(rng, x, scale) -> x̃, for a germ built by from_sampler (a black box)
+        self._mehler = None          # (mean, std), arrays of shape (dim,), for a germ built by mehler
 
     def _perturb_and_increment(self, X, z, s):
         """x̃ and, for a germ of the factories, its increment D (None otherwise), from one evaluation of D."""
@@ -768,7 +770,8 @@ def mehler(*, dim=1, mean=0.0, std=1.0, gauge="quadratic") -> Germ:
     for the law N(0, 1) in dimension 1; the form above follows by the affine change x ↦ m + σx and by products), since
     the time is s + s²/4 + O(s³) in the quadratic gauge. The moments divided by s expand in powers of s. 1 − r² is
     computed as s(1 − s/4) (quadratic) or −expm1(−s) (time), without passing through r. The germ is not picklable
-    (see :class:`Germ`).
+    (see :class:`Germ`). Far from the mean, the drift s(x − m)/2 dominates the noise σ√s and the moments expand in
+    powers of s·(x − m): :func:`emergence` warns when s·(x − m)²/σ² > 1 at its largest scale.
     """
     dim = _check_dim(dim)
     m = _params(mean, dim, "mean")
@@ -797,6 +800,7 @@ def mehler(*, dim=1, mean=0.0, std=1.0, gauge="quadratic") -> Germ:
 
     g = Germ(perturb, noise=noise, dim=dim, expansion="scale", name=f"mehler ({gauge} gauge)")
     g._increment = increment
+    g._mehler = (m, sd)
     return g
 
 
@@ -1648,7 +1652,9 @@ def emergence(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_
     scale; by default they are not kept (the values and the indicators are the same).
 
     Warnings (:class:`~errorcalculus.LimitWarning`): increments of a germ of :func:`additive`, :func:`mehler` or
-    :meth:`Germ.from_inputs` lost in x + increment (x too large for them in double precision); the last difference
+    :meth:`Germ.from_inputs` lost in x + increment (x too large for them in double precision); a germ of
+    :func:`mehler` far from its mean (s·(x − m)²/σ² > 1 at the largest scale on a coordinate: its drift is not small
+    beside its noise, and Γ and A can be wrong with small indicators); the last difference
     between scales not resolved against the rounding while an earlier one is (the floor of double precision: below
     about s = 1e-8 in the units of the germ the error of the bias grows again); values of A that agree within rounding
     at every scale while their rounding is not small beside the natural size of A (``max(|A|, N)``, N the
@@ -2006,6 +2012,20 @@ def emergence(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_
                     f"{', '.join(f'{v:.3g}' for v in at_s)}): x is too large for them in double precision (they are "
                     "below about the spacing of the floats near x), so F(x̃) − F(x) misses them; Γ, A and their "
                     "indicators are not reliable; centre the point (work with x − x₀) or use larger scales")
+
+    # --- drift of the Mehler germ far from its mean ----------------------------------------------------------------
+    if germ._mehler is not None:
+        mean_, std_ = germ._mehler
+        q = float(s[0]) * ((np.asarray(x, dtype=float).reshape(-1) - mean_) / std_) ** 2
+        far = [int(i) for i in np.nonzero(q > _MEHLER_DRIFT)[0]]
+        if far:
+            which = (f"coordinate {far[0]}" if len(far) == 1 else
+                     "coordinates " + ", ".join(str(i) for i in far))
+            warn.append(f"Mehler germ far from its mean: at the largest scale ({float(s[0]):.3g}) its drift "
+                        f"s·|x − m|/2 is not small beside its noise σ√s (s·(x − m)²/σ² = {float(np.max(q)):.3g} > "
+                        f"{_MEHLER_DRIFT:g}, {which}): the scales are not in the asymptotic regime, and Γ, A and their "
+                        "indicators can be wrong without any other warning; use scales with s·(x − m)²/σ² below 1, "
+                        "above the floor of rounding, or check that mean and std describe the law of x")
 
     # --- rounding -----------------------------------------------------------------------------------------------
     flat = all(r.Dmax == 0.0 for r in raw)

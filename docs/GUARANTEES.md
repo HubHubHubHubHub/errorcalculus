@@ -189,22 +189,25 @@ of `compare_methods` (arguments, refusals, first order, inputs without error, re
   residue of an increment that is 0, as a matrix product can leave); Γ and A are then those of the floats, not of the germ. For a germ given by its own
   `perturb`, the increment is unknown and this is not checked.
 - **Layer 2: the Mehler germ far from its mean.** The germ of `mehler` moves x by −s(x − m)/2 (quadratic gauge)
-  before it adds its noise σ√s z, so that the quotients expand in powers of s·(x − m), not of s alone: the scales are
-  in the asymptotic regime only while s·|x − m|/2 is small beside the length over which F varies. When that drift is
-  large at every scale, the quotients are those of F far from x; if F is close to a polynomial there (a quadratic
-  term plus a bounded one, say), they are close to a polynomial in s, the extrapolation is stable, and A comes out
-  as that of the polynomial part, with a small indicator and no warning. Measured against mpmath on 772 cases
-  (random compositions shifted to x = x₀ + 10^k, k = 6 … 17, |x₀| ≤ 1.2, under the law N(0, 1), both gauges, at the
-  default scales and at s = 1e-2 … 1e-5 and 1e-9 … 1e-14): Γ and A were both within their indicators in 399; A was
-  outside its indicator in 362, and in 77 of these without any `LimitWarning` and with an indicator below |A|
-  (relative error from 6 % to 1 400 %). For F(t) = atan(e^{0.519u + 0.272}) + (0.336u + 0.425)², u = t − 10⁸, at
-  x = 10⁸ + 0.972 and s = 1e-2 … 1e-5, A = −2.54e7 with an indicator of 1.1e5 and no warning, instead of −3.51e7.
-  This is not checked yet; in that regime the drift also hides lost increments from their own warning, which
-  compares the whole of x̃ − x, drift included, so that the noise can be lost entirely without it. At ordinary
-  points it was not observed (|x − m| ≤ 1.2 σ in the measurements of the error indicators above); on three functions
-  at |x| = 1 … 10⁴ (48 estimates), A stayed within its indicator, which widens as s·|x| grows, and Γ exceeded its
-  indicator twice, once without a warning (2.3 indicators, at x ≈ 301 and the default scales). A point many σ away
-  from the mean usually means that `mean` and `std` do not describe the law of x.
+  before it adds its noise σ√s z, so that the quotients expand in powers of s·(x − m), not of s alone. When that drift
+  is not small beside the noise, the quotients are those of F away from x; if F is close to a polynomial there, they
+  are close to a polynomial in s, the extrapolation is stable, and Γ and A come out wrong with small indicators (in
+  development, before the warning below: A wrong by 6 % to 1 400 % with an indicator below |A| in 77 of 772 cases at
+  |x − m| ≥ 10⁶ σ, without any warning). `emergence` therefore warns when, at the largest scale, s·(x − m)²/σ² > 1 on
+  a coordinate (|x − m| > 10 σ on the default scales); the values are unchanged. Measured against mpmath on 479 196
+  estimates (random compositions F(X) = f₀(x₀ + (X − x)/λ) with λ/σ = 0.1, 1 and 10, |x − m|/σ = 1 … 10⁸, three
+  pairs (m, σ), both gauges, at the default scales and at s = 1e-2 … 1e-5): no result outside its indicator by more
+  than 1e-4 relative, with an indicator below its value, was left without a warning; above the threshold, about two
+  thirds of the results warned were in fact within their indicators (and about half had no other warning). The
+  threshold is empirical, and it does not see the length over which F varies (see the scales of `emergence`). Both
+  sets of scales start at 1e-2, so these measurements test the threshold at |x − m| = 10 σ only (errors above 1e-4
+  appear at 32 σ for λ = 0.1 σ, above 1 % at 100 σ); its form in s·(x − m)² rests on the expansion (the drift enters
+  Γ as σ²F′²·s(x − m)²/(4σ²)) and on the reduced scales: on scales with s·(x − m)²/σ² = 1/2 at the largest (12 000
+  estimates, |x − m|/σ = 10 … 10⁸, λ = σ), Γ and A were within their indicators in every case; beyond |x − m| ≈ 10³ σ
+  the rounding warnings say that digits are lost, and from 10⁷ σ on the noise itself is lost in x + increment.
+  `weak_limits` does not make this check: a `law` with mass many σ away from the mean of a Mehler germ is exposed to
+  the same failure. A point many σ away from the mean usually means that `mean` and `std` do not describe the law of
+  x.
 - **Layer 2: sampling.** Under sampling the error indicator adds one standard error of the retained value: it is
   not a confidence bound. Measured on 400 seeds (F = exp) and on 1 000 random compositions at the default number of
   samples: the real error of Γ or A was within 1 indicator in 64 % to 79 % of the cases, within 2 in 93 % to 100 %,
