@@ -64,13 +64,14 @@ def test_graduation_is_not_resolved(x):
     assert any("weak_limits" in n or "averaged" in n for n in rep.notes)
 
 
-def test_one_sequence_alone_would_be_fooled_at_one_third():
-    """The first sequence alone gives (Δx)²/s = 4/3 at every step from a = 0.2 on at x = 1/3 (1/3 at a = 0.4): the
-    second sequence is what refuses it."""
+def test_graduation_at_one_third_is_refused_by_t1():
+    """At x = 1/3 the first sequence gives (Δx)²/s = 4/3 at every step from a = 0.2 on (1/3 at a = 0.4), but the drift
+    E[δ]/s diverges with alternating signs: (T1) refuses it (the second sequence is not what refuses it; its witness
+    is the log-periodic drift of test_limits_audit_s11.py)."""
     rep = lim.check_germ(graduation(), at=1.0 / 3.0, scales=GRAD_SCALES)
     assert np.allclose(rep.covariance[1:, 0, 0], 4.0 / 3.0, rtol=1e-9)
-    assert rep.covariance_order.reason == "constant" or not rep.covariance_order.resolved
-    assert any("second sequence" in n for n in rep.notes)
+    assert rep.regime == "not resolved"
+    assert any("(T1)" in n for n in rep.notes)
 
 
 def test_black_box_glivenko_cantelli():

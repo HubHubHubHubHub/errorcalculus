@@ -94,8 +94,8 @@ def test_without_declared_expansion_the_limit_is_the_finest_value():
 
 
 def test_two_sequences_disagree_for_a_graduation():
-    """A graduation of step a = √(12 s) at x = 1/3: the first sequence of scales is constant (a false limit), the
-    second one (× 0.618) oscillates: LimitWarning."""
+    """A graduation of step a = √(12 s) at x = 1/3: on the first sequence of scales the second moment (Γ) is constant
+    (a false limit; A diverges), the second sequence (× 0.618) disagrees: LimitWarning."""
     germ = lim.Germ(lambda x, s: np.sqrt(12 * s) * np.round(x / np.sqrt(12 * s)), noise=None)
     scales = (0.4 / 2.0 ** np.arange(1, 5)) ** 2 / 12
     with pytest.warns(lim.LimitWarning, match="two sequences of scales disagree"):

@@ -43,8 +43,18 @@ signatures, and says so below.
   brackets fall faster than the germ allows (a function with a corner that the rule no longer sees), and `"auto"`
   samples when the rule would be too coarse to be checked. `Law.nodes` refuses a Gauss rule that is not finite in
   double precision (Gauss–Laguerre beyond 180 nodes). Guarantees G27–G32 and the averaged part of G39.
-- `GermError` (an invalid germ or law) and `LimitWarning` (a scale below the rounding floor, an unresolved order, a
-  quadrature that does not settle), exported at the top level.
+- `errorcalculus.limits`, after a review: `check_germ` checks (T1) on every coordinate of the drift (new field
+  `GermReport.drift_orders`) and (T2) on every diagonal entry, gives no regime to a germ that is not local ((T3) not
+  seen) or whose increments are lost in x + increment (with a `LimitWarning`), and calls a drift limit 0 only within
+  the error of its Richardson step (a drift with a small non-zero limit is weakly random, not negligible); without a
+  declared expansion, a slow observed order (below 0.5 in s) sets the error indicator, with a note; under quadrature,
+  an extrapolation that moves the limit by more than 10³ times the error of the value at the smallest scale is
+  rejected and warned; the same `SeedSequence` gives the same draws at every call; `Emergence.table()` says which of
+  A and Γ is extrapolated; the arrays of `ScaleResult`, `OrderFit` and `GermReport` are read-only, also after
+  pickling; `Law.discrete` judges `centred` and `reduced` coordinate by coordinate.
+- `GermError` (an invalid germ or law) and `LimitWarning` (a scale below the rounding floor, an order below that of
+  the declared expansion, a quadrature that does not settle, an extrapolation rejected, lost increments), exported at
+  the top level.
 - A certified mode, `Model(certified=True)` (guarantee G41): every output of a certified operation (value, each
   coefficient of the sharp, bias, each term of the bias breakdown) is the floating-point number nearest to the exact
   value of its rule, the operands taken as exact. Certified: the independent inputs, −x, x + y, x − y, x ± c, c·x

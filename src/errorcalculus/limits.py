@@ -69,6 +69,8 @@ _FLAG_TOL = 1e-12               # tolerance of the computed properties of a disc
 _GEOMETRIC_TOL = 1e-9           # relative tolerance on the ratio of geometric scales
 _SECOND_SEQUENCE = 0.618        # factor of the second sequence of scales (germs without a declared expansion)
 _RELIABLE = 2.0 ** -20          # relative size of an error indicator above which a "constant" sequence is suspect
+_ABSURD = 1e3                   # under quadrature, an extrapolation that moves the limit by more than this many times
+                                # the error of the value at the smallest scale is rejected (and warned)
 _CHUNK = 1 << 18                # points per vectorised call of func
 
 
@@ -265,8 +267,8 @@ class Law:
     def discrete(cls, points, *, weights) -> Law:
         """The law of finitely many points: ``points`` of shape (dim, m) (or (m,) in dimension 1), ``weights`` ≥ 0 of
         sum 1; points of weight 0 are dropped. Its properties are computed, with tolerance 1e-12 relative to the
-        identity (``reduced``: Cov z = I within 1e-12·max(1, E zᵢ²); ``centred``: E z = 0 within
-        1e-12·max(1, √E zᵢ²))."""
+        identity (``reduced``: each entry Cov(zᵢ, zⱼ) of Cov z = I within 1e-12·rᵢrⱼ; ``centred``: each E zᵢ = 0
+        within 1e-12·rᵢ; rᵢ = max(1, √E zᵢ²), coordinate by coordinate)."""
         try:
             P = np.array(points, dtype=float)
             w = np.array(weights, dtype=float)
@@ -286,10 +288,11 @@ class Law:
         P, w = np.ascontiguousarray(P[:, keep]), w[keep].copy()
         scale = max(float(np.max(np.abs(P))), 1.0)
         mean = np.array([math.fsum(w * row) for row in P])
-        m2 = max(1.0, max(math.fsum(w * row * row) for row in P))
-        centred = bool(np.all(np.abs(mean) <= _FLAG_TOL * math.sqrt(m2)))
+        # tolerances coordinate by coordinate (entry by entry for the covariance)
+        r2 = np.sqrt(np.maximum(1.0, np.array([math.fsum(w * row * row) for row in P])))
+        centred = bool(np.all(np.abs(mean) <= _FLAG_TOL * r2))
         C = (P - mean[:, None]) * w @ (P - mean[:, None]).T
-        reduced = bool(np.max(np.abs(C - np.eye(P.shape[0]))) <= _FLAG_TOL * m2)
+        reduced = bool(np.all(np.abs(C - np.eye(P.shape[0])) <= _FLAG_TOL * np.outer(r2, r2)))
         return cls._make(P.shape[0], "discrete", points=P, weights=w, centred=centred,
                          symmetric=_is_symmetric(P, w, scale), reduced=reduced)
 
@@ -799,6 +802,29 @@ class OrderFit:
     resolved: bool
     reason: str
 
+    def __post_init__(self):
+        _freeze_fields(self)
+
+    def __reduce__(self):
+        return _reduce_frozen(self)
+
+
+def _freeze_fields(obj) -> None:
+    """Make the arrays held by the fields of a result read-only (internal)."""
+    for f in fields(obj):
+        v = getattr(obj, f.name)
+        if isinstance(v, np.ndarray):
+            v.setflags(write=False)
+
+
+def _reduce_frozen(obj):
+    # rebuilt by its constructor, so that the arrays are read-only again after pickling
+    return (_rebuild_frozen, (type(obj), tuple((f.name, getattr(obj, f.name)) for f in fields(obj))))
+
+
+def _rebuild_frozen(cls, items):
+    return cls(**dict(items))
+
 
 def _vector(v, name) -> np.ndarray:
     try:
@@ -976,16 +1002,26 @@ def _extrapolation_weights(s, expansion) -> np.ndarray:
     return _lagrange_at_zero(s if expansion == "scale" else np.sqrt(s))
 
 
-def _limit_of(name, vals, rnd, quad_gap, C, s, expansion, notes, kept_se, apart=True):
+def _limit_of(name, vals, rnd, quad_gap, C, s, expansion, notes, kept_se, apart=True, warn=None):
     """The limit of the values ``vals`` at the scales ``s``: (extrapolated value or None, retained value, indicator).
     ``rnd``: rounding per value; ``quad_gap``: the quadrature check at the largest scale; ``C``: covariance between
-    scales under sampling (None under quadrature). Appends to ``notes`` and records the standard error of the retained
-    value in ``kept_se[name]`` (internal)."""
+    scales under sampling (None under quadrature). Appends to ``notes`` (and to ``warn``, an absurd extrapolation
+    under quadrature) and records the standard error of the retained value in ``kept_se[name]`` (internal)."""
     se = (lambda w: math.sqrt(max(float(w @ C @ w), 0.0))) if C is not None else (lambda w: 0.0)
     last = np.zeros(vals.size)
     last[-1] = 1.0
+    rho = float(s[-2]) / float(s[-1])
     if expansion is None:
-        err = abs(vals[-1] - vals[-2]) + rnd[-1] + quad_gap + se(last)
+        # the value at the smallest scale; for a convergence of order p its error is |d|/(ρ^p − 1), which exceeds the
+        # last difference |d| when p < log 2/log ρ (0.5 for ρ = 4): then the observed order sets the indicator
+        step = abs(vals[-1] - vals[-2])
+        o = fit_order(s, vals, rounding=rnd, covariance=C)
+        if o.resolved and o.order > 0.0 and rho ** o.order - 1.0 < 1.0:
+            step = step / (rho ** o.order - 1.0)
+            notes.append(f"{name}: slow convergence, observed order {o.order:.3g} in s: the indicator is the last "
+                         f"difference divided by ρ^p − 1 = {rho ** o.order - 1.0:.3g} (the error of the value at the "
+                         "smallest scale for a convergence of that order)")
+        err = step + rnd[-1] + quad_gap + se(last)
         kept_se[name] = se(last)
         return None, float(vals[-1]), err
     w = _extrapolation_weights(s, expansion)
@@ -998,13 +1034,29 @@ def _limit_of(name, vals, rnd, quad_gap, C, s, expansion, notes, kept_se, apart=
     fine = _fsum(_extrapolation_weights(s[1:], expansion) * vals[1:])
     coarse = _fsum(_extrapolation_weights(s[:-1], expansion) * vals[:-1])
     aw = float(np.sum(np.abs(w)))
-    err = max(abs(ext - fine), abs(ext - coarse)) + _fsum(np.abs(w) * rnd) + aw * quad_gap
+    spread = max(abs(ext - fine), abs(ext - coarse))
+    err = spread + _fsum(np.abs(w) * rnd) + aw * quad_gap        # the same sum as before, to the bit
+    p = 1.0 if expansion == "scale" else 0.5
     if C is None:
+        # quadrature: the extrapolation is kept, unless it moves the limit by more than _ABSURD times the error of the
+        # value at the smallest scale (first-order Richardson step, with its rounding): the expansion does not hold on
+        # these scales (typically a moment of the germ infinite at the largest ones, which the Gauss rule turns into a
+        # huge finite number; the rounding indicators and the gap of the quadrature check at the largest scale are
+        # then huge too, and are left out of this comparison); measured on regular cases: at most 1.6
+        step_fin = abs(vals[-2] - vals[-1]) / (rho ** p - 1.0) + rnd[-1]
+        err_fin = step_fin + quad_gap
+        if spread > _ABSURD * step_fin:
+            msg = (f"{name}: the extrapolation to s = 0 ({ext:.3g}) is rejected: it differs from the extrapolations "
+                   f"over fewer scales by {spread:.3g}, more than {_ABSURD:g} times the error of the value at the "
+                   f"smallest scale ({step_fin:.3g}); the declared expansion does not hold on these scales (a moment of "
+                   "the germ may be infinite at the largest ones); the limit is the value at the smallest scale, not "
+                   "reliable either: use smaller scales")
+            (warn if warn is not None else notes).append(msg)
+            return ext, float(vals[-1]), err_fin
         return ext, ext, err
     # sampling: the extrapolation is kept only if it reduces the estimated error; the value at the smallest scale
     # has the error of a first-order Richardson step, |d|/(ρ^p − 1), plus its rounding and standard error
     err += se(w)
-    p = 1.0 if expansion == "scale" else 0.5
     err_fin = abs(vals[-2] - vals[-1]) / ((s[-2] / s[-1]) ** p - 1.0) + rnd[-1] + se(last)
     if err < err_fin:
         notes.append(f"{name}: the extrapolation to s = 0 is kept (estimated error {err:.3g}, against {err_fin:.3g} "
@@ -1064,6 +1116,12 @@ class ScaleResult:
     reference: np.ndarray | None = None
     plus: np.ndarray | None = None
     minus: np.ndarray | None = None
+
+    def __post_init__(self):
+        _freeze_fields(self)
+
+    def __reduce__(self):
+        return _reduce_frozen(self)
 
 
 @dataclass(frozen=True, eq=False)
@@ -1139,8 +1197,12 @@ class Emergence:
         for r in self.results:
             lines.append(f"{r.scale:>11.4g} {r.bias_rate:>16.10g} {r.second_moment_rate:>16.10g} "
                          f"{_fmt(r.variance_rate, 16, '.10g')} {_fmt(r.fourth_rate, 12, '.4g')} {r.rounding:>10.2g}")
+        def kept(value, ext):
+            return "extrapolated" if ext is not None and value == ext else "finest"
+
         lines.append(f"limit: A = {self.bias:.12g} ± {self.bias_error:.2g}   Γ = {self.gamma:.12g} ± "
-                     f"{self.gamma_error:.2g}   ({'extrapolated' if self.gamma_extrapolated is not None else 'finest'})")
+                     f"{self.gamma_error:.2g}   (A {kept(self.bias, self.bias_extrapolated)}, Γ "
+                     f"{kept(self.gamma, self.gamma_extrapolated)})")
         lines.append(f"order in s: A {_fmt_order(self.bias_order)}   Γ {_fmt_order(self.gamma_order)}")
         return "\n".join(lines)
 
@@ -1156,35 +1218,36 @@ def _fmt_order(o: OrderFit) -> str:
 # ======================================================================================================================
 # Evaluation of func
 # ======================================================================================================================
-def _evaluate(func, germ: Germ, X: np.ndarray, vectorized: bool) -> np.ndarray:
-    """F at the points X (layout of the germ: (N,) or (dim, N)), one value per point."""
+def _evaluate(func, germ: Germ, X: np.ndarray, vectorized: bool, offer: bool = True) -> np.ndarray:
+    """F at the points X (layout of the germ: (N,) or (dim, N)), one value per point. ``offer``: the caller has
+    a parameter ``vectorized`` that a message may suggest (internal)."""
     with np.errstate(all="ignore"):
         if germ._inputs is not None:
             inp = germ._inputs
             X2 = X.reshape(inp.n, -1)
             return _call(lambda A: func(*inp.args_from_values(A)), X2, X2.shape[1], vectorized,
                          lambda A, t: func(*[(float(a) if np.ndim(a) == 0 else a)
-                                             for a in inp.args_from_values(A[:, t])]))
+                                             for a in inp.args_from_values(A[:, t])]), offer)
         N = X.shape[-1]
         if X.ndim == 1:
-            return _call(func, X, N, vectorized, lambda A, t: func(float(A[t])))
-        return _call(func, X, N, vectorized, lambda A, t: func(A[:, t].copy()))
+            return _call(func, X, N, vectorized, lambda A, t: func(float(A[t])), offer)
+        return _call(func, X, N, vectorized, lambda A, t: func(A[:, t].copy()), offer)
 
 
-def _call(vec, X, N, vectorized, one) -> np.ndarray:
+def _call(vec, X, N, vectorized, one, offer=True) -> np.ndarray:
     out = np.empty(N)
     if vectorized:
         for start in range(0, N, _CHUNK):
             stop = min(start + _CHUNK, N)
             r = vec(X[..., start:stop])
-            out[start:stop] = _as_values(r, stop - start)
+            out[start:stop] = _as_values(r, stop - start, offer)
     else:
         for t in range(N):
             out[t] = _as_values(one(X, t), 1)[0]
     return out
 
 
-def _as_values(r, n) -> np.ndarray:
+def _as_values(r, n, offer=True) -> np.ndarray:
     if isinstance(r, (Quantity, QuantityArray)):
         raise InputError("func returned a quantity on plain numbers: write it with NumPy or with the functions of "
                          "errorcalculus, which return plain NumPy results on numbers")
@@ -1195,8 +1258,8 @@ def _as_values(r, n) -> np.ndarray:
     if a.ndim == 0 and n == 1:
         return a.reshape(1)
     if a.ndim == 0:
-        raise InputError(f"with vectorized=True, func returned a single number for {n} points; it must keep the axis "
-                         "of the points (the last one), or pass vectorized=False")
+        raise InputError(f"func returned a single number for {n} points; it must keep the axis of the points (the "
+                         "last one)" + (", or pass vectorized=False" if offer else ""))
     if a.shape != (n,):
         raise InputError(f"func must return one value per point (shape ({n},), got {a.shape}); a vector output is not "
                          "supported")
@@ -1381,9 +1444,10 @@ class _Sampled:
 def _seed_sequence(seed) -> np.random.SeedSequence:
     """The SeedSequence of ``seed``: None, a non-negative integer, a sequence of them, or a SeedSequence. A Generator
     is refused: the draws are rebuilt from the seed at every scale (the same noise at every scale), which a generator,
-    whose state moves, cannot give."""
+    whose state moves, cannot give. A SeedSequence is cloned (its children are spawned from the clone): the same
+    SeedSequence gives the same draws at every call, as the same integer does."""
     if isinstance(seed, np.random.SeedSequence):
-        return seed
+        return np.random.SeedSequence(entropy=seed.entropy, spawn_key=seed.spawn_key, pool_size=seed.pool_size)
     try:
         return np.random.SeedSequence(seed)
     except (TypeError, ValueError) as exc:
@@ -1482,8 +1546,8 @@ def emergence(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_
     They are in the units of the germ: √s·L must be small compared with the scale on which F varies. This default is
     empirical: it guarantees neither the domain of F nor the asymptotic regime.
 
-    ``method="quadrature"`` integrates the noise by its Gauss rule (``nodes`` per coordinate, at least 2: 20 in
-    dimension 1, fewer beyond, at most 10⁵ nodes in all), and checks it at the largest scale with half the nodes (from
+    ``method="quadrature"`` integrates the noise by its Gauss rule (``nodes`` per coordinate, at least 2: 20 up
+    to dimension 3, fewer beyond, 3 in dimensions 9 and 10, at most 10⁵ nodes in all), and checks it at the largest scale with half the nodes (from
     4 nodes on; below, a note says that the rule is not checked). ``method="sampling"`` draws ``n_samples`` perturbed
     points per scale (``seed``: the same draws at every scale), at least 400 for the symmetric laws of the library
     and 10⁴ for any other law, a germ given by a sampler, or a random function (and 100 per source of noise under the
@@ -1835,8 +1899,10 @@ def emergence(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_
 
     # --- limits -------------------------------------------------------------------------------------------------
     kept_se = {}             # the standard error of the value retained as the limit, under sampling
-    b_ext, bias, bias_err = _limit_of("A", bias_vals, bias_rnd, quad_gap_b, cov_b, s, expansion, notes, kept_se)
-    g_ext, gamma, gamma_err = _limit_of("Γ", gam_vals, gam_rnd, quad_gap_g, cov_g, s, expansion, notes, kept_se)
+    b_ext, bias, bias_err = _limit_of("A", bias_vals, bias_rnd, quad_gap_b, cov_b, s, expansion, notes, kept_se,
+                                      warn=warn)
+    g_ext, gamma, gamma_err = _limit_of("Γ", gam_vals, gam_rnd, quad_gap_g, cov_g, s, expansion, notes, kept_se,
+                                        warn=warn)
 
     if expansion is None:
         notes.append("the germ declares no expansion: no extrapolation, the limits are the values at the smallest "
@@ -1999,12 +2065,16 @@ class GermReport:
 
     ``drift`` = E[δ]/s, shape (m, dim); ``covariance`` = E[δ δᵀ]/s (non-centred), shape (m, dim, dim); ``fourth`` =
     E|δ|⁴/s, shape (m,). ``drift_order`` is the order of convergence of the coordinate of the drift largest at the
-    smallest scale, ``covariance_order`` that of the trace of the covariance (both from successive differences), and
-    ``fourth_order`` that of E|δ|⁴/s towards 0. ``regime`` is ``"not resolved"`` when a limit of (T1) or (T2) is not
-    seen, or when the second sequence of scales disagrees with the first; otherwise ``"negligible"`` when E[δ]/s and
-    Var δ/s both go to 0 (Γ = 0 and A = 0 at this scale), ``"weakly random"`` when Var δ/s goes to 0 while E[δ]/s has
-    a non-zero limit (the bias dominates: a sensitivity calculus suffices), and ``"strongly random"`` when Var δ/s
-    does not go to 0. ``notes`` give the reasons; :meth:`table` prints them.
+    smallest scale, ``drift_orders`` those of every coordinate, ``covariance_order`` that of the trace of the
+    covariance (all from successive differences), and ``fourth_order`` that of E|δ|⁴/s towards 0. ``regime`` is
+    ``"not resolved"`` when a limit of (T1) (for some coordinate) or of (T2) (the trace, or some diagonal entry) is
+    not seen, when (T3) is not seen (the germ may not be local), when the second sequence of scales disagrees with the
+    first, or when increments of the germ are lost in x + increment (a :class:`~errorcalculus.LimitWarning` says so);
+    otherwise
+    ``"negligible"`` when E[δ]/s and Var δ/s both go to 0 (Γ = 0 and A = 0 at this scale), ``"weakly random"`` when
+    Var δ/s goes to 0 while E[δ]/s has a non-zero limit (the bias dominates: a sensitivity calculus suffices), and
+    ``"strongly random"`` when Var δ/s does not go to 0. ``notes`` give the reasons; :meth:`table` prints them. The
+    arrays are read-only.
     """
 
     scales: np.ndarray
@@ -2017,6 +2087,13 @@ class GermReport:
     regime: str
     method: str
     notes: tuple = ()
+    drift_orders: tuple = ()
+
+    def __post_init__(self):
+        _freeze_fields(self)
+
+    def __reduce__(self):
+        return _reduce_frozen(self)
 
     def table(self) -> str:
         """One line per scale (first coordinate of the drift and of the covariance, trace, E|δ|⁴/s), then the orders,
@@ -2033,32 +2110,36 @@ class GermReport:
         return "\n".join(lines)
 
 
-def _germ_scale(germ, x, sc, *, Z, W, reduction, Zs, units, seed_bb, control):
+def _germ_scale(germ, x, sc, *, Z, W, reduction, Zs, units, seed_bb, control, lost):
     """The moments of δ at one scale: (m1, m2, m4) divided by s, the unit values (sampling) of the drift coordinates,
-    of the trace and of |δ|⁴ divided by s, and the rounding indicators (internal)."""
+    of the trace and of |δ|⁴ divided by s, and the rounding indicators; records in ``lost`` the increments of a germ of
+    the factories lost in x + increment (internal)."""
     dim = germ.dim
     w = None
     if germ._sampler is not None:
         X0 = _replicate(x, units)
-        pts = [germ._draw(X0, sc, seed_bb)]
+        pts = [(germ._draw(X0, sc, seed_bb), None)]
     elif Zs is not None:
         X0 = _replicate(x, units)
         signs = (1.0, -1.0) if reduction == "pairs" else (1.0,)
         pts = []
         for g in signs:
             Zq = g * Zs
-            pts.append(germ._perturb_and_increment(X0, Zq[0] if Zq.shape[0] == 1 else Zq, sc)[0])
+            pts.append(germ._perturb_and_increment(X0, Zq[0] if Zq.shape[0] == 1 else Zq, sc))
     elif Z is None:
         X0 = _replicate(x, 1)
-        pts = [germ._perturb_and_increment(X0, None, sc)[0]]
+        pts = [germ._perturb_and_increment(X0, None, sc)]
         w = np.ones(1)
     else:
         X0 = _replicate(x, W.size)
-        pts = [germ._perturb_and_increment(X0, Z[0] if Z.shape[0] == 1 else Z, sc)[0]]
+        pts = [germ._perturb_and_increment(X0, Z[0] if Z.shape[0] == 1 else Z, sc)]
         w = W
-    for Xt in pts:
+    for Xt, _ in pts:
         if not np.all(np.isfinite(Xt)):
             raise NonFiniteError(f"the germ is not finite at scale {sc:.3g}")
+    for Xt, D in pts:
+        _lost_check(D, Xt - X0, lost, sc)
+    pts = [Xt for Xt, _ in pts]
     ds = [(Xt - X0).reshape(dim, -1) for Xt in pts]
     with np.errstate(over="ignore", invalid="ignore"):
         d1 = sum(ds) / len(ds)                                                 # (dim, U)
@@ -2098,11 +2179,11 @@ def _limit_seen(o: OrderFit) -> bool:
     return o.reason in ("constant", "below rounding", "noise")
 
 
-def _cov_between_scales(us):
+def _cov_between_scales(us, ddof=1):
     if us[0] is None:
         return None
     A = np.array(us)
-    C = np.cov(A) / A.shape[1]
+    C = np.cov(A, ddof=ddof) / A.shape[1]
     return 0.5 * (C + C.T)
 
 
@@ -2112,19 +2193,25 @@ def check_germ(germ, *, at=None, scales=None, n_samples=200_000, nodes=None, see
     fourth-moment condition of Bouleau 2021, Theorem 10.3 (d), p. 211); and the regime (Bouleau 2021, chap. 4, § 4.1,
     p. 41–43, who compares the conditional bias and variance of the error; reading them at the gauge s, and the classes
     "negligible" and "not resolved", are this library's): **weakly random** when Var δ/s → 0 while E[δ]/s has a
-    non-zero limit (the bias dominates the variance; a sensitivity calculus suffices), **strongly random** when Var δ/s does not go to 0, **negligible**
-    when E[δ]/s and Var δ/s both go to 0 (Γ = 0 and A = 0 at this scale: a germ that vanishes at order s, such as
-    δ = s², or a germ that vanishes at the point x; its regime in Bouleau's sense, the variance against the bias, is
-    read at another gauge, and a note gives the observed orders), **not resolved** when a limit is not seen. The
-    regime is read in that order: first the limits, then the regime. Var δ/s → 0 is read as an order of at least 0.5
-    in s (Var δ of order at least 1.5 times that of E δ), or values within rounding of 0; an order between 0.1 and 0.5
-    is read as not going to 0, with a note (four scales do not tell a slow decrease from a small positive limit); the
-    limit of E[δ]/s is estimated by one Richardson step at the observed order.
+    non-zero limit (the bias dominates the variance; a sensitivity calculus suffices), **strongly random** when Var δ/s
+    does not go to 0, **negligible** when E[δ]/s and Var δ/s both go to 0 (Γ = 0 and A = 0 at this scale: a germ that
+    vanishes at order s, such as δ = s², or a germ that vanishes at the point x; its regime in Bouleau's sense, the
+    variance against the bias, is read at another gauge, and a note gives the observed orders), **not resolved** when
+    a limit of (T1) or (T2) is not seen, when (T3) is not seen (a germ that is not local is not an error germ), or when
+    increments of the germ are lost in x + increment (x too large for them in double precision; a
+    :class:`~errorcalculus.LimitWarning` says so). The regime is read in that order: first the conditions, then the
+    regime. (T1) is checked on every coordinate of the drift, (T2) on the trace and on every diagonal entry. Var δ/s
+    → 0 is read as an order of at least 0.5 in s (Var δ of order at least 1.5 times that of E δ), or values within
+    rounding of 0; an order between 0.1 and 0.5 is read as not going to 0, with a note (four scales do not tell a slow
+    decrease from a small positive limit); the limit of each coordinate of E[δ]/s is estimated by a Richardson step at
+    its observed order, and is called 0 when it is within 4 times its rounding and standard error plus its gap to the
+    same step one scale earlier.
 
-    A constant sequence does not suffice: at x = 1/3, a graduation of step 0.4/2^k gives (Δx)²/s = 4/3 at every step,
-    a wrong limit; so the check is redone on a second sequence of scales, the first × 0.618, and a regime is given only
-    if the two agree at their smallest scales. That is a filter, not a proof. A germ without a limit at a point (a
-    graduation) may still have averaged limits, against the law of X.
+    A constant sequence does not suffice: a drift that oscillates in log s, such as δ = s·(1 + ½ sin(2π log₄(s/0.01))),
+    is exactly s on the default scales 1e-2/4^k, a false limit; so the check is redone on a second sequence of scales,
+    the first × 0.618, and a regime is given only if the two agree at their smallest scales. That is a filter, not a
+    proof. A graduation (x̃ the multiple of a step a = √(12 s) nearest to x) has no limit at a point: E[δ]/s diverges,
+    and (T1) already refuses it; such a germ may still have averaged limits, against the law of X.
 
     The moments are computed by the Gauss rule of the noise when it has one (``nodes`` per coordinate), by sampling
     otherwise (``n_samples`` draws, ``seed``; antithetic pairs for a symmetric noise, the control variate for a
@@ -2181,22 +2268,34 @@ def check_germ(germ, *, at=None, scales=None, n_samples=200_000, nodes=None, see
                                                                                          "draws, plain means")
         notes.append(f"sampling: {units} {kind}, the same draws at every scale")
 
+    lost = {}            # coordinate -> scales at which an increment of the germ was lost in x + increment
+    # degrees of freedom of the units: n − 1, and n − 1 − k under the control variate (as in emergence)
+    ddof = 1 + (control.k if control is not None else 0)
+
     def sequence(sc_all):
         rows = [_germ_scale(germ, x, float(sc), Z=Z, W=W, reduction=reduction, Zs=Zs, units=units, seed_bb=s_bb,
-                            control=control) for sc in sc_all]
-        # the units of every entry of δδᵀ are kept at the smallest scale only (they serve the second sequence)
-        us = [r[3][:3] for r in rows]
+                            control=control, lost=lost) for sc in sc_all]
+        # the units of every entry of δδᵀ are kept at the smallest scale only (they serve the second sequence); those
+        # of the diagonal at every scale
+        us = [r[3][:3] + (None if r[3][3] is None else np.einsum("iiu->iu", r[3][3]),) for r in rows]
         return (np.array([r[0] for r in rows]), np.array([r[1] for r in rows]), np.array([r[2] for r in rows]),
                 us, np.array([r[4] for r in rows]), rows[-1][3])
 
     m1, m2, m4, us, rnd, last1 = sequence(s)
     j = int(np.argmax(np.abs(m1[-1])))
     tr = np.array([float(np.trace(c)) for c in m2])
-    C1 = _cov_between_scales([u[0][j] if u[0] is not None else None for u in us])
-    Ctr = _cov_between_scales([u[1] for u in us])
-    C4 = _cov_between_scales([u[2] for u in us])
-    drift_order = fit_order(s, m1[:, j], rounding=rnd[:, 0], covariance=C1)
+    C1s = [_cov_between_scales([u[0][i] if u[0] is not None else None for u in us], ddof) for i in range(germ.dim)]
+    Ctr = _cov_between_scales([u[1] for u in us], ddof)
+    C4 = _cov_between_scales([u[2] for u in us], ddof)
+    # (T1) on every coordinate of the drift; drift_order is that of the coordinate largest at the smallest scale
+    drift_orders = tuple(fit_order(s, m1[:, i], rounding=rnd[:, 0], covariance=C1s[i]) for i in range(germ.dim))
+    drift_order = drift_orders[j]
     cov_order = fit_order(s, tr, rounding=rnd[:, 1], covariance=Ctr)
+    # (T2) on the trace and, in dimension ≥ 2, on every diagonal entry
+    diag_orders = () if germ.dim == 1 else tuple(
+        fit_order(s, m2[:, i, i], rounding=rnd[:, 1],
+                  covariance=_cov_between_scales([u[3][i] if u[3] is not None else None for u in us], ddof))
+        for i in range(germ.dim))
     fourth_order = fit_order(s, m4, limit=0.0, rounding=rnd[:, 2], covariance=C4)
 
     # the second sequence, × 0.618: it must agree with the first at its smallest scale, within the standard error of
@@ -2204,7 +2303,7 @@ def check_germ(germ, *, at=None, scales=None, n_samples=200_000, nodes=None, see
     n1, n2, _, _, rnd2, last2 = sequence(s * _SECOND_SEQUENCE)
 
     def se_of(u):
-        return _stderr(u, 1) if u is not None else 0.0
+        return _stderr(u, ddof) if u is not None else 0.0
 
     checks = [(m1[:, i], n1[:, i], rnd[:, 0], rnd2[:, 0],
                None if last1[0] is None else last1[0][i] - last2[0][i]) for i in range(germ.dim)]
@@ -2220,17 +2319,33 @@ def check_germ(germ, *, at=None, scales=None, n_samples=200_000, nodes=None, see
     if not agree:
         notes.append("the second sequence of scales (× 0.618) disagrees with the first at its smallest scale: the "
                      "limits of E[δ]/s or E[δ δᵀ]/s are not seen at this point")
-    t1, t2 = _limit_seen(drift_order), _limit_seen(cov_order)
+    bad1 = [i for i, o in enumerate(drift_orders) if not _limit_seen(o)]
+    t1 = not bad1
+    t2 = _limit_seen(cov_order) and all(_limit_seen(o) for o in diag_orders)
+    t3 = _limit_seen(fourth_order) and (not fourth_order.resolved or fourth_order.order > 0.0)
     if not t1:
-        notes.append("(T1) not seen: E[δ]/s does not converge on these scales")
+        notes.append("(T1) not seen: E[δ]/s does not converge on these scales" + (
+            "" if germ.dim == 1 else f" (coordinate{'s' if len(bad1) > 1 else ''} {', '.join(map(str, bad1))})"))
     if not t2:
         notes.append("(T2) not seen: E[δ δᵀ]/s does not converge on these scales")
-    if not (_limit_seen(fourth_order) and (not fourth_order.resolved or fourth_order.order > 0.0)):
-        notes.append("(T3) not seen: E|δ|⁴/s does not go to 0 on these scales (the germ may not be local)")
-    if not (t1 and t2 and agree):
+    if not t3:
+        notes.append("(T3) not seen: E|δ|⁴/s does not go to 0 on these scales (the germ may not be local: it is then "
+                     "not an error germ, and no regime is given)")
+    if lost:
+        coords = sorted(lost)
+        at_s = sorted(set().union(*lost.values()), reverse=True)
+        which = (f"coordinate {coords[0]}" if len(coords) == 1 else
+                 "coordinates " + ", ".join(str(c) for c in coords))
+        msg = (f"increments of the germ are lost in x + increment ({which}, at scale(s) "
+               f"{', '.join(f'{v:.3g}' for v in at_s)}): x is too large for them in double precision, so x̃ − x misses "
+               "them; no regime is given; centre the point (work with x − x₀) or use larger scales")
+        notes.append(msg)
+        warnings.warn(msg, LimitWarning, stacklevel=2)
+    if not (t1 and t2 and t3 and agree) or lost:
         regime = "not resolved"
-        notes.append("a germ without a limit at a point may still have averaged limits, against the law of X "
-                     "(weak limits)")
+        if not (t1 and t2 and agree):
+            notes.append("a germ without a limit at a point may still have averaged limits, against the law of X "
+                         "(weak limits)")
     else:
         # Var δ/s = trace E[δδᵀ]/s − s·|E δ/s|² goes to 0 while E[δ]/s has a non-zero limit: weakly random
         vr = tr - s * np.sum(m1 * m1, axis=1)
@@ -2238,16 +2353,22 @@ def check_germ(germ, *, at=None, scales=None, n_samples=200_000, nodes=None, see
         o = fit_order(s, vr, limit=0.0, rounding=rvr, covariance=Ctr)
         to_zero = (o.resolved and o.order >= _WEAK_ORDER) or (not o.resolved and o.reason in ("constant",
                                                                                               "below rounding"))
-        # the limit of E[δ]/s, by one Richardson step at the observed order (1 if not resolved), is zero within 4
-        # standard errors and rounding, plus the last difference as a margin
-        se1 = [se_of(None if us[-1][0] is None else us[-1][0][i]) for i in range(germ.dim)]
-        p = drift_order.order if drift_order.resolved and drift_order.order > 0.0 else 1.0
-        rho = (float(s[-2]) / float(s[-1])) ** p - 1.0
+        # the limit of E[δ]/s, coordinate by coordinate, by a Richardson step at the observed order of that
+        # coordinate (1 if not resolved) on the last two scales; it is zero within 4 times (rounding + standard error)
+        # of that step, plus its gap to the same step on the previous two scales (the error of the step)
         drift_zero = True
         for i in range(germ.dim):
-            d = float(m1[-2, i] - m1[-1, i])
-            lim_i = float(m1[-1, i]) - d / rho
-            if abs(lim_i) > 4.0 * (float(rnd[-1, 0]) + se1[i]) + abs(d):
+            oi = drift_orders[i]
+            p = oi.order if oi.resolved and oi.order > 0.0 else 1.0
+            r = (float(s[-2]) / float(s[-1])) ** p - 1.0
+            v = m1[:, i]
+            lim_a = float(v[-1]) - float(v[-2] - v[-1]) / r
+            lim_b = float(v[-2]) - float(v[-3] - v[-2]) / r
+            wv = np.zeros(s.size)
+            wv[-1], wv[-2] = 1.0 + 1.0 / r, -1.0 / r
+            se_lim = 0.0 if C1s[i] is None else math.sqrt(max(float(wv @ C1s[i] @ wv), 0.0))
+            rnd_lim = float(rnd[-1, 0]) * (1.0 + 1.0 / r) + float(rnd[-2, 0]) / r
+            if abs(lim_a) > 4.0 * (rnd_lim + se_lim) + abs(lim_a - lim_b):
                 drift_zero = False
         if to_zero and drift_zero:
             regime = "negligible"
@@ -2274,7 +2395,7 @@ def check_germ(germ, *, at=None, scales=None, n_samples=200_000, nodes=None, see
                              "not going to 0 (strongly random); smaller scales would tell")
     return GermReport(scales=s.copy(), drift=m1, covariance=m2, fourth=m4, drift_order=drift_order,
                       covariance_order=cov_order, fourth_order=fourth_order, regime=regime, method=method,
-                      notes=tuple(notes))
+                      notes=tuple(notes), drift_orders=drift_orders)
 
 
 # ======================================================================================================================
@@ -2570,7 +2691,7 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
 
     ``method="quadrature"``: the tensor product of the Gauss rules of the law and of the noise (``nodes`` per
     coordinate of both, at least 2; by default, the noise has the nodes of :func:`emergence` for the total dimension,
-    20 in two dimensions and fewer beyond, and the law as many more as 10⁵ points in all allow, up to 200 per
+    20 up to three dimensions and fewer beyond, and the law as many more as 10⁵ points in all allow, up to 200 per
     coordinate (150 for the exponential law): the integral over the law dominates the error, and Gauss–Hermite
     converges slowly for functions with poles near the real axis, such as tanh), checked at the largest scale with
     half the nodes (from 4 nodes per coordinate on; below, a warning says that the rule is not checked). **The
@@ -2850,7 +2971,7 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
             continue
         C = covs.get(k)
         _, limits[name], errors[name] = _limit_of(name, vals[k], rnds[k], quad_gap[k], C, s, expansion, notes, kept_se,
-                                                   apart=False)
+                                                   apart=False, warn=warn if name in _WEAK_PRINCIPAL else None)
         orders[name] = fit_order(s, vals[k], rounding=rnds[k], covariance=C)
 
     if expansion is None:
@@ -3074,8 +3195,9 @@ def finite_form(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto", node
     ``method="quadrature"``: Gauss–Hermite in X and Z (``nodes`` per coordinate: 80 in dimension 1, fewer beyond, at
     most 10⁵ points), recomputed with half the nodes (from 4 nodes on; below, a ``LimitWarning`` says that the rule is
     not checked): a ``LimitWarning`` when the two differ by more than 1e-6 relatively, beyond the rounding. Gauss
-    quadrature assumes a smooth f: on ``abs`` it is wrong by 1 to 2 % with 80 nodes, and the check does not always see
-    it (at τ = 0.001, 20, 40 and 80 nodes agree on a value 1.4 % too large); use ``method="sampling"``
+    quadrature assumes a smooth f: on ``abs`` it is wrong by about 1 to 2.3 % with 80 nodes (−1 % at τ = 2, −2.2 % at τ = 0.03,
+    +2.3 % at τ = 0.003), and the check does not always see it (at τ = 0.001, 20, 40 and 80 nodes agree on a
+    value 1.4 % too large); use ``method="sampling"``
     (``n_samples`` draws of (X, Z), ``seed``) for a function with a corner. ``"auto"``: the quadrature, when it has at
     most 10⁵ points and at least 4 nodes per coordinate (up to dimension 4 by default); the sampling otherwise, with a
     ``LimitWarning`` that gives its standard error. A ``LimitWarning`` also when the increments of the coupling are
@@ -3112,7 +3234,8 @@ def finite_form(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto", node
 
     def energy(plan):
         Yl = _layout(plan.Y, dim)
-        base = {"phi": _evaluate(f, germ, Yl.copy(), True), "chi": _evaluate(gg, germ, Yl.copy(), True)}
+        base = {"phi": _evaluate(f, germ, Yl.copy(), True, offer=False),
+                "chi": _evaluate(gg, germ, Yl.copy(), True, offer=False)}
         for v in base.values():
             if not np.all(np.isfinite(v)):
                 raise NonFiniteError("f or g is not finite at some points of the law")
@@ -3220,7 +3343,7 @@ def ou_semigroup(f, *, tau, at, nodes=None) -> float:
     Z, W = Law.normal(dim=d).nodes(int(nodes))
     with np.errstate(all="ignore"):
         Xt = math.exp(-0.5 * t) * x[:, None] + math.sqrt(-math.expm1(-t)) * Z
-        v = _call(f, _layout(Xt, d), W.size, True, None)
+        v = _call(f, _layout(Xt, d), W.size, True, None, offer=False)
     if not np.all(np.isfinite(v)):
         raise NonFiniteError("f is not finite at some points of the quadrature")
     out = _sum_or_inf(W * v)

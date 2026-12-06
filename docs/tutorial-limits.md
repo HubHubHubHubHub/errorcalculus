@@ -124,8 +124,8 @@ note: observed: E[δ] of order s^2, Var δ of order s^2; at the gauge s^2 the ge
 ```
 
 A germ that has no limit at a point is reported as *not resolved*. A graduation of step a, x̃ = a·round(x/a), with
-s = a²/12, gives (Δx)²/s = 4/3 at every step 0.4/2^k at x = 1/3: a constant sequence, and a wrong limit. A second
-sequence of scales (the first times 0.618) shows the oscillation.
+s = a²/12, gives at x = 1/3 and steps 0.4/2^k a constant (Δx)²/s = 4/3 from the second step on, a false limit; but its
+drift E[δ]/s diverges, so that (T1) refuses it.
 
 ```python
 def graduation():
@@ -133,6 +133,14 @@ def graduation():
 
 scales = (0.4 / 2.0 ** np.arange(4)) ** 2 / 12
 print(lim.check_germ(graduation(), at=1 / 3, scales=scales).regime)   # not resolved
+```
+
+A constant sequence can fool a single sequence of scales: the drift δ = s·(1 + ½ sin(2π log₄(s/0.01))) is exactly
+s on the default scales 1e-2/4^k. A second sequence of scales (the first times 0.618) sees the oscillation.
+
+```python
+wiggle = lim.Germ(lambda x, s: x + s * (1 + 0.5 * np.sin(2 * np.pi * np.log(s / 1e-2) / np.log(4))), noise=None)
+print(lim.check_germ(wiggle, at=0.4).regime)   # not resolved
 ```
 
 ## 5. Averaged limits: the Euler scheme
