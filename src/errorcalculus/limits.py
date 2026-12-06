@@ -76,8 +76,9 @@ _FLAG_TOL = 1e-12               # tolerance of the computed properties of a disc
 _GEOMETRIC_TOL = 1e-9           # relative tolerance on the ratio of geometric scales
 _SECOND_SEQUENCE = 0.618        # factor of the second sequence of scales (germs without a declared expansion)
 _RELIABLE = 2.0 ** -20          # relative size of an error indicator above which a "constant" sequence is suspect
-_ABSURD = 1e3                   # under quadrature, an extrapolation that moves the limit by more than this many times
-                                # the error of the value at the smallest scale is rejected (and warned)
+_ABSURD = 1e3                   # under quadrature, an extrapolation whose spread (its gap to the extrapolations over
+                                # fewer scales) exceeds max(this, 3 R*) times the first-order Richardson step at the
+                                # smallest scale is rejected and warned (R*: the same ratio for a pure power; _limit_of)
 _CHUNK = 1 << 18                # points per vectorised call of func
 
 
@@ -2866,11 +2867,14 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
     :class:`RandomFunction` is not accepted. φ, χ and ψ receive copies of the points: one that changes its argument
     changes nothing else.
 
-    The limits are extrapolated, their indicators computed, and under sampling the extrapolation kept or not, as in
-    :func:`emergence`; without a declared expansion, the smallest scale of a second sequence (× 0.618) checks the
-    limits. Warnings (:class:`~errorcalculus.LimitWarning`): the quadrature check, a rule not checked, the increments
-    lost in x + increment, a floor of rounding, an observed order below that of the expansion or far above it, and the
-    kurtosis of the samples, for the theoretical and practical biases and the energy. A number is not a proof: a
+    The limits are extrapolated, their indicators computed, and the extrapolation kept or not as in :func:`emergence`
+    (so that a limit is not always the extrapolation: under quadrature it can be rejected by the empirical criterion
+    of stability, with a warning, and under sampling it is kept only when it lowers the estimated error;
+    ``limit_stderrs`` gives the standard error of the value retained); without a declared expansion, the smallest
+    scale of a second sequence (× 0.618) checks the limits. Warnings (:class:`~errorcalculus.LimitWarning`): the
+    quadrature check, a rule not checked, the increments lost in x + increment, a floor of rounding, an observed order
+    below that of the expansion or far above it, an extrapolation rejected, and the kurtosis of the samples, for the
+    theoretical and practical biases and the energy. A number is not a proof: a
     bracket that converges for some φ, χ does not show (H1)–(H3), nor that the form is closable.
     """
     if isinstance(phi, RandomFunction) or isinstance(chi, RandomFunction):

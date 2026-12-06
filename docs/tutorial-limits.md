@@ -1,7 +1,8 @@
 # Tutorial: from an error germ to (Γ, A)
 
-This page walks through `errorcalculus.limits`, the second layer of the library (in development: its API may still
-change before it is declared stable). The first layer takes (Γ, A) of the inputs as given and propagates them; the
+This page walks through `errorcalculus.limits`, the second layer of the library (a provisional API: see the
+{doc}`api` page for what may still change before 1.0; germs are not picklable, so that separate processes should
+receive the parameters and the seed and rebuild the germ). The first layer takes (Γ, A) of the inputs as given and propagates them; the
 second starts one step earlier, from an *error germ*: a way of perturbing a point x into x̃ at a scale s = ε², with
 the error variance and the bias of F at x defined as the limits
 
@@ -117,11 +118,30 @@ print(report.table())
    0.000625  0.0004374999999  5.625011963e-05  5.625011963e-05    5.933e-12
   0.0001563  0.0001093750001  1.406250187e-05  1.406250187e-05     9.27e-14
 order in s: drift 1.000   covariance 1.000   fourth to 0 3.000
+drift limit (decision radius): 2.46019e-13 (± 2.4e-12)
 regime: negligible
 note: quadrature of the noise: 20 nodes
-note: E[δ]/s and E[δ δᵀ]/s both go to 0: at this scale the germ carries no error (Γ = 0 and A = 0); its regime in the sense of the bias against the variance is read at another gauge
+note: E[δ]/s and E[δ δᵀ]/s both go to 0 (|lim E[δ]/s| ≤ 2.38e-12: rounding and the gap between two Richardson steps): numerically, at this scale the germ carries no error (Γ = 0 and A = 0; a diagnostic on these scales, not a proof); its regime in the sense of the bias against the variance is read at another gauge
 note: observed: E[δ] of order s^2, Var δ of order s^2; at the gauge s^2 the germ is strongly random (the variance is not negligible beside the bias)
 ```
+
+The drift limit is called 0 within a decision radius: the rounding, and the gap between the Richardson step at the
+smallest scales and the same step one scale earlier; when these two steps disagree the regime is *not resolved*.
+Under sampling the radius is about 4 standard errors of the drift limit, and *negligible* only says that the drift
+is not distinguished from 0 at that radius: a drift below it is not excluded. More draws lower the radius as 1/√n.
+For δ = 0.01 s + 0.3 s z given as a black box (A = 0.01):
+
+```python
+shift = lim.Germ.from_sampler(lambda rng, x, s: x + 0.01 * s + 0.3 * s * rng.standard_normal(x.shape))
+for n in (10_000, 40_000):
+    r = lim.check_germ(shift, at=0.5, n_samples=n, seed=1)
+    print(n, r.regime, r.drift_limit, r.drift_limit_radius)
+# 10000 negligible [0.00560538] [0.01198759]
+# 40000 weakly random [0.00891365] [0.00603772]
+```
+
+The regimes of `check_germ` are numerical diagnostics on the scales given, not proofs; their thresholds may change
+before 1.0 (the module is a provisional API).
 
 A germ that has no limit at a point is reported as *not resolved*. A graduation of step a, x̃ = a·round(x/a), with
 s = a²/12, gives at x = 1/3 and steps 0.4/2^k a constant (Δx)²/s = 4/3 from the second step on, a false limit; but its

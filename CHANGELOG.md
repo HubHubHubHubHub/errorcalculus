@@ -48,10 +48,29 @@ signatures, and says so below.
   seen) or whose increments are lost in x + increment (with a `LimitWarning`), and calls a drift limit 0 only within
   the error of its Richardson step (a drift with a small non-zero limit is weakly random, not negligible); without a
   declared expansion, a slow observed order (below 0.5 in s) sets the error indicator, with a note; under quadrature,
-  an extrapolation that moves the limit by more than 10³ times the error of the value at the smallest scale is
-  rejected and warned, with an indicator that covers both readings; the same `SeedSequence` gives the same draws at every call; `Emergence.table()` says which of
+  an extrapolation that moves the limit by more than max(10³, 3 R*) times the error of the value at the smallest
+  scale (R* that ratio for a pure power of the scales) is rejected and warned, with an indicator that covers both
+  readings; the same `SeedSequence` gives the same draws at every call; `Emergence.table()` says which of
   A and Γ is extrapolated; the arrays of `ScaleResult`, `OrderFit` and `GermReport` are read-only, also after
   pickling; `Law.discrete` judges `centred` and `reduced` coordinate by coordinate.
+- `errorcalculus.limits`, contracts of the first release. **Provisional API**: until the API review announced for
+  1.0, a minor version may change exception types for unsupported combinations, default values, the strings of
+  `method`, which conditions are notes and which are warnings, and the thresholds of `check_germ` and of the
+  rejection of an extrapolation (with a migration note here); names of functions and of result fields are not
+  expected to change. Germs are not picklable (their factories hold closures): pass the parameters and the seed to
+  separate processes. `check_germ` checks the Richardson step of the drift against the step one scale earlier, at
+  the order fitted without the smallest scale; when they disagree, or with three scales only, a drift that would be
+  negligible is "not resolved". `GermReport.drift_limit` and `drift_limit_radius` give the drift limit and the radius
+  within which it is called 0; under sampling, "negligible" means a drift limit not distinguished from 0 at that
+  radius (about 4 standard errors), which does not exclude a drift below it. A germ without noise reports the method
+  `"quadrature"`. The threshold of the extrapolation rejection is max(10³, 3 R*) (above); its message names an
+  empirical criterion of stability and its possible causes. A quadrature asked of a law or of a germ given by a
+  sampler raises `InputError` (`GermError` is kept for invalid germs and laws and for properties they do not
+  declare). `emergence` keeps no samples by default (`keep_samples=True` keeps them); `Emergence.limit_stderrs`
+  gives the sampling standard error of each retained limit; a quadrature rule of fewer than 4 nodes, which is not
+  checked, is warned (`LimitWarning`) in `emergence` as in `weak_limits` and `finite_form`;
+  `finite_form(full_output=True)` returns a `FiniteFormResult` (value, method, standard error, gap of the check of
+  the rule, rounding, notes); `ou_semigroup` checks its rule against half the nodes and warns when they differ.
 - `GermError` (an invalid germ or law) and `LimitWarning` (a scale below the rounding floor, an order below that of
   the declared expansion, a quadrature that does not settle, an extrapolation rejected, lost increments), exported at
   the top level.
