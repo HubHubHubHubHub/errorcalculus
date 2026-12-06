@@ -75,8 +75,12 @@ def test_sampler_law():
         bad.sample(4, rng=0)
     germ = lim.additive(std=1.0, noise=law.__class__.from_sampler(lambda rng, shape: rng.standard_normal(shape),
                                                                      centred=True, reduced=True))
-    with pytest.raises(NotImplementedError, match="sampling"):
-        lim.emergence(np.exp, germ, at=0.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", LimitWarning)
+        r = lim.emergence(np.exp, germ, at=0.0, n_samples=10_000, seed=0)  # no rule: sampling; centred: control
+    assert r.method == "sampling" and abs(r.gamma - 1.0) <= 5 * r.gamma_error
+    with pytest.raises(InputError, match="10000"):                         # a sampler law: 10⁴ samples at least
+        lim.emergence(np.exp, germ, at=0.0, n_samples=1_000, seed=0)
     with pytest.raises(GermError, match="no quadrature"):
         lim.emergence(np.exp, germ, at=0.0, method="quadrature")
 
@@ -229,8 +233,8 @@ def test_emergence_arguments():
         lim.emergence(np.exp, g, at=[0.0, 1.0])
     with pytest.raises(InputError, match="germ must be a Germ"):
         lim.emergence(np.exp, "additive", at=0.0)
-    with pytest.raises(NotImplementedError):
-        lim.emergence(np.exp, g, at=0.0, method="sampling")
+    with pytest.raises(InputError, match="n_samples"):
+        lim.emergence(np.exp, g, at=0.0, method="sampling", n_samples=100)
     with pytest.raises(GermError, match="no variance reduction"):
         lim.emergence(lambda t: t, lim.Germ(lambda x, s: x + s, noise=None), at=0.0, variance_reduction="pairs")
 
@@ -304,8 +308,9 @@ def test_default_nodes_and_cost():
     assert r.n_evaluations == 1 + 4 * 20 + 10
     from errorcalculus.limits import _default_nodes
     assert [_default_nodes(k) for k in (1, 2, 3, 4, 5, 6, 8, 10, 11)] == [20, 20, 20, 17, 10, 6, 4, 3, 3]
-    with pytest.raises(NotImplementedError):          # 3¹¹ > 10⁵ nodes: the sampling estimators (later)
-        lim.emergence(lambda X: X[0], lim.additive(std=np.ones(11)), at=np.zeros(11))
+    r = lim.emergence(lambda X: X[0], lim.additive(std=np.ones(11)), at=np.zeros(11), n_samples=1_000,
+                      seed=0)                         # 3¹¹ > 10⁵ nodes: the sampling estimators
+    assert r.method == "sampling"
 
 
 def test_against_and_table():
@@ -322,8 +327,9 @@ def test_against_and_table():
 
 
 def test_names():
-    assert set(lim.__all__) == {"Law", "Germ", "additive", "mehler", "emergence", "Emergence", "ScaleResult",
-                                "fit_order", "OrderFit", "GermError", "LimitWarning"}
+    assert set(lim.__all__) == {"Law", "Germ", "additive", "mehler", "check_germ", "GermReport", "RandomFunction",
+                                "emergence", "Emergence", "ScaleResult", "fit_order", "OrderFit", "GermError",
+                                "LimitWarning"}
     assert lim.GermError is ec.GermError and lim.LimitWarning is ec.LimitWarning
     assert issubclass(GermError, ec.ErrorCalculusError) and issubclass(GermError, ValueError)
     assert issubclass(LimitWarning, UserWarning)

@@ -93,16 +93,24 @@ The names of `errorcalculus.limits` stay in that module (only its two exceptions
 .. autoclass:: errorcalculus.limits.ScaleResult
    :no-members:
 
+.. autoclass:: errorcalculus.limits.RandomFunction
+   :no-members:
+
 .. autofunction:: errorcalculus.limits.fit_order
 
 .. autoclass:: errorcalculus.limits.OrderFit
    :no-members:
 
 .. autoclass:: errorcalculus.limits.Germ
-   :members: from_inputs, perturb, sample
+   :members: from_inputs, from_sampler, perturb, sample
 
 .. autofunction:: errorcalculus.limits.additive
 .. autofunction:: errorcalculus.limits.mehler
+
+.. autofunction:: errorcalculus.limits.check_germ
+
+.. autoclass:: errorcalculus.limits.GermReport
+   :members: table
 
 .. autoclass:: errorcalculus.limits.Law
    :members: normal, uniform, exponential, signs, sigma_points, discrete, from_sampler, nodes, sample

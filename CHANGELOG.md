@@ -12,9 +12,23 @@ signatures, and says so below.
   given by a sampler), germs (`Germ`, `additive`, `mehler`, and `Germ.from_inputs`, the germ of the inputs of a
   model), `emergence` by Gauss quadrature (the quotients E[Δ]/s and E[Δ²]/s at each scale, their limits extrapolated
   to s = 0 with error indicators, the measured order of convergence, a rounding indicator), and `fit_order`.
-  Guarantees G25, G26, G33, G36, G37 and G40. The estimators by sampling are not yet implemented. For the germs of
-  `additive`, `mehler` and `Germ.from_inputs`, increments lost in x + increment (x too large for them in double
-  precision) are warned. The error indicators, their margin and their known silences are described in the guarantees.
+  Guarantees G25, G26, G33, G36, G37 and G40. For the germs of `additive`, `mehler` and `Germ.from_inputs`, increments
+  lost in x + increment (x too large for them in double precision) are warned. The error indicators, their margin and
+  their known silences are described in the guarantees.
+- `errorcalculus.limits`, sampling: `emergence(method="sampling")` draws the same noise at every scale and estimates
+  the quotients by antithetic pairs (symmetric noise), a linear control variate on the noise (centred noise) or plain
+  means, with standard errors per scale, their covariance between scales in the fitted order and in the error
+  indicator, and the extrapolation kept only when it reduces the estimated error; at least 400 samples for the
+  symmetric laws of the library, 10⁴ otherwise; a `LimitWarning` when the kurtosis of the samples makes a standard
+  error unreliable; the declared properties of a law given by a sampler are checked on the draws. `RandomFunction`
+  (a random simulator F(x, ω), with the error along a path or that of the mean function), `Germ.from_sampler` (a germ
+  given as a black box, such as the empirical approximation of Glivenko–Cantelli), and `check_germ` (the three
+  conditions of an error germ at a point, and its regime: strongly random, weakly random, or not resolved, with a
+  second sequence of scales). Guarantees G34, G35, G38, G39, and the sampling parts of G33 and G40.
+- `errorcalculus.limits`, rounding warnings: the natural size of A, against which a rounding indicator is called not
+  small, no longer changes with the unit of x or of F; a function constant on the perturbed points is not warned (a
+  note says so); the rounding indicator of Γ keeps the spacing of the floats near F(x) when every F(x̃) − F(x) rounds
+  to 0.
 - `GermError` (an invalid germ or law) and `LimitWarning` (a scale below the rounding floor, an unresolved order, a
   quadrature that does not settle), exported at the top level.
 

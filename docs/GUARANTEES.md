@@ -42,19 +42,26 @@ that C = L Lᵀ is the matrix of Γ[xᵢ, xⱼ]; b: the input biases; F: a C² f
 ## Layer 2: limits (`errorcalculus.limits`, in development)
 
 Here a germ perturbs x into x̃ at the scale s, Δ = F(x̃) − F(x), and `emergence` computes E[Δ]/s and E[Δ²]/s by Gauss
-quadrature, then their limits as s → 0. The numbers G25–G40 are not consecutive: the guarantees of the sampling
-estimators are not yet implemented.
+quadrature or by sampling, then their limits as s → 0. The numbers G25–G40 are not consecutive: those of the averaged
+limits and of the finite forms of the Ornstein–Uhlenbeck semigroup are not yet implemented.
 
 | # | Guarantee | Oracle | Tolerance | Test file |
 |---|---|---|---|---|
 | G25 | The quotients converge at order 1 in s for a symmetric noise (normal, uniform, Mehler germ) and at order ½ for an asymmetric one (exponential): the fitted order of the last pair of scales is within 0.05 of the expected order, over s = 1e-2 … 1e-5 (1e-4 … 1e-7 for the exponential noise), on five functions, in one and two dimensions | sympy (derivatives and the expansion of the quotients) | 0.05 on the order | `tests/test_g25_emergence_order.py` |
 | G26 | Extrapolated limits: \|Γ̂ − Γ\| ≤ 10 × `gamma_error` and \|Â − A\| ≤ 10 × `bias_error`, at the default scales (4 scales 1e-2/4^k; 6 for an expansion in √s), on six functions and six germs, and on tanh at 0.7 under the exponential noise; on symmetric noises the indicators are at most 1e-5; the extrapolation weights are those of Lagrange at 0, exact on polynomials in s (or √s) of the degree they allow | sympy; closed forms | 10 × the indicator | `tests/test_g26_extrapolation.py` |
-| G33 | At every scale, `square_bias_rate` − 2 F(x) `bias_rate` = `second_moment_rate` (the bias of F² contains the variance), for seven germs, discrete laws and a germ without noise included | algebraic identity | 1e-12 of max F(x̃)²/s | `tests/test_g33_square_bias_identity.py` |
+| G33 | At every scale, `square_bias_rate` − 2 F(x) `bias_rate` = `second_moment_rate` (the bias of F² contains the variance), for seven germs, discrete laws and a germ without noise included, under quadrature and under sampling (antithetic pairs, control variate, plain means: the control variate corrects every moment by the same regression, so that the identity still holds) | algebraic identity | 1e-12 of max F(x̃)²/s | `tests/test_g33_square_bias_identity.py`, `tests/test_limits_sampling.py` |
+| G34 | Under sampling, with the same draws at every scale: the standard error of `bias_rate` is constant in s with antithetic pairs or the control variate (ratio in [0.9, 1.1] between s = 1e-4 and 1e-6) and grows as 1/√s with plain means (slope −0.5 ± 0.05); that of `second_moment_rate` is constant in every case | closed forms | 0.1 on the ratio; 0.05 on the slope | `tests/test_limits_sampling.py` |
+| G35 | Standard errors calibrated at the smallest number of samples admitted (400 for the symmetric laws of the library, 10⁴ otherwise): over 400 seeds, the z-scores of `bias_rate` and `second_moment_rate` at each scale against their exact values (F = exp, closed forms of the moment generating functions) have a standard deviation in [0.85, 1.15] and a mean in [−0.25, 0.25], under the normal and uniform noises with pairs, the normal noise with the control variate and with plain means, and the exponential noise with the control variate (measured: 0.96 to 1.09; −0.21 to +0.07) | closed forms, mpmath | 0.15 on the standard deviation, 0.25 on the mean | `tests/test_limits_sampling.py` |
 | G36 | An order that the values do not resolve is reported as such (`resolved=False`, `order=None`), with its reason: `"below rounding"`, `"noise"`, `"sign change"` or `"constant"`; exact power laws give their exponent | constructed cases | exact; 1e-9 on the exponent | `tests/test_g36_order_not_resolved.py` |
 | G37 | Rounding: the error of `bias_rate` against the same quadrature in extended precision is at most 4 × `rounding`, for s = 1e-14 … 1e-9, on functions evaluated with one rounding (exp at 0.3 and −2, sin at 1000π + 0.3, x − 10⁶), with the normal, exponential and Mehler germs; a `LimitWarning` when the rounding dominates the differences, and none on regular cases at the default scales | mpmath, 50 digits | 4 × `rounding` | `tests/test_g37_rounding.py` |
-| G40 | Bridge with layer 1: for the germ of `Germ.from_inputs(inputs)`, Γ and A of `emergence` agree with those of the quantity computed by the engine within 10 × the indicators (biased, correlated, array and first-order inputs); `compare_methods` is unchanged, bit for bit, against references computed by version 0.1.4 | the engine of layer 1; stored references | 10 × the indicator; bit for bit | `tests/test_g40_bridge.py` |
+| G38 | `RandomFunction`: with common randomness, the error along a path (`estimand="path"`) and that of the mean function (`"mean"`, the product of two differences at independent ω, kept when negative) reach their limits (F = x + ω sin 3x at 0.3: 1 + 9 cos² 0.9 and 1) within 4 indicators, under pairs, control and plain means; a simulator that does not reproduce itself is refused (`GermError`), and the quadrature too (`InputError`) | closed forms | 4 × the indicator | `tests/test_g38_random_function.py` |
+| G39 | `check_germ`: "weakly random" for a shift s·b, s·sin x and a noise of order s; "strongly random" for the additive (one and two dimensions), Mehler and exponential germs and for the empirical approximation of Glivenko–Cantelli given as a black box (`Germ.from_sampler`); "not resolved" for a graduation of step 0.4/2^k at x = 0.77, 0.3 and 1/3, where the first sequence of scales alone gives a constant (Δx)²/s = 4/3 at 1/3: the second sequence (× 0.618) refuses it; no false "not resolved" in two dimensions with draws that are not common between scales | constructed cases | exact (regime); 400 of 400 seeds measured for the sampled cases | `tests/test_g39_check_germ.py`, `tests/test_limits_sampling_edges.py` |
+| G40 | Bridge with layer 1: for the germ of `Germ.from_inputs(inputs)`, Γ and A of `emergence` agree with those of the quantity computed by the engine within 10 × the indicators (biased, correlated, array and first-order inputs); `compare_methods` is unchanged, bit for bit, against references computed by version 0.1.4; under sampling, the fields of `ScaleResult` are recomputed from `plus`, `minus` and `scale` (pairs) and from `samples` and `noise` (control, plain means) | the engine of layer 1; stored references; recomputation | 10 × the indicator; bit for bit; 1e-12 | `tests/test_g40_bridge.py`, `tests/test_limits_sampling.py` |
 
-The arguments, the laws, the germs and the result objects of layer 2 are checked by `tests/test_limits_api.py`.
+The arguments, the laws, the germs and the result objects of layer 2 are checked by `tests/test_limits_api.py`; the
+rounding warnings (silent on a constant function and on regular cases, the same under a change of unit of x or of F)
+by `tests/test_limits_rounding_warnings.py`; the edge cases of the sampling estimators by
+`tests/test_limits_sampling_edges.py`.
 
 The API itself (the public names, the exception hierarchy) is checked by `tests/test_api_names.py`, and the contract
 of `compare_methods` (arguments, refusals, first order, inputs without error, results) by `tests/test_compare_api.py`.
@@ -121,10 +128,30 @@ of `compare_methods` (arguments, refusals, first order, inputs without error, re
   0; more for a function computed through a cancellation, such as 1 − cos t near 0). At the default scales the
   rounding is negligible; below about s = 1e-8, an observed order below that of the expansion is then usually warned
   (a rounding noise may also leave the order unresolved, depending on the processor). The warnings on rounding (a
-  floor crossed; a bias "constant" within an indicator that is not small) use a natural size of A built from Γ, F(x)
-  and x: they can warn on a bias that is exactly 0 (F constant), and their silence does not certify the limit.
+  floor crossed; a bias "constant" within a propagated rounding that is not small beside a natural size of A, built
+  from Γ, F(x), x and the largest |ΔF|/s, each the same under a change of unit of x) do not certify the limit by their
+  silence. Measured on 12 160 regular cases (random compositions at ordinary points, F − F(x), x = 0, changes of unit
+  of F and of x by 2^±20, five germs, default scales): they warn on 0.43 % (1.00 % with the rule of the previous
+  version, whose natural size depended on the unit of x), mostly a "floor" on A under the uniform and signs noises;
+  a function constant on the perturbed points is not warned (a note says so). A function computed through a
+  cancellation (F − F(x) for a smooth F, at the default scales) had a real error of A above its indicator in 5 % of
+  the cases, below 10 indicators.
 - **Layer 2: increments lost in x + increment.** For the germs of `additive`, `mehler` and `Germ.from_inputs`, an
   increment that x̃ − x keeps by less than half (x too large for it in double precision, e.g. x = 10¹⁶ with a unit
   error) is warned (`LimitWarning`), unless it is below 2⁻²⁶ of the largest increment of its coordinate (a rounding
   residue of an increment that is 0, as a matrix product can leave); Γ and A are then those of the floats, not of the germ. For a germ given by its own
   `perturb`, the increment is unknown and this is not checked.
+- **Layer 2: sampling.** Under sampling the error indicator adds one standard error of the retained value: it is
+  not a confidence bound. Measured on 400 seeds (F = exp) and on 1 000 random compositions at the default number of
+  samples: the real error of Γ or A was within 1 indicator in 64 % to 79 % of the cases, within 2 in 93 % to 100 %,
+  within 4 in at least 99.6 %, never beyond 10 (at most 6.6). The extrapolation was kept in 75 % to 93 % of the
+  cases under pairs and the control variate, rarely for the bias under plain means. The standard errors are those of
+  independent units and assume a finite fourth moment of Δ: a `LimitWarning` says when the kurtosis of the samples
+  makes them unreliable (measured: on none of the regular cases, on 48 % of the seeds for exp(3x) under the
+  exponential noise at 10⁴ samples, whose calibration still held). The control variate biases the means by O(1/n).
+  The check of the declared properties of a law given by a sampler (mean, third moment) is statistical: it can
+  refuse a law whose third moment has no finite variance (a Student t with 3 degrees of freedom), and accept a law
+  that is wrongly declared. A germ given by a sampler (`Germ.from_sampler`) has no variance reduction: the standard
+  error of the bias grows as 1/√s. For a given seed, the results are reproducible on one machine; between processors
+  (AVX-512 and AVX2 measured) they differ in the last digits (at most 1e-12 relative on Γ, more on a bias near 0),
+  with the same kept extrapolations, warnings and regimes.
