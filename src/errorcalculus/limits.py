@@ -80,7 +80,33 @@ _ABSURD = 1e3                   # under quadrature, an extrapolation whose sprea
                                 # fewer scales) exceeds max(this, 3 R*) times the first-order Richardson step at the
                                 # smallest scale is rejected and warned (R*: the same ratio for a pure power; _limit_of)
 _CHUNK = 1 << 18                # points per vectorised call of func
-_MEHLER_DRIFT = 1.0             # Mehler germ: s·(x − m)²/σ² at the largest scale above this is warned (drift beyond noise)
+_MEHLER_DRIFT = 1.0             # Mehler germ: s·(x − m)²/σ² at the largest scale above this is warned (drift beyond noise);
+                                # weak_limits: s·E[(X − m)²]/σ², the same number for a law of one point
+
+
+def _drift_text(q) -> str:
+    """q for a message: three digits, or all of them when three would read as the threshold (internal)."""
+    t = f"{q:.3g}"
+    return t if float(t) != _MEHLER_DRIFT else f"{q:.17g}"
+
+
+def _drift_note(exc, drift) -> None:
+    """Appends to a NonFiniteError raised under a germ of mehler far from the point or the law (its drift check above
+    the threshold) that possible cause, in the same exception object; nothing else changes (internal)."""
+    if not drift or len(exc.args) != 1 or not isinstance(exc.args[0], str):
+        return
+    q, s0, kind = drift[0]
+    if not np.any(q > _MEHLER_DRIFT):
+        return
+    qm = float(np.max(q))
+    what, formula = (("the point x is", "s·(x − m)²/σ²") if kind == "point" else
+                     ("the law of X is", "s·E[(X − m)²]/σ²"))
+    hint = s0 / qm
+    advice = (f"use largest scales below {hint:.3g}" if 0.0 < hint < math.inf else "use much smaller scales")
+    exc.args = (f"{exc.args[0]} (possible cause, not a diagnosis: {what} far from the mean of the Mehler germ, "
+                f"{formula} = {_drift_text(qm)} > {_MEHLER_DRIFT:g} at the largest scale {s0:.3g}, so that its drift "
+                f"s·(x − m)/2 carries the perturbed points far away; {advice}, or check that mean and std of the germ "
+                "describe the model)",)
 
 
 # ======================================================================================================================
@@ -771,7 +797,8 @@ def mehler(*, dim=1, mean=0.0, std=1.0, gauge="quadratic") -> Germ:
     the time is s + s²/4 + O(s³) in the quadratic gauge. The moments divided by s expand in powers of s. 1 − r² is
     computed as s(1 − s/4) (quadratic) or −expm1(−s) (time), without passing through r. The germ is not picklable
     (see :class:`Germ`). Far from the mean, the drift s(x − m)/2 dominates the noise σ√s and the moments expand in
-    powers of s·(x − m): :func:`emergence` warns when s·(x − m)²/σ² > 1 at its largest scale.
+    powers of s·(x − m): :func:`emergence` warns when s·(x − m)²/σ² > 1 at its largest scale, and
+    :func:`weak_limits` when s·E[(X − m)²]/σ² > 1 over the law of X.
     """
     dim = _check_dim(dim)
     m = _params(mean, dim, "mean")
@@ -1454,7 +1481,11 @@ def _set_rounding(r, s, MF, Dmax, delta, xnorm) -> None:
     r.x_sens = xnorm * Dmax / dmax if dmax > 0.0 else 0.0
     R = MF + r.x_sens
     r.rounding = _U * R / s
-    r.gamma_rounding = (2.0 * _U * R * Dmax + (_U * R) ** 2) / s
+    try:
+        r.gamma_rounding = (2.0 * _U * R * Dmax + (_U * R) ** 2) / s
+    except OverflowError:
+        raise NonFiniteError(f"the rounding indicators overflow at scale {s:.3g}: the values of func are too large "
+                             "there for double precision; rescale func") from None
 
 
 class _Control:
@@ -1666,7 +1697,24 @@ def emergence(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_
     exactly 0) is not warned: a note says so, and the indicators keep the rounding of F. These diagnostics can warn
     on a bias that is exactly 0, and their silence does not certify the limit. ``func`` receives the perturbed points
     with the axis of the points last (``vectorized=True``) or one point at a time, and returns a scalar per point.
+
+    An overflow raises :class:`~errorcalculus.NonFiniteError`; under a germ of :func:`mehler` far from its mean
+    (the check above), its message adds that possible cause.
     """
+    drift = []
+    try:
+        return _emergence(func, germ, at=at, scales=scales, method=method, nodes=nodes, n_samples=n_samples, seed=seed,
+                          variance_reduction=variance_reduction, keep_samples=keep_samples, vectorized=vectorized,
+                          drift=drift)
+    except NonFiniteError as exc:
+        _drift_note(exc, drift)
+        raise
+
+
+def _emergence(func, germ, *, at, scales, method, nodes, n_samples, seed, variance_reduction, keep_samples, vectorized,
+               drift):
+    """The body of :func:`emergence` (internal); ``drift`` receives the drift check of a germ of :func:`mehler` as
+    soon as the point and the scales are known, for the message of a NonFiniteError."""
     rf = func if isinstance(func, RandomFunction) else None
     if rf is None and not callable(func):
         raise InputError("func must be a callable, or a RandomFunction")
@@ -1696,6 +1744,10 @@ def emergence(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_
     if nodes is not None and (isinstance(nodes, bool) or not isinstance(nodes, numbers.Integral) or nodes < 2):
         raise InputError("nodes must be an integer of at least 2 (per coordinate): one node puts every point at the "
                          "mean of the noise")
+    if germ._mehler is not None:
+        with np.errstate(over="ignore", invalid="ignore"):
+            q_point = float(s[0]) * ((np.asarray(x, dtype=float).reshape(-1) - germ._mehler[0]) / germ._mehler[1]) ** 2
+        drift.append((q_point, float(s[0]), "point"))
 
     notes = list(germ._inputs.notes()) if germ._inputs is not None else []
     # --- choice of the method -----------------------------------------------------------------------------------
@@ -2097,7 +2149,7 @@ def emergence(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_
                             "smaller scales, or a noise with lighter tails")
 
     for msg in warn:
-        warnings.warn(msg, LimitWarning, stacklevel=2)
+        warnings.warn(msg, LimitWarning, stacklevel=3)        # the caller of emergence
     notes.extend(f"warning: {msg}" for msg in warn)
 
     results = []
@@ -2270,8 +2322,12 @@ def _germ_scale(germ, x, sc, *, Z, W, reduction, Zs, units, seed_bb, control, lo
     maxx = max(float(np.max(np.abs(Xt))) for Xt in pts)
     dmax = max(float(np.max(np.abs(d))) if d.size else 0.0 for d in ds)
     r1 = _U * maxx / sc
-    r2 = dim * (2.0 * _U * maxx * dmax + (_U * maxx) ** 2) / sc
-    r4 = 4.0 * dim * dim * _U * maxx * dmax ** 3 / sc
+    try:
+        r2 = dim * (2.0 * _U * maxx * dmax + (_U * maxx) ** 2) / sc
+        r4 = 4.0 * dim * dim * _U * maxx * dmax ** 3 / sc
+    except OverflowError:
+        raise NonFiniteError(f"the rounding indicators of the moments of x̃ − x overflow at scale {sc:.3g}: the point "
+                             "is too large for double precision; centre the point (work with x − x₀)") from None
     return m1, 0.5 * (m2 + m2.T), m4, unit_values, (r1, r2, r4)
 
 
@@ -2717,6 +2773,7 @@ class _WeakPlan:
     def __init__(self, Y, *, Z=None, W=None, mode, inner=None, seeds=None):
         self.Y, self.Z, self.W, self.mode, self.inner, self.seeds = Y, Z, W, mode, inner, seeds
         self.U = Y.shape[1]
+        self.law_rule = None        # quadrature: the rule of the law alone (its nodes and weights)
 
     def points(self, lo, hi):
         if self.mode in ("quadrature", "plain"):
@@ -2894,9 +2951,60 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
     scale of a second sequence (× 0.618) checks the limits. Warnings (:class:`~errorcalculus.LimitWarning`): the
     quadrature check, a rule not checked, the increments lost in x + increment, a floor of rounding, an observed order
     below that of the expansion or far above it, an extrapolation rejected, and the kurtosis of the samples, for the
-    theoretical and practical biases and the energy. A number is not a proof: a
-    bracket that converges for some φ, χ does not show (H1)–(H3), nor that the form is closable.
+    theoretical and practical biases and the energy; and, for a germ of :func:`mehler`, a law of X far from its mean
+    in mean square: s·E[(X − m)²]/σ² > 1 at the largest scale on a coordinate, E computed by the rule of the law under
+    quadrature and estimated on the draws under sampling (the check of :func:`emergence` at a point, with the same
+    number for a law of one point; the values are unchanged). That check is a precaution, not a bound: a small mass
+    very far away can carry the brackets while the second moment stays below 1, and draws may miss it. A number is
+    not a proof: a bracket that converges for some φ, χ does not show (H1)–(H3), nor that the form is closable.
+
+    An overflow raises :class:`~errorcalculus.NonFiniteError` (also when only the rounding indicators of the brackets
+    overflow); under a germ of :func:`mehler` with the check above exceeded, its message adds that possible cause.
     """
+    drift = []
+    try:
+        return _weak_limits(phi, chi, germ, law=law, weight=weight, scales=scales, method=method, nodes=nodes,
+                            n_samples=n_samples, seed=seed, keep_samples=keep_samples, vectorized=vectorized,
+                            drift=drift)
+    except NonFiniteError as exc:
+        _drift_note(exc, drift)
+        raise
+
+
+def _mehler_law_drift(germ, s0, Y, W=None):
+    """s0·E[((X_i − m_i)/σ_i)²] per coordinate under a germ of :func:`mehler`, None under any other germ (internal):
+    Y (dim, U) the points of the law, W the weights of its rule, or None for draws. Reduced before it is squared, so
+    that it does not depend on the unit; nodes of weight 0 are left out; the same number as the drift check of
+    :func:`emergence`, to the bit, for a law of one point."""
+    if germ._mehler is None:
+        return None
+    m, sd = germ._mehler
+    with np.errstate(all="ignore"):
+        z2 = ((np.asarray(Y, dtype=float) - m[:, None]) / sd[:, None]) ** 2
+        e = z2.mean(axis=1) if W is None else np.where(W > 0.0, W * z2, 0.0).sum(axis=1)
+        return s0 * e
+
+
+def _law_drift_warning(q, s0, sampled) -> str:
+    """The warning of :func:`weak_limits` for a law of X far from the mean of a Mehler germ (internal)."""
+    far = [int(i) for i in np.nonzero(q > _MEHLER_DRIFT)[0]]
+    which = f"coordinate {far[0]}" if len(far) == 1 else "coordinates " + ", ".join(str(i) for i in far)
+    qm = float(np.max(q))
+    hint = s0 / qm
+    advice = (f"use largest scales below {hint:.3g}" if 0.0 < hint < math.inf else "use much smaller scales")
+    how = "E[(X − m)²] estimated on the draws" if sampled else "E[(X − m)²] by the rule of the law"
+    return (f"Mehler germ far from the law of X: at the largest scale ({s0:.3g}) s·E[(X − m)²]/σ² = {_drift_text(qm)} "
+            f"> {_MEHLER_DRIFT:g} ({which}; {how}): in mean square the law lies far from the mean of the germ, where "
+            "its drift s·|x − m|/2 is not small beside its noise σ√s at small scales; the scales may not be in the "
+            "asymptotic regime, and the limits and their indicators can be wrong without any other warning (the "
+            f"absence of a warning does not certify them); {advice}, above the floor of rounding, or check that mean "
+            "and std of the germ describe the law of X")
+
+
+def _weak_limits(phi, chi, germ, *, law, weight, scales, method, nodes, n_samples, seed, keep_samples, vectorized,
+                 drift):
+    """The body of :func:`weak_limits` (internal); ``drift`` receives the drift check of a germ of :func:`mehler` as
+    soon as the points of the law are known, for the message of a NonFiniteError."""
     if isinstance(phi, RandomFunction) or isinstance(chi, RandomFunction):
         raise InputError("weak_limits does not take a RandomFunction (use emergence for a random simulator)")
     if not callable(phi) or not callable(chi):
@@ -3005,11 +3113,14 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
         nx, nz = nn
         Yn, Wy = law.nodes(nx)
         if noise is None:
-            return _WeakPlan(Yn, W=Wy, mode="quadrature")
-        Zn, Wz = noise.nodes(nz)
-        my, mz = Wy.size, Wz.size
-        return _WeakPlan(np.repeat(Yn, mz, axis=1), Z=np.tile(Zn, (1, my)), W=np.repeat(Wy, mz) * np.tile(Wz, my),
-                         mode="quadrature")
+            pl = _WeakPlan(Yn, W=Wy, mode="quadrature")
+        else:
+            Zn, Wz = noise.nodes(nz)
+            my, mz = Wy.size, Wz.size
+            pl = _WeakPlan(np.repeat(Yn, mz, axis=1), Z=np.tile(Zn, (1, my)), W=np.repeat(Wy, mz) * np.tile(Wz, my),
+                           mode="quadrature")
+        pl.law_rule = (Yn, Wy)
+        return pl
 
     if chosen == "quadrature":
         plan = quadrature_plan(n_rule)
@@ -3063,6 +3174,10 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
                                + ", the same at every scale, plain means"
                                + ("" if noise is None and not black_box and expansion is not None else
                                   ": the standard error of the biases grows as 1/√s")}[mode])
+    # the drift of a Mehler germ over the law, from the points of the rule of the law or the draws (no evaluation)
+    q_law = _mehler_law_drift(germ, float(s[0]), *(plan.law_rule if chosen == "quadrature" else (plan.Y,)))
+    if q_law is not None:
+        drift.append((q_law, float(s[0]), "law"))
     base = base_values(plan)
     sampled = chosen == "sampling"
     # the chunks hold _CHUNK points: a unit of the inner quadrature has one point per node
@@ -3087,6 +3202,16 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
     keys = ["th", "pr", "en", "sg", "fo"] + (["tv", "pv"] if psi is not None else [])
     vals = {k: np.array([r[0][k] for r in rows]) for k in keys}
     rnds = {k: np.array([r[2][k] for r in rows]) for k in keys}
+    # a rounding indicator that overflows while the brackets are finite (huge φ, χ): an overflow, not an argument that
+    # fit_order would refuse; only the principal scales (the check with half the nodes ignores its rounding, and the
+    # second sequence tolerates an infinite one)
+    for k in keys:
+        bad = np.flatnonzero(~np.isfinite(rnds[k]))
+        if bad.size:
+            name = next(n for n, kk in _WEAK_KEYS.items() if kk == k)
+            raise NonFiniteError(f"the rounding indicators of the {name.replace('_', ' ')} brackets are not finite at "
+                                 f"scale {float(s[int(bad[0])]):.3g} (overflow): phi or chi are too large there for "
+                                 "double precision; rescale phi or chi, or use smaller scales")
 
     # quadrature check at the largest scale, with half the nodes
     quad_gap = {k: 0.0 for k in keys}
@@ -3172,6 +3297,10 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
         warn.append(f"increments of the germ are lost in x + increment ({which}): the points of the law are too large "
                     "for them in double precision, so the brackets miss them; centre the law, or use larger scales")
 
+    # a law of X far from the mean of a Mehler germ, in mean square (the check of emergence, over the law)
+    if q_law is not None and np.any(q_law > _MEHLER_DRIFT):
+        warn.append(_law_drift_warning(q_law, float(s[0]), sampled))
+
     # floor of rounding, and the order against the expansion, for the principal brackets
     expected = {"scale": 1.0, "sqrt": 0.5}.get(expansion, 0.0)
     for name in _WEAK_PRINCIPAL:
@@ -3199,7 +3328,7 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
                         + hint)
 
     for msg in warn:
-        warnings.warn(msg, LimitWarning, stacklevel=2)
+        warnings.warn(msg, LimitWarning, stacklevel=3)        # the caller of weak_limits
     notes.extend(f"warning: {msg}" for msg in warn)
 
     # the symmetric bias is −energy, exactly, at every scale and in the limit

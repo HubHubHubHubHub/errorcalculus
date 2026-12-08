@@ -12,6 +12,6 @@ from .calculus import *  # noqa: F401,F403
 from .calculus import __all__ as _calculus_all
 from .errors import GermError, LimitWarning
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 __all__ = [*_calculus_all, "GermError", "LimitWarning", "linalg", "compare", "limits", "__version__"]

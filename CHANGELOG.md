@@ -3,6 +3,46 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## 0.2.1 — 2026-12-08
+
+The numerical results of 0.2.0 are unchanged, bit for bit: this version adds a warning, changes the type of two
+exceptions, and completes some messages.
+
+### Added
+
+- `weak_limits` warns (`LimitWarning`, "Mehler germ far from the law of X") when the germ comes from `mehler` and,
+  at the largest scale, s·E[(X − m)²]/σ² > 1 on a coordinate, E computed by the rule of the law under quadrature and
+  estimated on the draws under sampling: the check that `emergence` makes at a point, over the law of X (the same
+  number for a law of one point). In 0.2.0, a law with mass a hundred σ from the mean of the germ gave biases and
+  energies wrong by more than 1 % without any warning. The check is a precaution, not a bound: a small mass very far
+  away, or one that the draws miss, can escape it (see the guarantees).
+
+### Changed
+
+- `weak_limits`: rounding indicators of the brackets that overflow while the brackets are finite (functions of huge
+  values, or a law very far from the mean of a Mehler germ) now raise `NonFiniteError` instead of
+  `InputError("rounding must be finite and non-negative")`. Migration: `NonFiniteError` is an `ArithmeticError`, not
+  a `ValueError`; code that caught `InputError` or `ValueError` for this overflow should catch `NonFiniteError`.
+  `fit_order` still raises `InputError` for an invalid `rounding` argument.
+- `emergence` and `weak_limits`: under a germ of `mehler` whose drift check exceeds its threshold, the message of a
+  `NonFiniteError` adds that possible cause and the largest scale to use; the exception is the same object, of the
+  same class, and every other message is unchanged.
+
+### Fixed
+
+- `emergence` and `check_germ` let a bare `OverflowError` of Python escape when a rounding indicator overflowed
+  (values of `func` near 1e200, or a point near 1e300): they raise `NonFiniteError`.
+
+### Documentation
+
+- Guarantees: the threshold of the warning "Mehler germ far from its mean" of `emergence`, s·(x − m)²/σ² > 1 at the
+  largest scale, is now measured at largest scales of 1e-1, 1e-2, 1e-3 and 1e-4 (1 954 830 estimates against
+  mpmath), and not only at 1e-2. It stays at 1: a threshold of 3 would have left errors of up to 76 % without a
+  warning. Below it, the results left without a warning, with errors above their indicator and above 1e-4 relative,
+  were all for functions that vary over a tenth of σ, by at most 1.18 times their indicator for largest scales of
+  1e-2 and below; the guarantees say so, with the measurements behind the new warning of `weak_limits` (313 792
+  estimates against exact averaged limits).
+
 ## 0.2.0 — 2026-12-06
 
 This version adds the second layer of the library, `errorcalculus.limits`, and a certified mode for the first.

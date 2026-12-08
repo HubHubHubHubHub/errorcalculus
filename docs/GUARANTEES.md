@@ -2,7 +2,7 @@
 
 A guarantee is a property of the code that a named test file checks, against an oracle that does not use the code
 under test wherever that is possible (symbolic derivatives with sympy, extended precision with mpmath, closed forms,
-other libraries). The register below is the contract of version 0.2.0: a change that weakens a guarantee changes this
+other libraries). The register below is the contract of version 0.2.1: a change that weakens a guarantee changes this
 page and the changelog in the same pull request.
 
 **Tolerances.** "Relative to the scale of the terms" means that the gap is divided by the sum of the absolute values of
@@ -201,13 +201,45 @@ of `compare_methods` (arguments, refusals, first order, inputs without error, re
   thirds of the results warned were in fact within their indicators (and about half had no other warning). The
   threshold is empirical, and it does not see the length over which F varies (see the scales of `emergence`). Both
   sets of scales start at 1e-2, so these measurements test the threshold at |x − m| = 10 σ only (errors above 1e-4
-  appear at 32 σ for λ = 0.1 σ, above 1 % at 100 σ); its form in s·(x − m)² rests on the expansion (the drift enters
-  Γ as σ²F′²·s(x − m)²/(4σ²)) and on the reduced scales: on scales with s·(x − m)²/σ² = 1/2 at the largest (12 000
-  estimates, |x − m|/σ = 10 … 10⁸, λ = σ), Γ and A were within their indicators in every case; beyond |x − m| ≈ 10³ σ
-  the rounding warnings say that digits are lost, and from 10⁷ σ on the noise itself is lost in x + increment.
-  `weak_limits` does not make this check: a `law` with mass many σ away from the mean of a Mehler germ is exposed to
-  the same failure. A point many σ away from the mean usually means that `mean` and `std` do not describe the law of
-  x.
+  appear at 32 σ for λ = 0.1 σ, above 1 % at 100 σ). A second battery (0.2.1) tests it at other largest scales: the
+  same compositions on 1 954 830 estimates, with largest scales 1e-1, 1e-2, 1e-3 and 1e-4 (four scales of ratio 4 or
+  10) and points placed by s·(x − m)²/σ² = 0.01 … 1 000. The warning was given exactly when that number exceeds 1.
+  Below it, the results left without a warning, with an error above their indicator and above 1e-4 relative, were all
+  at λ = 0.1 σ: for largest scales of 1e-2 and below, by at most 1.18 times their indicator (one of them already
+  so at x = m); for a largest scale of 1e-1, by up to 15 times, at every distance from the mean, because the noise σ√s is
+  there three times λ and F is not resolved by these scales, drift or not. With λ ≥ σ there were none, at any of the
+  four largest scales. A threshold of 3 would have left errors of up to 76 % without a warning (largest scale 1e-2,
+  λ = 0.1 σ, where the drift warning was the only one), so the threshold stays at 1. The first errors above 1e-4
+  without a warning at λ = σ appear at s·(x − m)²/σ² = 1.5 to 7 for a largest scale of 1e-1, 30 to 100 for 1e-2, 100
+  for 1e-3, and none was observed up to 1 000 for 1e-4: the form in s·(x − m)² is cautious toward small scales. It rests on the
+  expansion (the drift enters Γ as σ²F′²·s(x − m)²/(4σ²)) and on the reduced scales: on scales with
+  s·(x − m)²/σ² = 1/2 at the largest (12 000 estimates, |x − m|/σ = 10 … 10⁸, λ = σ), Γ and A were within their
+  indicators in every case; beyond |x − m| ≈ 10³ σ the rounding warnings say that digits are lost, and from 10⁷ σ on
+  the noise itself is lost in x + increment.
+  A point many σ away from the mean usually means that `mean` and `std` do not describe the law of x.
+- **Layer 2: `weak_limits` under a Mehler germ far from the law of X.** At each point y of the law the germ moves by
+  −s(y − m)/2, so that a `law` with mass many σ away from the mean of the germ is exposed to the same failure. Measured
+  against the exact averaged limits of random combinations of exponentials (313 792 estimates; laws N(μ, τ²) with
+  |μ − m|/σ = 0 … 10⁶ and τ/σ = 0.1 … 100, functions varying over 0.3 to 3 τ, both gauges, quadrature and
+  sampling): in 0.2.0, without any warning, the biases and the energy came out wrong beyond 1e-4 relative from
+  |μ − m| = 32 σ and beyond 1 % from 100 σ, with indicators below their values. Since 0.2.1 `weak_limits` warns when
+  the germ comes from `mehler` and s·E[(X − m)²]/σ² > 1 at the largest scale on a coordinate (E by the rule of the
+  law under quadrature, estimated on the draws under sampling; the same number as in `emergence` for a law of one
+  point); the values are unchanged. On those measurements, no wrong result under quadrature was left without a
+  warning; under sampling, 56 were, all for the fastest functions (0.3 τ), whose exponential tails the draws do not
+  see (see sampling below), not the drift. The cost: under quadrature, about nine in ten of the results warned were
+  within their indicators. The second moment, not the mean, is checked, because a law with two modes far on either
+  side of m (mean m) fails the same way (measured: biases wrong by up to 73 % without any warning in 0.2.0, warned
+  since). The
+  check is a precaution, not a bound, and it does not see the length over which φ and χ vary: (i) a small mass very
+  far away can carry the brackets while the second moment stays below 1 (measured on discrete laws with
+  s·E[(X − m)²]/σ² = 0.3 to 0.99: results wrong by up to 800 %, and by up to 85 times their indicators, without any
+  warning, when φ or χ grow toward that mass; about 3 indicators at most for bounded functions); (ii) under
+  sampling, draws that miss such a mass do not see it at all; (iii) the check is made coordinate by coordinate, as in
+  `emergence` (along a diagonal in dimension d the drift can be up to d times larger); (iv) for a wide normal law
+  centred on m (τ = 10 σ and more) no failure due to the drift was measured: the warning is then a precaution. The
+  threshold 1 is that of `emergence`: under quadrature these measurements do not separate 1 from 3 or 10, under
+  sampling 3 would have left nearly twice as many wrong results without a warning (104 instead of 56).
 - **Layer 2: sampling.** Under sampling the error indicator adds one standard error of the retained value: it is
   not a confidence bound. Measured on 400 seeds (F = exp) and on 1 000 random compositions at the default number of
   samples: the real error of Γ or A was within 1 indicator in 64 % to 79 % of the cases, within 2 in 93 % to 100 %,

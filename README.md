@@ -12,7 +12,7 @@ F♯   = Σᵢ ∂ᵢF · xᵢ♯                                    (the "sharp
 A[F] = Σᵢ ∂ᵢF A[xᵢ] + ½ Σᵢⱼ ∂ᵢⱼF Γ[xᵢ, xⱼ]
 ```
 
-> **Status: 0.2.0, alpha.** Two layers: the calculus in finite dimension, with a certified mode, and the limits
+> **Status: 0.2.1, alpha.** Two layers: the calculus in finite dimension, with a certified mode, and the limits
 > (`errorcalculus.limits`, from an error germ to Γ and A; its API is provisional). The API of the 0.x series is not
 > stable: names and signatures may still change, and every change is listed in the [changelog](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/CHANGELOG.md).
 

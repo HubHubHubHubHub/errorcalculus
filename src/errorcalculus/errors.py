@@ -135,9 +135,9 @@ class LimitWarning(UserWarning):
     """An estimated limit is doubtful (:mod:`errorcalculus.limits`): scales below the rounding floor, a quadrature
     that is not accurate enough, two sequences of scales that disagree, an observed order of convergence below the
     order of the declared expansion (or not positive), an extrapolated Γ negative beyond its indicator, an
-    extrapolation rejected under quadrature, increments of the germ lost in x + increment, a large kurtosis of the
-    samples, brackets that fall faster than the declared expansion, a quadrature rule that is not checked, the
-    rounding of :func:`~errorcalculus.limits.finite_form`. An order that the data do not resolve is reported (in the
+    extrapolation rejected under quadrature, increments of the germ lost in x + increment, a Mehler germ far from the
+    point or from the law of X, a large kurtosis of the samples, brackets that fall faster than the declared
+    expansion, a quadrature rule that is not checked, the rounding of :func:`~errorcalculus.limits.finite_form`. An order that the data do not resolve is reported (in the
     order fits and the notes), not warned."""
 
 
