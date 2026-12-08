@@ -3,7 +3,7 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
-## 0.2.1 — 2026-12-08
+## 0.2.1 — 2026-12-09
 
 The numerical results of 0.2.0 are unchanged, bit for bit: this version adds a warning, changes the type of two
 exceptions, and completes some messages.
