@@ -120,7 +120,7 @@ The names of `errorcalculus.limits` stay in that module (only its two exceptions
    :members: table
 
 .. autoclass:: errorcalculus.limits.Law
-   :members: normal, uniform, exponential, signs, sigma_points, discrete, from_sampler, nodes, sample
+   :members: normal, uniform, exponential, signs, sigma_points, discrete, from_sampler, from_density, nodes, sample
 
 .. autofunction:: errorcalculus.limits.weak_limits
 
@@ -140,7 +140,8 @@ The names of `errorcalculus.limits` stay in that module (only its two exceptions
 
 ## Error structures (layer 3, provisional API)
 
-**Provisional API (0.3).** This module is new and covers dimension 1. Its diagnostics are numerical checks, not
+**Provisional API (0.3).** This module is new. It covers dimension 1, and products of structures of dimension 1
+(their pointwise values, energy and bias by sections). Its diagnostics are numerical checks, not
 proofs: a status "checked" means that a quadrature, checked against the rule with half the nodes, agrees within its
 tolerance. Until the API review announced for 1.0, a minor version may change defaults, tolerances, the strings of
 statuses and methods, and the exception raised for an unsupported combination; the changelog will say so.
@@ -156,13 +157,18 @@ The names of `errorcalculus.structures` stay in that module (only its exceptions
 .. autofunction:: errorcalculus.structures.jacobi
 .. autofunction:: errorcalculus.structures.multiplicative
 .. autofunction:: errorcalculus.structures.lognormal
+.. autofunction:: errorcalculus.structures.product
 
 .. autoclass:: errorcalculus.structures.ErrorStructure
-   :members: dim, support, core, boundary, weights, assumptions, density, log_density, diffusion, drift, flux, gamma,
-             local_bias, bias, domain, energy, check_generator, check_drift, scaled
+   :members: from_density, from_drift, dim, support, core, boundary, weights, assumptions, law, sample, density,
+             log_density, diffusion, drift, flux, gamma, local_bias, bias, domain, energy, check_generator, check_drift,
+             scaled, inputs, bias_operator
 
 .. autoclass:: errorcalculus.structures.OrnsteinUhlenbeck
    :members: semigroup
+
+.. autoclass:: errorcalculus.structures.ProductStructure
+   :members: factors, factor_names, bias, energy
 
 .. autoclass:: errorcalculus.structures.Assumption
    :no-members:

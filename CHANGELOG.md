@@ -19,6 +19,25 @@ The numerical results of layers 1 and 2 are unchanged, bit for bit, with the def
   `jacobi`, `multiplicative`, `lognormal`. `domain` and `bias` take `kinks=`: a declared kink where f′ jumps refutes
   the membership (the weak bias has a mass there); a jump located between the nodes only leaves it undecided, since
   it cannot be told from a smooth layer narrower than the floating-point resolution.
+- Structures from a density or a drift: `ErrorStructure.from_density(density, gamma, *, support, log=False,
+  location=None, scale=None, normalize=True)` (the drift deduced from the law, c′ and (log p)′ by the engine; finite
+  ends classed by the exponent of p c) and `ErrorStructure.from_drift(gamma, drift, *, support=...)` (the lemma of
+  Bouleau 2003, p. 72–73, with its three conditions: normalisable with I ∈ L², finite energy of I, and the drift in
+  L²(P), which the printed lemma omits; the potential ∫ 2a/c by Gauss–Legendre on geometric panels, checked).
+  `multiplicative` takes a `limits.Law` with a density on ]0, ∞[.
+- `limits.Law.from_density(density, *, support, log=False, location=None, scale=None, normalize=True)`: a law of
+  dimension 1 given by a density up to a constant (or its logarithm), normalised by a double exponential rule
+  (tanh-sinh, exp-sinh, sinh-sinh, checked with one node out of two), with draws by inversion of its distribution
+  function.
+- Products: `structures.product(*structures, weights=None, names=None)` and `ProductStructure` (Γ = Σ wₙ Γₙ, weights
+  kept, nested products flattened; pointwise Γ and ℒ, the energy by the tensor rule of the factors, the bias by
+  sections and only when declared in dimension ≥ 2).
+- The bridge to layer 1: `ErrorStructure.inputs(model, *, at, names=None, first_order=False)` (one input per
+  coordinate, of variance Γ[I](at) and bias A[I](at); a certified model is refused first; nothing is created when a
+  check fails) and `ErrorStructure.bias_operator()` (a `BiasOperator` whose `apply` and `gamma` are those of the
+  structure, to the bit).
+- `ErrorStructure.energy` takes `method` ("auto", "quadrature", "sampling"), `budget` and `seed`; a sampled energy has
+  the status "sampled". `ErrorStructure.law` and `ErrorStructure.sample`.
 - Exceptions `StructureError`, `BoundaryError`, `SymbolicTraceError` and the warning `StructureWarning`, at the root.
 - `limits.ou_semigroup` takes `mean` and `std`: the semigroup of N(m, σ²); the defaults take the former path itself.
 

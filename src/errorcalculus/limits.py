@@ -344,14 +344,52 @@ class Law:
                 raise InputError(f"{name} must be True or False")
         return cls._make(dim, "sampler", sampler=sampler, centred=centred, symmetric=symmetric, reduced=reduced)
 
+    @classmethod
+    def from_density(cls, density, *, support, log=False, location=None, scale=None, normalize=True) -> Law:
+        """The law of dimension 1 with the density ``density`` (≥ 0, up to a constant: it is normalised) on the
+        interval ``support`` = (low, high), bounds possibly infinite; with ``log=True``, ``density`` gives log p (up to
+        an additive constant), which avoids underflows. ``density`` takes an array of floats (or a float). Its rule
+        (``nodes``) is a double exponential rule, of about ``n`` intervals for ``nodes(n)`` (nodes where the density
+        vanishes in floating point are dropped), and its draws come from the inversion of the distribution function,
+        computed by quadrature (``sample``). ``location`` and ``scale`` say where the mass is on an infinite support
+        (defaults: 0 and 1 on ℝ, the finite end and 1 on a half-line). ``centred``, ``symmetric`` and ``reduced`` are
+        computed by quadrature (tolerance 1e-10; ``symmetric`` compares the density at x and −x at the nodes).
+        A density whose mass the rule cannot establish (not integrable, or not where the rule looks) raises
+        :class:`~errorcalculus.InputError`; ``normalize=False`` takes the density as normalised (declared)."""
+        from ._densities import build
+        law = build(density, support, log, location, scale, normalize, InputError)
+        return cls._from_internal(law, density=(density, log))
+
+    @classmethod
+    def _from_internal(cls, law, density=None) -> Law:
+        """A Law of dimension 1 that carries an internal law of the structures (rule, draws), and the function and
+        flag of the density when it was given by the user (internal)."""
+        m1, var, x = law.moments()
+        r = max(1.0, math.sqrt(var + m1 * m1))
+        centred = abs(m1) <= 1e-10 * r
+        reduced = abs(var - 1.0) <= 1e-10
+        symmetric = False
+        if law.low == -law.high:
+            with np.errstate(all="ignore"):
+                a, b = law.log_density(x), law.log_density(-x)
+            symmetric = bool(np.all((a == b) | (np.abs(a - b) <= 1e-12 * np.maximum(1.0, np.abs(a)))))
+        return cls._make(1, "density", coords=(("density", (law, density)),), centred=centred, symmetric=symmetric,
+                         reduced=reduced)
+
     # --- rules and draws ------------------------------------------------------------------------------------------
     def nodes(self, n: int) -> tuple[np.ndarray, np.ndarray]:
         """Nodes (dim, m) and weights (m,), of sum 1: the Gauss rule of n nodes per coordinate (Hermite, Legendre,
-        Laguerre), tensor product over the coordinates; a discrete law returns its own points (n is ignored)."""
+        Laguerre), tensor product over the coordinates; a discrete law returns its own points (n is ignored); a law
+        with a density (:meth:`from_density`), its double exponential rule of about n intervals."""
         if self._kind == "sampler":
             raise InputError("a law given by a sampler has no quadrature rule")
         if self._kind == "discrete":
             return self._points.copy(), self._weights.copy()
+        if self._kind == "density":
+            if isinstance(n, bool) or not isinstance(n, numbers.Integral) or n < 2:
+                raise InputError("the number of intervals must be an integer of at least 2")
+            x, w = self._coords[0][1][0].rule(int(n))
+            return x[None, :], w
         if isinstance(n, bool) or not isinstance(n, numbers.Integral) or n < 1:
             raise InputError("the number of nodes must be a positive integer")
         rules = [_rule_1d(kind, p, int(n)) for kind, p in self._coords]
@@ -379,6 +417,8 @@ class Law:
         if self._kind == "discrete":
             idx = rng.choice(self._weights.size, size=size, p=self._weights / self._weights.sum())
             return self._points[:, idx].copy()
+        if self._kind == "density":
+            return np.asarray(self._coords[0][1][0].sample(rng, size), dtype=float)[None, :]
         out = np.empty((self._dim, size))
         for i, (kind, p) in enumerate(self._coords):
             if kind == "normal":
