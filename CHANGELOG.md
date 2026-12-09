@@ -16,7 +16,9 @@ The numerical results of layers 1 and 2 are unchanged, bit for bit, with the def
   otherwise); `domain` (the conditions of the domain, checked numerically, function by function), `energy`,
   `check_drift`, `flux`, `scaled`; the status of each hypothesis in `assumptions`. Factories `ornstein_uhlenbeck`
   (with its Mehler `semigroup`), `uniform` (gamma required: a constant Γ, or the structure without border terms),
-  `jacobi`, `multiplicative`, `lognormal`.
+  `jacobi`, `multiplicative`, `lognormal`. `domain` and `bias` take `kinks=`: a declared kink where f′ jumps refutes
+  the membership (the weak bias has a mass there); a jump located between the nodes only leaves it undecided, since
+  it cannot be told from a smooth layer narrower than the floating-point resolution.
 - Exceptions `StructureError`, `BoundaryError`, `SymbolicTraceError` and the warning `StructureWarning`, at the root.
 - `limits.ou_semigroup` takes `mean` and `std`: the semigroup of N(m, σ²); the defaults take the former path itself.
 

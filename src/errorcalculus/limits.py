@@ -66,6 +66,7 @@ __all__ = ["Law", "Germ", "additive", "mehler", "check_germ", "GermReport", "Ran
            "finite_form", "FiniteFormResult", "ou_semigroup", "GermError", "LimitWarning"]
 
 _U = 2.0 ** -53                 # unit roundoff of binary64
+_MIN_SUB = 2.0 ** -1074         # smallest positive subnormal: the absolute rounding of a result in the subnormal range
 _MAX_NODES = 100_000            # largest number of quadrature nodes (tensor product)
 _DEFAULT_NODES = 20             # nodes per dimension in dimension 1
 _MIN_NODES = 3                  # nodes per dimension at least (degree 5 exact)
@@ -3692,12 +3693,18 @@ def ou_semigroup(f, *, tau, at, mean=0.0, std=1.0, nodes=None) -> float:
             al = -math.expm1(-0.5 * t)                      # 1 − e^{−τ/2}
             if al <= 0.5:
                 centre = x + al * (m_ - x)
-                cerr = 2.0 * _U * (np.abs(x) + 2.0 * np.abs(al * (m_ - x)))
+                t1, t2 = np.abs(x), np.abs(al * (m_ - x))
             else:
                 centre = m_ + math.exp(-0.5 * t) * (x - m_)
-                cerr = 2.0 * _U * (np.abs(m_) + 2.0 * np.abs(math.exp(-0.5 * t) * (x - m_)))
+                t1, t2 = np.abs(m_), np.abs(math.exp(-0.5 * t) * (x - m_))
             spread = sd_ * math.sqrt(-math.expm1(-t))
-            lost = cerr > 1e-8 * np.maximum(np.abs(centre), spread)
+            # rounding of the centre, 2u(t1 + 2 t2) plus two absolute subnormal roundings, compared with
+            # 1e-8·max(|centre|, spread) after a common scaling (no overflow of the sum, no underflow of the bounds)
+            M = np.maximum(np.maximum(t1, t2), np.maximum(np.abs(centre), spread))
+            M = np.where(M > 0.0, M, 1.0)
+            rel = 2.0 * _U * (t1 / M + 2.0 * (t2 / M)) + 2.0 * _MIN_SUB / M
+            lost = rel > 1e-8 * (np.maximum(np.abs(centre), spread) / M)
+            cerr = rel * M
         if np.any(lost):
             warnings.warn("ou_semigroup: the centre m + e^{−τ/2}(x − m) of the points cancels between large terms; "
                           f"its rounding (up to {float(np.max(cerr)):.3g}) is not small beside the centre and the spread "

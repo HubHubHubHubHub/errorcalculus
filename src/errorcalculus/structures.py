@@ -69,6 +69,8 @@ _GAP_TOL = 1e-9             # relative gap of the weak identity, against the sca
 _FLUX_TOL = 1e-10           # a flux below this fraction of its scale is zero
 _REFUTE = 1e-6              # a residual of the weak form above this fraction of its scale refutes the domain
 _MOMENT_TOL = 1e-9          # relative error of a known moment beyond which a Gauss rule is not trusted
+_KINK_ROUND = 2.0 ** 10     # ulps of the derivatives below which a gap of the kink search is rounding
+_TINY_DERIV = 2.0 ** -960   # derivatives below this carry no relative accuracy (near the subnormal range)
 _ONE = np.ones((1, 1))
 _ZERO = np.zeros(1)
 _UNDEFINED = (DomainError, NonFiniteError, NonDifferentiableError)
@@ -758,17 +760,18 @@ class ErrorStructure:
         with np.errstate(all="ignore"):
             return _finite(float(self._a(x) * f1 + self._c(x) * h2), "the bias expression", x)
 
-    def bias(self, f, *, at, assume_in_domain=False) -> float:
+    def bias(self, f, *, at, kinks=(), assume_in_domain=False) -> float:
         """Af(x), the value of the generator at an interior point, for f in its domain: f ∈ L²(P), ℰ[f] < ∞, ℒf ∈
         L²(P), no interior singular part, zero flux p c f′ at the regular ends. These conditions are first checked
-        numerically (:meth:`domain`). A refuted condition raises :class:`~errorcalculus.BoundaryError`, whatever
-        ``assume_in_domain``; a condition that is not established raises it too, unless ``assume_in_domain=True``,
-        which declares the undecided conditions (status "declared"). Then Af(x) = ℒf(x) (:meth:`local_bias`); for
-        the null form (Γ ≡ 0), Af = 0 on all of L²."""
+        numerically (:meth:`domain`, with the declared ``kinks``). A refuted condition raises
+        :class:`~errorcalculus.BoundaryError`, whatever ``assume_in_domain``; a condition that is not established raises
+        it too, unless ``assume_in_domain=True``, which declares the undecided conditions (status "declared"). Then
+        Af(x) = ℒf(x) (:meth:`local_bias`; at a kink itself the engine refuses the derivative); for the null form
+        (Γ ≡ 0), Af = 0 on all of L²."""
         x = self._point(at, interior=True)
         if not isinstance(assume_in_domain, bool):
             raise InputError("assume_in_domain must be True or False")
-        chk = self.domain(f)
+        chk = self.domain(f, kinks=kinks)
         refuted = [f"{a.name} ({a.detail})" for a in chk.conditions if a.status == "refuted"]
         undecided = [f"{a.name} ({a.detail})" for a in chk.conditions if a.status == "not established"]
         if refuted:
@@ -926,35 +929,94 @@ class ErrorStructure:
                         ("finite_energy", "bias_in_L2", "no_interior_singular_part", "flux_low", "flux_high")]
         return DomainCheck(tuple(conds), c0.status, cf.n, "" if c0.status == "checked" else f"in_L2: {c0.detail}")
 
-    def _find_kink(self, f, X, jet):
+    def _kink_jumps(self, cf, ks, scale=0.0):
+        """[(x_k, [f′](x_k) or None, the largest |f′| probed, message)] at the declared kinks (internal): the one-sided
+        derivatives are probed at d = min(max(|x_k|, span)·2⁻²⁶, ¼ of the room to the neighbours and the ends) and at
+        d/2 (corrected by the curvature), and the two jumps must agree (to 1e-6, beyond 64 ulps of the derivatives
+        probed; with ``scale`` > 0, the largest |f′| elsewhere, beyond 2¹⁰ ulps of it)."""
+        out = []
+        l, h = self._law.low, self._law.high
+        for i, xk in enumerate(ks):
+            lo = ks[i - 1] if i else l
+            hi = ks[i + 1] if i + 1 < len(ks) else h
+            room = min(xk - lo, hi - xk)
+            span = (h - l) if math.isfinite(h - l) else 1.0
+            d = min(max(abs(xk), span) * 2.0 ** -26, 0.25 * room)
+            if not (xk - d < xk < xk + d and xk - d / 2 < xk < xk + d / 2):
+                out.append((xk, None, 0.0, f"the kink at {xk!r} cannot be probed: its neighbours are too close in "
+                                           "floating point"))
+                continue
+            jumps, mag = [], 0.0
+            try:
+                for dd in (d, d / 2):
+                    _, r1, r2 = _jet(cf, xk + dd)
+                    _, l1, l2 = _jet(cf, xk - dd)
+                    jumps.append((r1 - 2.0 * dd * r2) - (l1 + 2.0 * dd * l2))
+                    mag = max(mag, abs(r1), abs(l1))
+            except _UNDEFINED as exc:
+                out.append((xk, None, mag, f"f is not differentiable next to the kink at {xk!r} ({exc})"))
+                continue
+            rounding = 64.0 * _U * mag if not scale else _KINK_ROUND * _U * max(mag, scale)
+            if abs(jumps[0] - jumps[1]) > 1e-6 * max(abs(jumps[1]), mag) + rounding:
+                out.append((xk, None, mag, f"the jump of f′ at {xk!r} does not settle ({jumps[0]:.6g}, "
+                                           f"{jumps[1]:.6g}): another kink may be next to it"))
+                continue
+            out.append((xk, jumps[1], mag, ""))
+        return out
+
+    def _find_kink(self, f, X, jet, skip=()):
         """A jump of f′ between the nodes X, located by bisection: (x, [f′]) or None (internal). On [u, v], the gap
-        f′(v) − f′(u) − ∫f″ (trapezoid) is the jump of f′ in [u, v] plus a term that shrinks with v − u for a C²
-        function; the half with the larger gap is kept, down to adjacent floating-point numbers or to a width 2⁻⁶⁰ of
+        f′(v) − f′(u) − ∫f″ (trapezoid) is the jump of f′ in [u, v] plus a term that shrinks like (v − u)³ for a
+        smooth function. An interval is a candidate when its gap is above 2¹⁰ ulps of the derivatives at its ends and
+        one of its halves keeps at least half of it (a smooth gap drops to an eighth); the three largest candidates are
+        searched: the half with the larger gap is kept, down to adjacent floating-point numbers or to a width 2⁻⁶⁰ of
         the span of the nodes, within 200 steps. A jump is reported only when the gaps of the last three steps agree
-        with it to 1e-3 and the trapezoid term of the last interval is below 1e-3 of it (a smooth layer narrower than
-        the resolution, or a point where the engine refuses a primitive, leaves the search undecided: None). A jump
-        below 1e-6 of the largest |f′| at the nodes is not looked for."""
+        with it to 1e-3 and the trapezoid term of the last interval is below 1e-3 of it. Intervals that contain a
+        point of ``skip`` (declared kinks) are not searched; derivatives below 2⁻⁹⁶⁰ (near the subnormal range, where
+        they carry no relative accuracy) are not searched. A located jump cannot be told from a smooth layer narrower
+        than the resolution: the caller never refutes on it."""
         _, d1, h2 = jet
         order = np.argsort(X)
         X, d1, h2 = X[order], d1[order], h2[order]
         scale = float(np.max(np.abs(d1)))
-        if scale == 0.0:
+        if not scale >= _TINY_DERIV:
             return None
-        tol = 1e-6 * scale
         floor = 2.0 ** -60 * float(X[-1] - X[0])
-        gaps = np.abs(np.diff(d1) - (h2[:-1] + h2[1:]) * np.diff(X))
-        for i in np.argsort(gaps)[::-1][:3]:
-            if not gaps[i] > tol:
-                break
+        sk = np.asarray(skip, dtype=float)
+
+        def rnd(fu, hu, fv, hv, w):
+            return _KINK_ROUND * _U * (abs(fu) + abs(fv) + (abs(hu) + abs(hv)) * w)
+
+        def gap(fu, hu, fv, hv, w):
+            return abs(fv - fu - (hu + hv) * w)
+
+        cands = []
+        for i in range(len(X) - 1):
             u, v = float(X[i]), float(X[i + 1])
+            if sk.size and np.any((sk >= u) & (sk <= v)):
+                continue
             fu, hu, fv, hv = float(d1[i]), float(h2[i]), float(d1[i + 1]), float(h2[i + 1])
+            g = gap(fu, hu, fv, hv, v - u)
+            if not g > 16.0 * rnd(fu, hu, fv, hv, v - u):
+                continue
+            m = 0.5 * (u + v)
+            try:
+                _, fm, hm = _jet(f, m)
+            except _UNDEFINED:
+                cands.append((g, u, v, fu, hu, fv, hv))
+                continue
+            half = max(gap(fu, hu, fm, hm, m - u), gap(fm, hm, fv, hv, v - m))
+            if half >= 0.5 * g:
+                cands.append((g, u, v, fu, hu, fv, hv))
+        cands.sort(key=lambda c: -c[0])
+        for _, u, v, fu, hu, fv, hv in cands[:3]:
             kept = []
 
             def settled(u, v, fu, hu, fv, hv):
                 curv = (hu + hv) * (v - u)
                 jump = fv - fu - curv
-                if (abs(jump) > tol and abs(curv) <= 1e-3 * abs(jump) and len(kept) >= 3
-                        and all(abs(g - abs(jump)) <= 1e-3 * abs(jump) for g in kept[-3:])):
+                if (abs(jump) > 16.0 * rnd(fu, hu, fv, hv, v - u) and abs(curv) <= 1e-3 * abs(jump)
+                        and len(kept) >= 3 and all(abs(g - abs(jump)) <= 1e-3 * abs(jump) for g in kept[-3:])):
                     return 0.5 * (u + v), jump
                 return None
 
@@ -978,9 +1040,9 @@ class ErrorStructure:
                         if found:
                             return found
                         break                                 # undecided
-                gl = abs(fm - fu - (hu + hm) * (m - u))
-                gr = abs(fv - fm - (hm + hv) * (v - m))
-                if max(gl, gr) <= tol:
+                gl = gap(fu, hu, fm, hm, m - u)
+                gr = gap(fm, hm, fv, hv, v - m)
+                if max(gl, gr) <= 16.0 * max(rnd(fu, hu, fm, hm, m - u), rnd(fm, hm, fv, hv, v - m)):
                     break
                 kept.append(max(gl, gr))
                 if gl >= gr:
@@ -989,19 +1051,27 @@ class ErrorStructure:
                     u, fu, hu = m, fm, hm
         return None
 
-    def domain(self, f, *, nodes=None) -> DomainCheck:
+    def domain(self, f, *, kinks=(), nodes=None) -> DomainCheck:
         """Checks numerically whether f is in the domain of the generator, condition by condition: f ∈ L²(P),
         ℰ[f] < ∞, ℒf ∈ L²(P) (Gauss rule of the law, checked with half the nodes, on f scaled to its largest value at
-        the nodes, values and derivatives apart, so that no square underflows), no interior singular part (the weak identity −ℰ(f, g) = E[ℒf·g] − B
-        holds for g = 1 and g = the centred coordinate; it is refuted only when a jump of f′ is located by bisection),
-        zero flux p c f′ at each regular end (product of the limit of p c and of f′ at the end; a limit of p c f′
-        along points tending to the end shows a zero flux, but a non-zero limit so found is "not established", since it
-        cannot be told from a slow decay). "checked" is a numerical check, not a proof; "not established" means that a
-        check did not conclude."""
+        the nodes, values and derivatives apart, so that no square underflows; with ``kinks``, a composite rule split at
+        them), no interior singular part, zero flux p c f′ at each regular end (product of the limit of p c and of f′
+        at the end; a limit of p c f′ along points tending to the end shows a zero flux, but a non-zero limit so found
+        is "not established", since it cannot be told from a slow decay).
+
+        The interior singular part: at a declared kink, the jump of f′ is measured (as in :meth:`check_generator`) and
+        a non-zero jump refutes the membership (the weak bias has the mass ½ p c [f′] there). Between the nodes, a jump
+        of f′ located by bisection leaves it "not established" (it cannot be told from a smooth layer narrower than the
+        floating-point resolution; declare the kink to decide), and otherwise the weak identity −ℰ(f, g) = E[ℒf·g] − B
+        is checked for g = 1 and g = the centred coordinate. Kinks that no node separates, and whose masses vanish
+        against these two functions, are not seen: declare them. "checked" is a numerical check, not a proof; "not
+        established" means that a check did not conclude."""
         if self._null:
+            self._kinks(kinks)
             return self._domain_null(f, nodes)
         cf = _Calls(f)
-        xn, wn, xh, wh, method, bad = self._rules(nodes, ())
+        ks = self._kinks(kinks)
+        xn, wn, xh, wh, method, bad = self._rules(nodes, ks)
         conds = []
         try:
             J = [_jets(cf, X) for X in (xn, xh)]
@@ -1028,13 +1098,27 @@ class ErrorStructure:
                 conds.append(Assumption(nm, I.status, f"{method}, checked with half the nodes", I.error,
                                         I.message or "the rule and its check agree (f scaled to its largest value)"))
         ends = [self._end_flux(cf, k, f1max) for k in (0, 1)]
+        declared = self._kink_jumps(cf, ks, max(f1max, _TINY_DERIV)) if (ks and J is not None) else []
         if J is not None:
-            kink = self._find_kink(cf, xn, J[0])
-            if kink is not None:
+            kink = self._find_kink(cf, xn, J[0], skip=ks)
+            nonzero = [(xk, jp) for xk, jp, mag, _ in declared
+                       if jp is not None and self._pc(xk) != 0.0 and abs(jp) > _KINK_ROUND * _U * max(mag, f1max)]
+            undecided = [msg for _, jp, _, msg in declared if jp is None]
+            if nonzero:
+                conds.append(Assumption(
+                    "no_interior_singular_part", "refuted", "jump of f′ at a declared kink", None,
+                    "; ".join(f"f′ jumps by {jp:.6g} at the declared kink {xk!r}: the weak bias has the mass "
+                              f"½·p·c·[f′] = {0.5 * self._pc(xk) * jp:.6g} there" for xk, jp in nonzero)))
+            elif undecided:
+                conds.append(Assumption("no_interior_singular_part", "not established", "declared kinks", None,
+                                        "; ".join(undecided)))
+            elif kink is not None:
                 xk, jump = kink
-                conds.append(Assumption("no_interior_singular_part", "refuted", "a jump of f′ located by bisection",
-                                        None, f"f′ jumps by {jump:.6g} at x ≈ {xk:.6g}: the weak bias has the mass "
-                                        f"½·p·c·[f′] = {0.5 * self._pc(xk) * jump:.6g} there"))
+                conds.append(Assumption(
+                    "no_interior_singular_part", "not established", "a jump of f′ located by bisection", None,
+                    f"f′ seems to jump by {jump:.6g} at x ≈ {xk:.17g} (a weak-bias mass ½·p·c·[f′] = "
+                    f"{0.5 * self._pc(xk) * jump:.6g} there); a jump located between floating-point numbers cannot be "
+                    f"told from a smooth layer narrower than the resolution: declare kinks=({xk:.17g},) to decide"))
             elif any(e[0] in ("unknown", "estimated") for e in ends):
                 conds.append(Assumption("no_interior_singular_part", "not established", "weak identity", None,
                                         "the flux at a regular end is not established"))
@@ -1110,34 +1194,12 @@ class ErrorStructure:
                 B = math.nan
                 msgs.append(f"g is not defined at the regular end {e!r} ({exc}): boundary part not computed")
         J = 0.0
-        l, h = self._law.low, self._law.high
-        for i, xk in enumerate(ks):
-            lo = ks[i - 1] if i else l
-            hi = ks[i + 1] if i + 1 < len(ks) else h
-            room = min(xk - lo, hi - xk)
-            span = (h - l) if math.isfinite(h - l) else 1.0
-            d = min(max(abs(xk), span) * 2.0 ** -26, 0.25 * room)
-            if not (xk - d < xk < xk + d and xk - d / 2 < xk < xk + d / 2):
+        for xk, jump, _, msg in self._kink_jumps(cf, ks):
+            if jump is None:
                 J = math.nan
-                msgs.append(f"the kink at {xk!r} cannot be probed: its neighbours are too close in floating point")
+                msgs.append(msg)
                 continue
-            jumps, mag = [], 0.0
-            try:
-                for dd in (d, d / 2):
-                    _, r1, r2 = _jet(cf, xk + dd)
-                    _, l1, l2 = _jet(cf, xk - dd)
-                    jumps.append((r1 - 2.0 * dd * r2) - (l1 + 2.0 * dd * l2))
-                    mag = max(mag, abs(r1), abs(l1))
-            except _UNDEFINED as exc:
-                J = math.nan
-                msgs.append(f"f is not differentiable next to the kink at {xk!r} ({exc})")
-                continue
-            if abs(jumps[0] - jumps[1]) > 1e-6 * max(abs(jumps[1]), mag) + 64.0 * _U * mag:
-                J = math.nan
-                msgs.append(f"the jump of f′ at {xk!r} does not settle ({jumps[0]:.6g}, {jumps[1]:.6g}): another kink "
-                            "may be next to it")
-                continue
-            J += 0.5 * self._pc(xk) * jumps[1] * _value(cg, xk)
+            J += 0.5 * self._pc(xk) * jump * _value(cg, xk)
         ev = cf.n + cg.n
         E = Integral(E.value, E.error, E.method, ev, E.status, E.message)
         H = Integral(H.value, H.error, H.method, ev, H.status, H.message)

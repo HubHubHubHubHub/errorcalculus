@@ -84,10 +84,14 @@ def test_a_tiny_kink_under_a_huge_constant_is_not_checked():
         O.bias(f, at=1.0)
 
 
-def test_an_interior_kink_is_located_and_refuted():
+def test_an_interior_kink_is_located_and_reported():
+    """A located jump leaves the membership undecided (it cannot be told from a layer narrower than the
+    resolution); declared, it refutes it."""
     chk = O.domain(lambda x: abs(x - 0.3))
     c = {a.name: a for a in chk.conditions}["no_interior_singular_part"]
-    assert c.status == "refuted" and "0.3" in c.detail
+    assert c.status == "not established" and "0.3" in c.detail
+    c = {a.name: a for a in O.domain(lambda x: abs(x - 0.3), kinks=(0.3,)).conditions}["no_interior_singular_part"]
+    assert c.status == "refuted"
 
 
 def test_an_undecided_membership_is_not_called_a_measure():
@@ -312,14 +316,14 @@ def test_a_smooth_layer_wider_than_an_ulp_is_not_a_jump():
 def test_true_kinks_are_still_located(f):
     chk = O.domain(f)
     c = {a.name: a for a in chk.conditions}["no_interior_singular_part"]
-    assert c.status == "refuted"
+    assert c.status == "not established" and "jump" in c.detail
 
 
 def test_the_kink_search_has_a_budget():
     """|x − 1e-300|: the search stops at a resolution relative to the nodes, not at the floating-point spacing of
     1e-300."""
     chk = O.domain(lambda x: abs(x - 1e-300))
-    assert chk.status == "refuted" and chk.evaluations <= 400
+    assert chk.status == "not established" and chk.evaluations <= 400
 
 
 def test_mehler_warns_when_the_centre_cancels():
