@@ -27,8 +27,11 @@ narrower than the floats near its location resolve (16 u |location|/scale > 1e-8
 distribution function, computed in the variable t of the rule (where the integrand is smooth, even at a singular end)
 by Gauss–Legendre panels, each checked against its two halves above the rounding of its nodes; beyond the rule, near
 a finite end, the mass is that of the power of the distance that q shows at the last nodes, and a u that falls there
-is inverted by that power (relatively, down to the smallest float); the total must be 1 to 1e-8, and the mass that no float near an end can represent (within half a float of it) must stay
-below 1e-6: it bounds the error of the distribution function of the draws there.
+is inverted by that power (relatively, down to the smallest float); within the rule, the distribution function of
+the draws is accurate in absolute value only (to 1e-13 of the mass at worst, by the check of the panels; a few 1e-16
+in the cases measured), so a small u inside the rule is not inverted relatively. The total must be 1 to 1e-8, and the
+mass that no float near an end can represent (within half a float of it) must stay below 1e-6: it bounds the error of
+the distribution function of the draws there.
 """
 
 from __future__ import annotations
