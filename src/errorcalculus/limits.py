@@ -353,7 +353,9 @@ class Law:
         vanishes in floating point are dropped), and its draws come from the inversion of the distribution function,
         computed by quadrature (``sample``). ``location`` and ``scale`` say where the mass is on an infinite support
         (defaults: 0 and 1 on ℝ, the finite end and 1 on a half-line). ``centred``, ``symmetric`` and ``reduced`` are
-        computed by quadrature (tolerance 1e-10; ``symmetric`` compares the density at x and −x at the nodes).
+        computed by quadrature (tolerance 1e-10; ``symmetric`` compares the density at x and −x at the nodes); a
+        moment that the rule does not establish (a heavy tail: E|X| or E[X²] infinite or not resolved) leaves
+        ``centred`` or ``reduced`` False.
         A density whose mass the rule cannot establish (not integrable, or not where the rule looks) raises
         :class:`~errorcalculus.InputError`; ``normalize=False`` takes the density as normalised (declared)."""
         from ._densities import build

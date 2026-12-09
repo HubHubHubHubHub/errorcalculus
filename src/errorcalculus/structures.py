@@ -1100,10 +1100,17 @@ class ErrorStructure:
             if tuple(kinks):
                 raise InputError("kinks do not enter the sampled energy")
             z = self.sample(N, seed=seed)[0]
-            return _sampled_energy(lambda X: [_jets(cf, X)[1]] + ([] if cg is None else [_jets(cg, X)[1]]),
+            return _sampled_energy(lambda X, n: [_jets(cf, X[0])[1]] + ([] if cg is None else [_jets(cg, X[0])[1]]),
                                    [self._c], z[None, :], N, cf, cg)
         ks = self._kinks(kinks)
         xn, wn, xh, wh, method, bad = self._rules(nodes, ks)
+        if budget is not None:
+            while xn.size + xh.size > budget and not ks and nodes > 4:
+                nodes -= 2
+                xn, wn, xh, wh, method, bad = self._rules(nodes, ks)
+            if xn.size + xh.size > budget:
+                raise InputError(f"budget {budget} is too small: the rule and its check need {xn.size + xh.size} "
+                                 "nodes" + (" (the composite rule between the kinks)" if ks else ""))
         vals = []
         for X in (xn, xh):
             _, f1, _ = _jets(cf, X)
@@ -1537,9 +1544,9 @@ class ErrorStructure:
     def _bridge_points(self, at):
         return [self._point(at, interior=True)]
 
-    def _bridge_coefs(self, pts):
+    def _bridge_coefs(self, pts, drift=True):
         x = pts[0]
-        return [float(self.diffusion(at=x)[0, 0])], [float(self.drift(at=x)[0])]
+        return [float(self.diffusion(at=x)[0, 0])], ([float(self.drift(at=x)[0])] if drift else [None])
 
     def _at_of(self, w):
         return float(w[0])
@@ -1585,11 +1592,12 @@ class ErrorStructure:
                     nms.append(f"x{k}")
                 k += 1
         else:
-            if isinstance(names, str) or len(names) != d:
+            if isinstance(names, (str, bytes)) or not hasattr(names, "__len__") or len(names) != d:
                 raise InputError(f"names must be a sequence of {d} names, one per coordinate")
             nms = [_check_name(n) for n in names]
             if len(set(nms)) != d:
                 raise InputError("names must be distinct")
+        model._reserve(nms)                                   # DuplicateNameError with the arguments, before any creation
         if model._order == 1 and not first_order:
             raise FirstOrderError("a first-order model has no biases: give first_order=True to declare the inputs "
                                   "without bias (only Γ[I] is used), or declare the model with order=2")
@@ -1597,11 +1605,10 @@ class ErrorStructure:
             raise InputError("first_order=True is for a first-order model; this model has order 2")
         if not first_order:
             self._require_domain("inputs")
-        c, a = self._bridge_coefs(pts)
+        c, a = self._bridge_coefs(pts, not first_order)      # order 1: Γ only, the drift is not computed
         for v in c:
             if not v >= 0.0:
                 raise StructureError(f"Γ[I] = {v!r} at the point: not a variance")
-        model._reserve(nms)                                   # DuplicateNameError before any creation
         out = []
         for x, cn, an, nm in zip(pts, c, a, nms):
             if first_order:
@@ -1814,6 +1821,8 @@ def _energy_args(method, budget, seed, nodes):
         raise InputError("method must be 'auto', 'quadrature' or 'sampling'")
     if budget is not None and (isinstance(budget, bool) or not isinstance(budget, numbers.Integral) or budget < 1):
         raise InputError("budget must be a positive integer")
+    if nodes is not None and (isinstance(nodes, bool) or not isinstance(nodes, numbers.Integral) or nodes < 4):
+        raise InputError("nodes must be an integer of at least 4")
     if method == "sampling":
         if nodes is not None:
             raise InputError("nodes is for the quadrature")
@@ -1836,12 +1845,15 @@ def _sampled_energy(derivs, coefs, Z, N, cf, cg):
     d = Z.shape[0]
     vals = np.zeros(N)
     for n in range(d):
-        D = derivs(Z, n) if d > 1 else derivs(Z[0])
+        D = derivs(Z, n)
         f1 = D[0]
         g1 = f1 if cg is None else D[1]
         vals = vals + 0.5 * coefs[n](Z[n]) * f1 * g1
     m = _fsum(vals) / N
-    se = math.sqrt(max(_fsum((vals - m) ** 2) / max(N - 1, 1), 0.0) / N)
+    if N < 2:
+        return Integral(float(m), None, "sampling, 1 draw", cf.n + (cg.n if cg else 0), "sampled",
+                        "an estimate from one draw: no standard error (give a budget of at least 2 draws)")
+    se = math.sqrt(max(_fsum((vals - m) ** 2) / (N - 1), 0.0) / N)
     return Integral(float(m), float(se), f"sampling, {N} draws", cf.n + (cg.n if cg else 0), "sampled",
                     "an estimate from draws, with its standard error: not a check")
 
@@ -1901,7 +1913,7 @@ class ProductStructure(ErrorStructure):
     def weights(self):
         """The effective weights, one per factor, the weights of the product times the factors' own weights
         (:meth:`scaled`)."""
-        return tuple(w * f._w for w, f in zip(self._pw, self._factors))
+        return tuple(self._ew(n) for n in range(self.dim))
 
     @property
     def factors(self) -> tuple:
@@ -1939,11 +1951,19 @@ class ProductStructure(ErrorStructure):
             raise InputError(f"at must be a sequence of {self.dim} numbers (one per coordinate)")
         return [f._point(t, interior=interior) for f, t in zip(self._factors, at)]
 
+    def _ew(self, n):
+        return self._pw[n] * self._factors[n]._w
+
     def _cn(self, n, x):
-        return self._pw[n] * self._factors[n]._c(x)
+        return self._ew(n) * self._factors[n]._coef.c(x)
 
     def _an(self, n, x):
-        return self._pw[n] * self._factors[n]._a(x)
+        return self._ew(n) * self._factors[n]._coef.a(x)
+
+    def _single(self):
+        """A product of one factor as the factor with its effective weight (internal)."""
+        f = self._factors[0]
+        return f if self._pw[0] == 1.0 else f.scaled(self._pw[0])
 
     def density(self, *, at) -> float:
         """The product of the densities of the factors."""
@@ -2003,6 +2023,8 @@ class ProductStructure(ErrorStructure):
         refuted at a point is refuted on a neighbourhood), and otherwise the membership is "not established": it
         raises unless ``assume_in_domain=True``, which declares it. Then Af(x) = :meth:`local_bias`."""
         pts = self._pts(at, interior=True)
+        if self.dim == 1:
+            return self._single().bias(f, at=pts[0], kinks=kinks, assume_in_domain=assume_in_domain)
         if not isinstance(assume_in_domain, bool):
             raise InputError("assume_in_domain must be True or False")
         if tuple(kinks):
@@ -2026,7 +2048,9 @@ class ProductStructure(ErrorStructure):
     def energy(self, f, g=None, *, kinks=(), nodes=None, method="auto", budget=None, seed=None) -> Integral:
         """ℰ(f, g) = ½ E[Σ wₙ cₙ ∂ₙf ∂ₙg] by the tensor product of the rules of the factors (at most 20 000 nodes:
         fewer nodes per factor otherwise), checked with half the nodes per factor; ``method``, ``budget`` and ``seed``
-        as for dimension 1 (``budget``: nodes of the tensor rule and its check together)."""
+        as for dimension 1 (``budget``: nodes of the tensor rule and its check together; f is called once per node
+        and coordinate). When even 4 nodes per factor exceed 20 000 (d ≥ 8), the quadrature is refused
+        (:class:`~errorcalculus.InputError`): use ``method="sampling"``."""
         if tuple(kinks):
             raise InputError("kinks are for dimension 1 in this version")
         cf = _Calls(f)
@@ -2053,11 +2077,17 @@ class ProductStructure(ErrorStructure):
             ns = [int(nodes) if nodes is not None else getattr(fac._law, "default_nodes", _NODES)
                   for fac in self._factors]
         while math.prod(ns) > 20000:
+            if all(n <= 4 for n in ns):
+                raise InputError(f"the tensor rule needs at least 4^{d} = {4 ** d} nodes, beyond 20 000: use "
+                                 "method='sampling'")
             i = int(np.argmax(ns))
             ns[i] = max(4, ns[i] // 2)
+        allr = [[fac._law.rule(n // k) for fac, n in zip(self._factors, ns)] for k in (1, 2)]
+        need = sum(math.prod(len(x) for x, _ in rules) for rules in allr)
+        if budget is not None and need > budget:
+            raise InputError(f"budget {budget} is too small: the tensor rule and its check need {need} nodes")
         grids = []
-        for k in (1, 2):
-            rules = [fac._law.rule(n // k) for fac, n in zip(self._factors, ns)]
+        for rules in allr:
             G = np.meshgrid(*[x for x, _ in rules], indexing="ij")
             W = np.meshgrid(*[w for _, w in rules], indexing="ij")
             X = np.stack([g_.ravel() for g_ in G])
@@ -2077,15 +2107,23 @@ class ProductStructure(ErrorStructure):
                          f"{self.dim}): apply it to a factor, or to a section")
 
     def domain(self, f, *, kinks=(), nodes=None):
+        if self.dim == 1:
+            return self._single().domain(f, kinks=kinks, nodes=nodes)
         self._one_dim("domain")
 
     def check_generator(self, f, g, *, kinks=(), nodes=None):
+        if self.dim == 1:
+            return self._single().check_generator(f, g, kinks=kinks, nodes=nodes)
         self._one_dim("check_generator")
 
     def check_drift(self, drift, *, nodes=None):
+        if self.dim == 1:
+            return self._single().check_drift(drift, nodes=nodes)
         self._one_dim("check_drift")
 
     def flux(self, f, *, at):
+        if self.dim == 1:
+            return self._single().flux(f, at=self._pts(at)[0])
         self._one_dim("flux")
 
     # --- constructions, law, bridge -----------------------------------------------------------------------------------
@@ -2095,8 +2133,7 @@ class ProductStructure(ErrorStructure):
         if not w > 0.0:
             raise InputError("the weight must be positive")
         pw = [v * w for v in self._pw]
-        if not all(math.isfinite(v) and v > 0.0 for v in pw):
-            raise InputError("a cumulated weight is not representable")
+        _check_weights(pw, self._factors)
         return ProductStructure._of(self._factors, pw, self._fnames)
 
     @property
@@ -2122,9 +2159,10 @@ class ProductStructure(ErrorStructure):
     def _bridge_points(self, at):
         return self._pts(at, interior=True)
 
-    def _bridge_coefs(self, pts):
-        D, b = self.diffusion(at=pts), self.drift(at=pts)
-        return [float(D[n, n]) for n in range(self.dim)], [float(v) for v in b]
+    def _bridge_coefs(self, pts, drift=True):
+        D = self.diffusion(at=pts)
+        b = self.drift(at=pts) if drift else [None] * self.dim
+        return [float(D[n, n]) for n in range(self.dim)], [None if v is None else float(v) for v in b]
 
     def _at_of(self, w):
         return tuple(float(t) for t in w)
@@ -2132,6 +2170,13 @@ class ProductStructure(ErrorStructure):
     def _op_coef(self, w):
         at = self._at_of(w)
         return self.drift(at=at), self.diffusion(at=at)
+
+
+def _check_weights(pw, factors):
+    """The weights of a product and its effective weights (times the factors' own) positive and finite (internal)."""
+    for w, f in zip(pw, factors):
+        if not (math.isfinite(w) and w > 0.0 and math.isfinite(w * f._w) and w * f._w > 0.0):
+            raise InputError(f"a cumulated weight is not representable ({w!r} × the factor's own weight {f._w!r})")
 
 
 def _rebuild_product(factors, pw, fnames):
@@ -2166,8 +2211,7 @@ def product(*structures, weights=None, names=None) -> ProductStructure:
         else:
             factors.append(S)
             pw.append(w)
-    if not all(math.isfinite(v) and v > 0.0 for v in pw):
-        raise InputError("a cumulated weight is not representable")
+    _check_weights(pw, factors)
     if names is None:
         fn = [f"f{i}" for i in range(len(factors))]
     else:
@@ -2251,8 +2295,10 @@ def _density_structure(law, coef, name, extra, check_c=True):
         i = int(np.argmax(~(np.isfinite(c) & (c >= 0.0))))
         raise StructureError(f"Γ[I] = gamma(x) must be finite and non-negative inside the support: gamma({x[i]!r}) = "
                              f"{c[i]!r}")
-    null = bool(np.all(c == 0.0))
-    _warn_null(0.0 if null else 1.0, name)
+    null = False                                      # Γ ≡ 0 is never concluded from the nodes of a callable
+    if np.all(c == 0.0):
+        warnings.warn(f"{name}: gamma vanishes at every node of the rule: the integrals do not see the error it "
+                      "carries (it is not taken as the null form)", StructureWarning, stacklevel=3)
     regular, pcs, ends = _classify_ends(law, coef)
     nrm = Assumption("normalized", law.norm_status, "double exponential rule (Takahasi–Mori)", law.norm_error,
                      law.norm_detail)

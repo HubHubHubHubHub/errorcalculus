@@ -28,12 +28,14 @@ The numerical results of layers 1 and 2 are unchanged, bit for bit, with the def
 - `limits.Law.from_density(density, *, support, log=False, location=None, scale=None, normalize=True)`: a law of
   dimension 1 given by a density up to a constant (or its logarithm), normalised by a double exponential rule
   (tanh-sinh, exp-sinh, sinh-sinh, checked with one node out of two), with draws by inversion of its distribution
-  function.
+  function, computed in the variable of the rule. Within 2²⁰ ulp of a finite end other than 0, where the floats are
+  too coarse, the density is extrapolated as a power of the distance (an exponent ≤ −1 refuses the normalisation).
+  `centred` and `reduced` stay False when the moment is not established (heavy tails).
 - Products: `structures.product(*structures, weights=None, names=None)` and `ProductStructure` (Γ = Σ wₙ Γₙ, weights
   kept, nested products flattened; pointwise Γ and ℒ, the energy by the tensor rule of the factors, the bias by
   sections and only when declared in dimension ≥ 2).
 - The bridge to layer 1: `ErrorStructure.inputs(model, *, at, names=None, first_order=False)` (one input per
-  coordinate, of variance Γ[I](at) and bias A[I](at); a certified model is refused first; nothing is created when a
+  coordinate, of variance Γ[I] and bias A[I] at the point `at`; a certified model is refused first; nothing is created when a
   check fails) and `ErrorStructure.bias_operator()` (a `BiasOperator` whose `apply` and `gamma` are those of the
   structure, to the bit).
 - `ErrorStructure.energy` takes `method` ("auto", "quadrature", "sampling"), `budget` and `seed`; a sampled energy has
