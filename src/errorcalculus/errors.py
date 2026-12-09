@@ -29,8 +29,12 @@ __all__ = [
     "ComparisonError",
     "UnsupportedDistributionError",
     "GermError",
+    "StructureError",
+    "BoundaryError",
+    "SymbolicTraceError",
     "NumericalDerivativeWarning",
     "LimitWarning",
+    "StructureWarning",
 ]
 
 
@@ -139,6 +143,30 @@ class LimitWarning(UserWarning):
     point or from the law of X, a large kurtosis of the samples, brackets that fall faster than the declared
     expansion, a quadrature rule that is not checked, the rounding of :func:`~errorcalculus.limits.finite_form`. An order that the data do not resolve is reported (in the
     order fits and the notes), not warned."""
+
+
+class StructureError(ErrorCalculusError, ValueError):
+    """An error structure that is ill-formed or outside the perimeter of :mod:`errorcalculus.structures`: a Dirac law
+    with Γ ≠ 0 (Bouleau 2003, Remark V.1, p. 74: an erroneous quantity is random), a law with atoms (a choice of this
+    version, not an impossibility), a negative error variance, an empty support; or an operation that needs a
+    hypothesis that is refuted or not established for the structure."""
+
+
+class BoundaryError(StructureError):
+    """The value of the generator (the bias A f) was asked for a function f whose membership of the domain of the
+    generator is refuted or not established: a non-zero flux p·c·f′ at a regular end, an interior singular part (a
+    kink), a bias or an energy that is not square integrable. The interior differential expression is
+    ``local_bias``; the weak form, with its boundary and singular parts, is ``check_generator``."""
+
+
+class SymbolicTraceError(ErrorCalculusError, TypeError):
+    """The tracer of the formal layer met a path outside its closed list of primitives (raised by the formal layer,
+    announced for a later version)."""
+
+
+class StructureWarning(UserWarning):
+    """A doubtful structure (:mod:`errorcalculus.structures`): Γ ≡ 0 on a diffuse law (admitted: the null form), a
+    hypothesis that is not established at construction, a quadrature that is not checked."""
 
 
 # The public name of every exception is at the root of the package (``errorcalculus.DomainError``): tracebacks, the

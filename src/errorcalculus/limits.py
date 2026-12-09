@@ -3643,7 +3643,19 @@ def finite_form(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto", node
     return float(val)
 
 
-def ou_semigroup(f, *, tau, at, nodes=None) -> float:
+class _AffineArgument:
+    """g(z) = f(m + σ z) for points with their axis last ((N,) in dimension 1, (d, N) otherwise) (internal)."""
+
+    def __init__(self, f, m, sd):
+        self.f, self.m, self.sd = f, m, sd
+
+    def __call__(self, Z):
+        if np.ndim(Z) == 1:
+            return self.f(self.m[0] + self.sd[0] * Z)
+        return self.f(self.m[:, None] + self.sd[:, None] * Z)
+
+
+def ou_semigroup(f, *, tau, at, mean=0.0, std=1.0, nodes=None) -> float:
     """P_τ f(x) = E f(e^{−τ/2} x + √(1 − e^{−τ}) Z), Z ~ N(0, I), the Ornstein–Uhlenbeck (Mehler) semigroup of the
     reduced normal law, at the point ``at`` (a number, or a vector), by Gauss–Hermite quadrature (``nodes`` per
     coordinate, at least 2: by default 40 up to dimension 3, fewer beyond, 3 in dimensions 9 and 10; at most 10⁵
@@ -3657,8 +3669,10 @@ def ou_semigroup(f, *, tau, at, nodes=None) -> float:
     τ = 1 with 2 nodes is wrong by 67 %). The check costs the evaluations of the half rule, and it is a precaution,
     not a proof of accuracy.
 
-    Only the standard normal law N(0, I) is covered. For N(m, σ²) (coordinate by coordinate, σ > 0), apply it to
-    g(z) = f(m + σ z) at the point (x − m)/σ."""
+    With ``mean`` m and ``std`` σ (numbers, or vectors of the dimension of ``at``; σ > 0), the semigroup of the
+    normal law N(m, σ²) with independent coordinates and Γ[xᵢ] = σᵢ²: P_τ f(x) = E f(m + e^{−τ/2}(x − m) +
+    σ√(1 − e^{−τ}) Z), computed as the reduced semigroup of g(z) = f(m + σz) at the point (x − m)/σ. The defaults
+    (0 and 1) take the reduced path itself, unchanged."""
     if not callable(f):
         raise InputError("f must be a callable")
     t = _tau_of(tau)
@@ -3674,6 +3688,11 @@ def ou_semigroup(f, *, tau, at, nodes=None) -> float:
     if x.size == 0 or not np.all(np.isfinite(x)):
         raise InputError("at must be finite (a number, or a vector of numbers)")
     d = x.size
+    m_ = _params(mean, d, "mean")
+    sd_ = _params(std, d, "std", positive=True)
+    if not (np.all(m_ == 0.0) and np.all(sd_ == 1.0)):
+        f = _AffineArgument(f, m_, sd_)
+        x = (x - m_) / sd_
     if nodes is None:
         nodes = min(_OU_NODES, max(_MIN_NODES, int(math.floor(_MAX_NODES ** (1.0 / d) + 1e-9))))
     if isinstance(nodes, bool) or not isinstance(nodes, numbers.Integral) or nodes < 2:

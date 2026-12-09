@@ -138,6 +138,51 @@ The names of `errorcalculus.limits` stay in that module (only its two exceptions
 .. autofunction:: errorcalculus.limits.ou_semigroup
 ```
 
+## Error structures (layer 3, provisional API)
+
+**Provisional API (0.3).** This module is new and covers dimension 1. Its diagnostics are numerical checks, not
+proofs: a status "checked" means that a quadrature, checked against the rule with half the nodes, agrees within its
+tolerance. Until the API review announced for 1.0, a minor version may change defaults, tolerances, the strings of
+statuses and methods, and the exception raised for an unsupported combination; the changelog will say so.
+
+The names of `errorcalculus.structures` stay in that module (only its exceptions are also at the root).
+
+```{eval-rst}
+.. automodule:: errorcalculus.structures
+   :no-members:
+
+.. autofunction:: errorcalculus.structures.ornstein_uhlenbeck
+.. autofunction:: errorcalculus.structures.uniform
+.. autofunction:: errorcalculus.structures.jacobi
+.. autofunction:: errorcalculus.structures.multiplicative
+.. autofunction:: errorcalculus.structures.lognormal
+
+.. autoclass:: errorcalculus.structures.ErrorStructure
+   :members: dim, support, core, boundary, weights, assumptions, density, log_density, diffusion, drift, flux, gamma,
+             local_bias, bias, domain, energy, check_generator, check_drift, scaled
+
+.. autoclass:: errorcalculus.structures.OrnsteinUhlenbeck
+   :members: semigroup
+
+.. autoclass:: errorcalculus.structures.Assumption
+   :no-members:
+
+.. autoclass:: errorcalculus.structures.Integral
+   :no-members:
+
+.. autoclass:: errorcalculus.structures.DomainCheck
+   :no-members:
+
+.. autoclass:: errorcalculus.structures.GeneratorCheck
+   :no-members:
+
+.. autoclass:: errorcalculus.structures.DriftCheck
+   :no-members:
+
+.. autodata:: errorcalculus.structures.STATUSES
+   :no-value:
+```
+
 ## Exceptions and warnings
 
 ```{eval-rst}
@@ -165,7 +210,11 @@ The names of `errorcalculus.limits` stay in that module (only its two exceptions
 .. autoexception:: errorcalculus.ComparisonError
 .. autoexception:: errorcalculus.UnsupportedDistributionError
 .. autoexception:: errorcalculus.GermError
+.. autoexception:: errorcalculus.StructureError
+.. autoexception:: errorcalculus.BoundaryError
+.. autoexception:: errorcalculus.SymbolicTraceError
 
 .. autoclass:: errorcalculus.NumericalDerivativeWarning
 .. autoclass:: errorcalculus.LimitWarning
+.. autoclass:: errorcalculus.StructureWarning
 ```

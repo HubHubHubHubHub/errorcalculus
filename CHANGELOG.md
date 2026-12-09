@@ -3,6 +3,23 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## Unreleased
+
+The numerical results of layers 1 and 2 are unchanged, bit for bit, with the default arguments.
+
+### Added
+
+- `errorcalculus.structures` (layer 3, provisional API), dimension 1: `ErrorStructure`, a law with a density, a
+  carré du champ Γ[u] = c u′² and the drift deduced from the law; the three objects `local_bias` (the interior
+  differential expression), `check_generator` (the weak form, with its boundary part and its interior singular part at
+  declared kinks) and `bias` (the value of the generator, only for a function in its domain; `BoundaryError`
+  otherwise); `domain` (the conditions of the domain, checked numerically, function by function), `energy`,
+  `check_drift`, `flux`, `scaled`; the status of each hypothesis in `assumptions`. Factories `ornstein_uhlenbeck`
+  (with its Mehler `semigroup`), `uniform` (gamma required: a constant Γ, or the structure without border terms),
+  `jacobi`, `multiplicative`, `lognormal`.
+- Exceptions `StructureError`, `BoundaryError`, `SymbolicTraceError` and the warning `StructureWarning`, at the root.
+- `limits.ou_semigroup` takes `mean` and `std`: the semigroup of N(m, σ²); the defaults take the former path itself.
+
 ## 0.2.1 — 2026-12-09
 
 The numerical results of 0.2.0 are unchanged, bit for bit: this version adds a warning, changes the type of two
