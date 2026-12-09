@@ -927,10 +927,13 @@ class ErrorStructure:
         return DomainCheck(tuple(conds), c0.status, cf.n, "" if c0.status == "checked" else f"in_L2: {c0.detail}")
 
     def _find_kink(self, f, X, jet):
-        """A jump of f′ between the nodes X, located by bisection: (x, [f′]) or None (internal). Between two points, the
-        gap f′(v) − f′(u) − ∫f″ (trapezoid) is the jump of f′ in [u, v] plus a term that shrinks with v − u for a C²
-        function; the half with the larger gap is kept, down to adjacent floating-point numbers. A jump below 1e-6 of
-        the largest |f′| at the nodes is not looked for."""
+        """A jump of f′ between the nodes X, located by bisection: (x, [f′]) or None (internal). On [u, v], the gap
+        f′(v) − f′(u) − ∫f″ (trapezoid) is the jump of f′ in [u, v] plus a term that shrinks with v − u for a C²
+        function; the half with the larger gap is kept, down to adjacent floating-point numbers or to a width 2⁻⁶⁰ of
+        the span of the nodes, within 200 steps. A jump is reported only when the gaps of the last three steps agree
+        with it to 1e-3 and the trapezoid term of the last interval is below 1e-3 of it (a smooth layer narrower than
+        the resolution, or a point where the engine refuses a primitive, leaves the search undecided: None). A jump
+        below 1e-6 of the largest |f′| at the nodes is not looked for."""
         _, d1, h2 = jet
         order = np.argsort(X)
         X, d1, h2 = X[order], d1[order], h2[order]
@@ -938,31 +941,48 @@ class ErrorStructure:
         if scale == 0.0:
             return None
         tol = 1e-6 * scale
+        floor = 2.0 ** -60 * float(X[-1] - X[0])
         gaps = np.abs(np.diff(d1) - (h2[:-1] + h2[1:]) * np.diff(X))
         for i in np.argsort(gaps)[::-1][:3]:
             if not gaps[i] > tol:
                 break
             u, v = float(X[i]), float(X[i + 1])
             fu, hu, fv, hv = float(d1[i]), float(h2[i]), float(d1[i + 1]), float(h2[i + 1])
-            while True:
+            kept = []
+
+            def settled(u, v, fu, hu, fv, hv):
+                curv = (hu + hv) * (v - u)
+                jump = fv - fu - curv
+                if (abs(jump) > tol and abs(curv) <= 1e-3 * abs(jump) and len(kept) >= 3
+                        and all(abs(g - abs(jump)) <= 1e-3 * abs(jump) for g in kept[-3:])):
+                    return 0.5 * (u + v), jump
+                return None
+
+            for _ in range(200):
                 m = 0.5 * (u + v)
-                if not u < m < v:
-                    jump = fv - fu
-                    if abs(jump) > tol:
-                        return m, jump
+                if not u < m < v or v - u <= floor:
+                    found = settled(u, v, fu, hu, fv, hv)
+                    if found:
+                        return found
                     break
                 try:
                     _, fm, hm = _jet(f, m)
                 except _UNDEFINED:
-                    # f is not differentiable at m itself: the gap of [u, v], kept through the bisection, is the jump
-                    jump = fv - fu - (hu + hv) * (v - u)
-                    if abs(jump) > tol:
-                        return m, jump
-                    break
+                    m = u + (v - u) * (0.5 + 2.0 ** -7)       # the engine refuses m itself: a point beside it
+                    try:
+                        if not u < m < v:
+                            raise InputError("no point beside")
+                        _, fm, hm = _jet(f, m)
+                    except (InputError, *_UNDEFINED):
+                        found = settled(u, v, fu, hu, fv, hv)  # the same test as at the end of the search
+                        if found:
+                            return found
+                        break                                 # undecided
                 gl = abs(fm - fu - (hu + hm) * (m - u))
                 gr = abs(fv - fm - (hm + hv) * (v - m))
                 if max(gl, gr) <= tol:
                     break
+                kept.append(max(gl, gr))
                 if gl >= gr:
                     v, fv, hv = m, fm, hm
                 else:

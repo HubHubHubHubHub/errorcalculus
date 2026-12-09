@@ -3660,8 +3660,9 @@ def ou_semigroup(f, *, tau, at, mean=0.0, std=1.0, nodes=None) -> float:
     With ``mean`` m and ``std`` σ (numbers, or vectors of the dimension of ``at``; σ > 0), the semigroup of the
     normal law N(m, σ²) with independent coordinates and Γ[xᵢ] = σᵢ²: P_τ f(x) = E f(m + e^{−τ/2}(x − m) +
     σ√(1 − e^{−τ}) Z), with the centre written x + (1 − e^{−τ/2})(m − x) when e^{−τ/2} ≥ ½ and m + e^{−τ/2}(x − m)
-    otherwise (no cancellation at short or long times), and the same rule and check. The defaults (0 and 1) take the reduced path itself,
-    unchanged."""
+    otherwise (no cancellation at short or long times), and the same rule and check; a ``LimitWarning`` when the
+    centre still cancels between large terms (x and m large and opposite), which the check cannot see. The defaults
+    (0 and 1) take the reduced path itself, unchanged."""
     if not callable(f):
         raise InputError("f must be a callable")
     t = _tau_of(tau)
@@ -3686,13 +3687,28 @@ def ou_semigroup(f, *, tau, at, mean=0.0, std=1.0, nodes=None) -> float:
         raise InputError("nodes must be an integer of at least 2 (per coordinate)")
     if int(nodes) ** d > _MAX_NODES:
         raise InputError(f"{int(nodes) ** d} points (at most {_MAX_NODES}): use fewer nodes")
+    if affine:
+        with np.errstate(all="ignore"):
+            al = -math.expm1(-0.5 * t)                      # 1 − e^{−τ/2}
+            if al <= 0.5:
+                centre = x + al * (m_ - x)
+                cerr = 2.0 * _U * (np.abs(x) + 2.0 * np.abs(al * (m_ - x)))
+            else:
+                centre = m_ + math.exp(-0.5 * t) * (x - m_)
+                cerr = 2.0 * _U * (np.abs(m_) + 2.0 * np.abs(math.exp(-0.5 * t) * (x - m_)))
+            spread = sd_ * math.sqrt(-math.expm1(-t))
+            lost = cerr > 1e-8 * np.maximum(np.abs(centre), spread)
+        if np.any(lost):
+            warnings.warn("ou_semigroup: the centre m + e^{−τ/2}(x − m) of the points cancels between large terms; "
+                          f"its rounding (up to {float(np.max(cerr)):.3g}) is not small beside the centre and the spread "
+                          "of the points, and the check with half the nodes does not see it: rescale the variable",
+                          LimitWarning, stacklevel=2)
+
     def rule(k):
         Z, W = Law.normal(dim=d).nodes(k)
         with np.errstate(all="ignore"):
             if affine:
-                al = -math.expm1(-0.5 * t)                  # 1 − e^{−τ/2}
-                centre = x + al * (m_ - x) if al <= 0.5 else m_ + math.exp(-0.5 * t) * (x - m_)
-                Xt = centre[:, None] + (sd_ * math.sqrt(-math.expm1(-t)))[:, None] * Z
+                Xt = centre[:, None] + spread[:, None] * Z
             else:
                 Xt = math.exp(-0.5 * t) * x[:, None] + math.sqrt(-math.expm1(-t)) * Z
             v = _call(f, _layout(Xt, d), W.size, True, None, offer=False)

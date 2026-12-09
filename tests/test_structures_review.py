@@ -294,3 +294,42 @@ def test_kinks_closer_than_the_rule_can_resolve():
     except ec.InputError:
         return
     assert c.status in ("identity holds", "not established")
+
+
+# --- after the third review ---------------------------------------------------------------------------------------
+def test_a_c2_function_through_a_refused_primitive_is_not_refuted():
+    """f = |x|³ is C² (f′ = 3x|x|, f″ = 6|x|): the engine refuses abs at 0, which shows no jump of f′."""
+    assert O.domain(lambda x: abs(x) ** 3).status != "refuted"
+
+
+def test_a_smooth_layer_wider_than_an_ulp_is_not_a_jump():
+    """f = x² + √((x − 0.3)² + δ²), δ = 1e-16 > ulp(0.3)/2: C^∞, f″ ≤ 2 + 1/δ: in the domain."""
+    f = lambda x: x * x + ec.sqrt((x - 0.3) ** 2 + 1e-32)
+    assert O.domain(f).status != "refuted"
+
+
+@pytest.mark.parametrize("f", [lambda x: abs(x), lambda x: abs(x - 0.3) + x ** 3, lambda x: abs(x - 1e-300)])
+def test_true_kinks_are_still_located(f):
+    chk = O.domain(f)
+    c = {a.name: a for a in chk.conditions}["no_interior_singular_part"]
+    assert c.status == "refuted"
+
+
+def test_the_kink_search_has_a_budget():
+    """|x − 1e-300|: the search stops at a resolution relative to the nodes, not at the floating-point spacing of
+    1e-300."""
+    chk = O.domain(lambda x: abs(x - 1e-300))
+    assert chk.status == "refuted" and chk.evaluations <= 400
+
+
+def test_mehler_warns_when_the_centre_cancels():
+    """x = 1e16, m = −1e16 + 2, τ = 2 ln 2: the centre cancels between ±5e15; its rounding is not small."""
+    with pytest.warns(ec.LimitWarning, match="cancels"):
+        lim.ou_semigroup(lambda z: z, tau=2 * math.log(2.0), at=1e16, mean=-1e16 + 2.0, std=1.0)
+
+
+@pytest.mark.parametrize("tau,x,m", [(100.0, 1e16, 1.0), (1e-20, 1e16, 1.0), (1.0, 3.0, -2.0)])
+def test_mehler_does_not_warn_without_cancellation(tau, x, m):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ec.LimitWarning)
+        lim.ou_semigroup(lambda z: z, tau=tau, at=x, mean=m, std=1.0)
