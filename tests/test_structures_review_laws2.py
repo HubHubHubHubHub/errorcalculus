@@ -20,14 +20,21 @@ def _build(q, sup, normalize=True, log=False, location=None, scale=None):
 
 
 # --- the extrapolation at an end must be validated by the values that can be read ------------------------------------
-@pytest.mark.parametrize("q", [lambda x: 1 + ec.exp(-(x - 1) / 2.0 ** -40) / 2.0 ** -40,       # Z = 2 − e^{−2⁴⁰}
-                               lambda x: 1 + ec.exp(-(x - 1) / 2.0 ** -40) / (x - 1)])         # Z = ∞
-def test_a_layer_inside_the_band_is_not_extrapolated_away(q):
+def test_a_layer_inside_the_band_is_not_extrapolated_away():
+    """1 + e^{−(x−1)/ε}/ε on (1, 2), ε = 2⁻⁴⁰: Z = 2 − e^{−2⁴⁰}; refused or normalised."""
+    q = lambda x: 1 + ec.exp(-(x - 1) / 2.0 ** -40) / 2.0 ** -40                    # noqa: E731
     try:
         S = st.ErrorStructure.from_density(q, lambda x: 1 + 0 * x, support=(1.0, 2.0))
     except ec.StructureError:
-        return                                                            # refused: acceptable
-    assert S.density(at=1.5) == pytest.approx(0.5, rel=1e-10)            # only the first density is normalisable
+        return
+    assert S.density(at=1.5) == pytest.approx(0.5, rel=1e-10, abs=0)
+
+
+def test_a_divergent_layer_is_refused():
+    """1 + e^{−(x−1)/ε}/(x − 1) on (1, 2): ∫ dx/(x − 1) = ∞ near 1, at distances the floats resolve."""
+    with pytest.raises(ec.StructureError):
+        st.ErrorStructure.from_density(lambda x: 1 + ec.exp(-(x - 1) / 2.0 ** -40) / (x - 1), lambda x: 1 + 0 * x,
+                                       support=(1.0, 2.0))
 
 
 def test_a_bounded_layer_is_not_called_non_integrable():
@@ -55,13 +62,10 @@ def test_narrow_truncated_normal_declared():
     s = 0.001
     Z = s * math.sqrt(2 * math.pi) * math.erf(0.5 / (s * math.sqrt(2)))
     law = _build(lambda x: np.exp(-0.5 * ((x - 0.5) / s) ** 2) / Z, (0.0, 1.0), normalize=False)
-    try:
-        z = law.sample(np.random.default_rng(741), 20000)
-    except (ec.NonFiniteError, ec.InputError):
-        return
+    z = law.sample(np.random.default_rng(741), 20000)
     u = np.random.default_rng(741).random(20000)
     F = 0.5 + 0.5 * np.vectorize(math.erf)((z - 0.5) / (s * math.sqrt(2))) / math.erf(0.5 / (s * math.sqrt(2)))
-    assert float(np.max(np.abs(F - u))) < 1e-10
+    assert float(np.max(np.abs(F - u) / u)) < 1e-12
 
 
 def test_a_wrong_declaration_is_refused_at_the_draws():
@@ -71,7 +75,7 @@ def test_a_wrong_declaration_is_refused_at_the_draws():
 
 
 def test_mass_within_a_float_of_the_end_is_refused():
-    """Beta(1, 0.05): the mass between the last float below 1 and 1 is (2⁻⁵³)^0.05 ≈ 0.16."""
+    """Beta(1, 0.05): the mass within half a float of 1 is (2⁻⁵⁴)^0.05 ≈ 0.154."""
     law = _build(lambda x: 0.05 * (1 - x) ** -0.95, (0.0, 1.0), normalize=False)
     with pytest.raises(ec.NonFiniteError, match="float"):
         law.sample(np.random.default_rng(1), 10)
@@ -93,7 +97,7 @@ def test_inversion_relative_to_u():
     law = _build(lambda x: 0.05 * x ** -0.95, (0.0, 1.0), normalize=False)
     z = law.sample(np.random.default_rng(741), 20000)
     u = np.random.default_rng(741).random(20000)
-    assert float(np.max(np.abs(z ** 0.05 - u) / u)) < 4e-12
+    assert float(np.max(np.abs(z ** 0.05 - u) / u)) < 1e-12
 
 
 # --- 1/Z ------------------------------------------------------------------------------------------------------------------
@@ -101,7 +105,7 @@ def test_inversion_relative_to_u():
                                      (1.7e308, (0.0, 0.5), 2.0)])
 def test_extreme_constant_densities(q, sup, p):
     S = st.ErrorStructure.from_density(lambda x: q + 0 * x, lambda x: 1 + 0 * x, support=sup)
-    assert S.density(at=0.5 * sup[1]) == pytest.approx(p, rel=1e-12)
+    assert S.density(at=0.5 * sup[1]) == pytest.approx(p, rel=1e-12, abs=0)
 
 
 # --- location on a half-line --------------------------------------------------------------------------------------------
@@ -118,7 +122,9 @@ def test_location_on_a_half_line_is_checked_or_refused(mu, s):
 # --- products ---------------------------------------------------------------------------------------------------------------
 def test_product_of_one_factor_keeps_the_tail_control_and_the_kinks():
     S = st.ErrorStructure.from_density(lambda x: (1 - x) ** -0.7, lambda x: 1 + 0 * x, support=(0.0, 1.0))
-    assert st.product(S).energy(lambda x: x * x).status == S.energy(lambda x: x * x).status
+    E = st.product(S).energy(lambda x: x * x)
+    assert E.status == S.energy(lambda x: x * x).status == "not established"
+    assert E.value == pytest.approx(400 / 299, rel=1e-4)                # ½ E[(2X)²] = 2 E X², X ~ Beta(1, 0.3)
     U = st.uniform(0.0, 1.0, gamma=1.0)
     assert st.product(U).energy(lambda x: abs(x - 0.5), kinks=(0.5,)).value == pytest.approx(0.5, rel=1e-12)
 

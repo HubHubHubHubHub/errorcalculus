@@ -29,11 +29,13 @@ The numerical results of layers 1 and 2 are unchanged, bit for bit, with the def
   dimension 1 given by a density up to a constant (or its logarithm), normalised by a double exponential rule
   (tanh-sinh, exp-sinh, sinh-sinh, checked with one node out of two), with draws by inversion of its distribution
   function, computed in the variable of the rule. Within 2²⁰ ulp of a finite end other than 0, where the floats are
-  too coarse, the density is extrapolated as a power of the distance, only once the values read inside that band
-  agree with the fit (an exponent ≤ −1 refuses the normalisation). A mass narrower than the floats near its location
-  resolve (16 u |location|/scale > 1e-8) is not established; on a half-line, a location far from the end centres the
-  rule there. The draws check their table (panels against their halves, total mass 1 to 1e-8, mass within half a
-  float of an end below 1e-6). `centred` and `reduced` stay False when the moment is not established (heavy tails).
+  too coarse, the density is read at the rounded nodes and corrected for the rounding by the power of the distance it
+  shows there (fitted and validated; an exponent ≤ −1 refuses the normalisation); below half a float of the end it is
+  assumed to keep that power. A mass narrower than the floats near its location resolve (16 u |location|/scale > 1e-8)
+  is not established; on a half-line, a location given farther than `scale` from the end splits the rule, and farther
+  than 40 `scale` centres it. The draws check their table (panels against their halves, total mass 1 to 1e-8, mass
+  within half a float of an end below 1e-6) and invert small u relatively (the tail beyond the rule as a power of the
+  distance to a finite end). `centred` and `reduced` stay False when the moment is not established (heavy tails).
 - Products: `structures.product(*structures, weights=None, names=None)` and `ProductStructure` (Γ = Σ wₙ Γₙ, weights
   kept, nested products flattened with their effective weights; pointwise Γ and ℒ, the energy by the tensor rule of
   the factors (at most 20 000 nodes, a budget counted in calls of f), the bias by sections and only when declared in

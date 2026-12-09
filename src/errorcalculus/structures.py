@@ -1105,12 +1105,14 @@ class ErrorStructure:
         ks = self._kinks(kinks)
         xn, wn, xh, wh, method, bad = self._rules(nodes, ks)
         if budget is not None:
-            while xn.size + xh.size > budget and not ks and nodes > 4:
+            k = 2 if g is f else 1                        # f given twice: two calls of f per node
+            while k * (xn.size + xh.size) > budget and not ks and nodes > 4:
                 nodes -= 2
                 xn, wn, xh, wh, method, bad = self._rules(nodes, ks)
-            if xn.size + xh.size > budget:
-                raise InputError(f"budget {budget} is too small: the rule and its check need {xn.size + xh.size} "
-                                 "nodes" + (" (the composite rule between the kinks)" if ks else ""))
+            if k * (xn.size + xh.size) > budget:
+                raise InputError(f"budget {budget} is too small: the rule and its check need "
+                                 f"{k * (xn.size + xh.size)} calls of f"
+                                 + (" (the composite rule between the kinks)" if ks else ""))
         vals = []
         for X in (xn, xh):
             _, f1, _ = _jets(cf, X)
@@ -1592,10 +1594,7 @@ class ErrorStructure:
                     nms.append(f"x{k}")
                 k += 1
         else:
-            try:
-                seq = None if isinstance(names, (str, bytes)) else list(names)
-            except TypeError:
-                seq = None
+            seq = _seq(names)
             if seq is None or len(seq) != d:
                 raise InputError(f"names must be a sequence of {d} names, one per coordinate")
             nms = [_check_name(n) for n in seq]
@@ -1893,7 +1892,7 @@ class ProductStructure(ErrorStructure):
         return self
 
     def __reduce__(self):
-        return (_rebuild_product, (self._factors, self._ew, self._fnames))
+        return (_rebuild_product_ew, (self._factors, self._ew, self._fnames))
 
     def __repr__(self) -> str:
         return f"ProductStructure({self._pname}, weights={self.weights})"
@@ -1951,9 +1950,10 @@ class ProductStructure(ErrorStructure):
 
     # --- points and coefficients ----------------------------------------------------------------------------------
     def _pts(self, at, *, interior=False):
-        if isinstance(at, (str, bytes)) or not hasattr(at, "__len__") or len(at) != self.dim:
+        seq = _seq(at)
+        if seq is None or len(seq) != self.dim:
             raise InputError(f"at must be a sequence of {self.dim} numbers (one per coordinate)")
-        return [f._point(t, interior=interior) for f, t in zip(self._factors, at)]
+        return [f._point(t, interior=interior) for f, t in zip(self._factors, seq)]
 
     def _cn(self, n, x):
         return self._ew[n] * self._factors[n]._coef.c(x)
@@ -2086,17 +2086,29 @@ class ProductStructure(ErrorStructure):
         else:
             ns = [int(nodes) if nodes is not None else getattr(fac._law, "default_nodes", _NODES)
                   for fac in self._factors]
-        def build(ns):
-            allr = [[fac._law.rule(n // k) for fac, n in zip(self._factors, ns)] for k in (1, 2)]
-            return allr, math.prod(len(x) for x, _ in allr[0]), d * sum(math.prod(len(x) for x, _ in r) for r in allr)
+        cache = {}
+        calls = d * (2 if g is f else 1)                  # calls of f per node of the tensor rule
 
+        def rule(j, n):
+            if (j, n) not in cache:
+                cache[(j, n)] = self._factors[j]._law.rule(n)
+            return cache[(j, n)]
+
+        def build(ns):
+            allr = [[rule(j, n // k) for j, n in enumerate(ns)] for k in (1, 2)]
+            return allr, math.prod(len(x) for x, _ in allr[0]), calls * sum(math.prod(len(x) for x, _ in r)
+                                                                            for r in allr)
+
+        smallest = math.prod(len(rule(j, 4)[0]) for j in range(d))
+        if smallest > 20000:
+            raise InputError(f"the smallest tensor rule has {smallest} nodes, beyond 20 000: use method='sampling'")
         allr, size, need = build(ns)
         while size > 20000 or (budget is not None and need > budget):
             if all(n <= 4 for n in ns):
                 if size > 20000:
                     raise InputError(f"the smallest tensor rule has {size} nodes, beyond 20 000: use method='sampling'")
                 raise InputError(f"budget {budget} is too small: the tensor rule and its check need {need} calls of f "
-                                 f"({d} per node)")
+                                 f"({calls} per node)")
             i = int(np.argmax(ns))
             ns[i] = max(4, ns[i] // 2 if size > 20000 else ns[i] - 2)
             allr, size, need = build(ns)
@@ -2198,6 +2210,16 @@ class ProductStructure(ErrorStructure):
         return self.drift(at=at), self.diffusion(at=at)
 
 
+def _seq(obj):
+    """A list from a sequence given by the user, None when it is not one (a string, a 0-d array, a number) (internal)."""
+    if isinstance(obj, (str, bytes)):
+        return None
+    try:
+        return list(obj)
+    except TypeError:
+        return None
+
+
 def _check_weights(ew):
     """The effective weights of a product positive and finite (internal)."""
     for w in ew:
@@ -2205,7 +2227,14 @@ def _check_weights(ew):
             raise InputError(f"a cumulated weight is not representable ({w!r})")
 
 
-def _rebuild_product(factors, ew, fnames):
+def _rebuild_product(factors, pw, fnames):
+    """Pickles of the first format: weights of the product, applied to the factors' own weights."""
+    ew = [w * f._w for w, f in zip(pw, factors)]
+    _check_weights(ew)
+    return ProductStructure._of(factors, ew, fnames)
+
+
+def _rebuild_product_ew(factors, ew, fnames):
     return ProductStructure._of(factors, ew, fnames)
 
 
@@ -2224,9 +2253,10 @@ def product(*structures, weights=None, names=None) -> ProductStructure:
     if weights is None:
         ws = [1.0] * len(structures)
     else:
-        if isinstance(weights, (str, bytes)) or not hasattr(weights, "__len__") or len(weights) != len(structures):
+        seq = _seq(weights)
+        if seq is None or len(seq) != len(structures):
             raise InputError(f"weights must give one weight per structure ({len(structures)})")
-        ws = [_number(w, "weight") for w in weights]
+        ws = [_number(w, "weight") for w in seq]
         if not all(w > 0.0 for w in ws):
             raise InputError("the weights must be positive")
     factors, ew = [], []
@@ -2241,9 +2271,10 @@ def product(*structures, weights=None, names=None) -> ProductStructure:
     if names is None:
         fn = [f"f{i}" for i in range(len(factors))]
     else:
-        if isinstance(names, str) or not hasattr(names, "__len__") or len(names) != len(factors):
+        seq = _seq(names)
+        if seq is None or len(seq) != len(factors):
             raise InputError(f"names must give one name per factor ({len(factors)})")
-        fn = [_check_name(n) for n in names]
+        fn = [_check_name(n) for n in seq]
         if len(set(fn)) != len(fn):
             raise InputError("names must be distinct")
     return ProductStructure._of(factors, ew, fn)
