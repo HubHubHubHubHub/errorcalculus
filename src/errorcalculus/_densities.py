@@ -7,16 +7,22 @@ integrated), exp-sinh on a half-line, sinh-sinh on ℝ, with the step h = (T₋ 
 n/2 (one node out of two) is the check. The number of intervals is doubled from 64 until the normalisation and its
 check agree (at most 1024). Nodes where the weight times the density vanishes in floating point are dropped.
 
-Near a finite end e ≠ 0 the floats are spaced by ulp(e): q cannot be evaluated closer to e than that. Below the
-distance D = 2²⁰·ulp(e), q is extrapolated as a power of the distance, fitted at D, 4D and 16D (exact for a density
-that behaves like a power there, as at the ends of a Beta law); the exponent must exceed −1 (otherwise the density is
-not integrable at e), and the change of the exponent between the two fits gives the error. An end with D larger than
-2⁻¹⁰ of the width is not resolved in floating point: the normalisation is not established.
+Near a finite end e ≠ 0 the floats are spaced by ulp(e): q cannot be evaluated at the nodes closer to e than
+that. When nodes fall below the distance D = 2²⁰·ulp(e), q is extrapolated there as a power of the distance, fitted
+at D, 4D and 16D, and only if the fit is validated: the two exponents agree to 1e-3, and q itself, evaluated at
+points of the band whose distance to e is exact (D/4, D/16, … down to a few ulp), agrees with the fit: each
+relative deviation, weighted by the share of the band's mass at its distance, (d/D)^(β+1), stays below 1e-6 (a layer
+or any other change of mass inside the band makes the end "not established"). A validated exponent ≤ −1 means that the
+density is not integrable at e. An end with D larger than 2⁻¹⁰ of the width is not resolved in floating point.
 
 ``location`` and ``scale`` say where the mass is, on an infinite support (defaults: 0 and 1 on ℝ, the finite end and
-1 on a half-line; on a half-line, a location given by the user farther than ``scale`` from the end splits the rule
-there); a mass that the rule does not see cannot be normalised. Draws invert the distribution function, computed in
-the variable t of the rule (where the integrand is smooth, even at a singular end) by Gauss–Legendre panels.
+1 on a half-line; on a half-line, a location given by the user farther than ``scale`` from the end centres a sinh-sinh
+rule there, whose nodes beyond the end are dropped, and the mass must not reach the end); a mass that the rule does
+not see cannot be normalised, and a mass narrower than the floats near its location resolve (16 u |location|/scale
+> 1e-8) is not established. Draws invert the distribution function, computed in the variable t of the rule (where the
+integrand is smooth, even at a singular end) by Gauss–Legendre panels, each checked against its two halves; the
+total must be 1 to 1e-8, and the mass that no float near an end can represent (within half a float of it)
+must stay below 1e-6: it bounds the error of the distribution function of the draws there.
 """
 
 from __future__ import annotations
@@ -35,7 +41,11 @@ _EDGE_TOL = 1e-12       # relative mass of the outer tenth of the rule beyond wh
 _NEGLIGIBLE = 2.0 ** -100  # relative mass of a node near a finite end below which the rules drop it
 _EXT_ULPS = 2.0 ** 20   # extrapolation below 2²⁰ ulp(e) of a finite end e
 _EXT_FRAC = 2.0 ** -10  # ... which must stay below 2⁻¹⁰ of the width
-_EXT_MIN = 2.0 ** -800  # below this distance no node falls: no extrapolation (ends at 0)
+_FIT_TOL = 1e-6        # agreement of q with the fitted power inside the band, weighted by the share of mass
+_RES_MAX = 1e-8         # resolution 16 u |location| / scale beyond which the mass is not resolved
+_TAB_TOL = 1e-13        # agreement of the panels of the inversion table with their two halves (relative to the mass)
+_MASS_TOL = 1e-8        # agreement of the mass of the table with 1
+_LOST_TOL = 1e-6        # mass within half a float of an end (no draw can represent it) beyond which draws are refused
 _MOMENT_TOL = 1e-8      # share of the outer tenth beyond which a moment is not established
 _PANEL_TAIL = 1e-10     # mass of an outer panel of the inversion table beyond which the draws are not resolved
 _U = 2.0 ** -53
@@ -115,8 +125,13 @@ def _evaluate(fn, X):
     if v is None or v.shape != X.shape:
         out = np.empty(X.shape)
         for i, x in enumerate(X.reshape(-1)):
-            with np.errstate(all="ignore"):
-                r = np.asarray(fn(float(x)), dtype=float)
+            r = fn(float(x))
+            try:
+                with np.errstate(all="ignore"):
+                    r = np.asarray(r, dtype=float)
+            except (TypeError, ValueError) as exc:
+                raise InputError(f"the function must return one number per point (got {type(r).__name__} at "
+                                 f"{x!r})") from exc
             if r.size != 1:
                 raise InputError(f"the function must return one number per point (got shape {r.shape} at {x!r})")
             out.reshape(-1)[i] = float(r.reshape(-1)[0])
@@ -186,7 +201,8 @@ class DensityLaw:
 
     ``logq(X)`` gives log q on an array of floats (q unnormalised). Attributes used by the structures: low, high,
     closed, pieces, moment_exact, default_nodes; methods density, log_density, rule, piece_rule, describe, sample.
-    ``place``: on a half-line, split the rule at ``location`` when it is farther than ``scale`` from the end.
+    ``place``: on a half-line, centre a sinh-sinh rule at ``location`` when it is farther than ``scale`` from the
+    end.
     """
 
     moment_exact = None
@@ -202,11 +218,9 @@ class DensityLaw:
         self.what = what
         self.logZ = 0.0
         self.default_nodes = _N0
-        self.split = None
-        if place and (fl != fh) and self.low < self.loc < self.high and \
-                abs(self.loc - (self.low if fl else self.high)) > self.scale:
-            self.split = self.loc
-        self.uses_loc = (not fl and not fh) or self.split is not None
+        self.center = bool(place and (fl != fh) and self.low < self.loc < self.high and
+                           abs(self.loc - (self.low if fl else self.high)) > self.scale)
+        self.uses_loc = (not fl and not fh) or self.center
         self._ext = (self._end_data(0), self._end_data(1))
         self.norm_status, self.norm_error, self.norm_detail = "declared", None, "declared by the user"
         if normalize:
@@ -222,8 +236,10 @@ class DensityLaw:
 
     # --- pieces and ends ------------------------------------------------------------------------------------------
     def _pieces(self, breaks=()):
-        pts = sorted(set([*breaks] + ([self.split] if self.split is not None else [])))
+        pts = sorted(set(breaks))
         if not pts:
+            if self.center:
+                return [_Piece(-math.inf, math.inf, self.loc, self.scale)]
             return [_Piece(self.low, self.high, self.loc, self.scale)]
         edges = [self.low, *pts, self.high]
         return [_Piece(u, v, self.loc, self.scale, u == self.low, v == self.high) for u, v in zip(edges[:-1], edges[1:])]
@@ -233,24 +249,45 @@ class DensityLaw:
         e = (self.low, self.high)[k]
         if not math.isfinite(e):
             return None
+        if self.center:
+            return None                                   # the centred rule has no node near the end
         D = _EXT_ULPS * math.ulp(e)
-        if D < _EXT_MIN:
-            return None
+        P = self._pieces()[0 if k == 0 else -1]
+        _, dl, dh, _ = P.map(np.array([-P.tm if k == 0 else P.tp]))
+        dmin = float((dl if k == 0 else dh)[0])
+        if not D > dmin:
+            return None                                   # no node closer to e than D (an end at 0, for instance)
         width = (self.high - self.low) if all(self.closed) else self.scale
         if not D <= _EXT_FRAC * width:
             return (f"the end {e!r} is not resolved in floating point (the floats near it are spaced by {math.ulp(e):.3g}"
                     f" for a width {width:.3g}): shift the variable")
         sgn = 1.0 if k == 0 else -1.0
-        xs = np.array([e + sgn * m * D for m in (1.0, 4.0, 16.0)])
-        ds = np.abs(xs - e)
+        ms = [1.0, 4.0, 16.0]
+        j = 4.0
+        while D / j >= 4.0 * math.ulp(e):
+            ms.append(1.0 / j)
+            j *= 4.0
+        xs = np.array([e + sgn * m * D for m in ms])
+        ds = np.abs(xs - e)                               # exact distances (Sterbenz)
         with np.errstate(all="ignore"):
             lq = _evaluate(self.logq, xs)
+        bad = (f"the {self.what} does not behave like a power of the distance within {D:.3g} of the end {e!r} (where "
+               "the nodes cannot be evaluated exactly): its mass there is not established")
         if lq[0] == -math.inf:
-            return (float(ds[0]), -math.inf, 0.0, 0.0)
+            return (float(ds[0]), -math.inf, 0.0, 0.0) if np.all(lq[3:] == -math.inf) else bad
         if not np.all(np.isfinite(lq)):
             return f"the {self.what} is not finite and positive near the end {e!r}"
         b1 = float((lq[0] - lq[1]) / math.log(ds[0] / ds[1]))
         b2 = float((lq[1] - lq[2]) / math.log(ds[1] / ds[2]))
+        if not abs(b1 - b2) <= 1e-3 * max(1.0, abs(b1)):
+            return bad
+        # q read inside the band against the fit, each deviation weighted by the share of the band's mass at its
+        # distance, (d/D)^(β+1): a layer is seen, the rounding of q at a few ulp of e (no mass there) is not
+        r = ds[3:] / ds[0]
+        with np.errstate(all="ignore"):
+            dev = np.abs(np.expm1(lq[3:] - (lq[0] + b1 * np.log(r)))) * r ** (b1 + 1.0)
+        if not np.all(dev <= _FIT_TOL + 2.0 * abs(b1 - b2)):
+            return bad
         return (float(ds[0]), float(lq[0]), b1, b2)
 
     def _lq(self, x, dl, dh):
@@ -271,7 +308,8 @@ class DensityLaw:
 
     def _law_dist(self, P, x, dl, dh):
         with np.errstate(all="ignore"):
-            return (dl if P.end_l else x - self.low), (dh if P.end_h else self.high - x)
+            return ((dl if (P.end_l and P.l == self.low) else x - self.low),
+                    (dh if (P.end_h and P.h == self.high) else self.high - x))
 
     def _extrapolated(self, dlo, dhi):
         m = np.zeros(dlo.shape, dtype=bool)
@@ -290,7 +328,7 @@ class DensityLaw:
             x, dl, dh, jac = P.map(t)
             dlo, dhi = self._law_dist(P, x, dl, dh)
             ok = np.isfinite(jac) & (jac > 0.0) & (dl > 0.0) & (dh > 0.0)
-            strict = (x > P.l) & (x < P.h)                  # strictly inside the piece (a break is not a node)
+            strict = (x > max(P.l, self.low)) & (x < min(P.h, self.high))   # inside the piece and the support
             ok &= strict if inside else (strict | self._extrapolated(dlo, dhi))
             x, dlo, dhi, jac, t = x[ok], dlo[ok], dhi[ok], jac[ok], t[ok]
             lq = self._lq(x, dlo, dhi)
@@ -329,6 +367,12 @@ class DensityLaw:
             if isinstance(data, str):
                 self.norm_status, self.norm_detail = "not established", data
                 return
+        res = 16.0 * _U * abs(self.loc) / self.scale if self.uses_loc else 0.0
+        if res > _RES_MAX:
+            self.norm_status = "not established"
+            self.norm_detail = (f"the mass is narrower than the floats near location resolve (16 u |location|/scale = "
+                                f"{res:.3g}): shift the variable")
+            return
         pieces = self._pieces()
         n = _N0
         while True:
@@ -375,12 +419,17 @@ class DensityLaw:
                     mass = math.exp(lq1 - top) * d1 / (b1 + 1.0)
                 ext += 4.0 * mass * abs(b1 - b2) / Z
                 why = f"; extrapolation at the ends {ext:.2g}"
+        if self.center:                                   # the centred rule: the mass must not reach the end
+            e = self.low if self.closed[0] else self.high
+            near = np.argsort(np.abs(x - e))[:2]
+            if float(np.max(m[near])) > 1e-14 * Z:
+                edge = max(edge, float(np.max(m[near])) / Z)
         err = gap + ext
-        self.norm_error = err
+        self.norm_error = err + res
         self.logZ = top + math.log(Z)
-        # the nodes are rounded to the spacing of the floats near location (on ℝ, or at a split): a narrow law far
-        # from 0 is resolved only to u·|location|/scale in its own unit
-        tol = _CHECK_TOL + (16.0 * _U * abs(self.loc) / self.scale if self.uses_loc else 0.0)
+        # the nodes are rounded to the spacing of the floats near location (on ℝ, or centred on a half-line): a
+        # narrow law far from 0 is resolved only to 16 u |location|/scale (at most 1e-8) in its own unit
+        tol = _CHECK_TOL + res
         if err > tol or edge > _EDGE_TOL:
             self.norm_status = "not established"
             self.norm_detail = (f"double exponential rule with {n} intervals: the rule and its check differ by "
@@ -405,9 +454,10 @@ class DensityLaw:
             if self.logZ != 0.0:
                 if abs(self.logZ) < 700.0:
                     v = v * math.exp(-self.logZ)
-                else:                                     # 1/Z not representable: 2^k e^r with r small
+                else:                                     # 1/Z not representable: mantissas and exponents apart
                     k = int(round(-self.logZ / math.log(2.0)))
-                    v = np.ldexp(v * math.exp(-self.logZ - k * math.log(2.0)), k)
+                    mant, ex = np.frexp(v)
+                    v = np.ldexp(mant * math.exp(-self.logZ - k * math.log(2.0)), ex + k)
             return v if X.ndim else float(v)
         with np.errstate(all="ignore"):
             return np.exp(self.log_density(x))
@@ -433,15 +483,16 @@ class DensityLaw:
         x, dl, dh, jac = P.map(T.reshape(-1))
         dlo, dhi = self._law_dist(P, x, dl, dh)
         ok = np.isfinite(jac) & (jac > 0.0) & (dl > 0.0) & (dh > 0.0)
+        ok &= (x > self.low) & (x < self.high) | self._extrapolated(dlo, dhi)
         out = np.zeros(x.shape)
         if np.any(ok):
             lq = self._lq(x[ok], dlo[ok], dhi[ok])
-            if np.any(np.isnan(lq) | (lq == np.inf)):
+            with np.errstate(all="ignore"):
+                lm = lq - self.logZ + np.log(jac[ok])
+                out[ok] = np.exp(lm)
+            if np.any(np.isnan(lm) | (out[ok] == np.inf)):
                 from .errors import NonFiniteError
                 raise NonFiniteError(f"the {self.what} is not finite (or negative) at a point of the inversion table")
-            with np.errstate(all="ignore"):
-                out[ok] = np.exp(lq - self.logZ) * jac[ok]
-        out = np.where(np.isfinite(out), out, 0.0)
         return out.reshape(T.shape)
 
     def _gl_t(self, P, a, b):
@@ -449,6 +500,34 @@ class DensityLaw:
         tt, ww = _GL16
         T = 0.5 * (a + b)[:, None] + 0.5 * (b - a)[:, None] * tt[None, :]
         return 0.5 * (b - a) * (self._tmass(P, T) @ ww)
+
+    def _noise(self, P, a, b, mp):
+        """Rounding floor of the panel masses: q is evaluated at x rounded to ulp(x)/2, a relative displacement of
+        ulp(x)/dist(x, nearer finite end) (or ulp(x)/scale on a rule centred at location) (internal)."""
+        x, dl, dh, _ = P.map(0.5 * (a + b))
+        dlo, dhi = self._law_dist(P, x, dl, dh)
+        with np.errstate(all="ignore"):
+            d = np.minimum(np.abs(dlo), np.abs(dhi))
+            if self.uses_loc:
+                d = np.minimum(d, self.scale)
+            r = np.where(np.isfinite(d) & (d > 0), 4.0 * np.spacing(np.abs(x)) / d, 0.0)
+        return math.fsum(mp * np.where(np.isfinite(r), r, 0.0))
+
+    def _tail(self, P, side):
+        """The mass beyond the end of the rule in t (side −1: before −T₋, +1: after T₊), from the decay of the mass
+        density in t: with g(s) = ln p(T + side·s), ∫₀^∞ e^g ≈ e^{g(0)}/|g′|·(1 + g″/g′²) (Laplace, second order;
+        g′ and g″ by backward differences) (internal)."""
+        T = -P.tm if side < 0 else P.tp
+        h = 1e-3
+        pp = self._tmass(P, np.array([T, T - side * h, T - 2.0 * side * h]))
+        if not np.all(pp > 0.0):
+            return 0.0
+        g0, g1, g2 = (math.log(v) for v in pp)
+        d1 = (3.0 * g0 - 4.0 * g1 + g2) / (2.0 * h)
+        d2 = (g0 - 2.0 * g1 + g2) / (h * h)
+        if not d1 < 0.0:
+            return 0.0
+        return float(pp[0] / -d1 * max(0.0, 1.0 + d2 / (d1 * d1)))
 
     def _table(self):
         t = getattr(self, "_tab", None)
@@ -459,27 +538,54 @@ class DensityLaw:
             if isinstance(data, str):
                 raise NonFiniteError(f"draws by inversion are not resolved: {data}")
         pieces = self._pieces()
-        idx, A, B, masses, tails = [], [], [], [], []
-        for i, P in enumerate(pieces):
-            g, _ = P.grid(self.default_nodes)
-            a, b = g[:-1], g[1:]
-            mp = self._gl_t(P, a, b)
-            idx.append(np.full(a.shape, i))
-            A.append(a)
-            B.append(b)
-            masses.append(mp)
-            if P.end_l:
-                tails.append(float(mp[0]))
-            if P.end_h:
-                tails.append(float(mp[-1]))
-        mass = np.concatenate(masses)
-        F = np.concatenate([[0.0], np.cumsum(mass)])
-        M = float(F[-1])
-        if not (M > 0.0 and math.isfinite(M)):
-            raise NonFiniteError("draws by inversion are not resolved: the table has no finite positive mass")
+        n = max(self.default_nodes, _N0)
+        while True:
+            idx, A, B, masses, tails, dev, floor = [], [], [], [], [], 0.0, 0.0
+            for i, P in enumerate(pieces):
+                g, _ = P.grid(n)
+                a, b = g[:-1], g[1:]
+                mp = self._gl_t(P, a, b)
+                mid = 0.5 * (a + b)
+                dev += math.fsum(np.abs(mp - self._gl_t(P, a, mid) - self._gl_t(P, mid, b)))
+                floor += self._noise(P, a, b, mp)
+                idx.append(np.full(a.shape, i))
+                A.append(a)
+                B.append(b)
+                masses.append(mp)
+                if P.end_l:
+                    tails.append(float(mp[0]))
+                if P.end_h:
+                    tails.append(float(mp[-1]))
+            mass = np.concatenate(masses)
+            t0 = self._tail(pieces[0], -1) if pieces[0].end_l else 0.0
+            t1 = self._tail(pieces[-1], 1) if pieces[-1].end_h else 0.0
+            F = np.concatenate([[t0], t0 + np.cumsum(mass)])
+            M = float(F[-1]) + t1
+            if not (M > 0.0 and math.isfinite(M)):
+                raise NonFiniteError("draws by inversion are not resolved: the table has no finite positive mass")
+            if dev <= _TAB_TOL * M + floor:
+                break
+            if 2 * n > 4 * _NMAX:
+                raise NonFiniteError(f"draws by inversion are not resolved: the panels of the distribution function "
+                                     f"and their halves differ by {dev / M:.3g} of the mass with {n} intervals")
+            n *= 2
         if max(tails) > _PANEL_TAIL * M:
             raise NonFiniteError(f"draws by inversion are not resolved: an outer panel of the rule carries "
                                  f"{max(tails) / M:.3g} of the mass (the mass beyond the rule is not negligible)")
+        if not abs(M - 1.0) <= _MASS_TOL:
+            from .errors import InputError
+            err = InputError if self.norm_status == "declared" else NonFiniteError
+            raise err(f"draws by inversion: the {self.what} integrates to {M!r} on the rule, not 1"
+                      + (" (it was declared normalised)" if self.norm_status == "declared" else ""))
+        for e, data, sgn in ((self.low, self._ext[0], 1.0), (self.high, self._ext[1], -1.0)):
+            if isinstance(data, tuple) and data[1] != -math.inf:
+                d1, lq1, b1, _ = data
+                hu = 0.5 * abs(np.nextafter(e, e + sgn) - e)
+                with np.errstate(all="ignore"):
+                    lost = math.exp(lq1 - self.logZ) * d1 / (b1 + 1.0) * (hu / d1) ** (b1 + 1.0)
+                if not lost <= _LOST_TOL:
+                    raise NonFiniteError(f"draws by inversion are not resolved: a mass {lost:.3g} lies within half a "
+                                         f"float of the end {e!r}, where no draw can be represented")
         t = (pieces, np.concatenate(idx), np.concatenate(A), np.concatenate(B), F, M)
         self._tab = t
         return t
@@ -496,7 +602,7 @@ class DensityLaw:
                 continue
             kk = k[sel]
             a0, lo, hi = A[kk].copy(), A[kk].copy(), B[kk].copy()
-            rest = target[sel] - F[kk]                    # mass to cover inside the panel
+            rest = np.maximum(target[sel] - F[kk], 0.0)   # mass to cover inside the panel
             dF = F[kk + 1] - F[kk]
             frac = np.where(dF > 0, rest / np.where(dF > 0, dF, 1.0), 0.5)
             t = lo + (hi - lo) * np.clip(frac, 0.0, 1.0)
@@ -509,7 +615,8 @@ class DensityLaw:
                     tn = t - G / p
                 bad = ~(np.isfinite(tn) & (tn > lo) & (tn < hi))
                 tn = np.where(bad, 0.5 * (lo + hi), tn)
-                done = (np.abs(G) <= 2.0 * _U * M + 1e-300) | (hi - lo <= 4.0 * _U * np.maximum(1.0, np.abs(t)))
+                done = (np.abs(G) <= 2.0 * _U * np.abs(target[sel]) + 1e-300) | \
+                    (hi - lo <= 4.0 * _U * np.maximum(1.0, np.abs(t)))
                 t = np.where(done, t, tn)
                 if np.all(done):
                     break

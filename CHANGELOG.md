@@ -29,11 +29,15 @@ The numerical results of layers 1 and 2 are unchanged, bit for bit, with the def
   dimension 1 given by a density up to a constant (or its logarithm), normalised by a double exponential rule
   (tanh-sinh, exp-sinh, sinh-sinh, checked with one node out of two), with draws by inversion of its distribution
   function, computed in the variable of the rule. Within 2²⁰ ulp of a finite end other than 0, where the floats are
-  too coarse, the density is extrapolated as a power of the distance (an exponent ≤ −1 refuses the normalisation).
-  `centred` and `reduced` stay False when the moment is not established (heavy tails).
+  too coarse, the density is extrapolated as a power of the distance, only once the values read inside that band
+  agree with the fit (an exponent ≤ −1 refuses the normalisation). A mass narrower than the floats near its location
+  resolve (16 u |location|/scale > 1e-8) is not established; on a half-line, a location far from the end centres the
+  rule there. The draws check their table (panels against their halves, total mass 1 to 1e-8, mass within half a
+  float of an end below 1e-6). `centred` and `reduced` stay False when the moment is not established (heavy tails).
 - Products: `structures.product(*structures, weights=None, names=None)` and `ProductStructure` (Γ = Σ wₙ Γₙ, weights
-  kept, nested products flattened; pointwise Γ and ℒ, the energy by the tensor rule of the factors, the bias by
-  sections and only when declared in dimension ≥ 2).
+  kept, nested products flattened with their effective weights; pointwise Γ and ℒ, the energy by the tensor rule of
+  the factors (at most 20 000 nodes, a budget counted in calls of f), the bias by sections and only when declared in
+  dimension ≥ 2; a product of one factor is its factor).
 - The bridge to layer 1: `ErrorStructure.inputs(model, *, at, names=None, first_order=False)` (one input per
   coordinate, of variance Γ[I] and bias A[I] at the point `at`; a certified model is refused first; nothing is created when a
   check fails) and `ErrorStructure.bias_operator()` (a `BiasOperator` whose `apply` and `gamma` are those of the

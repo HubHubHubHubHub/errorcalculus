@@ -192,13 +192,17 @@ def test_pickles_with_module_level_functions():
 
 
 def test_far_mass_needs_hints():
-    """N(10⁶, 10⁻⁴) without location and scale: the rule does not see the mass → not normalisable (refused, with
-    a message that names the hints); with them, accepted."""
-    q = lambda x: ec.exp(-0.5 * ((x - 1e6) / 1e-2) ** 2)
+    """N(10⁴, 10⁻⁴) without location and scale: the rule does not see the mass → not normalisable (refused, with
+    a message that names the hints); with them, accepted. N(10⁶, 10⁻⁴) is narrower than the floats near 10⁶ resolve
+    (16 u·10⁶/10⁻² = 1.8e-7 > 1e-8): refused, the variable must be shifted."""
+    q = lambda x: ec.exp(-0.5 * ((x - 1e4) / 1e-2) ** 2)
     with pytest.raises(st.StructureError, match="location"):
         st.ErrorStructure.from_density(q, lambda x: 1.0 + 0 * x, support=(-INF, INF))
-    S = st.ErrorStructure.from_density(q, lambda x: 1.0 + 0 * x, support=(-INF, INF), location=1e6, scale=1e-2)
-    assert S.density(at=1e6) == pytest.approx(1 / (1e-2 * math.sqrt(2 * math.pi)), rel=1e-9)
+    S = st.ErrorStructure.from_density(q, lambda x: 1.0 + 0 * x, support=(-INF, INF), location=1e4, scale=1e-2)
+    assert S.density(at=1e4) == pytest.approx(1 / (1e-2 * math.sqrt(2 * math.pi)), rel=1e-9)
+    with pytest.raises(st.StructureError, match="shift"):
+        st.ErrorStructure.from_density(lambda x: ec.exp(-0.5 * ((x - 1e6) / 1e-2) ** 2), lambda x: 1.0 + 0 * x,
+                                       support=(-INF, INF), location=1e6, scale=1e-2)
 
 
 # --- Law.from_density (layer 2) ----------------------------------------------------------------------------------------

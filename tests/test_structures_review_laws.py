@@ -24,6 +24,12 @@ def test_non_integrable_density_at_a_far_end_is_refused():
         lim.Law.from_density(lambda x: 1 / (1e12 + 1 - x), support=(1e12, 1e12 + 1))
 
 
+def test_non_integrable_density_at_a_resolved_end_is_detected():
+    """∫ dx/(6 − x) over (5, 6) = ∞, at an end the floats resolve (ulp(6) = 8.9e-16): the fitted exponent is −1."""
+    with pytest.raises(ec.StructureError, match="not integrable"):
+        st.ErrorStructure.from_density(lambda x: 1 / (6 - x), lambda x: 1 + 0 * x, support=(5.0, 6.0))
+
+
 def test_arcsine_normalisation_to_the_end():
     """Z = ∫₀¹ dx/√(x(1 − x)) = π; the density at ½ is 2/π."""
     S = st.ErrorStructure.from_density(lambda x: 1 / ec.sqrt(x * (1 - x)), lambda x: x * (1 - x),
@@ -41,11 +47,11 @@ def test_arcsine_far_from_zero():
 
 
 def test_inversion_near_a_singular_end_without_normalisation():
-    """Beta(0.05, 1), declared normalised (exactly): F(x) = x^0.05; draws by inversion match u to 1e-12."""
+    """Beta(0.05, 1), declared normalised (exactly): F(x) = x^0.05; draws by inversion match u to 4e-12 u."""
     law = _densities.build(lambda x: 0.05 * x ** -0.95, (0.0, 1.0), False, None, None, False, ec.InputError)
     z = law.sample(np.random.default_rng(741), 20000)
     u = np.random.default_rng(741).random(20000)
-    assert float(np.max(np.abs(z ** 0.05 - u))) < 1e-12
+    assert float(np.max(np.abs(z ** 0.05 - u) / u)) < 4e-12
 
 
 def test_inversion_near_a_singular_end_normalised():
@@ -53,7 +59,7 @@ def test_inversion_near_a_singular_end_normalised():
     law = _densities.build(lambda x: x ** -0.9, (0.0, 1.0), False, None, None, True, ec.InputError)
     z = law.sample(np.random.default_rng(5), 20000)
     u = np.random.default_rng(5).random(20000)
-    assert float(np.max(np.abs(z ** 0.1 - u))) < 1e-12
+    assert float(np.max(np.abs(z ** 0.1 - u) / u)) < 4e-12
 
 
 def test_inversion_far_end():
@@ -118,8 +124,8 @@ def test_effective_weights_applied_once():
     O2 = st.ornstein_uhlenbeck(gamma=1e-200)
     P = st.product(O2.scaled(1e-200), weights=(1e200,))
     assert P.weights == (1.0,)
-    assert float(P.diffusion(at=(1.0,))[0, 0]) == pytest.approx(1e-200, rel=1e-14)
-    assert float(P.drift(at=(1.0,))[0]) == pytest.approx(-5e-201, rel=1e-14)
+    assert float(P.diffusion(at=(1.0,))[0, 0]) == pytest.approx(1e-200, rel=1e-14, abs=0)
+    assert float(P.drift(at=(1.0,))[0]) == pytest.approx(-5e-201, rel=1e-14, abs=0)
 
 
 @pytest.mark.parametrize("fw,pw", [(1e-300, 1e-100), (1e308, 10.0)])
@@ -178,7 +184,7 @@ def test_budget_of_a_product_counts_its_nodes():
         P.energy(lambda x, y: x + y, budget=6)
     f = _Count(lambda x, y: x + y)
     P.energy(f, budget=300)
-    assert f.n <= 2 * 300                                                  # one call per node and coordinate
+    assert f.n <= 300                                                      # calls of f, one per node and coordinate
 
 
 def test_budget_of_a_density_law():

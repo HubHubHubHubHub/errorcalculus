@@ -1592,9 +1592,13 @@ class ErrorStructure:
                     nms.append(f"x{k}")
                 k += 1
         else:
-            if isinstance(names, (str, bytes)) or not hasattr(names, "__len__") or len(names) != d:
+            try:
+                seq = None if isinstance(names, (str, bytes)) else list(names)
+            except TypeError:
+                seq = None
+            if seq is None or len(seq) != d:
                 raise InputError(f"names must be a sequence of {d} names, one per coordinate")
-            nms = [_check_name(n) for n in names]
+            nms = [_check_name(n) for n in seq]
             if len(set(nms)) != d:
                 raise InputError("names must be distinct")
         model._reserve(nms)                                   # DuplicateNameError with the arguments, before any creation
@@ -1877,19 +1881,19 @@ class ProductStructure(ErrorStructure):
     ``domain``, ``check_generator``, ``check_drift`` and ``flux`` are for dimension 1; :meth:`bias` checks the
     sections of f through each factor and needs ``assume_in_domain=True``."""
 
-    __slots__ = ("_factors", "_pw", "_fnames", "_pname")
+    __slots__ = ("_factors", "_ew", "_fnames", "_pname")
 
     @classmethod
-    def _of(cls, factors, pw, fnames):
+    def _of(cls, factors, ew, fnames):
         self = object.__new__(cls)
         object.__setattr__(self, "_factors", tuple(factors))
-        object.__setattr__(self, "_pw", tuple(float(w) for w in pw))
+        object.__setattr__(self, "_ew", tuple(float(w) for w in ew))
         object.__setattr__(self, "_fnames", tuple(fnames))
         object.__setattr__(self, "_pname", "product(" + ", ".join(f.name or "structure" for f in factors) + ")")
         return self
 
     def __reduce__(self):
-        return (_rebuild_product, (self._factors, self._pw, self._fnames))
+        return (_rebuild_product, (self._factors, self._ew, self._fnames))
 
     def __repr__(self) -> str:
         return f"ProductStructure({self._pname}, weights={self.weights})"
@@ -1913,7 +1917,7 @@ class ProductStructure(ErrorStructure):
     def weights(self):
         """The effective weights, one per factor, the weights of the product times the factors' own weights
         (:meth:`scaled`)."""
-        return tuple(self._ew(n) for n in range(self.dim))
+        return self._ew
 
     @property
     def factors(self) -> tuple:
@@ -1951,19 +1955,21 @@ class ProductStructure(ErrorStructure):
             raise InputError(f"at must be a sequence of {self.dim} numbers (one per coordinate)")
         return [f._point(t, interior=interior) for f, t in zip(self._factors, at)]
 
-    def _ew(self, n):
-        return self._pw[n] * self._factors[n]._w
-
     def _cn(self, n, x):
-        return self._ew(n) * self._factors[n]._coef.c(x)
+        return self._ew[n] * self._factors[n]._coef.c(x)
 
     def _an(self, n, x):
-        return self._ew(n) * self._factors[n]._coef.a(x)
+        return self._ew[n] * self._factors[n]._coef.a(x)
 
     def _single(self):
         """A product of one factor as the factor with its effective weight (internal)."""
-        f = self._factors[0]
-        return f if self._pw[0] == 1.0 else f.scaled(self._pw[0])
+        f, w = self._factors[0], self._ew[0]
+        if w == f._w:
+            return f
+        new = _rebuild(type(f), {k: getattr(f, k) for k in ErrorStructure.__slots__})
+        object.__setattr__(new, "_w", w)
+        object.__setattr__(new, "_weights", (w,))
+        return new
 
     def density(self, *, at) -> float:
         """The product of the densities of the factors."""
@@ -2048,9 +2054,13 @@ class ProductStructure(ErrorStructure):
     def energy(self, f, g=None, *, kinks=(), nodes=None, method="auto", budget=None, seed=None) -> Integral:
         """ℰ(f, g) = ½ E[Σ wₙ cₙ ∂ₙf ∂ₙg] by the tensor product of the rules of the factors (at most 20 000 nodes:
         fewer nodes per factor otherwise), checked with half the nodes per factor; ``method``, ``budget`` and ``seed``
-        as for dimension 1 (``budget``: nodes of the tensor rule and its check together; f is called once per node
-        and coordinate). When even 4 nodes per factor exceed 20 000 (d ≥ 8), the quadrature is refused
-        (:class:`~errorcalculus.InputError`): use ``method="sampling"``."""
+        as for dimension 1 (``budget``: calls of f by the tensor rule and its check together, one per node and
+        coordinate). When the smallest tensor rule exceeds 20 000 nodes, the quadrature is refused
+        (:class:`~errorcalculus.InputError`): use ``method="sampling"``. A product of one factor is its factor, with its
+        effective weight (every argument, ``kinks`` included). With a factor whose law has a density, the share of the
+        integral at the outermost nodes of its rule is checked as in dimension 1."""
+        if self.dim == 1:
+            return self._single().energy(f, g, kinks=kinks, nodes=nodes, method=method, budget=budget, seed=seed)
         if tuple(kinks):
             raise InputError("kinks are for dimension 1 in this version")
         cf = _Calls(f)
@@ -2076,18 +2086,34 @@ class ProductStructure(ErrorStructure):
         else:
             ns = [int(nodes) if nodes is not None else getattr(fac._law, "default_nodes", _NODES)
                   for fac in self._factors]
-        while math.prod(ns) > 20000:
+        def build(ns):
+            allr = [[fac._law.rule(n // k) for fac, n in zip(self._factors, ns)] for k in (1, 2)]
+            return allr, math.prod(len(x) for x, _ in allr[0]), d * sum(math.prod(len(x) for x, _ in r) for r in allr)
+
+        allr, size, need = build(ns)
+        while size > 20000 or (budget is not None and need > budget):
             if all(n <= 4 for n in ns):
-                raise InputError(f"the tensor rule needs at least 4^{d} = {4 ** d} nodes, beyond 20 000: use "
-                                 "method='sampling'")
+                if size > 20000:
+                    raise InputError(f"the smallest tensor rule has {size} nodes, beyond 20 000: use method='sampling'")
+                raise InputError(f"budget {budget} is too small: the tensor rule and its check need {need} calls of f "
+                                 f"({d} per node)")
             i = int(np.argmax(ns))
-            ns[i] = max(4, ns[i] // 2)
-        allr = [[fac._law.rule(n // k) for fac, n in zip(self._factors, ns)] for k in (1, 2)]
-        need = sum(math.prod(len(x) for x, _ in rules) for rules in allr)
-        if budget is not None and need > budget:
-            raise InputError(f"budget {budget} is too small: the tensor rule and its check need {need} nodes")
+            ns[i] = max(4, ns[i] // 2 if size > 20000 else ns[i] - 2)
+            allr, size, need = build(ns)
+        dens = [isinstance(fac._law, _dens.DensityLaw) for fac in self._factors]
+        tails = []
         grids = []
         for rules in allr:
+            if any(dens):
+                marks = []
+                for j, (x, _) in enumerate(rules):
+                    mk = np.zeros(len(x), dtype=bool)
+                    if dens[j]:
+                        o = np.argsort(x, kind="stable")
+                        mk[np.concatenate([o[:2], o[-2:]])] = True
+                    marks.append(mk)
+                Mk = np.meshgrid(*marks, indexing="ij")
+                tails.append(np.nonzero(np.any(np.stack([m_.ravel() for m_ in Mk]), axis=0))[0])
             G = np.meshgrid(*[x for x, _ in rules], indexing="ij")
             W = np.meshgrid(*[w for _, w in rules], indexing="ij")
             X = np.stack([g_.ravel() for g_ in G])
@@ -2099,7 +2125,7 @@ class ProductStructure(ErrorStructure):
             grids.append((vals, Wt))
         method_ = f"tensor product of the rules of the factors ({' × '.join(str(n) for n in ns)})"
         return _integral(grids[0][0], grids[0][1], grids[1][0], grids[1][1], method_, cf.n + (cg.n if cg else 0),
-                         "energy")
+                         "energy", None, tuple(tails) if tails else None)
 
     # --- what is for dimension 1 ------------------------------------------------------------------------------------
     def _one_dim(self, what):
@@ -2132,9 +2158,9 @@ class ProductStructure(ErrorStructure):
         w = _number(weight, "weight")
         if not w > 0.0:
             raise InputError("the weight must be positive")
-        pw = [v * w for v in self._pw]
-        _check_weights(pw, self._factors)
-        return ProductStructure._of(self._factors, pw, self._fnames)
+        ew = [v * w for v in self._ew]
+        _check_weights(ew)
+        return ProductStructure._of(self._factors, ew, self._fnames)
 
     @property
     def law(self):
@@ -2172,15 +2198,15 @@ class ProductStructure(ErrorStructure):
         return self.drift(at=at), self.diffusion(at=at)
 
 
-def _check_weights(pw, factors):
-    """The weights of a product and its effective weights (times the factors' own) positive and finite (internal)."""
-    for w, f in zip(pw, factors):
-        if not (math.isfinite(w) and w > 0.0 and math.isfinite(w * f._w) and w * f._w > 0.0):
-            raise InputError(f"a cumulated weight is not representable ({w!r} × the factor's own weight {f._w!r})")
+def _check_weights(ew):
+    """The effective weights of a product positive and finite (internal)."""
+    for w in ew:
+        if not (math.isfinite(w) and w > 0.0):
+            raise InputError(f"a cumulated weight is not representable ({w!r})")
 
 
-def _rebuild_product(factors, pw, fnames):
-    return ProductStructure._of(factors, pw, fnames)
+def _rebuild_product(factors, ew, fnames):
+    return ProductStructure._of(factors, ew, fnames)
 
 
 def product(*structures, weights=None, names=None) -> ProductStructure:
@@ -2203,15 +2229,15 @@ def product(*structures, weights=None, names=None) -> ProductStructure:
         ws = [_number(w, "weight") for w in weights]
         if not all(w > 0.0 for w in ws):
             raise InputError("the weights must be positive")
-    factors, pw = [], []
+    factors, ew = [], []
     for S, w in zip(structures, ws):
         if isinstance(S, ProductStructure):
             factors += list(S._factors)
-            pw += [w * v for v in S._pw]
+            ew += [w * v for v in S._ew]
         else:
             factors.append(S)
-            pw.append(w)
-    _check_weights(pw, factors)
+            ew.append(w * S._w)
+    _check_weights(ew)
     if names is None:
         fn = [f"f{i}" for i in range(len(factors))]
     else:
@@ -2220,7 +2246,7 @@ def product(*structures, weights=None, names=None) -> ProductStructure:
         fn = [_check_name(n) for n in names]
         if len(set(fn)) != len(fn):
             raise InputError("names must be distinct")
-    return ProductStructure._of(factors, pw, fn)
+    return ProductStructure._of(factors, ew, fn)
 
 
 def _name_arg(name, default):
