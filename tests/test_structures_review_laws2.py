@@ -64,7 +64,9 @@ def test_narrow_truncated_normal_declared():
     law = _build(lambda x: np.exp(-0.5 * ((x - 0.5) / s) ** 2) / Z, (0.0, 1.0), normalize=False)
     z = law.sample(np.random.default_rng(741), 20000)
     u = np.random.default_rng(741).random(20000)
-    F = 0.5 + 0.5 * np.vectorize(math.erf)((z - 0.5) / (s * math.sqrt(2))) / math.erf(0.5 / (s * math.sqrt(2)))
+    # F = ½ erfc(−y)/erf(a), y = (z − ½)/(s√2), a = ½/(s√2) (erfc(a) < e^{−10⁵} is 0): relative in the lower tail,
+    # where ½ + ½ erf(y)/erf(a) cancels
+    F = 0.5 * np.vectorize(math.erfc)(-(z - 0.5) / (s * math.sqrt(2))) / math.erf(0.5 / (s * math.sqrt(2)))
     assert float(np.max(np.abs(F - u) / u)) < 1e-12
 
 
