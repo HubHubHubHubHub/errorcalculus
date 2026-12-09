@@ -3643,18 +3643,6 @@ def finite_form(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto", node
     return float(val)
 
 
-class _AffineArgument:
-    """g(z) = f(m + σ z) for points with their axis last ((N,) in dimension 1, (d, N) otherwise) (internal)."""
-
-    def __init__(self, f, m, sd):
-        self.f, self.m, self.sd = f, m, sd
-
-    def __call__(self, Z):
-        if np.ndim(Z) == 1:
-            return self.f(self.m[0] + self.sd[0] * Z)
-        return self.f(self.m[:, None] + self.sd[:, None] * Z)
-
-
 def ou_semigroup(f, *, tau, at, mean=0.0, std=1.0, nodes=None) -> float:
     """P_τ f(x) = E f(e^{−τ/2} x + √(1 − e^{−τ}) Z), Z ~ N(0, I), the Ornstein–Uhlenbeck (Mehler) semigroup of the
     reduced normal law, at the point ``at`` (a number, or a vector), by Gauss–Hermite quadrature (``nodes`` per
@@ -3671,8 +3659,9 @@ def ou_semigroup(f, *, tau, at, mean=0.0, std=1.0, nodes=None) -> float:
 
     With ``mean`` m and ``std`` σ (numbers, or vectors of the dimension of ``at``; σ > 0), the semigroup of the
     normal law N(m, σ²) with independent coordinates and Γ[xᵢ] = σᵢ²: P_τ f(x) = E f(m + e^{−τ/2}(x − m) +
-    σ√(1 − e^{−τ}) Z), computed as the reduced semigroup of g(z) = f(m + σz) at the point (x − m)/σ. The defaults
-    (0 and 1) take the reduced path itself, unchanged."""
+    σ√(1 − e^{−τ}) Z), with the points written x + (1 − e^{−τ/2})(m − x) + σ√(1 − e^{−τ}) Z (no cancellation when m
+    is large beside x − m) and the same rule and check. The defaults (0 and 1) take the reduced path itself,
+    unchanged."""
     if not callable(f):
         raise InputError("f must be a callable")
     t = _tau_of(tau)
@@ -3690,9 +3679,7 @@ def ou_semigroup(f, *, tau, at, mean=0.0, std=1.0, nodes=None) -> float:
     d = x.size
     m_ = _params(mean, d, "mean")
     sd_ = _params(std, d, "std", positive=True)
-    if not (np.all(m_ == 0.0) and np.all(sd_ == 1.0)):
-        f = _AffineArgument(f, m_, sd_)
-        x = (x - m_) / sd_
+    affine = not (np.all(m_ == 0.0) and np.all(sd_ == 1.0))
     if nodes is None:
         nodes = min(_OU_NODES, max(_MIN_NODES, int(math.floor(_MAX_NODES ** (1.0 / d) + 1e-9))))
     if isinstance(nodes, bool) or not isinstance(nodes, numbers.Integral) or nodes < 2:
@@ -3702,7 +3689,10 @@ def ou_semigroup(f, *, tau, at, mean=0.0, std=1.0, nodes=None) -> float:
     def rule(k):
         Z, W = Law.normal(dim=d).nodes(k)
         with np.errstate(all="ignore"):
-            Xt = math.exp(-0.5 * t) * x[:, None] + math.sqrt(-math.expm1(-t)) * Z
+            if affine:
+                Xt = (x + (-math.expm1(-0.5 * t)) * (m_ - x))[:, None] + (sd_ * math.sqrt(-math.expm1(-t)))[:, None] * Z
+            else:
+                Xt = math.exp(-0.5 * t) * x[:, None] + math.sqrt(-math.expm1(-t)) * Z
             v = _call(f, _layout(Xt, d), W.size, True, None, offer=False)
         if not np.all(np.isfinite(v)):
             raise NonFiniteError("f is not finite at some points of the quadrature")

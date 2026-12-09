@@ -25,12 +25,14 @@ checks these conditions numerically, function by function.
 
 Nothing here is called ``closable`` or ``is_dirichlet``: the hypotheses of each structure carry a status in
 :attr:`ErrorStructure.assumptions` ("by construction", "checked", "declared", "not established", "refuted").
+The ``evaluations`` of a report count the calls of the user's functions (a vectorised call counts once).
 """
 
 from __future__ import annotations
 
 import math
 import numbers
+import warnings
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -61,13 +63,15 @@ _GRAVITY = {"by construction": 0, "checked": 1, "declared": 2, "not established"
 _U = 2.0 ** -53
 _NODES = 64                 # nodes of the native rule; the check uses half of them
 _PANEL = 16                 # nodes per panel of the composite rule (pieces between kinks); the check uses 8
-_ZMAX = 13.0                # composite rule of a normal coordinate: |z| ≤ 13 (the rest has mass below 1e-37)
-_QUAD_TOL = 1e-6            # relative gap between the rule and its half beyond which an integral is not established
+_ZMAX = 13.0                # composite rule of a normal coordinate: |z| ≤ 13; its check covers |z| ≤ 26
+_QUAD_TOL = 1e-6            # relative gap between the rule and its check beyond which an integral is not established
 _GAP_TOL = 1e-9             # relative gap of the weak identity, against the scale of its terms
-_FLUX_TOL = 1e-10           # a flux below this fraction of p c max|f′| is zero
+_FLUX_TOL = 1e-10           # a flux below this fraction of its scale is zero
 _REFUTE = 1e-6              # a residual of the weak form above this fraction of its scale refutes the domain
+_MOMENT_TOL = 1e-9          # relative error of a known moment beyond which a Gauss rule is not trusted
 _ONE = np.ones((1, 1))
 _ZERO = np.zeros(1)
+_UNDEFINED = (DomainError, NonFiniteError, NonDifferentiableError)
 
 
 # ======================================================================================================================
@@ -87,9 +91,10 @@ class Assumption:
 
 @dataclass(frozen=True)
 class Integral:
-    """An integral against the law: ``value``; ``error``, the gap between the rule and the rule with half the nodes
-    (None if the rule is not checked); ``method``; ``evaluations`` (calls of the functions through the engine);
-    ``status`` ("checked" when the gap is below 1e-6 relatively, beyond four rounding indicators; "not established"
+    """An integral against the law: ``value``; ``error``, the gap between the rule and its check (the Gauss rule with
+    half the nodes; with kinks, the composite rule with half the nodes on a window twice as wide for an unbounded
+    support), None if not computed; ``method``; ``evaluations``; ``status`` ("checked" when the gap is below 1e-6
+    relatively, beyond four rounding indicators, and the rule integrates a known moment of the law; "not established"
     otherwise); ``message``. The error is an estimate, not a bound."""
 
     value: float
@@ -119,8 +124,9 @@ class GeneratorCheck:
     −ℰ(f, g) = H − B + J, with ``energy`` ℰ(f, g) = ½E[c f′ g′] and ``interior`` H = E[ℒf·g] (two independent
     :class:`Integral` objects), ``boundary`` B = ½[p c f′ g] between the ends (outgoing; 0 at an end that is not
     regular), ``singular`` J = ½ Σ p c [f′] g at the declared ``kinks`` ([f′] = f′(x+) − f′(x−)), ``gap`` =
-    ℰ + H − B + J, ``scale`` (the largest absolute value of ℰ, H, B and J), ``status`` ("identity holds", "identity fails", "not
-    established") and ``message``."""
+    ℰ + H − B + J, ``scale`` (the largest absolute value of ℰ, H, B and J), ``status`` ("identity holds", "identity
+    fails", "not established") and ``message``. A part that could not be computed is NaN (and the status is "not
+    established"): it is never replaced by 0."""
 
     energy: Integral
     interior: Integral
@@ -136,9 +142,9 @@ class GeneratorCheck:
 @dataclass(frozen=True)
 class DriftCheck:
     """A proposed drift b against the drift of the structure a = (p c)′/(2p) (:meth:`ErrorStructure.check_drift`):
-    ``max_abs`` (the largest absolute gap b − a at the nodes) and ``at_max``, ``l2`` (‖b − a‖ in L²(P)), ``relative`` (l2/‖a‖, None if
-    ‖a‖ = 0), ``error`` (estimated quadrature error of l2), ``status`` ("agrees", "differs", "not established"),
-    ``evaluations``, ``message``."""
+    ``max_abs`` (the largest absolute gap b − a at the nodes) and ``at_max``, ``l2`` (‖b − a‖ in L²(P)), ``relative``
+    (l2/‖a‖, None if ‖a‖ = 0), ``error`` (estimated quadrature error of l2), ``status`` ("agrees", "differs", "not
+    established"), ``evaluations``, ``message``."""
 
     max_abs: float
     at_max: float
@@ -172,7 +178,21 @@ def _gl_panels(a, b, n, width):
     return np.concatenate(xs), np.concatenate(ws)
 
 
+def _bounded_pieces(law, breaks, n, scale):
+    """Composite rule on [low, high] split at the breaks, weighted by the density (internal)."""
+    pts = [law.low, *breaks, law.high]
+    width = (law.high - law.low) / 4.0
+    xs, ws = [], []
+    for u, v in zip(pts[:-1], pts[1:]):
+        x, w = _gl_panels(u, v, n, width)
+        xs.append(x)
+        ws.append(w * scale(x))
+    return np.concatenate(xs), np.concatenate(ws)
+
+
 class _Normal:
+    moment_exact = None
+
     def __init__(self, m, s):
         self.m, self.s = float(m), float(s)
         self.low, self.high = -math.inf, math.inf
@@ -191,8 +211,9 @@ class _Normal:
         z, w = np.polynomial.hermite_e.hermegauss(n)
         return self.m + self.s * z, w / w.sum()
 
-    def piece_rule(self, breaks, n):
-        zb = sorted({min(max((b - self.m) / self.s, -_ZMAX), _ZMAX) for b in breaks} | {-_ZMAX, _ZMAX})
+    def piece_rule(self, breaks, n, wide=False):
+        zm = 2.0 * _ZMAX if wide else _ZMAX
+        zb = sorted({min(max((b - self.m) / self.s, -zm), zm) for b in breaks} | {-zm, zm})
         xs, ws = [], []
         for u, v in zip(zb[:-1], zb[1:]):
             if v > u:
@@ -207,6 +228,8 @@ class _Normal:
 
 
 class _Uniform:
+    moment_exact = None
+
     def __init__(self, low, high):
         self.low, self.high = float(low), float(high)
         self.closed = (True, True)
@@ -224,15 +247,8 @@ class _Uniform:
         t, w = np.polynomial.legendre.leggauss(n)
         return 0.5 * (self.low + self.high) + 0.5 * (self.high - self.low) * t, w / w.sum()
 
-    def piece_rule(self, breaks, n):
-        pts = [self.low, *breaks, self.high]
-        width = (self.high - self.low) / 4.0
-        xs, ws = [], []
-        for u, v in zip(pts[:-1], pts[1:]):
-            x, w = _gl_panels(u, v, n, width)
-            xs.append(x)
-            ws.append(w / (self.high - self.low))
-        return np.concatenate(xs), np.concatenate(ws)
+    def piece_rule(self, breaks, n, wide=False):
+        return _bounded_pieces(self, breaks, n, lambda x: np.full(x.shape, 1.0 / (self.high - self.low)))
 
     def describe(self, n):
         return f"Gauss–Legendre, {n} nodes"
@@ -243,8 +259,13 @@ class _Beta:
         self.a, self.b = float(a), float(b)
         self.low, self.high = 0.0, 1.0
         self.closed = (True, True)
-        self.pieces = False
+        self.pieces = self.a >= 1.0 and self.b >= 1.0         # bounded density: a composite rule is accurate
         self.logB = math.lgamma(self.a) + math.lgamma(self.b) - math.lgamma(self.a + self.b)
+        s = self.a + self.b
+        self.moment_exact = self.a * self.b / (s * (s + 1.0))  # E[x(1 − x)]
+
+    def moment_fn(self, x):
+        return x * (1.0 - x)
 
     def density(self, x):
         with np.errstate(all="ignore"):
@@ -258,20 +279,25 @@ class _Beta:
             return lx + l1 - self.logB
 
     def rule(self, n):
-        # Gauss–Jacobi on [−1, 1], weight (1 − t)^α (1 + t)^β, α = b − 1, β = a − 1; x = (1 + t)/2
-        al, be = self.b - 1.0, self.a - 1.0
-        k = np.arange(n, dtype=float)
-        s = 2.0 * k + al + be
-        with np.errstate(all="ignore"):
-            diag = (be * be - al * al) / (s * (s + 2.0))
-        diag[0] = (be - al) / (al + be + 2.0)
-        j = np.arange(1, n, dtype=float)
-        sj = 2.0 * j + al + be
-        with np.errstate(all="ignore"):
-            off2 = 4.0 * j * (j + al) * (j + be) * (j + al + be) / (sj * sj * (sj + 1.0) * (sj - 1.0))
-        off2[0] = 4.0 * (1.0 + al) * (1.0 + be) / ((2.0 + al + be) ** 2 * (3.0 + al + be))
+        # Gauss–Jacobi on [−1, 1], weight (1 − t)^α (1 + t)^β, α = b − 1, β = a − 1, x = (1 + t)/2; the recurrence is
+        # written with a, b and a + b so that small parameters are not lost in a − 1, b − 1
+        a, b = self.a, self.b
+        ab = a + b
+        k = np.arange(1, n, dtype=float)
+        s = 2.0 * (k - 1.0) + ab                       # 2k + α + β
+        diag = np.empty(n)
+        diag[0] = (a - b) / ab
+        diag[1:] = (a - b) * (ab - 2.0) / (s * (s + 2.0))
+        off2 = np.empty(n - 1)
+        off2[0] = 4.0 * a * b / (ab * ab * (ab + 1.0))
+        j = np.arange(2, n, dtype=float)
+        sj = 2.0 * (j - 1.0) + ab
+        off2[1:] = 4.0 * j * (j - 1.0 + b) * (j - 1.0 + a) * (j - 2.0 + ab) / (sj * sj * (sj + 1.0) * (sj - 1.0))
         t, w = _golub_welsch(diag, np.sqrt(off2))
         return 0.5 * (1.0 + t), w
+
+    def piece_rule(self, breaks, n, wide=False):
+        return _bounded_pieces(self, breaks, n, self.density)
 
     def describe(self, n):
         return f"Gauss–Jacobi, {n} nodes"
@@ -282,7 +308,11 @@ class _Gamma:
         self.k, self.theta = float(k), float(theta)
         self.low, self.high = 0.0, math.inf
         self.closed = (True, False)
-        self.pieces = False
+        self.pieces = self.k >= 1.0                             # density bounded at 0
+        self.moment_exact = self.k * self.theta                 # E[x]
+
+    def moment_fn(self, x):
+        return x
 
     def density(self, x):
         with np.errstate(all="ignore"):
@@ -301,6 +331,17 @@ class _Gamma:
         x, w = _golub_welsch(2.0 * i + al + 1.0, np.sqrt(j * (j + al)))
         return self.theta * x, w
 
+    def piece_rule(self, breaks, n, wide=False):
+        X = self.theta * (self.k + 40.0 + 10.0 * math.sqrt(self.k))
+        top = 2.0 * X if wide else X
+        pts = [0.0, *[b for b in breaks if b < top], top]
+        xs, ws = [], []
+        for u, v in zip(pts[:-1], pts[1:]):
+            x, w = _gl_panels(u, v, n, X / 32.0)
+            xs.append(x)
+            ws.append(w * self.density(x))
+        return np.concatenate(xs), np.concatenate(ws)
+
     def describe(self, n):
         return f"generalised Gauss–Laguerre, {n} nodes"
 
@@ -308,22 +349,26 @@ class _Gamma:
 class _ExpImage:
     """Law of y = s₀ exp(σx + β), x under a normal law (internal)."""
 
+    moment_exact = None
+
     def __init__(self, source, s0, sigma, beta):
         self.src, self.s0, self.sig, self.beta = source, float(s0), float(sigma), float(beta)
         self.low, self.high = 0.0, math.inf
-        self.closed = (False, False)
+        self.closed = (True, False)                     # coefficients have limits at 0; the generator has no value
         self.pieces = True
 
     def phi(self, x):
         return self.s0 * np.exp(self.sig * np.asarray(x, dtype=float) + self.beta)
 
     def inverse(self, y):
-        return (np.log(np.asarray(y, dtype=float) / self.s0) - self.beta) / self.sig
+        with np.errstate(all="ignore"):
+            return (np.log(np.asarray(y, dtype=float) / self.s0) - self.beta) / self.sig
 
     def log_density(self, y):
         y = np.asarray(y, dtype=float)
         with np.errstate(all="ignore"):
-            return self.src.log_density(self.inverse(y)) - np.log(self.sig * y)
+            out = self.src.log_density(self.inverse(y)) - np.log(self.sig * y)
+        return np.where(y == 0.0, -np.inf, out)
 
     def density(self, y):
         with np.errstate(all="ignore"):
@@ -333,8 +378,8 @@ class _ExpImage:
         x, w = self.src.rule(n)
         return self.phi(x), w
 
-    def piece_rule(self, breaks, n):
-        x, w = self.src.piece_rule([float(self.inverse(b)) for b in breaks], n)
+    def piece_rule(self, breaks, n, wide=False):
+        x, w = self.src.piece_rule([float(self.inverse(b)) for b in breaks], n, wide)
         return self.phi(x), w
 
     def describe(self, n):
@@ -372,11 +417,12 @@ class _NoBoundaryCoef:
 
     def c(self, x):
         x = np.asarray(x, dtype=float)
-        return (x - self.l) ** 2 * (self.h - x) ** 2 / (self.h - self.l) ** 2
+        return ((x - self.l) * (self.h - x) / (self.h - self.l)) ** 2
 
     def a(self, x):
         x = np.asarray(x, dtype=float)
-        return (x - self.l) * (self.h - x) * (self.l + self.h - 2.0 * x) / (self.h - self.l) ** 2
+        L = self.h - self.l
+        return ((x - self.l) / L) * ((self.h - x) / L) * (self.l + self.h - 2.0 * x)
 
 
 class _JacobiCoef:
@@ -406,26 +452,44 @@ class _GammaCoef:
 
 class _ExpImageCoef:
     """Coefficients of the image of a structure (c_X, a_X) by y = s₀ exp(σx + β): c_Y = φ′² c_X, a_Y = φ′ a_X + ½ c_X φ″
-    at x = φ⁻¹(y), with φ′ = σy, φ″ = σ²y (internal)."""
+    at x = φ⁻¹(y), with φ′ = σy, φ″ = σ²y; both tend to 0 at y = 0 (internal)."""
 
     def __init__(self, src_coef, law):
         self.src, self.law = src_coef, law
 
     def c(self, y):
         y = np.asarray(y, dtype=float)
-        x = self.law.inverse(y)
-        return (self.law.sig * y) ** 2 * self.src.c(x)
+        with np.errstate(all="ignore"):
+            out = (self.law.sig * y) ** 2 * self.src.c(self.law.inverse(y))
+        return np.where(y == 0.0, 0.0, out)
 
     def a(self, y):
         y = np.asarray(y, dtype=float)
         x = self.law.inverse(y)
         s = self.law.sig
-        return s * y * self.src.a(x) + 0.5 * self.src.c(x) * s * s * y
+        with np.errstate(all="ignore"):
+            out = s * y * self.src.a(x) + 0.5 * self.src.c(x) * s * s * y
+        return np.where(y == 0.0, 0.0, out)
 
 
 # ======================================================================================================================
-# The engine at a point: f, f′, f″
+# The user's functions: calls counted, values and jets
 # ======================================================================================================================
+class _Calls:
+    """A user's function with the count of its calls (internal)."""
+
+    __slots__ = ("f", "n")
+
+    def __init__(self, f, name="f"):
+        if not callable(f):
+            raise InputError(f"{name} must be a callable")
+        self.f, self.n = f, 0
+
+    def __call__(self, x):
+        self.n += 1
+        return self.f(x)
+
+
 def _jet(f, x):
     """(f(x), f′(x), ½f″(x)) by one second-order input of error 1 and bias 0 (internal)."""
     m = Model(order=2)
@@ -450,6 +514,22 @@ def _jets(f, xs):
     return J[:, 0], J[:, 1], J[:, 2]
 
 
+def _value(f, x) -> float:
+    """f(x) on a plain number, without derivatives (internal)."""
+    v = f(float(x))
+    if isinstance(v, Quantity):
+        raise InputError("the function returned a quantity on a plain number")
+    try:
+        v = float(np.asarray(v, dtype=float).reshape(-1)[0]) if np.size(v) == 1 else None
+    except (TypeError, ValueError):
+        v = None
+    if v is None:
+        raise InputError("the function must return one real number")
+    if not math.isfinite(v):
+        raise NonFiniteError(f"the function is not finite at {x!r}")
+    return v
+
+
 def _number(v, name) -> float:
     if isinstance(v, bool) or not isinstance(v, numbers.Real):
         raise InputError(f"{name} must be a real number")
@@ -459,22 +539,35 @@ def _number(v, name) -> float:
     return v
 
 
-def _quad_status(vn, vh, rnd):
-    gap = abs(vn - vh)
-    ok = gap <= _QUAD_TOL * max(abs(vn), abs(vh)) + 4.0 * rnd
-    return gap, ("checked" if ok else "not established")
+def _finite(v, what, x):
+    if not math.isfinite(v):
+        raise NonFiniteError(f"{what} is not finite at {x!r} (not representable in floating point)")
+    return v
 
 
-def _integral(h_n, w_n, h_h, w_h, method, evals, what) -> Integral:
+def _scaled_squares(vn, vh):
+    """(v/s)² on both rules, s = max |v| (squares that cannot underflow to a spurious 0) (internal)."""
+    s = max(float(np.max(np.abs(vn))), float(np.max(np.abs(vh))))
+    if s == 0.0:
+        return np.zeros_like(vn), np.zeros_like(vh)
+    return (vn / s) ** 2, (vh / s) ** 2
+
+
+def _integral(h_n, w_n, h_h, w_h, method, evals, what, bad=None) -> Integral:
     vn, vh = _fsum(w_n * h_n), _fsum(w_h * h_h)
     if not (math.isfinite(vn) and math.isfinite(vh)):
         return Integral(float(vn), None, method, evals, "not established", f"{what}: not finite at the nodes")
     rnd = 2.0 * _U * (_fsum(np.abs(w_n * h_n)) + _fsum(np.abs(w_h * h_h))) * max(len(h_n), 1) ** 0.5
-    gap, status = _quad_status(vn, vh, rnd)
-    msg = "" if status == "checked" else (f"{what}: the rule and the rule with half the nodes differ by {gap:.3g} "
-                                          f"({gap / max(abs(vn), abs(vh), 1e-300):.2g} relatively): the integral may "
-                                          "not converge, or the function is not smooth enough (declare its kinks)")
-    return Integral(float(vn), float(gap), method, evals, status, msg)
+    gap = abs(vn - vh)
+    ok = gap <= _QUAD_TOL * max(abs(vn), abs(vh)) + 4.0 * rnd
+    if bad:
+        return Integral(float(vn), float(gap), method, evals, "not established", f"{what}: {bad}")
+    if ok:
+        return Integral(float(vn), float(gap), method, evals, "checked", "")
+    msg = (f"{what}: the rule and its check differ by {gap:.3g} ({gap / max(abs(vn), abs(vh), 1e-300):.2g} "
+           "relatively): the integral may not converge, the function may grow too fast for the rule, or it is not "
+           "smooth enough (declare its kinks)")
+    return Integral(float(vn), float(gap), method, evals, "not established", msg)
 
 
 # ======================================================================================================================
@@ -499,13 +592,13 @@ class ErrorStructure:
     """
 
     __slots__ = ("_law", "_coef", "_w", "_weights", "_regular", "_pc_ends", "_boundary", "_assumptions", "_name",
-                 "_extra")
+                 "_extra", "_null")
 
     def __init__(self, *args, **kwargs):
         raise TypeError("build an ErrorStructure with the factories of errorcalculus.structures")
 
     @classmethod
-    def _make(cls, *, law, coef, regular, pc_ends, assumptions, name=None, weight=None, extra=None):
+    def _make(cls, *, law, coef, regular, pc_ends, assumptions, name=None, weight=None, extra=None, null=False):
         self = object.__new__(cls)
         object.__setattr__(self, "_law", law)
         object.__setattr__(self, "_coef", coef)
@@ -517,6 +610,7 @@ class ErrorStructure:
         object.__setattr__(self, "_assumptions", dict(assumptions))
         object.__setattr__(self, "_name", name)
         object.__setattr__(self, "_extra", extra)
+        object.__setattr__(self, "_null", bool(null))
         return self
 
     def __setattr__(self, name, value):
@@ -568,12 +662,13 @@ class ErrorStructure:
 
     @property
     def name(self):
+        """The name of the factory that built the structure."""
         return self._name
 
     # --- points -----------------------------------------------------------------------------------------------------
     def _point(self, at, *, interior=False) -> float:
         if isinstance(at, bool) or not isinstance(at, numbers.Real):
-            raise InputError("at must be a real number")
+            raise InputError("at must be a real number (this structure has dimension 1)")
         x = float(at)
         l, h = self._law.low, self._law.high
         if not math.isfinite(x):
@@ -588,6 +683,9 @@ class ErrorStructure:
                              "(use local_bias for the differential expression)")
         raise InputError(f"at = {x!r} is outside the support ]{l!r}, {h!r}[")
 
+    def _interior(self, x) -> bool:
+        return self._law.low < x < self._law.high
+
     def _c(self, x):
         return self._w * self._coef.c(x)
 
@@ -595,96 +693,125 @@ class ErrorStructure:
         return self._w * self._coef.a(x)
 
     def _pc(self, x):
-        """p c at a point of the closed support; at a finite end, the limit of the product (internal)."""
+        """p c at a point of the closed support, as exp(log p + log c) (no 0·∞); at a finite end, the limit of the
+        product (internal)."""
         for k, e in enumerate((self._law.low, self._law.high)):
             if x == e and self._pc_ends[k] is not None:
                 return self._w * self._pc_ends[k]
-        return float(self._law.density(x) * self._c(x))
+        with np.errstate(all="ignore"):
+            c = float(self._c(x))
+            if c == 0.0:
+                return 0.0
+            return float(np.exp(self._law.log_density(x) + math.log(c)))
 
     # --- coefficients -----------------------------------------------------------------------------------------------
     def density(self, *, at) -> float:
         """p(x) (at a finite end of the support, its value or its limit, possibly 0 or infinite)."""
+        x = self._point(at)
         with np.errstate(all="ignore"):
-            return float(self._law.density(self._point(at)))
+            return float(self._law.density(x))
 
     def log_density(self, *, at) -> float:
-        """log p(x)."""
+        """log p(x) (at a finite end, possibly infinite)."""
+        x = self._point(at)
         with np.errstate(all="ignore"):
-            return float(self._law.log_density(self._point(at)))
+            v = float(self._law.log_density(x))
+        return _finite(v, "log p", x) if self._interior(x) else v
 
     def diffusion(self, *, at) -> np.ndarray:
         """c(x) = Γ[I](x), shape (1, 1)."""
-        return np.array([[float(self._c(self._point(at)))]])
+        x = self._point(at)
+        with np.errstate(all="ignore"):
+            return np.array([[_finite(float(self._c(x)), "Γ[I]", x)]])
 
     def drift(self, *, at) -> np.ndarray:
         """The coefficient a(x) = (p c)′(x)/(2p(x)), shape (1,). It is A[I](x) only if I is in the domain of the
         generator: see ``assumptions["coordinates_in_domain"]``."""
-        v = float(self._a(self._point(at)))
-        if not math.isfinite(v):
-            raise NonFiniteError(f"the drift is not finite at {at!r}")
-        return np.array([v])
+        x = self._point(at)
+        with np.errstate(all="ignore"):
+            return np.array([_finite(float(self._a(x)), "the drift", x)])
 
     def flux(self, f, *, at) -> np.ndarray:
         """The flux p(x) c(x) f′(x), shape (1,); at a finite end, the product of the limit of p c and of f′(e)."""
         x = self._point(at)
-        _, d1, _ = _jet(f, x)
-        return np.array([self._pc(x) * d1])
+        _, d1, _ = _jet(_Calls(f), x)
+        pc = self._pc(x)
+        return np.array([_finite(0.0 if pc == 0.0 else pc * d1, "the flux", x)])
 
     # --- the three objects ------------------------------------------------------------------------------------------
     def gamma(self, f, g=None, *, at) -> float:
         """Γ[f, g](x) = c(x) f′(x) g′(x) (Γ[f] with g omitted): the error variance (quadratic error) at the point."""
         x = self._point(at)
-        _, f1, _ = _jet(f, x)
-        g1 = f1 if g is None else _jet(g, x)[1]
-        return float(self._c(x) * f1 * g1)
+        cf = _Calls(f)
+        _, f1, _ = _jet(cf, x)
+        g1 = f1 if g is None else _jet(_Calls(g, "g"), x)[1]
+        with np.errstate(all="ignore"):
+            return _finite(float(self._c(x) * f1 * g1), "Γ", x)
 
     def local_bias(self, f, *, at) -> float:
         """ℒf(x) = a(x) f′(x) + ½ c(x) f″(x): this is the interior differential expression, not the value of the
         generator unless f is in its domain (:meth:`bias`). It is defined where f is twice differentiable; at a kink,
         the engine raises :class:`~errorcalculus.NonDifferentiableError`."""
         x = self._point(at)
-        _, f1, h2 = _jet(f, x)
-        v = float(self._a(x) * f1 + self._c(x) * h2)
-        if not math.isfinite(v):
-            raise NonFiniteError(f"the bias expression is not finite at {x!r}")
-        return v
+        _, f1, h2 = _jet(_Calls(f), x)
+        with np.errstate(all="ignore"):
+            return _finite(float(self._a(x) * f1 + self._c(x) * h2), "the bias expression", x)
 
     def bias(self, f, *, at, assume_in_domain=False) -> float:
         """Af(x), the value of the generator at an interior point, for f in its domain: f ∈ L²(P), ℰ[f] < ∞, ℒf ∈
-        L²(P), no interior singular part, zero flux p c f′ at the regular ends. These conditions are checked
-        numerically first (:meth:`domain`); a condition refuted or not established raises
-        :class:`~errorcalculus.BoundaryError`. ``assume_in_domain=True`` declares f in the domain (status
-        "declared") and skips the check. Then Af(x) = ℒf(x) (:meth:`local_bias`)."""
+        L²(P), no interior singular part, zero flux p c f′ at the regular ends. These conditions are first checked
+        numerically (:meth:`domain`). A refuted condition raises :class:`~errorcalculus.BoundaryError`, whatever
+        ``assume_in_domain``; a condition that is not established raises it too, unless ``assume_in_domain=True``,
+        which declares the undecided conditions (status "declared"). Then Af(x) = ℒf(x) (:meth:`local_bias`); for
+        the null form (Γ ≡ 0), Af = 0 on all of L²."""
         x = self._point(at, interior=True)
         if not isinstance(assume_in_domain, bool):
             raise InputError("assume_in_domain must be True or False")
-        if not assume_in_domain:
-            chk = self.domain(f)
-            if chk.status in ("refuted", "not established"):
-                bad = [f"{a.name} is {a.status} ({a.detail})" for a in chk.conditions
-                       if a.status in ("refuted", "not established")]
-                raise BoundaryError("f is not in the domain of the generator, or its membership is not established: "
-                                    + "; ".join(bad) + ". Its bias is then a measure, not a function: use "
-                                    "local_bias for the interior expression, or check_generator for the weak form "
-                                    "(assume_in_domain=True declares f in the domain)")
+        chk = self.domain(f)
+        refuted = [f"{a.name} ({a.detail})" for a in chk.conditions if a.status == "refuted"]
+        undecided = [f"{a.name} ({a.detail})" for a in chk.conditions if a.status == "not established"]
+        if refuted:
+            raise BoundaryError("f is not in the domain of the generator: refuted " + "; ".join(refuted) + ". Its "
+                                "weak bias has a boundary or singular part: use local_bias for the interior "
+                                "expression, or check_generator for the weak form (a declaration does not override "
+                                "a refuted condition)")
+        if undecided and not assume_in_domain:
+            raise BoundaryError("the membership of f in the domain of the generator is not established (a numerical "
+                                "check did not conclude, which does not show that f is outside): " + "; ".join(undecided)
+                                + ". assume_in_domain=True declares these conditions; local_bias gives the interior "
+                                "expression")
+        if self._null:
+            return 0.0
         return self.local_bias(f, at=x)
 
     # --- rules ------------------------------------------------------------------------------------------------------
     def _rules(self, nodes, kinks):
+        """(nodes, weights, check nodes, check weights, method, reason not to trust the rule or None) (internal)."""
+        if nodes is not None and (isinstance(nodes, bool) or not isinstance(nodes, numbers.Integral) or nodes < 4):
+            raise InputError("nodes must be an integer of at least 4")
         if kinks:
             if not self._law.pieces:
-                raise InputError("kinks are not supported on this structure in this version (its density is singular "
-                                 "at an end, and the pieces would need a weighted rule)")
+                raise InputError("kinks are not supported on this law in this version (its density is unbounded at an "
+                                 "end, and the pieces would need a weighted rule)")
             xn, wn = self._law.piece_rule(kinks, _PANEL)
-            xh, wh = self._law.piece_rule(kinks, _PANEL // 2)
-            return xn, wn, xh, wh, f"composite Gauss–Legendre between the kinks, {_PANEL} nodes per panel ({len(xn)})"
-        n = _NODES if nodes is None else nodes
-        if isinstance(n, bool) or not isinstance(n, numbers.Integral) or n < 4:
-            raise InputError("nodes must be an integer of at least 4")
-        n = int(n)
-        xn, wn = self._law.rule(n)
-        xh, wh = self._law.rule(n // 2)
-        return xn, wn, xh, wh, self._law.describe(n)
+            xh, wh = self._law.piece_rule(kinks, _PANEL // 2, wide=True)
+            method = f"composite Gauss–Legendre between the kinks, {_PANEL} nodes per panel ({len(xn)})"
+        else:
+            n = _NODES if nodes is None else int(nodes)
+            xn, wn = self._law.rule(n)
+            xh, wh = self._law.rule(n // 2)
+            method = self._law.describe(n)
+        bad = None
+        if self._law.moment_exact is not None:
+            ex = self._law.moment_exact
+            for X, W in ((xn, wn), (xh, wh)):
+                with np.errstate(all="ignore"):
+                    v = _fsum(W * self._law.moment_fn(X))
+                if not abs(v - ex) <= _MOMENT_TOL * abs(ex):
+                    bad = (f"the rule does not integrate a known moment of the law ({v:.6g} for {ex:.6g}): the law is "
+                           "too concentrated near an end for a Gauss rule in floating point")
+                    break
+        return xn, wn, xh, wh, method, bad
 
     def _kinks(self, kinks):
         try:
@@ -703,91 +830,140 @@ class ErrorStructure:
     def energy(self, f, g=None, *, kinks=(), nodes=None) -> Integral:
         """ℰ(f, g) = ½ E[c f′ g′] (ℰ[f] with g omitted), by the Gauss rule of the law, checked with half the nodes;
         with ``kinks``, by a composite rule split at them."""
+        cf = _Calls(f)
+        cg = None if g is None else _Calls(g, "g")
         ks = self._kinks(kinks)
-        xn, wn, xh, wh, method = self._rules(nodes, ks)
+        xn, wn, xh, wh, method, bad = self._rules(nodes, ks)
         vals = []
         for X in (xn, xh):
-            _, f1, _ = _jets(f, X)
-            g1 = f1 if g is None else _jets(g, X)[1]
+            _, f1, _ = _jets(cf, X)
+            g1 = f1 if cg is None else _jets(cg, X)[1]
             vals.append(0.5 * self._c(X) * f1 * g1)
-        ev = (len(xn) + len(xh)) * (1 if g is None else 2)
-        return _integral(vals[0], wn, vals[1], wh, method, ev, "energy")
+        return _integral(vals[0], wn, vals[1], wh, method, cf.n + (cg.n if cg else 0), "energy", bad)
 
-    def _flux_end(self, f, k, f1max):
-        """Status of the flux condition at the end k (0: low, 1: high): (Assumption, Q or None) (internal)."""
+    def _end_flux(self, f, k, f1max=0.0):
+        """The flux at the end k (0: low, 1: high): (state, Q, scale, detail), state "not regular", "known" or
+        "unknown" (internal). The flux is the product of the limit of p c and of f′(e) when f′(e) is finite, otherwise
+        the limit of p c f′ along points tending to e, accepted only when its differences shrink geometrically."""
         e = (self._law.low, self._law.high)[k]
-        name = ("flux_low", "flux_high")[k]
         if not self._regular[k]:
             why = "infinite end" if not math.isfinite(e) else "∫ dx/(p c) = ∞ near it"
-            return Assumption(name, "by construction", "end that is not regular: the flux condition follows from "
-                              "f ∈ L², ℰ[f] < ∞ and ℒf ∈ L²", None, why), None
+            return "not regular", 0.0, 0.0, why
         pc = self._w * self._pc_ends[k]
         try:
             _, d1, _ = _jet(f, e)
-        except (DomainError, NonFiniteError, NonDifferentiableError):
+        except _UNDEFINED:
             d1 = None
         if d1 is not None:
-            Q = pc * d1
-            scale = pc * max(f1max, abs(d1))
-            if Q == 0.0 or abs(Q) <= _FLUX_TOL * scale:
-                return Assumption(name, "checked", "flux p·c·f′ at the end", None, f"p·c·f′ = {Q:.6g} at {e!r}"), 0.0
-            return Assumption(name, "refuted", "flux p·c·f′ at the end", None,
-                              f"the boundary flux p·c·f′ is {Q:.6g} at {e!r}, a regular end"), Q
-        # f′ is not finite at the end: the limit of p c f′ along points tending to it
-        width = (self._law.high - self._law.low)
+            Q = 0.0 if pc == 0.0 else pc * d1
+            if math.isfinite(Q):
+                return "known", Q, pc * max(f1max, abs(d1)), f"p·c·f′ = {Q:.6g} at {e!r}"
+        width = self._law.high - self._law.low
+        width = width if math.isfinite(width) else 1.0
         seq = []
         for j in range(4, 48, 4):
-            x = e + (1 if k == 0 else -1) * width * 2.0 ** -j
+            x = e + (1.0 if k == 0 else -1.0) * width * 2.0 ** -j
             try:
                 _, d, _ = _jet(f, x)
-            except (DomainError, NonFiniteError, NonDifferentiableError):
-                return Assumption(name, "not established", "limit of p·c·f′", None,
-                                  f"f is not twice differentiable near {e!r}"), None
-            seq.append(float(self._law.density(x) * self._c(x)) * d)
-        big = max(abs(q) for q in seq)
-        last = seq[-3:]
-        if big == 0.0 or abs(last[-1]) <= _FLUX_TOL * big:
-            return Assumption(name, "checked", "limit of p·c·f′", None, f"p·c·f′ → 0 at {e!r}"), 0.0
-        if max(abs(q - last[-1]) for q in last) <= 1e-6 * abs(last[-1]):
-            return Assumption(name, "refuted", "limit of p·c·f′", None,
-                              f"the boundary flux p·c·f′ tends to {last[-1]:.6g} at {e!r}, a regular end"), last[-1]
-        return Assumption(name, "not established", "limit of p·c·f′", None,
-                          f"p·c·f′ does not settle near {e!r} (last values {last[-2]:.3g}, {last[-1]:.3g})"), None
+            except _UNDEFINED:
+                return "unknown", None, 0.0, f"f is not twice differentiable near {e!r}"
+            pcx = self._pc(x)
+            seq.append(0.0 if pcx == 0.0 else pcx * d)
+        q = np.array(seq)
+        if not np.all(np.isfinite(q)):
+            return "unknown", None, 0.0, f"p·c·f′ is not finite near {e!r}"
+        big = float(np.max(np.abs(q)))
+        if big == 0.0:
+            return "known", 0.0, 0.0, f"p·c·f′ → 0 at {e!r}"
+        d = np.abs(np.diff(q))[-3:]
+        noise = 16.0 * _U * big
+        if d[1] <= max(0.5 * d[0], noise) and d[2] <= max(0.5 * d[1], noise):
+            last, prev = float(q[-1]), float(q[-2])
+            r = d[2] / d[1] if d[1] > noise else 0.0
+            L = last + (last - prev) * r / (1.0 - r) if 0.0 < r < 1.0 else last
+            if abs(L) <= 1e-8 * big:
+                return "known", 0.0, big, f"p·c·f′ → 0 at {e!r}"
+            if abs(L) >= _REFUTE * big:
+                return "known", L, big, f"p·c·f′ tends to {L:.6g} at {e!r}"
+            return "unknown", None, big, f"p·c·f′ tends to a small limit {L:.3g} at {e!r}, neither 0 nor clearly not"
+        if abs(q[-1]) <= _FLUX_TOL * big and abs(q[-1]) <= abs(q[-2]) <= abs(q[-3]):
+            return "known", 0.0, big, f"p·c·f′ → 0 at {e!r}"
+        return "unknown", None, big, (f"p·c·f′ does not settle near {e!r} (last values {q[-2]:.3g}, {q[-1]:.3g}): "
+                                      "the check cannot tell its limit")
+
+    def _flux_condition(self, end, name):
+        state, Q, scale, detail = end
+        if state == "not regular":
+            return Assumption(name, "by construction", "end that is not regular: the flux condition follows from "
+                              "f ∈ L², ℰ[f] < ∞ and ℒf ∈ L²", None, detail)
+        if state == "unknown":
+            return Assumption(name, "not established", "flux p·c·f′ at a regular end", None, detail)
+        if Q == 0.0 or abs(Q) <= _FLUX_TOL * scale:
+            return Assumption(name, "checked", "flux p·c·f′ at a regular end", None, detail)
+        return Assumption(name, "refuted", "flux p·c·f′ at a regular end", None,
+                          f"the boundary flux is not zero: {detail}, a regular end")
+
+    def _domain_null(self, f, nodes):
+        cf = _Calls(f)
+        xn, wn, xh, wh, method, bad = self._rules(nodes, ())
+        try:
+            vn = np.array([_value(cf, x) for x in xn])
+            vh = np.array([_value(cf, x) for x in xh])
+            hn, hh = _scaled_squares(vn, vh)
+            I = _integral(hn, wn, hh, wh, method, cf.n, "in_L2", bad)
+            c0 = Assumption("in_L2", I.status, f"{method}, checked with half the nodes", I.error, I.message)
+        except _UNDEFINED as exc:
+            c0 = Assumption("in_L2", "not established", method, None, f"f is not defined at a node ({exc})")
+        null = "null form: Γ ≡ 0, A = 0 and the domain of the generator is L²"
+        conds = [c0] + [Assumption(nm, "by construction", null) for nm in
+                        ("finite_energy", "bias_in_L2", "no_interior_singular_part", "flux_low", "flux_high")]
+        return DomainCheck(tuple(conds), c0.status, cf.n, "" if c0.status == "checked" else f"in_L2: {c0.detail}")
 
     def domain(self, f, *, nodes=None) -> DomainCheck:
         """Checks numerically whether f is in the domain of the generator, condition by condition: f ∈ L²(P),
-        ℰ[f] < ∞, ℒf ∈ L²(P) (Gauss rule of the law, checked with half the nodes), no interior singular part (the
-        weak identity −ℰ(f, g) = E[ℒf·g] − B holds for g = 1 and g = the centred coordinate), zero flux p c f′ at
-        each regular end (product of the limit of p c and of f′ at the end, or the limit of p c f′ along points
-        tending to it). A kink of f whose mass vanishes against both test functions is not seen. "checked" is a
-        numerical check, not a proof."""
-        xn, wn, xh, wh, method = self._rules(nodes, ())
-        conds, ev = [], len(xn) + len(xh)
+        ℰ[f] < ∞, ℒf ∈ L²(P) (Gauss rule of the law, checked with half the nodes, on f scaled to its largest value at
+        the nodes, so that no square underflows), no interior singular part (the weak identity −ℰ(f, g) = E[ℒf·g] − B
+        holds for g = 1 and g = the centred coordinate), zero flux p c f′ at each regular end (product of the limit of
+        p c and of f′ at the end, or the limit of p c f′ along points tending to it, accepted only when it settles
+        geometrically). A kink of f whose mass vanishes against both test functions is not seen. "checked" is a
+        numerical check, not a proof; "not established" means that a check did not conclude."""
+        if self._null:
+            return self._domain_null(f, nodes)
+        cf = _Calls(f)
+        xn, wn, xh, wh, method, bad = self._rules(nodes, ())
+        conds = []
         try:
-            J = [_jets(f, X) for X in (xn, xh)]
-        except (DomainError, NonDifferentiableError, NonFiniteError) as exc:
+            J = [_jets(cf, X) for X in (xn, xh)]
+        except _UNDEFINED as exc:
             msg = f"f, f′ or f″ is not defined at a node of the rule ({exc})"
             for nm in ("in_L2", "finite_energy", "bias_in_L2", "no_interior_singular_part"):
                 conds.append(Assumption(nm, "not established", method, None, msg))
-            f1max = 0.0
             J = None
+            f1max = 0.0
         if J is not None:
             (f0n, f1n, h2n), (f0h, f1h, h2h) = J
+            f1max = float(max(np.max(np.abs(f1n)), np.max(np.abs(f1h))))
+            S = max(float(np.max(np.abs(np.concatenate(J[0] + J[1])))), 0.0) or 1.0
+            f0n, f1n, h2n, f0h, f1h, h2h = (v / S for v in (f0n, f1n, h2n, f0h, f1h, h2h))
             cn, ch = self._c(xn), self._c(xh)
             Ln = self._a(xn) * f1n + cn * h2n
             Lh = self._a(xh) * f1h + ch * h2h
-            f1max = float(max(np.max(np.abs(f1n)), np.max(np.abs(f1h))))
-            for nm, hn, hh in (("in_L2", f0n * f0n, f0h * f0h), ("finite_energy", 0.5 * cn * f1n * f1n,
-                                                                  0.5 * ch * f1h * f1h),
-                               ("bias_in_L2", Ln * Ln, Lh * Lh)):
-                I = _integral(hn, wn, hh, wh, method, ev, nm)
+            integrals_ok = True
+            for nm, (hn, hh) in (("in_L2", _scaled_squares(f0n, f0h)),
+                                 ("finite_energy", tuple(0.5 * c * v for c, v in zip((cn, ch),
+                                                                                    _scaled_squares(f1n, f1h)))),
+                                 ("bias_in_L2", _scaled_squares(Ln, Lh))):
+                I = _integral(hn, wn, hh, wh, method, cf.n, nm, bad)
+                integrals_ok &= I.status == "checked"
                 conds.append(Assumption(nm, I.status, f"{method}, checked with half the nodes", I.error,
-                                        f"integral {I.value:.6g}" + (f"; {I.message}" if I.message else "")))
-        ends = [self._flux_end(f, k, f1max) for k in (0, 1)]
+                                        I.message or "the rule and its check agree (f scaled to its largest value)"))
+        ends = [self._end_flux(cf, k, f1max) for k in (0, 1)]
         if J is not None:
-            if any(a.status == "not established" for a, _ in ends):
+            if any(e[0] == "unknown" for e in ends):
                 conds.append(Assumption("no_interior_singular_part", "not established", "weak identity", None,
-                                        "the flux at an end is not established"))
+                                        "the flux at a regular end is not established"))
+            elif bad:
+                conds.append(Assumption("no_interior_singular_part", "not established", "weak identity", None, bad))
             else:
                 mean = _fsum(wn * xn)
                 worst = None
@@ -796,74 +972,103 @@ class ErrorStructure:
                                                 (self._law.low - mean, self._law.high - mean))):
                     Bg = 0.0
                     for k in (0, 1):
-                        Q = ends[k][1]
-                        if Q:
-                            Bg += (0.5 if k == 1 else -0.5) * Q * ge[k]
-                    rn_terms = (0.5 * cn * f1n * g1n, Ln * g0n)
-                    rh_terms = (0.5 * ch * f1h * g1h, Lh * g0h)
-                    rn = _fsum(wn * rn_terms[0]) + _fsum(wn * rn_terms[1]) - Bg
-                    rh = _fsum(wh * rh_terms[0]) + _fsum(wh * rh_terms[1]) - Bg
-                    sc = _fsum(np.abs(wn * rn_terms[0])) + _fsum(np.abs(wn * rn_terms[1])) + abs(Bg)
+                        if ends[k][0] == "known" and ends[k][1]:
+                            Bg += (0.5 if k == 1 else -0.5) * (ends[k][1] / S) * ge[k]
+                    tn = (0.5 * cn * f1n * g1n, Ln * g0n)
+                    th = (0.5 * ch * f1h * g1h, Lh * g0h)
+                    rn = _fsum(wn * tn[0]) + _fsum(wn * tn[1]) - Bg
+                    rh = _fsum(wh * th[0]) + _fsum(wh * th[1]) - Bg
+                    sc = _fsum(np.abs(wn * tn[0])) + _fsum(np.abs(wn * tn[1])) + abs(Bg)
                     rnd = 2.0 * _U * sc * len(xn) ** 0.5
                     if abs(rn) <= _GAP_TOL * sc + 4.0 * rnd and abs(rh) <= _QUAD_TOL * sc + 4.0 * rnd:
                         st_ = "checked"
-                    elif abs(rn) > _REFUTE * sc and abs(rn - rh) <= 0.1 * abs(rn):
+                    elif integrals_ok and abs(rn) > _REFUTE * sc and abs(rn - rh) <= 0.1 * abs(rn):
                         st_ = "refuted"
                     else:
                         st_ = "not established"
                     if worst is None or _GRAVITY[st_] > _GRAVITY[worst[0]]:
                         worst = (st_, rn, sc)
                 st_, rn, sc = worst
-                detail = (f"residual of the weak identity {rn:.3g} against a scale {sc:.3g}"
+                detail = (f"relative residual of the weak identity {abs(rn) / max(sc, 1e-300):.3g}"
                           + ("" if st_ == "checked" else ": f may have a kink (its derivative jumps), or ℒf may not "
                              "converge"))
                 conds.append(Assumption("no_interior_singular_part", st_, "weak identity for g = 1 and g = x − E[x]",
-                                        abs(rn), detail))
-        conds.extend(a for a, _ in ends)
+                                        abs(rn) / max(sc, 1e-300), detail))
+        conds.extend(self._flux_condition(e, nm) for e, nm in zip(ends, ("flux_low", "flux_high")))
         status = max((a.status for a in conds), key=_GRAVITY.__getitem__)
         msg = "; ".join(f"{a.name}: {a.status} ({a.detail})" for a in conds if a.status in ("refuted",
                                                                                             "not established"))
-        return DomainCheck(tuple(conds), status, ev + 4, msg)
+        return DomainCheck(tuple(conds), status, cf.n, msg)
 
     def check_generator(self, f, g, *, kinks=(), nodes=None) -> GeneratorCheck:
         """The weak form of the generator, tested on g: −ℰ(f, g) = H − B + J, with ℰ(f, g) = ½E[c f′ g′],
-        H = E[ℒf·g] (on the pieces between the kinks), B = ½[p c f′ g] between the ends (outgoing; taken as 0 at an
-        end that is not regular), J = ½ Σ p c [f′] g at the declared ``kinks``. The two integrals are computed
-        independently (Gauss rule of the law; with kinks, a composite rule split at them), each checked with half the
-        nodes. A kink that is not declared shows in the gap, unless its mass vanishes against g."""
+        H = E[ℒf·g] (on the pieces between the kinks), B = ½[p c f′ g] between the ends (outgoing; 0 at an end that is
+        not regular; the limit of the flux where f′ is not finite at the end), J = ½ Σ p c [f′] g at the declared
+        ``kinks`` (the one-sided derivatives are probed closer to the kink than to its neighbours and to the ends, at
+        two distances that must agree). The two integrals are computed independently, each checked as in
+        :class:`Integral`. Only the value of g enters at the ends and at the kinks. A kink that is not declared shows
+        in the gap, unless its mass vanishes against g."""
+        cf, cg = _Calls(f), _Calls(g, "g")
         ks = self._kinks(kinks)
-        xn, wn, xh, wh, method = self._rules(nodes, ks)
+        xn, wn, xh, wh, method, bad = self._rules(nodes, ks)
         en, hn = [], []
         for X in (xn, xh):
-            _, f1, h2 = _jets(f, X)
-            g0, g1, _ = _jets(g, X)
+            _, f1, h2 = _jets(cf, X)
+            g0, g1, _ = _jets(cg, X)
             en.append(0.5 * self._c(X) * f1 * g1)
             hn.append((self._a(X) * f1 + self._c(X) * h2) * g0)
-        ev = 2 * (len(xn) + len(xh))
-        E = _integral(en[0], wn, en[1], wh, method, ev, "energy")
-        H = _integral(hn[0], wn, hn[1], wh, method, ev, "interior part E[ℒf·g]")
-        B, msgs = 0.0, []
+        E = _integral(en[0], wn, en[1], wh, method, 0, "energy", bad)
+        H = _integral(hn[0], wn, hn[1], wh, method, 0, "interior part E[ℒf·g]", bad)
+        msgs = []
+        B = 0.0
         for k, sign in ((0, -0.5), (1, 0.5)):
-            if not self._regular[k]:
+            state, Q, _, detail = self._end_flux(cf, k)
+            if state == "not regular":
                 continue
             e = (self._law.low, self._law.high)[k]
-            try:
-                _, d1, _ = _jet(f, e)
-                g0 = _jet(g, e)[0]
-            except (DomainError, NonFiniteError, NonDifferentiableError) as exc:
-                msgs.append(f"f or g is not defined at the regular end {e!r} ({exc}): boundary part not computed")
+            if state == "unknown":
+                B = math.nan
+                msgs.append(f"boundary part not computed at {e!r}: {detail}")
                 continue
-            B += sign * self._w * self._pc_ends[k] * d1 * g0
+            try:
+                B += sign * Q * _value(cg, e)
+            except _UNDEFINED as exc:
+                B = math.nan
+                msgs.append(f"g is not defined at the regular end {e!r} ({exc}): boundary part not computed")
         J = 0.0
-        for xk in ks:
-            d = max(abs(xk), (self._law.high - self._law.low) if math.isfinite(self._law.high - self._law.low)
-                    else 1.0) * 2.0 ** -26
-            _, r1, r2 = _jet(f, xk + d)
-            _, l1, l2 = _jet(f, xk - d)
-            jump = (r1 - 2.0 * d * r2) - (l1 + 2.0 * d * l2)      # one-sided derivatives, first-order corrected
-            J += 0.5 * self._pc(xk) * jump * _jet(g, xk)[0]
+        l, h = self._law.low, self._law.high
+        for i, xk in enumerate(ks):
+            lo = ks[i - 1] if i else l
+            hi = ks[i + 1] if i + 1 < len(ks) else h
+            room = min(xk - lo, hi - xk)
+            span = (h - l) if math.isfinite(h - l) else 1.0
+            d = min(max(abs(xk), span) * 2.0 ** -26, 0.25 * room)
+            if not (xk - d < xk < xk + d and xk - d / 2 < xk < xk + d / 2):
+                J = math.nan
+                msgs.append(f"the kink at {xk!r} cannot be probed: its neighbours are too close in floating point")
+                continue
+            jumps, mag = [], 0.0
+            try:
+                for dd in (d, d / 2):
+                    _, r1, r2 = _jet(cf, xk + dd)
+                    _, l1, l2 = _jet(cf, xk - dd)
+                    jumps.append((r1 - 2.0 * dd * r2) - (l1 + 2.0 * dd * l2))
+                    mag = max(mag, abs(r1), abs(l1))
+            except _UNDEFINED as exc:
+                J = math.nan
+                msgs.append(f"f is not differentiable next to the kink at {xk!r} ({exc})")
+                continue
+            if abs(jumps[0] - jumps[1]) > 1e-6 * max(abs(jumps[1]), mag) + 64.0 * _U * mag:
+                J = math.nan
+                msgs.append(f"the jump of f′ at {xk!r} does not settle ({jumps[0]:.6g}, {jumps[1]:.6g}): another kink "
+                            "may be next to it")
+                continue
+            J += 0.5 * self._pc(xk) * jumps[1] * _value(cg, xk)
+        ev = cf.n + cg.n
+        E = Integral(E.value, E.error, E.method, ev, E.status, E.message)
+        H = Integral(H.value, H.error, H.method, ev, H.status, H.message)
         gap = E.value + H.value - B + J
-        scale = max(abs(E.value), abs(H.value), abs(B), abs(J))
+        scale = max(abs(v) for v in (E.value, H.value, B, J) if math.isfinite(v))
         if msgs or E.status != "checked" or H.status != "checked":
             status = "not established"
             msgs += [m for m in (E.message, H.message) if m]
@@ -880,24 +1085,23 @@ class ErrorStructure:
         """Compares a proposed drift b (a function of the point, vectorised or not) with the drift of the structure,
         a = (p c)′/(2p), at the nodes of the Gauss rule of the law: the largest gap, and ‖b − a‖ in L²(P) (checked
         with half the nodes)."""
-        if not callable(drift):
-            raise InputError("drift must be a callable")
-        xn, wn, xh, wh, method = self._rules(nodes, ())
+        cd = _Calls(drift, "drift")
+        xn, wn, xh, wh, method, bad = self._rules(nodes, ())
 
         def values(X):
             try:
-                b = np.asarray(drift(X), dtype=float)
+                b = np.asarray(cd(X), dtype=float)
             except Exception:   # noqa: BLE001 — a scalar function: called point by point below
                 b = None
             if b is None or b.shape != X.shape:
-                b = np.array([float(drift(float(x))) for x in X])
+                b = np.array([float(cd(float(x))) for x in X])
             if not np.all(np.isfinite(b)):
                 raise NonFiniteError("the proposed drift is not finite at some nodes")
             return b
 
         bn, bh = values(xn), values(xh)
         an, ah = self._a(xn), self._a(xh)
-        D = _integral((bn - an) ** 2, wn, (bh - ah) ** 2, wh, method, len(xn) + len(xh), "‖b − a‖²")
+        D = _integral((bn - an) ** 2, wn, (bh - ah) ** 2, wh, method, cd.n, "‖b − a‖²", bad)
         Na = math.sqrt(max(_fsum(wn * an * an), 0.0))
         Nb = math.sqrt(max(_fsum(wn * bn * bn), 0.0))
         l2 = math.sqrt(max(D.value, 0.0))
@@ -910,7 +1114,7 @@ class ErrorStructure:
         else:
             status = "differs"
         return DriftCheck(float(np.abs(bn - an)[i]), float(xn[i]), l2, (l2 / Na) if Na > 0 else None, err, status,
-                          len(xn) + len(xh), D.message)
+                          cd.n, D.message)
 
     # --- constructions ----------------------------------------------------------------------------------------------
     def scaled(self, weight) -> ErrorStructure:
@@ -919,9 +1123,12 @@ class ErrorStructure:
         w = _number(weight, "weight")
         if not w > 0.0:
             raise InputError("the weight must be positive")
+        nw = self._w * w
+        if not (math.isfinite(nw) and nw > 0.0):
+            raise InputError(f"the cumulated weight {self._w!r} × {w!r} is not representable")
         new = _rebuild(type(self), {k: getattr(self, k) for k in ErrorStructure.__slots__})
-        object.__setattr__(new, "_w", self._w * w)
-        object.__setattr__(new, "_weights", (self._w * w,))
+        object.__setattr__(new, "_w", nw)
+        object.__setattr__(new, "_weights", (nw,))
         return new
 
 
@@ -933,12 +1140,16 @@ class OrnsteinUhlenbeck(ErrorStructure):
 
     def semigroup(self, f, *, tau, at, nodes=None) -> float:
         """P_τ f(x), the semigroup of the structure: the Mehler formula of N(m, σ²) at the time τγ/σ² (times the
-        weight of :meth:`ErrorStructure.scaled`), computed by :func:`errorcalculus.limits.ou_semigroup` (Gauss–Hermite, checked with
-        half the nodes). ``f`` receives the points as an array."""
+        weight of :meth:`ErrorStructure.scaled`), computed by :func:`errorcalculus.limits.ou_semigroup` (Gauss–Hermite,
+        checked with half the nodes). ``f`` receives the points as an array. For the null form (γ = 0), P_τ = Id."""
         from . import limits as _lim
-        m, s, gam = self._extra
+        x = self._point(at)
         t = _lim._tau_of(tau)
-        return _lim.ou_semigroup(f, tau=t * ((self._w * gam) / (s * s)), at=at, mean=m, std=s, nodes=nodes)
+        if self._null:
+            v = _Calls(f)(np.array([x]))
+            return _finite(float(np.asarray(v, dtype=float).reshape(-1)[0]), "f", x)
+        m, s, k = self._extra
+        return _lim.ou_semigroup(f, tau=t * (self._w * k), at=x, mean=m, std=s, nodes=nodes)
 
 
 # ======================================================================================================================
@@ -960,9 +1171,7 @@ _HAMZA = ("p and c continuous, p > 0 inside (Hamza's criterion: Bouleau 2003, Pr
           "p. 46–47)")
 
 
-def _gamma_arg(gamma, default):
-    if gamma is None:
-        return default
+def _gamma_arg(gamma):
     g = _number(gamma, "gamma")
     if g < 0.0:
         raise StructureError("Γ[I] = gamma must be non-negative (an error variance)")
@@ -971,7 +1180,6 @@ def _gamma_arg(gamma, default):
 
 def _warn_null(g, what):
     if g == 0.0:
-        import warnings
         warnings.warn(f"{what}: Γ ≡ 0 on a diffuse law is admitted (the null form), but no error is carried",
                       StructureWarning, stacklevel=3)
 
@@ -985,20 +1193,28 @@ def ornstein_uhlenbeck(*, mean=0.0, std=1.0, gamma=None) -> OrnsteinUhlenbeck:
     s = _number(std, "std")
     if s < 0.0:
         raise InputError("std must be non-negative")
-    gam = _gamma_arg(gamma, s * s)
+    gam = None if gamma is None else _gamma_arg(gamma)
     if s == 0.0:
-        if gam > 0.0:
+        if gam is not None and gam > 0.0:
             raise StructureError("a Dirac law with Γ ≠ 0 is not an error structure (Bouleau 2003, Remark V.1, p. 74: "
                                  "an erroneous quantity is random)")
         raise StructureError("a Dirac law (with Γ = 0) is admissible, but laws with atoms are outside the perimeter "
                              "of this version")
+    if gam is None:
+        gam, k = s * s, 1.0
+        if not (math.isfinite(gam) and gam > 0.0):
+            raise InputError(f"std² = Γ[I] is not representable for std = {s!r}: rescale the variable")
+    else:
+        k = (gam / s) / s
+        if not math.isfinite(k) or (gam > 0.0 and k == 0.0):
+            raise InputError(f"γ/σ² is not representable for gamma = {gam!r}, std = {s!r}: rescale the variable")
     _warn_null(gam, "ornstein_uhlenbeck")
     indom = Assumption("coordinates_in_domain", "by construction", "Bouleau 2003, Example III.2, p. 34",
                        detail="I ∈ L², I″ − (x − m) I′/σ² ∈ L²")
-    return OrnsteinUhlenbeck._make(law=_Normal(m, s), coef=_OUCoef(m, gam, gam / (s * s)), regular=(False, False),
+    return OrnsteinUhlenbeck._make(law=_Normal(m, s), coef=_OUCoef(m, gam, k), regular=(False, False),
                                    pc_ends=(None, None), name="ornstein_uhlenbeck",
                                    assumptions=_common("Bouleau 2003, Example III.2, p. 34 (Chapter II)", indom),
-                                   extra=(m, s, gam))
+                                   extra=(m, s, k), null=gam == 0.0)
 
 
 def uniform(low, high, *, gamma=None) -> ErrorStructure:
@@ -1020,6 +1236,8 @@ def uniform(low, high, *, gamma=None) -> ErrorStructure:
                          "same law and different biases")
     if not h > l:
         raise StructureError("the support is empty: high must be larger than low")
+    if not (math.isfinite(h - l) and 1.0 / (h - l) > 0.0):
+        raise InputError("the width high − low is not representable: rescale the variable")
     law = _Uniform(l, h)
     if isinstance(gamma, str):
         if gamma != "no_boundary":
@@ -1029,16 +1247,19 @@ def uniform(low, high, *, gamma=None) -> ErrorStructure:
         return ErrorStructure._make(law=law, coef=_NoBoundaryCoef(l, h), regular=(False, False), pc_ends=(0.0, 0.0),
                                     name="uniform without border terms",
                                     assumptions=_common("Bouleau 2003, § VI.1.1, p. 93–95", indom))
-    g = _gamma_arg(gamma, None)
+    g = _gamma_arg(gamma)
     _warn_null(g, "uniform")
     pc = g / (h - l)
+    if g > 0.0 and not (math.isfinite(pc) and pc > 0.0):
+        raise InputError("gamma/(high − low) is not representable: rescale the variable")
     if g > 0.0:
         indom = Assumption("coordinates_in_domain", "refuted", "Bouleau 2003, Example III.3 and Remark III.5, p. 34–36",
                            detail=f"the flux p·c·I′ = {pc:.6g} at both ends, which are regular")
     else:
         indom = Assumption("coordinates_in_domain", "by construction", "null form")
     return ErrorStructure._make(law=law, coef=_ConstCoef(g), regular=(g > 0.0, g > 0.0), pc_ends=(pc, pc),
-                                name="uniform", assumptions=_common("Bouleau 2003, Example III.3, p. 34", indom))
+                                name="uniform", assumptions=_common("Bouleau 2003, Example III.3, p. 34", indom),
+                                null=g == 0.0)
 
 
 def jacobi(a, b) -> ErrorStructure:
@@ -1077,12 +1298,15 @@ def multiplicative(law, *, alpha, shape=None, scale=1.0) -> ErrorStructure:
     if not th > 0.0:
         raise InputError("scale must be positive")
     al = _number(alpha, "alpha")
+    al2 = al * al
+    if al != 0.0 and not (math.isfinite(al2) and al2 > 0.0):
+        raise InputError("alpha² is not representable")
     _warn_null(al, "multiplicative")
     indom = Assumption("coordinates_in_domain", "by construction", "ends not regular; a(x) polynomial, in L²",
                        detail="Bouleau 2003, § VII.1.1 d), p. 140")
-    return ErrorStructure._make(law=_Gamma(k, th), coef=_GammaCoef(al * al, k, th), regular=(False, False),
+    return ErrorStructure._make(law=_Gamma(k, th), coef=_GammaCoef(al2, k, th), regular=(False, False),
                                 pc_ends=(0.0, None), name=f"multiplicative({law})",
-                                assumptions=_common(_HAMZA, indom))
+                                assumptions=_common(_HAMZA, indom), null=al == 0.0)
 
 
 def lognormal(*, s0, sigma, r, t) -> ErrorStructure:
@@ -1090,7 +1314,7 @@ def lognormal(*, s0, sigma, r, t) -> ErrorStructure:
     Ornstein–Uhlenbeck structure (N(0, t), Γ[I] = 1) — built as ``ornstein_uhlenbeck(std=√t).scaled(1/t)``, whose
     weight 1/t is kept in :attr:`ErrorStructure.weights` — by x ↦ s₀ exp(σx + (r − σ²/2)t). Γ[I](y) = σ²y² and
     A[I](y) = (y/2)(σ²/2 + r − log(y/s₀)/t) (p. 140 e)); the domain of the generator is transported (f is in it when
-    f∘φ is in that of the source). σ = 0 (a Dirac law) is refused."""
+    f∘φ is in that of the source). The coefficients have the limit 0 at y = 0. σ = 0 (a Dirac law) is refused."""
     a0, sg, rr, tt = _number(s0, "s0"), _number(sigma, "sigma"), _number(r, "r"), _number(t, "t")
     if not (a0 > 0.0 and tt > 0.0):
         raise InputError("s0 and t must be positive")
@@ -1099,10 +1323,13 @@ def lognormal(*, s0, sigma, r, t) -> ErrorStructure:
                              "version")
     src = ornstein_uhlenbeck(std=math.sqrt(tt)).scaled(1.0 / tt)
     sg = abs(sg)                                           # the law and Γ depend on σ² only (the source is symmetric)
-    law = _ExpImage(src._law, a0, sg, (rr - sg * sg / 2.0) * tt)
+    beta = (rr - sg * sg / 2.0) * tt
+    if not math.isfinite(beta):
+        raise InputError("(r − σ²/2)t is not representable")
+    law = _ExpImage(src._law, a0, sg, beta)
     coef = _ExpImageCoef(src._coef, law)                   # the weight 1/t of the source is the structure's weight
     indom = Assumption("coordinates_in_domain", "by construction", "Bouleau 2003, § VII.1.1 e), p. 140",
                        detail="the ends 0 and ∞ are not regular")
-    return ErrorStructure._make(law=law, coef=coef, regular=(False, False), pc_ends=(None, None),
+    return ErrorStructure._make(law=law, coef=coef, regular=(False, False), pc_ends=(0.0, None),
                                 name="lognormal", weight=src._w,
                                 assumptions=_common("image of the Ornstein–Uhlenbeck structure (p. 140 a))", indom))
