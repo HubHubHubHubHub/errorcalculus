@@ -262,7 +262,7 @@ class _Beta:
         self.pieces = self.a >= 1.0 and self.b >= 1.0         # bounded density: a composite rule is accurate
         self.logB = math.lgamma(self.a) + math.lgamma(self.b) - math.lgamma(self.a + self.b)
         s = self.a + self.b
-        self.moment_exact = self.a * self.b / (s * (s + 1.0))  # E[x(1 − x)]
+        self.moment_exact = (self.a / s) * (self.b / (s + 1.0))  # E[x(1 − x)], ratios first (no underflow)
 
     def moment_fn(self, x):
         return x * (1.0 - x)
@@ -287,9 +287,9 @@ class _Beta:
         s = 2.0 * (k - 1.0) + ab                       # 2k + α + β
         diag = np.empty(n)
         diag[0] = (a - b) / ab
-        diag[1:] = (a - b) * (ab - 2.0) / (s * (s + 2.0))
+        diag[1:] = ((a - b) / s) * ((ab - 2.0) / (s + 2.0))
         off2 = np.empty(n - 1)
-        off2[0] = 4.0 * a * b / (ab * ab * (ab + 1.0))
+        off2[0] = 4.0 * (a / ab) * (b / ab) / (ab + 1.0)
         j = np.arange(2, n, dtype=float)
         sj = 2.0 * (j - 1.0) + ab
         off2[1:] = 4.0 * j * (j - 1.0 + b) * (j - 1.0 + a) * (j - 2.0 + ab) / (sj * sj * (sj + 1.0) * (sj - 1.0))
@@ -709,7 +709,8 @@ class ErrorStructure:
         """p(x) (at a finite end of the support, its value or its limit, possibly 0 or infinite)."""
         x = self._point(at)
         with np.errstate(all="ignore"):
-            return float(self._law.density(x))
+            v = float(self._law.density(x))
+        return _finite(v, "p", x) if self._interior(x) else v
 
     def log_density(self, *, at) -> float:
         """log p(x) (at a finite end, possibly infinite)."""
@@ -795,6 +796,10 @@ class ErrorStructure:
                                  "end, and the pieces would need a weighted rule)")
             xn, wn = self._law.piece_rule(kinks, _PANEL)
             xh, wh = self._law.piece_rule(kinks, _PANEL // 2, wide=True)
+            ka = np.asarray(kinks, dtype=float)
+            if np.any(np.isin(xn, ka)) or np.any(np.isin(xh, ka)):
+                raise InputError("kinks are too close to one another (or to an end) for the composite rule: a node "
+                                 "falls on a kink in floating point; merge them or rescale the variable")
             method = f"composite Gauss–Legendre between the kinks, {_PANEL} nodes per panel ({len(xn)})"
         else:
             n = _NODES if nodes is None else int(nodes)
@@ -842,9 +847,10 @@ class ErrorStructure:
         return _integral(vals[0], wn, vals[1], wh, method, cf.n + (cg.n if cg else 0), "energy", bad)
 
     def _end_flux(self, f, k, f1max=0.0):
-        """The flux at the end k (0: low, 1: high): (state, Q, scale, detail), state "not regular", "known" or
-        "unknown" (internal). The flux is the product of the limit of p c and of f′(e) when f′(e) is finite, otherwise
-        the limit of p c f′ along points tending to e, accepted only when its differences shrink geometrically."""
+        """The flux at the end k (0: low, 1: high): (state, Q, scale, detail), state "not regular", "known",
+        "estimated" or "unknown" (internal). The flux is the product of the limit of p c and of f′(e) when f′(e) is
+        finite ("known"); otherwise the limit of p c f′ along points tending to e, accepted only when its differences
+        shrink geometrically: 0 ("known") or a non-zero value ("estimated", never a proof)."""
         e = (self._law.low, self._law.high)[k]
         if not self._regular[k]:
             why = "infinite end" if not math.isfinite(e) else "∫ dx/(p c) = ∞ near it"
@@ -884,7 +890,8 @@ class ErrorStructure:
             if abs(L) <= 1e-8 * big:
                 return "known", 0.0, big, f"p·c·f′ → 0 at {e!r}"
             if abs(L) >= _REFUTE * big:
-                return "known", L, big, f"p·c·f′ tends to {L:.6g} at {e!r}"
+                return "estimated", L, big, (f"p·c·f′ seems to tend to {L:.6g} at {e!r} (a limit along points cannot "
+                                             "tell a constant from a slow decay such as x^ε: not a proof)")
             return "unknown", None, big, f"p·c·f′ tends to a small limit {L:.3g} at {e!r}, neither 0 nor clearly not"
         if abs(q[-1]) <= _FLUX_TOL * big and abs(q[-1]) <= abs(q[-2]) <= abs(q[-3]):
             return "known", 0.0, big, f"p·c·f′ → 0 at {e!r}"
@@ -896,7 +903,7 @@ class ErrorStructure:
         if state == "not regular":
             return Assumption(name, "by construction", "end that is not regular: the flux condition follows from "
                               "f ∈ L², ℰ[f] < ∞ and ℒf ∈ L²", None, detail)
-        if state == "unknown":
+        if state in ("unknown", "estimated"):
             return Assumption(name, "not established", "flux p·c·f′ at a regular end", None, detail)
         if Q == 0.0 or abs(Q) <= _FLUX_TOL * scale:
             return Assumption(name, "checked", "flux p·c·f′ at a regular end", None, detail)
@@ -919,14 +926,58 @@ class ErrorStructure:
                         ("finite_energy", "bias_in_L2", "no_interior_singular_part", "flux_low", "flux_high")]
         return DomainCheck(tuple(conds), c0.status, cf.n, "" if c0.status == "checked" else f"in_L2: {c0.detail}")
 
+    def _find_kink(self, f, X, jet):
+        """A jump of f′ between the nodes X, located by bisection: (x, [f′]) or None (internal). Between two points, the
+        gap f′(v) − f′(u) − ∫f″ (trapezoid) is the jump of f′ in [u, v] plus a term that shrinks with v − u for a C²
+        function; the half with the larger gap is kept, down to adjacent floating-point numbers. A jump below 1e-6 of
+        the largest |f′| at the nodes is not looked for."""
+        _, d1, h2 = jet
+        order = np.argsort(X)
+        X, d1, h2 = X[order], d1[order], h2[order]
+        scale = float(np.max(np.abs(d1)))
+        if scale == 0.0:
+            return None
+        tol = 1e-6 * scale
+        gaps = np.abs(np.diff(d1) - (h2[:-1] + h2[1:]) * np.diff(X))
+        for i in np.argsort(gaps)[::-1][:3]:
+            if not gaps[i] > tol:
+                break
+            u, v = float(X[i]), float(X[i + 1])
+            fu, hu, fv, hv = float(d1[i]), float(h2[i]), float(d1[i + 1]), float(h2[i + 1])
+            while True:
+                m = 0.5 * (u + v)
+                if not u < m < v:
+                    jump = fv - fu
+                    if abs(jump) > tol:
+                        return m, jump
+                    break
+                try:
+                    _, fm, hm = _jet(f, m)
+                except _UNDEFINED:
+                    # f is not differentiable at m itself: the gap of [u, v], kept through the bisection, is the jump
+                    jump = fv - fu - (hu + hv) * (v - u)
+                    if abs(jump) > tol:
+                        return m, jump
+                    break
+                gl = abs(fm - fu - (hu + hm) * (m - u))
+                gr = abs(fv - fm - (hm + hv) * (v - m))
+                if max(gl, gr) <= tol:
+                    break
+                if gl >= gr:
+                    v, fv, hv = m, fm, hm
+                else:
+                    u, fu, hu = m, fm, hm
+        return None
+
     def domain(self, f, *, nodes=None) -> DomainCheck:
         """Checks numerically whether f is in the domain of the generator, condition by condition: f ∈ L²(P),
         ℰ[f] < ∞, ℒf ∈ L²(P) (Gauss rule of the law, checked with half the nodes, on f scaled to its largest value at
-        the nodes, so that no square underflows), no interior singular part (the weak identity −ℰ(f, g) = E[ℒf·g] − B
-        holds for g = 1 and g = the centred coordinate), zero flux p c f′ at each regular end (product of the limit of
-        p c and of f′ at the end, or the limit of p c f′ along points tending to it, accepted only when it settles
-        geometrically). A kink of f whose mass vanishes against both test functions is not seen. "checked" is a
-        numerical check, not a proof; "not established" means that a check did not conclude."""
+        the nodes, values and derivatives apart, so that no square underflows), no interior singular part (the weak identity −ℰ(f, g) = E[ℒf·g] − B
+        holds for g = 1 and g = the centred coordinate; it is refuted only when a jump of f′ is located by bisection),
+        zero flux p c f′ at each regular end (product of the limit of p c and of f′ at the end; a limit of p c f′
+        along points tending to the end shows a zero flux, but a non-zero limit so found is "not established", since it
+        cannot be told from a slow decay). "checked" is a numerical check, not a proof; "not established" means that a
+        check did not conclude."""
         if self._null:
             return self._domain_null(f, nodes)
         cf = _Calls(f)
@@ -943,23 +994,28 @@ class ErrorStructure:
         if J is not None:
             (f0n, f1n, h2n), (f0h, f1h, h2h) = J
             f1max = float(max(np.max(np.abs(f1n)), np.max(np.abs(f1h))))
-            S = max(float(np.max(np.abs(np.concatenate(J[0] + J[1])))), 0.0) or 1.0
-            f0n, f1n, h2n, f0h, f1h, h2h = (v / S for v in (f0n, f1n, h2n, f0h, f1h, h2h))
+            # derivatives scaled apart from the values: a large constant in f must not flush f′ to zero
+            S = float(max(np.max(np.abs(f1n)), np.max(np.abs(h2n)), np.max(np.abs(f1h)), np.max(np.abs(h2h)))) or 1.0
+            f1n, h2n, f1h, h2h = (v / S for v in (f1n, h2n, f1h, h2h))
             cn, ch = self._c(xn), self._c(xh)
             Ln = self._a(xn) * f1n + cn * h2n
             Lh = self._a(xh) * f1h + ch * h2h
-            integrals_ok = True
             for nm, (hn, hh) in (("in_L2", _scaled_squares(f0n, f0h)),
                                  ("finite_energy", tuple(0.5 * c * v for c, v in zip((cn, ch),
                                                                                     _scaled_squares(f1n, f1h)))),
                                  ("bias_in_L2", _scaled_squares(Ln, Lh))):
                 I = _integral(hn, wn, hh, wh, method, cf.n, nm, bad)
-                integrals_ok &= I.status == "checked"
                 conds.append(Assumption(nm, I.status, f"{method}, checked with half the nodes", I.error,
                                         I.message or "the rule and its check agree (f scaled to its largest value)"))
         ends = [self._end_flux(cf, k, f1max) for k in (0, 1)]
         if J is not None:
-            if any(e[0] == "unknown" for e in ends):
+            kink = self._find_kink(cf, xn, J[0])
+            if kink is not None:
+                xk, jump = kink
+                conds.append(Assumption("no_interior_singular_part", "refuted", "a jump of f′ located by bisection",
+                                        None, f"f′ jumps by {jump:.6g} at x ≈ {xk:.6g}: the weak bias has the mass "
+                                        f"½·p·c·[f′] = {0.5 * self._pc(xk) * jump:.6g} there"))
+            elif any(e[0] in ("unknown", "estimated") for e in ends):
                 conds.append(Assumption("no_interior_singular_part", "not established", "weak identity", None,
                                         "the flux at a regular end is not established"))
             elif bad:
@@ -980,18 +1036,14 @@ class ErrorStructure:
                     rh = _fsum(wh * th[0]) + _fsum(wh * th[1]) - Bg
                     sc = _fsum(np.abs(wn * tn[0])) + _fsum(np.abs(wn * tn[1])) + abs(Bg)
                     rnd = 2.0 * _U * sc * len(xn) ** 0.5
-                    if abs(rn) <= _GAP_TOL * sc + 4.0 * rnd and abs(rh) <= _QUAD_TOL * sc + 4.0 * rnd:
-                        st_ = "checked"
-                    elif integrals_ok and abs(rn) > _REFUTE * sc and abs(rn - rh) <= 0.1 * abs(rn):
-                        st_ = "refuted"
-                    else:
-                        st_ = "not established"
+                    ok = abs(rn) <= _GAP_TOL * sc + 4.0 * rnd and abs(rh) <= _QUAD_TOL * sc + 4.0 * rnd
+                    st_ = "checked" if ok else "not established"
                     if worst is None or _GRAVITY[st_] > _GRAVITY[worst[0]]:
                         worst = (st_, rn, sc)
                 st_, rn, sc = worst
                 detail = (f"relative residual of the weak identity {abs(rn) / max(sc, 1e-300):.3g}"
-                          + ("" if st_ == "checked" else ": f may have a kink (its derivative jumps), or ℒf may not "
-                             "converge"))
+                          + ("" if st_ == "checked" else ": no jump of f′ was located; the rule may miss a thin layer "
+                             "of f, or ℒf may not converge (a residual alone does not show a kink)"))
                 conds.append(Assumption("no_interior_singular_part", st_, "weak identity for g = 1 and g = x − E[x]",
                                         abs(rn) / max(sc, 1e-300), detail))
         conds.extend(self._flux_condition(e, nm) for e, nm in zip(ends, ("flux_low", "flux_high")))
@@ -1030,6 +1082,8 @@ class ErrorStructure:
                 B = math.nan
                 msgs.append(f"boundary part not computed at {e!r}: {detail}")
                 continue
+            if state == "estimated":
+                msgs.append(f"boundary part from an estimated limit: {detail}")
             try:
                 B += sign * Q * _value(cg, e)
             except _UNDEFINED as exc:
@@ -1146,8 +1200,15 @@ class OrnsteinUhlenbeck(ErrorStructure):
         x = self._point(at)
         t = _lim._tau_of(tau)
         if self._null:
-            v = _Calls(f)(np.array([x]))
-            return _finite(float(np.asarray(v, dtype=float).reshape(-1)[0]), "f", x)
+            if nodes is not None and (isinstance(nodes, bool) or not isinstance(nodes, numbers.Integral) or nodes < 2):
+                raise InputError("nodes must be an integer of at least 2 (per coordinate)")
+            try:
+                v = np.asarray(_Calls(f)(np.array([x])), dtype=float)
+            except (TypeError, ValueError) as exc:
+                raise InputError("f must return real numbers") from exc
+            if v.shape not in ((), (1,)):
+                raise InputError(f"f must return one value per point (shape (1,), got {v.shape})")
+            return _finite(float(v.reshape(-1)[0]), "f", x)
         m, s, k = self._extra
         return _lim.ou_semigroup(f, tau=t * (self._w * k), at=x, mean=m, std=s, nodes=nodes)
 

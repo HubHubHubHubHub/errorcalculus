@@ -45,9 +45,49 @@ def test_a_slowly_vanishing_flux_is_not_refuted():
     assert chk.status != "refuted"
 
 
-def test_the_flux_of_sqrt_is_still_refuted():
+def test_a_limit_of_the_flux_is_reported_not_refuted():
+    """√x under Beta(½, 1): Q = (1 − x)/4 → ¼ at the regular end 0, so √x is not in the domain; but a limit taken along
+    points cannot tell a constant from a slow decay x^ε, so the condition is "not established" (with the estimate),
+    and bias refuses."""
     chk = st.jacobi(0.5, 1.0).domain(ec.sqrt)
-    assert {a.name: a.status for a in chk.conditions}["flux_low"] == "refuted"
+    c = {a.name: a for a in chk.conditions}["flux_low"]
+    assert c.status == "not established" and "0.25" in c.detail
+    with pytest.raises(st.BoundaryError):
+        st.jacobi(0.5, 1.0).bias(ec.sqrt, at=0.2)
+
+
+@pytest.mark.parametrize("a,q", [(1e-7, 1 - 2e-8), (1e-12, 1 - 2e-13)])
+def test_slow_decays_are_never_refuted(a, q):
+    """Q = a q x^{a+q−1}(1 − x) → 0 and ℒf ∈ L² (a + q − 1 > 0, a + 2q − 2 > 0)."""
+    assert st.jacobi(a, 1.0).domain(lambda x: x ** q).status != "refuted"
+
+
+def test_a_thin_layer_is_not_a_kink():
+    """f = √(x + δ), δ = 1e-10, under Beta(½, 1): f is C^∞ on [0, 1], Q = √x(1 − x)/(4√(x + δ)) → 0 at both ends,
+    f, f′, ℒf bounded: f is in the domain; the rule misses the layer, which must not refute it."""
+    assert st.jacobi(0.5, 1.0).domain(lambda x: ec.sqrt(x + 1e-10)).status != "refuted"
+
+
+@pytest.mark.parametrize("f", [lambda x: abs(x - 0.3), lambda x: x * x])
+def test_a_large_constant_changes_no_verdict(f):
+    """Adding a constant changes neither f′ nor the domain."""
+    a = {c.name: c.status for c in O.domain(f).conditions}
+    b = {c.name: c.status for c in O.domain(lambda x: 1e150 + f(x)).conditions}
+    assert a == b
+
+
+def test_a_tiny_kink_under_a_huge_constant_is_not_checked():
+    """f = 1e150 + 1e-200|x − 0.3|: f′ jumps by 2e-200 at 0.3 (mass 1e-200 p(0.3) ≠ 0): not in the domain."""
+    f = lambda x: 1e150 + 1e-200 * abs(x - 0.3)
+    assert O.domain(f).status != "checked"
+    with pytest.raises(st.BoundaryError):
+        O.bias(f, at=1.0)
+
+
+def test_an_interior_kink_is_located_and_refuted():
+    chk = O.domain(lambda x: abs(x - 0.3))
+    c = {a.name: a for a in chk.conditions}["no_interior_singular_part"]
+    assert c.status == "refuted" and "0.3" in c.detail
 
 
 def test_an_undecided_membership_is_not_called_a_measure():
@@ -103,6 +143,15 @@ def test_the_boundary_part_takes_the_limit_of_the_flux():
 
 
 # --- the semigroup with a mean ------------------------------------------------------------------------------------
+@pytest.mark.parametrize("m,s,x,exact", [
+    (1.0, 1.0, 1e16, 1.0 + math.exp(-50) * (1e16 - 1.0)),    # m + e^{−τ/2}(x − m), τ = 100
+    (0.0, 2.0, 1e16, math.exp(-50) * 1e16),
+])
+def test_mehler_at_long_times(m, s, x, exact):
+    v = lim.ou_semigroup(lambda z: z, tau=100.0, at=x, mean=m, std=s)
+    assert v == pytest.approx(exact, rel=1e-12)
+
+
 def test_mehler_with_a_large_mean_and_a_small_time():
     """f(x) = x: P_τ f(x) = x + (1 − e^{−τ/2})(m − x) = 1 + 5e-21 (1e16 − 1)."""
     v = lim.ou_semigroup(lambda z: z, tau=1e-20, at=1.0, mean=1e16, std=1.0)
@@ -205,3 +254,43 @@ def test_evaluations_of_check_drift(vectorised):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         assert U.check_drift(c).evaluations == c.n
+
+
+# --- after the second review --------------------------------------------------------------------------------------
+def test_an_infinite_density_inside_raises():
+    """N(0, (1e-310)²): p(0) = 1/(√(2π)·1e-310) overflows; log p(0) is representable."""
+    with pytest.warns(st.StructureWarning):
+        S = st.ornstein_uhlenbeck(std=1e-310, gamma=0.0)
+    with pytest.raises(ec.NonFiniteError):
+        S.density(at=0.0)
+    assert math.isfinite(S.log_density(at=0.0))
+
+
+def test_tiny_jacobi_parameters_do_not_divide_by_zero():
+    """Beta(a, a), a = 1e-200: ℰ[I] = a/(4(2a + 1)) ≈ 2.5e-201 (representable)."""
+    E = st.jacobi(1e-200, 1e-200).energy(lambda x: x)
+    assert E.status == "not established" or E.value == pytest.approx(2.5e-201, rel=1e-6)
+
+
+@pytest.mark.parametrize("kw,f", [
+    ({"nodes": "invalid"}, lambda x: x * x),
+    ({}, lambda x: np.array([1.0, 2.0])),
+    ({}, lambda x: np.array([])),
+    ({}, lambda x: "abc"),
+])
+def test_the_identity_semigroup_checks_its_arguments(kw, f):
+    with pytest.warns(st.StructureWarning):
+        Z = st.ornstein_uhlenbeck(gamma=0.0)
+    with pytest.raises(ec.InputError):
+        Z.semigroup(f, tau=1.0, at=2.0, **kw)
+
+
+def test_kinks_closer_than_the_rule_can_resolve():
+    """Two kinks 1e-14 apart: the rule cannot keep its nodes inside the piece; a named refusal or an undecided check,
+    never an error of the engine."""
+    d = 1e-14
+    try:
+        c = U.check_generator(lambda x: abs(x - 0.5) - abs(x - (0.5 + d)), lambda x: x, kinks=(0.5, 0.5 + d))
+    except ec.InputError:
+        return
+    assert c.status in ("identity holds", "not established")

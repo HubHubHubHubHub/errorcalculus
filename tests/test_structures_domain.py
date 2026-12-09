@@ -78,13 +78,14 @@ def test_ou_refuses_an_interior_kink():
 
 def test_jacobi_flux_is_the_limit_of_the_product():
     """Beta(½, 1), Γ[I] = x(1 − x): p c = √x(1 − x)/2 → 0. f = I: flux 0 although p(0) = ∞, A[I] = ¼ − 3x/4.
-    f = √x: p c f′ = (1 − x)/4 → ¼ at 0 (regular end, since a = ½ < 1): not in 𝒟A."""
+    f = √x: p c f′ = (1 − x)/4 → ¼ at 0 (regular end, since a = ½ < 1): not in 𝒟A; a limit along points is reported
+    ("not established", with the estimate ¼), not refuted, and bias refuses."""
     J = st.jacobi(0.5, 1.0)
     assert J.bias(lambda x: x, at=0.2) == pytest.approx(0.25 - 0.75 * 0.2, rel=1e-15, abs=0)
     s = statuses(J.domain(lambda x: x))
     assert s["flux_low"] == "checked" and s["flux_high"] == "by construction"   # b = 1: 1 is not regular
     chk = J.domain(ec.sqrt)
-    assert statuses(chk)["flux_low"] == "refuted" and chk.status == "refuted"
+    assert statuses(chk)["flux_low"] == "not established" and chk.status == "not established"
     with pytest.raises(st.BoundaryError) as e:
         J.bias(ec.sqrt, at=0.2)
     assert "0.25" in str(e.value)

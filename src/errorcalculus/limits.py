@@ -3659,8 +3659,8 @@ def ou_semigroup(f, *, tau, at, mean=0.0, std=1.0, nodes=None) -> float:
 
     With ``mean`` m and ``std`` σ (numbers, or vectors of the dimension of ``at``; σ > 0), the semigroup of the
     normal law N(m, σ²) with independent coordinates and Γ[xᵢ] = σᵢ²: P_τ f(x) = E f(m + e^{−τ/2}(x − m) +
-    σ√(1 − e^{−τ}) Z), with the points written x + (1 − e^{−τ/2})(m − x) + σ√(1 − e^{−τ}) Z (no cancellation when m
-    is large beside x − m) and the same rule and check. The defaults (0 and 1) take the reduced path itself,
+    σ√(1 − e^{−τ}) Z), with the centre written x + (1 − e^{−τ/2})(m − x) when e^{−τ/2} ≥ ½ and m + e^{−τ/2}(x − m)
+    otherwise (no cancellation at short or long times), and the same rule and check. The defaults (0 and 1) take the reduced path itself,
     unchanged."""
     if not callable(f):
         raise InputError("f must be a callable")
@@ -3690,7 +3690,9 @@ def ou_semigroup(f, *, tau, at, mean=0.0, std=1.0, nodes=None) -> float:
         Z, W = Law.normal(dim=d).nodes(k)
         with np.errstate(all="ignore"):
             if affine:
-                Xt = (x + (-math.expm1(-0.5 * t)) * (m_ - x))[:, None] + (sd_ * math.sqrt(-math.expm1(-t)))[:, None] * Z
+                al = -math.expm1(-0.5 * t)                  # 1 − e^{−τ/2}
+                centre = x + al * (m_ - x) if al <= 0.5 else m_ + math.exp(-0.5 * t) * (x - m_)
+                Xt = centre[:, None] + (sd_ * math.sqrt(-math.expm1(-t)))[:, None] * Z
             else:
                 Xt = math.exp(-0.5 * t) * x[:, None] + math.sqrt(-math.expm1(-t)) * Z
             v = _call(f, _layout(Xt, d), W.size, True, None, offer=False)
