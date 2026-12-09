@@ -30,7 +30,7 @@ def test_a_bump_between_the_probes_is_seen():
         S = st.ErrorStructure.from_density(q, lambda x: 1 + 0 * x, support=(1.0, 2.0))
     except ec.StructureError:
         return
-    assert S.density(at=1.5) == pytest.approx(0.5, rel=1e-9, abs=0)
+    assert S.density(at=1.5) == pytest.approx(0.5, rel=1e-10, abs=0)
 
 
 def test_a_step_inside_the_band_is_read():
@@ -84,7 +84,7 @@ def test_small_u_inverted_relatively(b):
     relative (z = u^(1/b) exactly)."""
     law = _build(lambda x: b * x ** (b - 1), (0.0, 1.0), normalize=False)
     u = np.array([v for v in (9 * 2.0 ** -53, 9e-15, 1e-13, 1e-12, 1e-9, 1e-6, 1e-3)
-                  if v >= 10 * 2.2250738585072014e-308 ** b])          # u^(1/b) a normal float
+                  if v ** (1 / b) >= 1e3 * 2.2250738585072014e-308])     # the quantile u^(1/b) a normal float
     z = law.sample(_Fixed(u), u.size)
     assert float(np.max(np.abs(z ** b - u) / u)) < 1e-12
     z = law.sample(np.random.default_rng(741), 20000)
@@ -127,7 +127,7 @@ def test_pickles_of_the_first_format():
     """The first format kept the weights of the product, relative to the factors' own (here 5 × 3 = 15)."""
     P = st._rebuild_product((O.scaled(3.0),), (5.0,), ("f0",))
     assert P.weights == (15.0,)
-    assert float(P.diffusion(at=(1.0,))[0, 0]) == pytest.approx(15.0, rel=1e-15)
+    assert float(P.diffusion(at=(1.0,))[0, 0]) == pytest.approx(15.0, rel=1e-15, abs=0)
     Q = pickle.loads(pickle.dumps(st.product(O.scaled(3.0), weights=(5.0,))))
     assert Q.weights == (15.0,)
 

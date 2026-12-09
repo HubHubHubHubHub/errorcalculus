@@ -764,7 +764,10 @@ def _value(f, x) -> float:
 def _number(v, name) -> float:
     if isinstance(v, bool) or not isinstance(v, numbers.Real):
         raise InputError(f"{name} must be a real number")
-    v = float(v)
+    try:
+        v = float(v)
+    except OverflowError as exc:
+        raise InputError(f"{name} must be finite (it is beyond the floats)") from exc
     if not math.isfinite(v):
         raise InputError(f"{name} must be finite")
     return v
@@ -913,7 +916,10 @@ class ErrorStructure:
     def _point(self, at, *, interior=False) -> float:
         if isinstance(at, bool) or not isinstance(at, numbers.Real):
             raise InputError("at must be a real number (this structure has dimension 1)")
-        x = float(at)
+        try:
+            x = float(at)
+        except OverflowError as exc:
+            raise InputError("at must be finite (it is beyond the floats)") from exc
         l, h = self._law.low, self._law.high
         if not math.isfinite(x):
             raise InputError("at must be finite")
@@ -1095,7 +1101,9 @@ class ErrorStructure:
         (sampling, default 10 000); ``seed``: sampling only. ``nodes`` and ``budget`` exclude each other."""
         cf = _Calls(f)
         cg = None if g is None else _Calls(g, "g")
-        mode, nodes, N = _energy_args(method, budget, seed, nodes)
+        half = budget is not None and g is f and method != "sampling" and not isinstance(budget, bool) and \
+            isinstance(budget, numbers.Integral) and budget >= 1
+        mode, nodes, N = _energy_args(method, max(1, budget // 2) if half else budget, seed, nodes)
         if mode == "sampling":
             if tuple(kinks):
                 raise InputError("kinks do not enter the sampled energy")
