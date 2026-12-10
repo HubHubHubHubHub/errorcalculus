@@ -42,14 +42,19 @@ The numerical results of layers 1 and 2 are unchanged, bit for bit, with the def
   2003, § IV.1): a diffeomorphism onto a box (in dimension 1 the support is the image of the ends; in dimension ≥ 2 it
   is declared; the domain transported), or finitely many inverse branches with the support declared (Γ averaged over
   the branches, the bias when f∘X is in the domain of the source, an inclusion only); the inverse and the branches are
-  checked at the nodes of the source, and again at each point asked (`TransportError`); the Jacobian is read by its
-  logarithm. `image(matrix, shift=b)` gives the affine image of an
-  Ornstein–Uhlenbeck structure or of a product of them, with one row in this version.
+  checked at the nodes of the source, and again at each point asked (`TransportError`): an inverse may be wrong by
+  1e-9 of the local scale of the source, seen through the Jacobian at the point, plus the rounding of the evaluation,
+  followed operation by operation; the sign and the logarithm of the Jacobian are those of its floats, exactly. An image
+  of a product by a map that acts coordinate by coordinate keeps the status of its coordinates, factor by factor.
+  `image(matrix, shift=b)` gives the affine image of an Ornstein–Uhlenbeck structure or of a product of them (exact sums
+  of the data, rounded once), with one row in this version.
 - Dimension d ≥ 2: `ErrorStructure.from_density` on a bounded box (`support` a sequence of pairs, `gamma` a matrix),
   with the drift aⱼ = ½ Σᵢ (∂ᵢcᵢⱼ + cᵢⱼ ∂ᵢ log p), the minimal closure by default and the reflecting one declared by
   `assume=("reflecting_closure",)`; `check_generator` with the conormal boundary term ½∮ p g nᵀc∇f; `bias` refuses a
-  function whose conormal flux (reflecting) or trace (minimal) is not 0 at the nodes of the sides. `inputs` gives
-  correlated inputs when Γ[I] is a full matrix.
+  function whose conormal flux (reflecting) or trace (minimal, where the normal diffusion is positive) is not 0 at the
+  nodes of the sides, direction by direction, beyond the rounding of its evaluation. A layer of the density along a side
+  is refused, and a layer of an integrand leaves the integral "not established" (a graded rule along two normals of each
+  side). `inputs` gives correlated inputs when Γ[I] is a full matrix.
 - The bridge to layer 2: `ErrorStructure.germ(kind="tangent" | "mehler", extend=False)` (the tangent germ
   x + s a + √s L z; the Mehler germ of an Ornstein–Uhlenbeck structure, to the bit) and
   `ErrorStructure.points_function(f)`; these germs pickle.

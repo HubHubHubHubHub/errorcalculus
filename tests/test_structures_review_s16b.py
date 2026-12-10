@@ -85,7 +85,7 @@ def test_null_form_refuses_a_function_outside_L2():
     with pytest.raises(ec.BoundaryError):
         S.bias(lambda x, y: 1.0 / x, at=(0.5, 0.5))           # ∫∫ x⁻² = ∞
     assert S.bias(lambda x, y: 1.0 / x, at=(0.5, 0.5), assume_in_domain=True) == 0.0
-    assert S.bias(lambda x, y: abs(x - 0.3) + y, at=(0.5, 0.5)) == 0.0
+    assert S.bias(lambda x, y: abs(x - 0.3) + y, at=(0.5, 0.5), assume_in_domain=True) == 0.0
 
 
 def test_flux_of_a_derivative_that_is_rounding_noise():

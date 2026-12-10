@@ -81,10 +81,10 @@ def test_log_density_without_round_trip():
     assert S.log_density(at=(0.9, 0.5)) == pytest.approx(math.log(1000.0) - 900.0, rel=1e-15)
 
 
-def test_null_form_every_function_in_the_domain():
+def test_null_form_coordinates_in_the_domain():
     S = st.ErrorStructure.from_density(_one, lambda x, y: [[0.0, 0.0], [0.0, 0.0]], support=SQ)
     assert S.assumptions["coordinates_in_domain"].status == "by construction"
-    assert S.bias(lambda x, y: 1.0 + x, at=(0.2, 0.3)) == 0.0
+    assert S.bias(lambda x, y: 1.0 + x, at=(0.2, 0.3), assume_in_domain=True) == 0.0
 
 
 def test_inverse_wrong_at_the_point_is_refused():

@@ -39,11 +39,13 @@ import math
 import numbers
 import warnings
 from dataclasses import dataclass, replace as _dc_replace
+from fractions import Fraction
 from types import MappingProxyType
 
 import numpy as np
 
 from . import _densities as _dens
+from . import _rounding as _rnd
 from ._core import Model, Quantity, _check_name, _is_number
 from .compare import _fsum
 from .errors import (
@@ -1777,8 +1779,10 @@ class ErrorStructure:
         **Dimension d ≥ 2** (``support`` a sequence of d pairs, a bounded box in this version): ``density`` and
         ``gamma`` take d arguments, ``gamma`` returns a symmetric positive semidefinite matrix d × d, and the drift is
         aⱼ = ½ Σᵢ (∂ᵢcᵢⱼ + cᵢⱼ ∂ᵢ log p). The integrals use a tensor composite Gauss–Legendre rule (4 panels of 8 nodes
-        per coordinate, checked with 4): their agreement does not bound a variation narrower than a panel (a layer of
-        width 1e-4 near a side is not seen, and the normalization is then wrong although "checked"). Γ[I] is checked
+        per coordinate), checked with fewer nodes and, near the sides, with a graded rule along two normals of each side:
+        a layer along a side refuses the density (:class:`~errorcalculus.StructureError`) or leaves an integral "not
+        established". A variation narrower than a panel inside the box, or on a part of a side, is not seen (the
+        normalization is then wrong although "checked"). Γ[I] is checked
         positive semidefinite in its own units (its correlation matrix) at the nodes. The closure is the minimal one by
         default (core ``"C1_compact"``: the
         functions of the domain vanish on the boundary, Bouleau 2003, Example III.25, p. 48);
@@ -2566,9 +2570,9 @@ def ornstein_uhlenbeck(*, mean=0.0, std=1.0, gamma=None) -> OrnsteinUhlenbeck:
         if not (math.isfinite(gam) and gam > 0.0):
             raise InputError(f"std² = Γ[I] is not representable for std = {s!r}: rescale the variable")
     else:
-        # γ given as the float σ·σ is the variance: k = 1 exactly (the two divisions would round it, by 1e-5 on the
-        # subnormal grid)
-        k = 1.0 if gam == s * s else (gam / s) / s
+        # the null form first (σ·σ may underflow to 0 = γ); then γ given as the float σ·σ is the variance, k = 1 exactly
+        # (the two divisions would round it, by 1e-5 on the subnormal grid)
+        k = 0.0 if gam == 0.0 else 1.0 if gam == s * s else (gam / s) / s
         if not math.isfinite(k) or (gam > 0.0 and k == 0.0):
             raise InputError(f"γ/σ² is not representable for gamma = {gam!r}, std = {s!r}: rescale the variable")
     _warn_null(gam, "ornstein_uhlenbeck")
@@ -2718,7 +2722,9 @@ def lognormal(*, s0, sigma, r, t) -> ErrorStructure:
 # ======================================================================================================================
 # Maps of d coordinates (internal): values, Jacobians, compositions
 # ======================================================================================================================
-_MAP_TOL = 1e-9             # relative agreement of φ(x_b(y)) with y, and of a preimage with a node of the source
+_MAP_TOL = 1e-9             # error of an inverse, relative to the local scale of the source (seen through J)
+_MAP_CAP = 1e-2             # a rounding beyond this fraction of the spread of the source explains nothing
+_SAFE = 4.0                 # safety factor of the traced rounding bounds (first order)
 _BOX_NODES = 6              # nodes per coordinate of the check grid of a structure of dimension ≥ 2
 
 
@@ -2799,42 +2805,120 @@ def _null_of(S):
 
 
 def _logdet(J):
-    """(sign, log abs det J): a Jacobian of small or large units is not rounded to 0 or ∞ (internal)."""
-    if J.shape == (1, 1):
+    """(sign, log abs det J) of the floats of J, exactly (integers, Bareiss elimination), rounded once: no unit of a row
+    or of a column is rounded to 0 or ∞ (internal)."""
+    d = J.shape[0]
+    if d == 1:
         v = float(J[0, 0])
         return (math.copysign(1.0, v), math.log(abs(v))) if v != 0.0 else (0.0, -math.inf)
-    # rows balanced first (the elimination of slogdet may overflow on a pivot of a large Jacobian), their scales added
-    # back in logarithm
-    r = np.max(np.abs(J), axis=1)
-    if not np.all(r > 0.0):
+    A, shift = [], 0
+    for i in range(d):
+        r = [float(v).as_integer_ratio() for v in J[i]]
+        den = max(q for _, q in r)                             # a power of 2
+        shift += den.bit_length() - 1
+        A.append([p * (den // q) for p, q in r])
+    sign, prev = 1, 1
+    for k in range(d - 1):
+        piv = next((i for i in range(k, d) if A[i][k]), None)
+        if piv is None:
+            return 0.0, -math.inf
+        if piv != k:
+            A[k], A[piv] = A[piv], A[k]
+            sign = -sign
+        for i in range(k + 1, d):
+            for j in range(k + 1, d):
+                A[i][j] = (A[i][j] * A[k][k] - A[i][k] * A[k][j]) // prev
+        prev = A[k][k]
+    det = sign * A[-1][-1]
+    if det == 0:
         return 0.0, -math.inf
+    n = abs(det)
+    e = max(n.bit_length() - 64, 0)
+    m, x = math.frexp(float(n >> e))
+    return (1.0 if det > 0 else -1.0), math.log(m) + (x + e - shift) * math.log(2.0)
+
+
+def _spreads(S):
+    """The spread of each coordinate of the source: the gap of the quantiles 35 % and 65 % of its check nodes
+    (internal)."""
+    q = np.quantile(S._check_nodes(), [0.35, 0.65], axis=1)
+    return tuple(float(v) for v in q[1] - q[0])
+
+
+def _local_scales(S, x, spr):
+    """min(spread, distance to a finite end of the support), coordinate by coordinate (internal)."""
+    out = []
+    for v, s, (lo, hi) in zip(x, spr, S.support):
+        out.append(min([s] + [abs(v - e) for e in (lo, hi) if math.isfinite(e)]))
+    return np.array(out)
+
+
+def _inverse_abs(J):
+    """abs(J⁻¹), or 0 when it is not computable (internal; a fallback scale only)."""
+    try:
+        with np.errstate(all="ignore"):
+            A = np.abs(np.linalg.inv(J))
+    except np.linalg.LinAlgError:
+        return np.zeros_like(J)
+    return np.where(np.isfinite(A), A, 0.0)
+
+
+def _roundtrip_rounding(phi, b, y, xb, yb, J, d):
+    """The rounding bound of φ(x_b(y)), coordinate by coordinate: traced through x_b and φ; where a function cannot be
+    traced, from the sizes of its argument and of its value at the point (internal)."""
     with np.errstate(all="ignore"):
-        s, ld = np.linalg.slogdet(J / r[:, None])
-    return float(s), float(ld) + float(np.sum(np.log(r)))
+        ax, ay = np.abs(np.array(xb)), np.abs(np.array(yb))
+        xt = _rnd.trace(b, _rnd.inputs(y), d)
+        if xt is None:
+            xt = _rnd.inputs(xb, 8.0 * _U * (ax + _inverse_abs(J) @ np.abs(np.array(y))))
+        out = _rnd.trace(phi, xt, d)
+        if out is not None:
+            return np.array([t.e for t in out])
+        return np.abs(J) @ np.array([t.e for t in xt]) + 64.0 * _U * (ay + np.abs(J) @ ax)
 
 
-_MAP_RND = 64.0 * 2.0 ** -53   # rounding margin of an evaluation of φ, relative to its scales
-
-
-def _inverts(y, yb, J, x, ysc):
-    """φ(x_b) agrees with y, coordinate by coordinate: to _MAP_TOL relative to |y|, plus a rounding margin of a few
-    tens of units in the last place of the scales of the evaluation, Σⱼ |Jᵢⱼ| |xⱼ| at x_b and the size ysc_i of the
-    image at the check nodes (no absolute unit; a translation of the origin does not widen the tolerance beyond its
-    rounding) (internal)."""
+def _within(gap, tol, cap, E):
+    """abs(gap) ≤ tol + the rounding margin, coordinate by coordinate; a margin beyond ``cap`` or not finite explains
+    nothing (internal)."""
     with np.errstate(all="ignore"):
-        sc = np.abs(J) @ np.abs(np.asarray(x, dtype=float))
-    return all(abs(u - v) <= _MAP_TOL * max(abs(u), abs(v)) + _MAP_RND * (float(s) + t)
-               for u, v, s, t in zip(yb, y, sc, ysc))
+        R = _SAFE * E
+        R = np.where(np.isfinite(R) & (R <= cap), R, 0.0)
+        m = tol + R
+        return bool(np.all(np.isfinite(m)) and np.all(np.abs(gap) <= m))
 
 
-def _close_pts(a, b):
-    """The same point of the source, relative to its size (internal)."""
-    return all(abs(u - v) <= _MAP_TOL * max(abs(u), abs(v)) for u, v in zip(a, b))
+def _inverts(S, spr, phi, b, y, xb, yb, J, d):
+    """φ(x_b) agrees with y: an error of x_b of 1e-9 of the local scale of the source, seen through J at x_b, plus the
+    rounding of the evaluation. Neither the size of y nor that of the image enters. Returns (verdict, rounding bound)
+    (internal)."""
+    E = _roundtrip_rounding(phi, b, y, xb, yb, J, d)
+    with np.errstate(all="ignore"):
+        tol = (_MAP_TOL * np.abs(J)) @ _local_scales(S, xb, spr)
+        cap = (_MAP_CAP * np.abs(J)) @ np.array(spr)
+        gap = np.array(yb) - np.array(y)
+    return _within(gap, tol, cap, E), E
 
 
-def _same_pt(a, b):
-    """Two preimages that coincide: branches that meet (an interface) (internal)."""
-    return all(u == v for u, v in zip(a, b))
+def _gives_back(S, spr, phi, b, x, xb, y, J, d):
+    """The branch b gives back the node x of the source from y = φ(x) (internal)."""
+    yt = _rnd.trace(phi, _rnd.inputs(x), d)
+    xt = None if yt is None else _rnd.trace(b, yt, d)
+    with np.errstate(all="ignore"):
+        if xt is None:
+            E = 64.0 * _U * (np.abs(np.array(x)) + _inverse_abs(J) @ np.abs(np.array(y)))
+        else:
+            E = np.array([t.e for t in xt])
+        return _within(np.array(xb) - np.array(x), _MAP_TOL * _local_scales(S, x, spr), _MAP_CAP * np.array(spr), E)
+
+
+def _distinct(p, q):
+    """Two preimages p, q = (x, φ(x), J, rounding bound of φ(x)) are distinct solutions: for one coordinate, the
+    displacement J δ is beyond the rounding and φ does not show it. Otherwise they are two writings of one branch, or
+    branches that meet (internal)."""
+    with np.errstate(all="ignore"):
+        move = np.abs(p[2] @ (np.array(q[0]) - np.array(p[0])))
+        seen = np.abs(np.array(q[1]) - np.array(p[1]))
+        return bool(np.any((move > _SAFE * (p[3] + q[3])) & (seen <= 0.5 * move)))
 
 
 def _box_arg(support, d):
@@ -2905,8 +2989,8 @@ class _ImageLaw:
 # ======================================================================================================================
 # Images
 # ======================================================================================================================
-def _rebuild_image(src, phi, brs, kind, box, asm, diag, sign, ysc):
-    return ImageStructure._of(src, phi, brs, kind, box, asm, diag, sign, ysc)
+def _rebuild_image(src, phi, brs, kind, box, asm, diag, sign, spr):
+    return ImageStructure._of(src, phi, brs, kind, box, asm, diag, sign, spr)
 
 
 class ImageStructure(ErrorStructure):
@@ -2922,22 +3006,22 @@ class ImageStructure(ErrorStructure):
     chap. V, Proposition 1.1.7, p. 189: an inclusion, not a characterisation; otherwise the membership is "not
     established"). Points are inside the support (an image is not evaluated on its boundary)."""
 
-    __slots__ = ("_src", "_phi", "_brs", "_kind", "_box", "_asm", "_diag", "_sign", "_ysc")
+    __slots__ = ("_src", "_phi", "_brs", "_kind", "_box", "_asm", "_diag", "_sign", "_spr")
 
     @classmethod
-    def _of(cls, src, phi, brs, kind, box, asm, diag, sign, ysc):
+    def _of(cls, src, phi, brs, kind, box, asm, diag, sign, spr):
         self = object.__new__(cls)
         for k in ErrorStructure.__slots__:
             object.__setattr__(self, k, None)
         for k, v in (("_src", src), ("_phi", phi), ("_brs", tuple(brs)), ("_kind", kind), ("_box", tuple(box)),
-                     ("_asm", dict(asm)), ("_diag", bool(diag)), ("_sign", sign), ("_ysc", tuple(ysc))):
+                     ("_asm", dict(asm)), ("_diag", bool(diag)), ("_sign", sign), ("_spr", tuple(spr))):
             object.__setattr__(self, k, v)
         object.__setattr__(self, "_null", _null_of(src))
         return self
 
     def __reduce__(self):
         return (_rebuild_image, (self._src, self._phi, self._brs, self._kind, self._box, self._asm, self._diag,
-                                 self._sign, self._ysc))
+                                 self._sign, self._spr))
 
     def __repr__(self) -> str:
         return f"ImageStructure({self.name}, {self._kind}, dim={self.dim})"
@@ -3012,7 +3096,7 @@ class ImageStructure(ErrorStructure):
     def _pre(self, y):
         """The preimages x_b of y, their weights w_b and log Σ r_b (internal)."""
         d = self.dim
-        xs, lr = [], []
+        xs, lr, seen = [], [], []
         for b in self._brs:
             xb = _float_map(b, y, d, "a branch")
             if not self._src._inside(xb):
@@ -3024,11 +3108,13 @@ class ImageStructure(ErrorStructure):
                 raise InputError(f"at = {y!r} is an interface of the image (the Jacobian of the map vanishes at "
                                  f"the preimage {xb!r}): the image has no value there")
             yb = _float_map(self._phi, xb, d, "func")
-            if not _inverts(y, yb, J, xb, self._ysc):
+            ok, E = _inverts(self._src, self._spr, self._phi, b, y, xb, yb, J, d)
+            if not ok:
                 raise TransportError(f"a branch does not invert the map at y = {y!r}: φ(x_b(y)) = {yb!r}")
-            for xo in xs:
-                if _same_pt(xo, xb):
-                    raise InputError(f"at = {y!r} is an interface of the image (two branches meet at {xb!r})")
+            sol = (xb, yb, J, E)
+            if not all(_distinct(o, sol) for o in seen):
+                raise InputError(f"at = {y!r} is an interface of the image (two branches meet at {xb!r})")
+            seen.append(sol)
             xs.append(xb)
             lr.append(float(self._src.log_density(at=self._sx(xb))) - ld)
         top = max(lr)
@@ -3169,7 +3255,7 @@ class ImageStructure(ErrorStructure):
     def scaled(self, weight) -> ImageStructure:
         """The image of the source scaled by w (Γ and A multiplied by w)."""
         return ImageStructure._of(self._src.scaled(weight), self._phi, self._brs, self._kind, self._box, self._asm,
-                                  self._diag, self._sign, self._ysc)
+                                  self._diag, self._sign, self._spr)
 
     @property
     def law(self):
@@ -3232,7 +3318,7 @@ def _image(S, func, inverse, branches, support):
     X = S._check_nodes()
     nodes = [tuple(float(t) for t in X[:, i]) for i in range(X.shape[1])]
     ys = [_float_map(func, x, d, "func") for x in nodes]
-    ysc = tuple(max(abs(y[i]) for y in ys) for i in range(d))     # the size of the image at the check nodes
+    spr = _spreads(S)
     pts, imgs, Js, skipped = [], [], [], 0
     for x, y in zip(nodes, ys):
         J = _jacobian(func, x, d, "func")
@@ -3241,20 +3327,23 @@ def _image(S, func, inverse, branches, support):
                 skipped += 1                              # a node on an interface (a null set): not a check
                 continue
             raise TransportError(f"the Jacobian of the map vanishes at the node {x!r} of the source")
-        pre = [_float_map(b, y, d, "a branch") for b in brs]
-        for xb in pre:
+        pre, sols = [_float_map(b, y, d, "a branch") for b in brs], []
+        for b, xb in zip(brs, pre):
             if not S._inside(xb):
                 raise TransportError(f"a branch gives a point outside the support of the source ({xb!r}) for the "
                                      f"image {y!r} of the node {x!r}")
             yb = _float_map(func, xb, d, "func")
-            if not _inverts(y, yb, _jacobian(func, xb, d, "func"), xb, ysc):
+            Jb = _jacobian(func, xb, d, "func")
+            ok, E = _inverts(S, spr, func, b, y, xb, yb, Jb, d)
+            if not ok:
                 raise TransportError(f"a branch does not invert the map: φ(x_b(y)) = {yb!r} for y = {y!r}")
-        if not any(_close_pts(xb, x) for xb in pre):
+            sols.append((xb, yb, Jb, E))
+        if not any(_gives_back(S, spr, func, b, x, xb, y, J, d) for b, xb in zip(brs, pre)):
             raise TransportError(f"the branches do not give back the node {x!r} of the source from its image {y!r}: "
                                  "a branch is missing or wrong")
         for i in range(len(pre)):
             for j in range(i):
-                if _same_pt(pre[i], pre[j]):
+                if not _distinct(sols[j], sols[i]):
                     raise TransportError(f"two branches give the same preimage {pre[i]!r} of {y!r}")
         pts.append(x)
         imgs.append(y)
@@ -3299,8 +3388,8 @@ def _image(S, func, inverse, branches, support):
             f"each of the {len(pts)} check nodes of the source is found among the branches of its image"
             + (f" ({skipped} nodes on an interface, where the Jacobian vanishes, are not checks)" if skipped else "")
             + "; exhaustiveness is not decidable at nodes")
-    asm["coordinates_in_domain"] = _image_coordinates(S, func, kind, d)
-    return ImageStructure._of(S, func, brs, kind, box, asm, diag, sign, ysc)
+    asm["coordinates_in_domain"] = _image_coordinates(S, func, kind, d, pts[0])
+    return ImageStructure._of(S, func, brs, kind, box, asm, diag, sign, spr)
 
 
 def _end_box(func, src_box, x0, d):
@@ -3325,7 +3414,7 @@ def _end_box(func, src_box, x0, d):
     return tuple(out)
 
 
-def _image_coordinates(S, func, kind, d):
+def _image_coordinates(S, func, kind, d, x0):
     src = "Bouleau–Hirsch 1991, chap. V, Proposition 1.1.7 (f∘X in the domain ⇒ f in the domain of the image)"
     if d == 1:
         try:
@@ -3339,6 +3428,19 @@ def _image_coordinates(S, func, kind, d):
             return Assumption("coordinates_in_domain", chk.status, src, None, "φ is in the domain of the source")
         return Assumption("coordinates_in_domain", "not established", src, None,
                           f"φ is {chk.status} in the domain of the source, and the inclusion is only sufficient")
+    if kind == "bijection" and isinstance(S, ProductStructure) and _rnd.separable(func, x0):
+        # φ acts coordinate by coordinate (its program, without comparison, gives yᵢ from xᵢ alone): yᵢ is in the domain
+        # of the product if and only if φᵢ is in that of its factor
+        items = []
+        for i, (fac, nm) in enumerate(zip(S._factors, S._fnames)):
+            try:
+                chk = fac.domain(_Section(_Coord(func, i, d), x0, i))
+                items.append((chk.status, f"{nm}: {chk.status}" + (f" ({chk.message})" if chk.message else "")))
+            except (InputError, *_UNDEFINED) as exc:
+                items.append(("not established", f"{nm}: not established ({exc})"))
+        return Assumption("coordinates_in_domain", max((t for t, _ in items), key=_GRAVITY.__getitem__),
+                          "the map acts coordinate by coordinate: domain of each φᵢ in its factor (Bouleau 2003, "
+                          "Propositions IV.5–IV.6)", None, "; ".join(t for _, t in items))
     return Assumption("coordinates_in_domain", "not established", src, None,
                       f"dimension {d}: the membership of the coordinates is not checked (assume_in_domain=True for "
                       "bias; inputs and bias_operator refuse at order 2)")
@@ -3367,40 +3469,38 @@ def _affine_image(S, matrix, shift):
         if not isinstance(F, OrnsteinUhlenbeck):
             raise InputError("an affine image is computed in closed form for Ornstein–Uhlenbeck structures and their "
                              "products only")
-        m, s, k = F._extra
-        # log σ and log √Γ of the factor (Γ = w k σ²): the terms a² σ² and a² w k σ² are formed from their
-        # logarithms, so that no intermediate product (w k, a σ) underflows or overflows
-        null = F._null or not (w > 0.0 and k > 0.0 and s > 0.0)
-        terms.append((m, s, None if null else (w, k)))
-    row = M[0]
-
-    def _sq(a, s, wk):
-        """a² σ² (wk None) or a² w k σ²: directly when every intermediate is a normal float far from the limits,
-        otherwise from the logarithms."""
-        if a == 0.0 or s == 0.0:
-            return 0.0
-        with np.errstate(all="ignore"):
-            if wk is None:
-                t = a * s
-            else:
-                p = wk[0] * wk[1]
-                t = a * (math.sqrt(p) * s) if 1e-300 < p < 1e300 else math.nan
-        if 1e-150 < abs(t) < 1e150:
-            return t * t
-        v = 2.0 * (math.log(abs(a)) + math.log(s)) + (0.0 if wk is None else math.log(wk[0]) + math.log(wk[1]))
-        try:
-            return math.exp(v)
-        except OverflowError:
-            return math.inf
-
-    mu = math.fsum([a * m for a, (m, _, _) in zip(row, terms)] + [b])
-    var = math.fsum(_sq(a, s, None) for a, (_, s, _) in zip(row, terms))
-    gam = math.fsum(0.0 if wk is None else _sq(a, s, wk) for a, (_, s, wk) in zip(row, terms))
-    if not var > 0.0:
+        m, sd, _ = F._extra
+        terms.append((Fraction(m), Fraction(sd), Fraction(0) if F._null else Fraction(w) * Fraction(F._coef.gam)))
+    row = [Fraction(float(a)) for a in M[0]]
+    # exact sums of the stored data (mean, σ, Γ[I] = w γ of each factor), rounded once
+    mu = sum((a * m for a, (m, _, _) in zip(row, terms)), Fraction(b))
+    var = sum((a * a * sd * sd for a, (_, sd, _) in zip(row, terms)), Fraction(0))
+    gam = sum((a * a * g for a, (_, _, g) in zip(row, terms)), Fraction(0))
+    if var == 0:
         raise StructureError("the affine image is a Dirac law (variance 0): not an error structure")
-    if not all(math.isfinite(v) for v in (mu, var, gam)):
-        raise InputError("the affine image is not representable")
-    return ornstein_uhlenbeck(mean=mu, std=math.sqrt(var), gamma=gam)
+    fmu, fstd, fgam = _to_float(mu), _sqrt_fraction(var), _to_float(gam)
+    if not all(math.isfinite(v) for v in (fmu, fstd, fgam)) or fstd == 0.0 or (gam > 0 and fgam == 0.0):
+        raise InputError("the affine image is not representable (its mean, standard deviation or Γ[I] is beyond the "
+                         "floats): rescale the variable")
+    return ornstein_uhlenbeck(mean=fmu, std=fstd, gamma=fgam)
+
+
+def _to_float(q):
+    """The float nearest to a fraction, ±∞ beyond the largest (internal)."""
+    try:
+        return float(q)
+    except OverflowError:
+        return math.inf if q > 0 else -math.inf
+
+
+def _sqrt_fraction(q):
+    """√q for a positive fraction whose value may be beyond the floats (internal)."""
+    e = (q.numerator.bit_length() - q.denominator.bit_length()) // 2
+    r = math.sqrt(float(q / Fraction(4) ** e))
+    try:
+        return math.ldexp(r, e)
+    except OverflowError:
+        return math.inf
 
 
 # ======================================================================================================================
@@ -3537,7 +3637,9 @@ def _germ_of(S, kind, extend):
 # ======================================================================================================================
 _ND_PANELS = 4              # panels per coordinate of the tensor rule
 _ND_NODES = 8               # Gauss–Legendre nodes per panel (the check uses 4)
-_ND_SIDE_TOL = 1e-6         # a trace or a conormal flux at the nodes of a side beyond this fraction of its scale refutes
+_ND_ROUND = 64.0 * _U       # rounding floor of a flux or of a trace, relative to its size in the box
+_ND_MASS_TOL = 1e-9         # gap of the graded rule along a normal beyond which the mass near a side is not resolved
+_ND_LINES = (5, 26)         # transverse nodes (per coordinate) of the normals on which the layers are looked for
 _ND_ASSUME = ("reflecting_closure", "coordinates_in_domain")
 
 
@@ -3560,6 +3662,55 @@ def _side_rules(box, m):
             X = np.insert(Y, i, e, axis=0)
             out.append((i, sgn, X, V))
     return out
+
+
+def _graded(h):
+    """Nodes and weights on ]0, h[ graded toward 0: 8 nodes on [h/2, h] and [h/16, h/2], then 3 nodes per factor 8 down to
+    h·2⁻⁴⁹ (internal)."""
+    cuts = [(h / 2, h, 8), (h / 16, h / 2, 8)] + [(h * 2.0 ** -(7 + 3 * k), h * 2.0 ** -(4 + 3 * k), 3)
+                                                  for k in range(15)]
+    xs, ws = [], []
+    for a, b, m in cuts:
+        t, w = np.polynomial.legendre.leggauss(m)
+        xs.append(0.5 * (a + b) + 0.5 * (b - a) * t)
+        ws.append(0.5 * (b - a) * w)
+    return np.concatenate(xs), np.concatenate(ws)
+
+
+def _side_lines(box):
+    """The normals on which a layer near a side is looked for: (label, index of the line in the tensor rule, slice of its
+    first panel, weights of the rule on the line, graded points (d, M), graded weights) (internal)."""
+    d, n = len(box), _ND_PANELS * _ND_NODES
+    axes = [_gl_panels(lo, hi, _ND_NODES, (hi - lo) / _ND_PANELS) for lo, hi in box]
+    out = []
+    for i, (lo, hi) in enumerate(box):
+        s, w = _graded((hi - lo) / _ND_PANELS)
+        for e, pts, first in ((lo, lo + s, slice(0, _ND_NODES)), (hi, hi - s, slice(n - _ND_NODES, n))):
+            keep = (pts > lo) & (pts < hi)                      # hi − s may round to hi
+            for k in _ND_LINES:
+                X = np.array([np.full(int(keep.sum()), axes[j][0][k]) for j in range(d)])
+                X[i] = pts[keep]
+                idx = tuple(slice(None) if j == i else k for j in range(d))
+                out.append((f"x{i} = {e!r}", idx, first, axes[i][1], X, w[keep]))
+    return out
+
+
+def _unresolved(lines, vals, total, graded, tol):
+    """The first side near which the rule misses a layer, as a message, or "" (internal). ``vals``: the integrand (with the
+    density) at the nodes of the tensor rule; ``total``: ∫ abs(integrand) over the box divided by the area of each side;
+    ``graded``: the integrand at the graded points of each line."""
+    n = _ND_PANELS * _ND_NODES
+    V = vals.reshape((n,) * len(total))
+    for (label, idx, first, w, _, wg), g in zip(lines, graded):
+        line = V[idx]
+        i = next(j for j, t in enumerate(idx) if isinstance(t, slice))
+        with np.errstate(all="ignore"):
+            gap = abs(_fsum(wg * g) - _fsum(w[first] * line[first])) if np.all(np.isfinite(g)) else math.inf
+            scale = max(_fsum(w * np.abs(line)), total[i])
+        if not gap <= tol * scale:
+            return (f"near the side {label} the integrand varies faster than the rule (a graded rule along the normal "
+                    f"differs by {gap / scale if scale > 0.0 else math.inf:.3g} of the integral)")
+    return ""
 
 
 def _eval_points(fn, X, what):
@@ -3637,7 +3788,7 @@ class _BoxDensityStructure(ErrorStructure):
     :meth:`ErrorStructure.from_density`)."""
 
     __slots__ = ("_q", "_islog", "_gam", "_bx", "_lz", "_r1", "_r2", "_s1", "_s2", "_refl", "_asm", "_nm", "_wt",
-                 "_nul")
+                 "_nul", "_lines", "_pn", "_pl")
 
     def __reduce__(self):
         return (_rebuild, (type(self), {k: getattr(self, k) for k in ErrorStructure.__slots__ + self.__slots__}))
@@ -3796,38 +3947,66 @@ class _BoxDensityStructure(ErrorStructure):
     def _avec_edge(self, x):
         return self._avec(x)
 
-    def _side_values(self, f, which):
-        """The trace of f (``"trace"``) or its conormal flux p nᵀc∇f (``"flux"``) at the nodes of the sides, and the
-        scale against which it is read (internal)."""
+    def _c_rounding(self, x, floor):
+        """The rounding bound of c(x), traced; ``floor`` where gamma cannot be traced (internal)."""
+        d = self.dim
+        out = _rnd.trace(self._gam, _rnd.inputs(x), d * d)
+        if out is None:
+            return floor
+        return self._wt * np.array([t.e for t in out]).reshape(d, d)
+
+    def _side_check(self, f, which):
+        """The conormal flux of f on the sides (``"flux"``) or its trace (``"trace"``), read against its rounding: None, or
+        (value, margin, label of the side) where it is not 0 (internal).
+
+        Flux: at a node of a side normal to eᵢ, p Σⱼ cᵢⱼ ∂ⱼf is 0 only if the rounding of this very contraction
+        explains it (the traced bounds of ∂f and c at the node, and 64u of the largest contraction of the same
+        direction in the box): no other direction enters. Trace: f is read only where the normal diffusion p cᵢᵢ is
+        positive (elsewhere the form does not define a trace)."""
         cf = _Calls(f)
         d = self.dim
         X2 = self._r2[0]
-        if which == "trace":
-            worst = 0.0
-            scale = max(abs(_value_nd(cf, X2[:, k])) for k in range(X2.shape[1]))
-            for _, _, X, _ in self._s1:
-                for k in range(X.shape[1]):
-                    v = abs(_value_nd(cf, X[:, k]))
-                    worst, scale = max(worst, v), max(scale, v)
-            return worst, scale
-        # the conormal flux p (c∇f)ᵢ on the sides normal to eᵢ, read against the size of the whole contraction
-        # p Σᵢ Σⱼ |cᵢⱼ ∂ⱼf|, inside the box and on the sides: a coefficient cᵢⱼ enters only through a derivative ∂ⱼf
-        # that f has (a large unused coefficient does not hide a flux), and a direction whose derivative is rounding
-        # noise everywhere is read against the directions where f varies
-        scale = 0.0
+        inner = []
         for k in range(X2.shape[1]):
             x = tuple(float(t) for t in X2[:, k])
-            g = _grad(cf, x)[1]
-            scale = max(scale, self.density(at=x) * float(np.sum(np.abs(self._cmat(x)) @ np.abs(g))))
-        worst = 0.0
-        for i, _, X, _ in self._s1:
+            C = self._cmat(x)
+            inner.append((_value_nd(cf, x), None, C, 0.0) if which == "trace" else
+                         (0.0, _grad(cf, x)[1], C, self.density(at=x)))
+        faces = []
+        for i, sgn, X, _ in self._s1:
             for k in range(X.shape[1]):
                 x = tuple(float(t) for t in X[:, k])
-                g = _grad(cf, x)[1]
-                p, C = self.density(at=x), self._cmat(x)
-                worst = max(worst, abs(p * float(C[i] @ g)))
-                scale = max(scale, p * float(np.sum(np.abs(C) @ np.abs(g))))
-        return worst, scale
+                v, g = (_value_nd(cf, x), None) if which == "trace" else (0.0, _grad(cf, x)[1])
+                faces.append((i, sgn, x, v, g, self._cmat(x), self.density(at=x)))
+        cfloor = _ND_ROUND * np.max([np.abs(t[2]) for t in inner] + [np.abs(t[5]) for t in faces], axis=0)
+        L = np.array([hi - lo for lo, hi in self._bx])
+        worst = None
+        with np.errstate(all="ignore"):
+            if which == "trace":
+                size = max([abs(t[0]) for t in inner] + [abs(t[3]) for t in faces])
+            else:
+                S = np.max([p * (np.abs(C) @ np.abs(g)) for _, g, C, p in inner]
+                           + [p * (np.abs(C) @ np.abs(g)) for _, _, _, _, g, C, p in faces], axis=0)
+                var = max([float(np.max(L * np.abs(t[1]))) for t in inner]
+                          + [float(np.max(L * np.abs(t[4]))) for t in faces])
+            for i, sgn, x, v, g, C, p in faces:
+                if which == "trace":
+                    if v == 0.0 or not p > 0.0 or not C[i, i] > _SAFE * self._c_rounding(x, cfloor)[i, i]:
+                        continue
+                    t = _rnd.trace(f, _rnd.inputs(x), 1)
+                    F, tol = abs(v), _SAFE * (_ND_ROUND * size if t is None else t[0].e) + _ND_ROUND * size
+                else:
+                    F = abs(p * float(C[i] @ g))
+                    if F == 0.0:
+                        continue
+                    t = _rnd.trace(f, _rnd.inputs(x), 1)
+                    eg = _ND_ROUND * (np.abs(g) + var / L) if t is None else t[0].eg
+                    ec = self._c_rounding(x, cfloor)[i]
+                    N = p * float(np.sum(np.abs(C[i]) * eg + ec * np.abs(g) + 4.0 * _U * np.abs(C[i] * g)))
+                    tol = _SAFE * N + _ND_ROUND * float(S[i])
+                if F > tol and (worst is None or F > worst[0]):
+                    worst = (F, tol, f"x{i} = {self._bx[i][0 if sgn < 0 else 1]!r}")
+        return worst
 
     def bias(self, f, *, at, kinks=(), assume_in_domain=False) -> float:
         """Af(x) for f in the domain of the generator. In dimension ≥ 2 the membership is not checked at the nodes:
@@ -3842,46 +4021,40 @@ class _BoxDensityStructure(ErrorStructure):
         if tuple(kinks):
             raise InputError("kinks are for dimension 1 in this version")
         if self._nul:
-            # the null form: its domain is L², its generator 0; f ∈ L² is read by the two rules (or declared)
             if not assume_in_domain:
-                vals = []
-                for X, Wq in (self._r1, self._r2):
-                    try:
-                        v = _eval_points(f, X, "the function")
-                    except NonFiniteError as exc:
-                        raise BoundaryError(f"f ∈ L² (the domain of the null form) is not established: {exc}; "
-                                            "assume_in_domain=True declares it") from exc
-                    vals.append(_fsum(Wq * v * v))
-                # a function out of L² makes the rule and its check disagree by an order of magnitude (1/x: 0.72,
-                # 1/√x: 0.19 relatively), a bounded function with a kink by little (4e-4); the threshold 1e-2 is
-                # prudent (x^-0.4, in L², gives 0.095 and is "not established")
-                gap = abs(vals[0] - vals[1]) / max(abs(vals[0]), abs(vals[1]), 1e-300)
-                if not (math.isfinite(vals[0]) and math.isfinite(vals[1]) and gap <= 1e-2):
-                    raise BoundaryError("f ∈ L² (the domain of the null form) is not established: the rule and its "
-                                        f"check of ∫ f² p differ by {gap:.3g} relatively; assume_in_domain=True "
-                                        "declares it")
+                raise BoundaryError("the membership of f in L² (the domain of the null form) is not established: the "
+                                    "nodes of a rule do not decide it; assume_in_domain=True declares it (then Af = 0)")
             return 0.0
-        which = "flux" if self._refl else "trace"
-        worst, scale = self._side_values(f, which)
-        if worst > _ND_SIDE_TOL * scale:
+        bad = self._side_check(f, "flux" if self._refl else "trace")
+        if bad is not None:
             what = ("its conormal flux p nᵀc∇f on the boundary is not 0" if self._refl else
                     "its trace on the boundary is not 0 (the minimal closure)")
-            raise BoundaryError(f"f is not in the domain of the generator: {what} (largest {worst:.3g} at the nodes "
-                                f"of the sides, scale {scale:.3g}); a declaration does not override it; use "
+            raise BoundaryError(f"f is not in the domain of the generator: {what} ({bad[0]:.3g} at a node of the side "
+                                f"{bad[2]}, rounding margin {bad[1]:.3g}); a declaration does not override it; use "
                                 "local_bias for the interior expression, or check_generator for the weak form")
         if not assume_in_domain:
             raise BoundaryError(f"the membership of f in the domain of the generator is not established in dimension "
                                 f"{self.dim} (the {'conormal flux' if self._refl else 'trace'} vanishes at the nodes "
                                 "of the sides, which does not decide it): assume_in_domain=True declares it; "
                                 "local_bias gives the interior expression")
-        if self._nul:
-            return 0.0
         return self._lb(f, x)
+
+    def _checked(self, I, vals, graded):
+        """The integral I, "not established" when a layer near a side is not resolved by the rule (internal)."""
+        h = vals * self._pn
+        with np.errstate(all="ignore"):
+            tot = _fsum(np.abs(vals) * self._r1[1])
+        area = [tot / math.prod(hi - lo for j, (lo, hi) in enumerate(self._bx) if j != i) for i in range(self.dim)]
+        msg = _unresolved(self._lines, h, area, [g * p for g, p in zip(graded, self._pl)], _QUAD_TOL)
+        if not msg:
+            return I
+        return _dc_replace(I, status="not established", message="; ".join(t for t in (I.message, msg) if t))
 
     # --- integrals --------------------------------------------------------------------------------------------------
     def energy(self, f, g=None, *, kinks=(), nodes=None, method="auto", budget=None, seed=None) -> Integral:
         """ℰ(f, g) = ½ E[∇fᵀ c ∇g] by the tensor rule of the box (composite Gauss–Legendre, 4 panels of 8 nodes per
-        coordinate), checked with 4 nodes per panel. ``method="sampling"`` is not available (no sampler of a
+        coordinate), checked with 4 nodes per panel and with a graded rule near the sides. ``method="sampling"`` is not
+        available (no sampler of a
         density in dimension ≥ 2); ``nodes`` is fixed; ``budget`` bounds the calls of f."""
         if tuple(kinks):
             raise InputError("kinks are for dimension 1 in this version")
@@ -3891,13 +4064,13 @@ class _BoxDensityStructure(ErrorStructure):
             raise InputError("nodes and seed are not available for a density in dimension ≥ 2 in this version")
         cf = _Calls(f)
         cg = None if g is None else (cf if g is f else _Calls(g, "g"))
-        n = self._r1[0].shape[1] + self._r2[0].shape[1]
+        n = self._r1[0].shape[1] + self._r2[0].shape[1] + sum(t[4].shape[1] for t in self._lines)
         need = n * (2 if g is f else 1)
         if budget is not None and (isinstance(budget, bool) or not isinstance(budget, numbers.Integral)
                                    or need > budget):
-            raise InputError(f"budget must be an integer of at least {need} (the tensor rule and its check)")
+            raise InputError(f"budget must be an integer of at least {need} (the tensor rule and its checks)")
         vals = []
-        for X, _ in (self._r1, self._r2):
+        for X in (self._r1[0], self._r2[0], *[t[4] for t in self._lines]):
             v = np.empty(X.shape[1])
             for k in range(X.shape[1]):
                 x = tuple(float(t) for t in X[:, k])
@@ -3905,9 +4078,9 @@ class _BoxDensityStructure(ErrorStructure):
                 gg = gf if cg is None else _grad(cg, x, "g")[1]
                 v[k] = 0.5 * float(gf @ self._cmat(x) @ gg)
             vals.append(v)
-        return _integral(vals[0], self._r1[1], vals[1], self._r2[1], self._method(), cf.n + (cg.n if cg is not None
-                                                                                            and cg is not cf else 0),
-                         "energy")
+        I = _integral(vals[0], self._r1[1], vals[1], self._r2[1], self._method(),
+                      cf.n + (cg.n if cg is not None and cg is not cf else 0), "energy")
+        return self._checked(I, vals[0], vals[2:])
 
     def _method(self):
         n = _ND_PANELS * _ND_NODES
@@ -3927,13 +4100,14 @@ class _BoxDensityStructure(ErrorStructure):
         cf, cg = _Calls(f), _Calls(g, "g")
         E = self.energy(f, g)
         his = []
-        for X, W in (self._r1, self._r2):
+        for X in (self._r1[0], self._r2[0], *[t[4] for t in self._lines]):
             h = np.empty(X.shape[1])
             for k in range(X.shape[1]):
                 x = tuple(float(t) for t in X[:, k])
                 h[k] = self._lb(cf, x) * _value_nd(cg, x)
             his.append(h)
-        Hi = _integral(his[0], self._r1[1], his[1], self._r2[1], self._method(), cf.n + cg.n, "E[ℒf·g]")
+        Hi = self._checked(_integral(his[0], self._r1[1], his[1], self._r2[1], self._method(), cf.n + cg.n, "E[ℒf·g]"),
+                           his[0], his[2:])
         bs = []
         for rules in (self._s1, self._s2):
             parts = []
@@ -3950,7 +4124,8 @@ class _BoxDensityStructure(ErrorStructure):
         scale = max(abs(E.value), abs(Hi.value), abs(B))
         errs = (E.error or 0.0) + (Hi.error or 0.0) + b_err
         if E.status != "checked" or Hi.status != "checked" or b_err > _QUAD_TOL * max(abs(B), 1e-300) + 1e-15 * scale:
-            st_, msg = "not established", "an integral is not established (the rule and its check differ)"
+            st_ = "not established"
+            msg = "; ".join(["an integral is not established"] + sorted({t.message for t in (E, Hi) if t.message}))
         elif abs(gap) <= _GAP_TOL * scale + 4.0 * errs:
             st_, msg = "identity holds", ""
         else:
@@ -4038,8 +4213,10 @@ def _box_density(density, gamma, support, log, location, scale, normalize, assum
     asm_in = _assume_arg(assume)
     X1, V1 = _gl_box(box, _ND_NODES)
     X2, V2 = _gl_box(box, _ND_NODES // 2)
+    X3, V3 = _gl_box(box, _ND_NODES - 1)
+    lines = _side_lines(box)
     lqs = []
-    for X in (X1, X2):
+    for X in (X1, X2, X3, *[t[4] for t in lines]):
         v = _eval_points(density, X, "density")
         bad = ~np.isfinite(v) if log else ~(np.isfinite(v) & (v > 0.0))
         with np.errstate(all="ignore"):
@@ -4049,32 +4226,38 @@ def _box_density(density, gamma, support, log, location, scale, normalize, assum
             raise StructureError(f"the density must be positive and finite inside the support: at "
                                  f"{tuple(X[:, k])!r} it is {v[k]!r}" + (" (log)" if log else ""))
         lqs.append(lq)
-    top = float(max(np.max(lqs[0]), np.max(lqs[1])))
+    top = float(max(np.max(v) for v in lqs))
     Z1 = _fsum(V1 * np.exp(lqs[0] - top))
-    Z2 = _fsum(V2 * np.exp(lqs[1] - top))
-    gapz = abs(Z1 - Z2) / Z1
+    if not Z1 > 0.0:
+        raise StructureError("normalizable: the density is concentrated between the nodes of the rule: not established")
+    gapz = abs(Z1 - _fsum(V3 * np.exp(lqs[2] - top))) / Z1        # 7 nodes per panel against 8
+    layer = _unresolved(lines, np.exp(lqs[0] - top),
+                        [Z1 / math.prod(hi - lo for j, (lo, hi) in enumerate(box) if j != i) for i in range(d)],
+                        [np.exp(v - top) for v in lqs[3:]], _ND_MASS_TOL)
     if normalize:
         if not gapz <= 1e-10:
             raise StructureError(f"normalizable: the rule and its check differ by {gapz:.3g} relatively on the mass "
                                  "of the density: not established")
+        if layer:
+            raise StructureError(f"normalizable: not established: {layer}")
         lz = (top, math.log(Z1))             # kept apart: top + log Z1 would lose log Z1 when top is large
         norm = Assumption("normalized", "checked", "numerical check", float(gapz),
-                          "tensor composite Gauss–Legendre, checked with half the nodes per panel (error: the relative "
-                          "gap of the mass; the agreement of the two rules does not bound a layer narrower than a "
-                          "panel)")
+                          "tensor composite Gauss–Legendre, 8 nodes per panel checked with 7 (error: the relative gap "
+                          "of the mass), and a graded rule on two normals of each side (a layer inside the box between "
+                          "the nodes, or on a part of a side, is not seen)")
     else:
         lz = (0.0, 0.0)
         norm = Assumption("normalized", "declared", "the user (normalize=False)")
     W1 = V1 * np.exp((lqs[0] - lz[0]) - lz[1])
     W2 = V2 * np.exp((lqs[1] - lz[0]) - lz[1])
     Cs = []
-    for X in (X1, X2):
+    for X in (X1, X2, *[t[4] for t in lines]):
         C = _eval_matrices(gamma, X, d, "gamma")
         if not np.all(np.isfinite(C)):
             raise StructureError("Γ[I] = gamma(x) must be finite inside the support")
         _check_psd(C, X)
         Cs.append(C)
-    null = not np.any(Cs[0]) and not np.any(Cs[1])
+    null = not any(np.any(C) for C in Cs)
     refl = "reflecting_closure" in asm_in
     S = object.__new__(_BoxDensityStructure)
     for k in ErrorStructure.__slots__:
@@ -4082,10 +4265,11 @@ def _box_density(density, gamma, support, log, location, scale, normalize, assum
     for k, v in (("_q", density), ("_islog", log), ("_gam", gamma), ("_bx", box), ("_lz", lz), ("_r1", (X1, W1)),
                  ("_r2", (X2, W2)), ("_s1", _side_rules(box, _ND_NODES)), ("_s2", _side_rules(box, _ND_NODES // 2)),
                  ("_refl", refl), ("_nm", _name_arg(name, "from_density")), ("_wt", 1.0), ("_nul", null),
-                 ("_null", null)):
+                 ("_null", null), ("_lines", lines), ("_pn", np.exp((lqs[0] - lz[0]) - lz[1])),
+                 ("_pl", [np.exp((v - lz[0]) - lz[1]) for v in lqs[3:]])):
         object.__setattr__(S, k, v)
     tr = [np.einsum("iik->k", C) for C in Cs]
-    I = _integral(tr[0], W1, tr[1], W2, S._method(), 0, "E[tr c]")
+    I = S._checked(_integral(tr[0], W1, tr[1], W2, S._method(), 0, "E[tr c]"), tr[0], tr[2:])
     asm = {
         "normalized": norm,
         "closable": Assumption("closable", "declared", "Bouleau 2003, Example III.23 and Lemma III.24, p. 47–48: "
@@ -4164,19 +4348,24 @@ def _box_coordinates(S, declared):
     if S._nul:
         return Assumption("coordinates_in_domain", "by construction", "the null form", None,
                           "Γ ≡ 0: the form norm is that of L², every function is in the domain, the generator is 0")
+    which = "flux" if S._refl else "trace"
+    bad = next((b for b in (S._side_check(_Coordinate(kc), which) for kc in range(S.dim)) if b is not None), None)
     if not S._refl:
-        return Assumption("coordinates_in_domain", "refuted", "Bouleau 2003, Example III.25, p. 48", None,
-                          "the coordinates do not vanish on the boundary: they are not in the domain of the minimal "
-                          "closure")
-    worst, scale = 0.0, 0.0
-    for kc in range(S.dim):
-        w, s = S._side_values(_Coordinate(kc), "flux")
-        if s > 0.0 and w / s > (worst / scale if scale > 0.0 else 0.0):
-            worst, scale = w, s
-    if worst > _ND_SIDE_TOL * scale:
+        src = "Bouleau 2003, Example III.25, p. 48"
+        if bad is not None:
+            return Assumption("coordinates_in_domain", "refuted", src, None,
+                              f"a coordinate does not vanish on the side {bad[2]}, where the normal diffusion is positive: "
+                              "it is not in the domain of the minimal closure")
+        if declared:
+            return Assumption("coordinates_in_domain", "declared", "the user (assume=)", None,
+                              "the normal diffusion vanishes at the nodes of the sides; declared")
+        return Assumption("coordinates_in_domain", "not established", src, None,
+                          "the normal diffusion vanishes at the nodes of the sides: the form has no trace there, and the "
+                          "minimal closure may contain the coordinates; assume=('coordinates_in_domain',) declares it")
+    if bad is not None:
         return Assumption("coordinates_in_domain", "refuted", src, None,
-                          f"the conormal flux p nᵀc eₖ of a coordinate is {worst:.3g} at a node of a side (scale "
-                          f"{scale:.3g}): a coordinate is not in the domain of the reflecting generator")
+                          f"the conormal flux p nᵀc eₖ of a coordinate is {bad[0]:.3g} at a node of the side {bad[2]} "
+                          f"(rounding margin {bad[1]:.3g}): a coordinate is not in the domain of the reflecting generator")
     if declared:
         return Assumption("coordinates_in_domain", "declared", "the user (assume=)", None,
                           "the conormal flux of the coordinates vanishes at the nodes of the sides; declared")
