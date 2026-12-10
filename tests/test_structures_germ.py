@@ -42,6 +42,15 @@ def test_tangent_germ_of_a_product():
     assert within(em.gamma, em.gamma_error, 1.0625) and within(em.bias, em.bias_error, -0.3125)
 
 
+def test_mehler_germ_when_gamma_over_variance_rounds_below_one():
+    # 0.01 / 0.1² = 0.9999999999999999 in floating point: Γ[I] = σ² all the same
+    S = st.ornstein_uhlenbeck(std=0.1, gamma=0.01)
+    g = S.germ(kind="mehler")
+    ref = lim.mehler(std=0.1, gauge="time")
+    x, z = np.array([0.03, -0.2]), np.array([0.5, 1.5])
+    assert np.array_equal(g.perturb(x, z, 0.01), ref.perturb(x, z, 0.01))
+
+
 def test_weak_limits_in_the_domain():
     r = lim.weak_limits(lambda X: X * X, lambda X: X * X, O.germ(), law=O.law)
     for name, target in (("theoretical", -2.0), ("practical", -2.0), ("symmetric", -2.0), ("singular", 0.0)):

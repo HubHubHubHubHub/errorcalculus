@@ -146,8 +146,10 @@ def test_shear_needs_a_declared_support():
 
 def test_coordinatewise_image_of_a_product():
     P = st.product(O, J)
-    S = P.image(lambda x, y: (ec.exp(x), 1.0 / (1.0 + y)), inverse=lambda u, v: (ec.log(u), 1.0 / v - 1.0))
-    assert S.support == ((0.0, INF), (0.5, 1.0))
+    # dimension 2: the support is declared (a map diagonal at the nodes may mix the coordinates between them)
+    S = P.image(lambda x, y: (ec.exp(x), 1.0 / (1.0 + y)), inverse=lambda u, v: (ec.log(u), 1.0 / v - 1.0),
+                support=((0.0, INF), (0.5, 1.0)))
+    assert S.support == ((0.0, INF), (0.5, 1.0)) and S.assumptions["image_support"].status == "declared"
     C = S.diffusion(at=(2.0, 0.8))
     assert close(C[0, 0], 4.0) and C[0, 1] == 0.0 and close(C[1, 1], 48.0 / 625.0)
 

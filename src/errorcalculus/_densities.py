@@ -28,7 +28,8 @@ narrower than the floats near its location resolve (16 u |location|/scale > 1e-8
 distribution function, computed in the variable t of the rule (where the integrand is smooth, even at a singular end)
 by Gauss–Legendre panels, each checked against its two halves above the rounding of its nodes; beyond the rule, near
 a finite end, the mass is that of the power of the distance that q shows at the last nodes, checked against q at e⁻⁸,
-e⁻³² and e⁻⁶⁴ of the distance of the last node (to 1e-10 relatively, else the draws are refused), and a u that falls
+e⁻³² and e⁻⁶⁴ of the distance of the last node (to 1e-10 relatively, else the draws are refused) when a draw can fall
+there (a mass beyond 2⁻⁵³ of the total: u is a multiple of 2⁻⁵³), and a u that falls
 there is inverted by that power (relatively as far as q keeps that power: the check moves the limit, it does not
 prove an asymptotic, and a density that departs from its power deeper still is not seen); within the rule, the
 distribution function of
@@ -723,7 +724,8 @@ class DensityLaw:
                     raise NonFiniteError(f"draws by inversion are not resolved: a mass {lost:.3g} lies within half a "
                                          f"float of the end {e!r}, where no draw can be represented")
         for e, pw, sgn in ((self.low, pw0, 1.0), (self.high, pw1, -1.0)):
-            if pw is not None:
+            # u is a multiple of 2⁻⁵³: a tail of mass at most 2⁻⁵³ M receives no draw but u = 0, and is not checked
+            if pw is not None and pw[0] > _U * M:
                 self._check_power_tail(e, pw, sgn, self._ext[0 if sgn > 0 else 1])
         t = (pieces, np.concatenate(idx), np.concatenate(A), np.concatenate(B), F, M, pw0, pw1)
         self._tab = t

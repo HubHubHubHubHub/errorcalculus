@@ -115,6 +115,16 @@ def test_tail_mixture_of_powers_refuses_the_draws():
         S.sample(100, seed=1)
 
 
+def test_tail_beyond_every_draw_is_not_checked():
+    # −log x on (0, 1): beyond the rule the mass is about 1e-136, which no u (a multiple of 2⁻⁵³) reaches; the
+    # logarithmic factor there does not refuse the draws. P(X ≤ ½) = ½(1 + log 2)
+    from errorcalculus import limits as lim
+    L = lim.Law.from_density(lambda x: -ec.log(x), support=(0.0, 1.0))
+    z = L.sample(4000, rng=5)
+    p = 0.5 * (1 + math.log(2.0))
+    assert abs(np.mean(z <= 0.5) - p) < 4 * math.sqrt(p * (1 - p) / z.size)
+
+
 def test_tail_pure_power_keeps_the_draws():
     a = 0.05
     S = st.ErrorStructure.from_density(lambda x: math.log(a) + (a - 1) * ec.log(x), lambda x: x * x,

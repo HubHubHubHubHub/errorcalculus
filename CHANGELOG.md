@@ -39,10 +39,11 @@ The numerical results of layers 1 and 2 are unchanged, bit for bit, with the def
   relative accuracy for small u holds as far as that power holds). The first floats inside an extrapolated end are read
   against the fitted power too. `centred` and `reduced` stay False when the moment is not established (heavy tails).
 - Images: `ErrorStructure.image(func, *, inverse=None, branches=None, support=None)` and `ImageStructure` (Bouleau
-  2003, § IV.1): a diffeomorphism onto a box (acting coordinate by coordinate, or of ℝ^d onto ℝ^d with the support
-  declared; the domain transported), or finitely many inverse branches with the support declared (Γ averaged over the
-  branches, the bias when f∘X is in the domain of the source, an inclusion only); the inverse and the branches are
-  checked at the nodes of the source (`TransportError`). `image(matrix, shift=b)` gives the affine image of an
+  2003, § IV.1): a diffeomorphism onto a box (in dimension 1 the support is the image of the ends; in dimension ≥ 2 it
+  is declared; the domain transported), or finitely many inverse branches with the support declared (Γ averaged over
+  the branches, the bias when f∘X is in the domain of the source, an inclusion only); the inverse and the branches are
+  checked at the nodes of the source, and again at each point asked (`TransportError`); the Jacobian is read by its
+  logarithm. `image(matrix, shift=b)` gives the affine image of an
   Ornstein–Uhlenbeck structure or of a product of them, with one row in this version.
 - Dimension d ≥ 2: `ErrorStructure.from_density` on a bounded box (`support` a sequence of pairs, `gamma` a matrix),
   with the drift aⱼ = ½ Σᵢ (∂ᵢcᵢⱼ + cᵢⱼ ∂ᵢ log p), the minimal closure by default and the reflecting one declared by
