@@ -44,16 +44,16 @@ The numerical results of layers 1 and 2 are unchanged, bit for bit, with the def
   the branches, the bias when f∘X is in the domain of the source, an inclusion only); the inverse and the branches are
   checked at the nodes of the source, and again at each point asked (`TransportError`): an inverse may be wrong by
   1e-9 of the local scale of each coordinate of the source (the residual is brought back by the inverse of the Jacobian),
-  plus the rounding of the evaluation, followed operation by operation (or read from the noise of the round trip for
-  functions written with `math`); the sign and the logarithm of the Jacobian are those of its floats, exactly. An image
+  plus the rounding of the evaluation, followed operation by operation (for functions written with `math`, a fixed
+  margin of a few units of rounding at the scale of the source); the sign and the logarithm of the Jacobian are those of its floats, exactly. An image
   of a product by a map that acts coordinate by coordinate keeps the status of its coordinates, factor by factor.
   `image(matrix, shift=b)` gives the affine image of an Ornstein–Uhlenbeck structure or of a product of them (exact sums
   of the data, rounded once), with one row in this version.
 - Dimension d ≥ 2: `ErrorStructure.from_density` on a bounded box (`support` a sequence of pairs, `gamma` a matrix),
   with the drift aⱼ = ½ Σᵢ (∂ᵢcᵢⱼ + cᵢⱼ ∂ᵢ log p), the minimal closure by default and the reflecting one declared by
   `assume=("reflecting_closure",)`; `check_generator` with the conormal boundary term ½∮ p g nᵀc∇f; `bias` refuses a
-  function whose conormal flux (reflecting) or trace (minimal closure, where the
-  normal diffusion is positive or vanishes as a power below 1 of the distance) is not 0 at the
+  function whose conormal flux (reflecting) or trace (minimal closure, where p c
+  along the normal is positive or vanishes as a power below 1 of the distance) is not 0 at the
   nodes of the sides, direction by direction, beyond the rounding of its evaluation. A layer of the density along a side
   is refused, and a layer of an integrand leaves the integral "not established" (a graded rule along two normals of each
   side). `inputs` gives correlated inputs when Γ[I] is a full matrix.

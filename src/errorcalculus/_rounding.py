@@ -2,8 +2,10 @@
 
 A :class:`Traced` number carries the floating-point value of an evaluation, a bound of its rounding error, and the
 gradient with respect to d inputs with a bound of its rounding. An operation adds its own rounding to the variation of its
-function over the interval of its argument (read at the ends of the interval, and by the derivatives at the point). It goes through the arithmetic
-operators and the NumPy ufuncs, hence through the functions of errorcalculus. It also records the inputs on which a
+function, and of its derivative, over the interval of its argument: read at the ends of the interval and at 0 (the only
+interior extremum of the functions of the table, periodic ones apart), from a Lipschitz constant for sin, cos, hypot and
+arctan2. It goes through the arithmetic operators and the NumPy ufuncs, hence through the functions of errorcalculus. It
+also records the inputs on which a
 result depends, and whether a comparison took place: without one, the program is the same at every point, and so are
 its dependencies. A comparison that the rounding may have changed leaves no bound (:func:`trace` gives None).
 
@@ -100,8 +102,8 @@ class Traced:
             ev = ef1 = 0.0
             if self.e:
                 ev, ef1 = abs(f1) * self.e, abs(f2) * self.e
-                for s in (self.e, -self.e):
-                    h, h1, _ = (float(t) for t in rule(np.float64(self.v + s)))
+                for w in (self.v + self.e, self.v - self.e) + ((0.0,) if 0.0 < abs(self.v) < self.e else ()):
+                    h, h1, _ = (float(t) for t in rule(np.float64(w)))
                     ev, ef1 = max(ev, _gap(h, f)), max(ef1, _gap(h1, f1))
             return self._chain(f, ev, [(self, f1, ef1)], rel, self.dep)
 
@@ -116,6 +118,24 @@ class Traced:
                     h, ha, hb = (float(t) for t in rule(np.float64(a.v + s[0]), np.float64(b.v + s[1]))[:3])
                     ev, ea, eb = max(ev, _gap(h, f)), max(ea, _gap(ha, fa)), max(eb, _gap(hb, fb))
             return self._chain(f, ev, [(a, fa, ea), (b, fb, eb)], rel, a.dep | b.dep)
+
+    def _polar(self, o, angle):
+        """hypot(self, o) or arctan2(self, o): the derivatives of order k are at most 1/ρ^(k − 1), or 1/ρ^k for the angle, ρ
+        the distance of the box of the arguments to 0 (internal)."""
+        a, b, e = self, o, self.e + o.e
+        with np.errstate(all="ignore"):
+            f, fa, fb = (float(t) for t in (_rules.atan2 if angle else _rules.hypot)(np.float64(a.v), np.float64(b.v))[:3])
+            ev = eg = 0.0
+            if e:
+                rho = math.hypot(max(abs(a.v) - a.e, 0.0), max(abs(b.v) - b.e, 0.0))
+                ev = eg = e / rho if rho > 0.0 else math.inf
+                if angle:
+                    eg = ev / rho if rho > 0.0 else math.inf
+                    if a.e and abs(a.v) <= a.e and b.v - b.e < 0.0:    # across the cut
+                        ev = math.inf
+                else:
+                    ev, eg = e, min(eg, 2.0)
+            return self._chain(f, ev, [(a, fa, eg), (b, fb, eg)], _FUNC, a.dep | b.dep)
 
     def _add(self, o, sign):
         o = self._lift(o)
@@ -166,7 +186,10 @@ class Traced:
         p = self._lift(o)
         out = self._one(lambda v: _rules.pow_number(v, p.v), _FUNC)
         if p.e and self.v > 0.0:
-            out.e += abs(out.v * math.log(self.v)) * p.e
+            lg = math.log(self.v)
+            out.e += abs(out.v * lg) * p.e
+            with np.errstate(all="ignore"):
+                out.eg = out.eg + _times(float(abs(np.float64(self.v) ** (p.v - 1.0) * (1.0 + p.v * lg))) * p.e, np.abs(self.g))
         return out
 
     def __rpow__(self, o):
@@ -177,7 +200,14 @@ class Traced:
             s = math.copysign(1.0, self.v)
             eg = self.eg + 2.0 * np.abs(self.g) if abs(self.v) <= self.e else self.eg       # the sign may be the other one
             return Traced(self.c, abs(self.v), self.e, s * self.g, eg, self.dep)
+        if name in ("sin", "cos"):
+            f, f1, _ = (float(t) for t in _rules.UNARY[name][0](np.float64(self.v)))
+            e = min(self.e, 2.0)
+            return self._chain(f, e, [(self, f1, e)], _FUNC, self.dep)
         out = self._one(_rules.UNARY[name][0], _FUNC)
+        if name == "tan" and self.e and (2.0 * self.e >= math.pi
+                                         or math.cos(self.v + self.e) * math.cos(self.v - self.e) <= 0.0):
+            out.e = math.inf                                   # a pole
         if name == "sqrt" and self.e:                          # √(v + e) − √v ≤ √e, also where v − e < 0
             out.e = min(out.e, math.sqrt(self.e) + _FUNC * out.v + TINY)
         return out
@@ -204,7 +234,7 @@ class Traced:
         if ufunc in (np.power, np.float_power):
             return a ** (inputs[1] if not isinstance(inputs[1], Traced) else b)
         if ufunc in (np.arctan2, np.hypot):
-            return a._two(b, _rules.atan2 if ufunc is np.arctan2 else _rules.hypot, _FUNC)
+            return a._polar(b, ufunc is np.arctan2)
         if ufunc in (np.maximum, np.minimum, np.fmax, np.fmin):
             v = float(ufunc(a.v, b.v))
             pick = a if a.v == v else b

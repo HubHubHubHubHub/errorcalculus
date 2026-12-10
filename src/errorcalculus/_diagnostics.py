@@ -53,7 +53,8 @@ class HamzaPoint:
     """A point examined by :func:`hamza_report`: ``x``; ``source`` ("declared" or "detected"); ``left`` and ``right``
     (:class:`HamzaSide`, None when a side is not read); ``if_power_law``, what the exponents would say **if** a were a
     power near the point: "regular" (α < 1 on both sides), "not regular" (α ≥ 1 on one side), "indeterminate" (the slope
-    is not constant, or too close to 1 to be told from a power with a logarithm, or a is positive at the point) or "not
+    is not constant, or too close to 1 to be told from a power with a logarithm, or it says "not regular" while a is
+    positive at the point) or "not
     isolated" (a evaluates to 0 at neighbouring points of the grid and between them); ``statement``, the conditional
     sentence; ``value``, a(x) as evaluated (None when it is not finite)."""
 
@@ -480,7 +481,7 @@ class _Function:
 
     def _gradients(self, X):
         d, N = X.shape
-        st, bad = _s(), None
+        st = _s()
         try:
             with np.errstate(all="ignore"):
                 r = self.f(*[_Dual(X[i], np.repeat(np.eye(d)[:, i:i + 1], N, axis=1)) for i in range(d)])
@@ -490,17 +491,46 @@ class _Function:
                 ok = np.isfinite(r.v) & np.all(np.isfinite(r.g), axis=0)
                 if np.all(ok):
                     return r.g
-                bad = tuple(float(t) for t in X[:, int(np.argmin(ok))])
+            else:
+                r = None
         except Exception:  # noqa: BLE001 — not written for arrays: point by point with the engine below
-            pass
-        if bad is not None:                                    # the engine says why; √(x²) at 0 is a constant for it
-            st._grad(self.f, bad, "the function")
-            raise NonDifferentiableError(f"the function is not shown differentiable at {bad!r}: the chain rule meets an "
-                                         "infinite or undefined derivative there")
+            r = None
+        if r is not None:                                      # 0·∞ in the chain rule: √(x⁴) has a derivative at 0, √(x²) not
+            g = np.array(r.g)
+            for k in np.flatnonzero(~ok):
+                x = tuple(float(t) for t in X[:, k])
+                g[:, k] = st._grad(self.f, x, "the function")[1]
+                if not self._is_slope(x, g[:, k]):
+                    raise NonDifferentiableError(f"the function is not shown differentiable at {x!r}: the chain rule meets an "
+                                                 "infinite or undefined derivative there, and the difference quotients do "
+                                                 "not approach the value of the engine")
+            return g
         g = np.empty((d, N))
         for k in range(N):
             g[:, k] = st._grad(self.f, tuple(float(t) for t in X[:, k]), "the function")[1]
         return g
+
+    def _is_slope(self, x, g):
+        """The difference quotients of f at x, on both sides along each axis and along the diagonal, approach g when the step
+        is divided by 16 (to the rounding of f) (internal)."""
+        X = np.atleast_2d(self._nodes[0])
+        s = np.ptp(X, axis=1)
+        s = np.where(s > 0.0, s, np.maximum(np.abs(x), 1.0))
+        dirs = list(np.diag(s)) + ([s] if self.d > 1 else [])
+        h = (2.0 ** -14, 2.0 ** -10)
+        with np.errstate(all="ignore"):
+            f0 = float(self.f(*x))
+            for e in dirs:
+                for sg in (1.0, -1.0):
+                    gaps, size = [], abs(f0)
+                    for t in h:
+                        z = np.array(x) + sg * t * e
+                        v = float(self.f(*[float(c) for c in z]))
+                        size = max(size, abs(v))
+                        gaps.append(abs(v - f0 - float(g @ (z - np.array(x)))) / t)
+                    if not gaps[0] <= 0.5 * gaps[1] + 16.0 * _U * size / h[0]:
+                        return False
+        return True
 
     def __call__(self, x):
         v, one = self._at(x, "_values")
