@@ -59,6 +59,7 @@ from ._diagnostics import (
     HamzaSide,
     Measure,
     WitnessTable,
+    _regular_rows,
     _side,
     hamza_report,
 )
@@ -3822,6 +3823,25 @@ def _grad(f, x, name="f"):
     return _val_grad(f(*xs), m, m._grp_sources[0], name)
 
 
+def _schur_cut(M, i, others):
+    """vᵀB⁻¹v for the matrices M (K, d, d), v = M[i, others], B = M[others, others] (internal)."""
+    v, B = M[:, i, others], M[:, others][:, :, others]
+    if not np.any(v):
+        return np.zeros(len(M))
+    if len(others) == 1:
+        b = B[:, 0, 0]
+        return np.where(b > 0.0, v[:, 0] ** 2 / np.where(b > 0.0, b, 1.0), 0.0)
+    sd = np.sqrt(np.einsum("kii->ki", B))                      # in units of the diagonal
+    w = np.where(sd > 0.0, 1.0 / np.where(sd > 0.0, sd, 1.0), 0.0)
+    v, B = v * w, B * w[:, :, None] * w[:, None, :]
+    if len(others) == 2:
+        c = B[:, 0, 1]
+        det = 1.0 - c * c
+        if np.all(sd > 0.0) and np.all(det > 1e-8):
+            return (v[:, 0] ** 2 - 2.0 * c * v[:, 0] * v[:, 1] + v[:, 1] ** 2) / det
+    return np.einsum("ki,kij,kj->k", v, np.linalg.pinv(B), v)
+
+
 class _BoxDensityStructure(ErrorStructure):
     """A structure of dimension d ≥ 2 given by a density on a bounded box (internal; built by
     :meth:`ErrorStructure.from_density`)."""
@@ -4010,11 +4030,19 @@ class _BoxDensityStructure(ErrorStructure):
         diffusion are positive there, or p s varies as a power t^α, α < 1, of the distance, with s = 1/(c⁻¹)ᵢᵢ ≤ cᵢᵢ
         (∇uᵀc∇u ≥ s (∂ᵢu)²): u² ≤ ∫p s (∂ᵢu)² dt ∫dt/(p s). The power is read at the distances of the floats and assumed to
         hold closer to the side. False when it is not shown (internal)."""
-        if p > _P_SMALL * float(np.max(self._pn)) and C[i, i] > _SAFE * self._c_rounding(x, floor)[i, i]:
+        if C[i, i] > _SAFE * self._c_rounding(x, floor)[i, i] and self._p_positive(x, p):
             return True
         if (i, sgn) not in self._tr:
             self._tr[i, sgn] = self._side_traces(i, sgn)
         return self._tr[i, sgn].get(x, False)
+
+    def _p_positive(self, x, p):
+        """The density is positive at x beyond the rounding of its evaluation; when it cannot be traced, it is more than
+        2⁻²⁰ of its maximum (internal)."""
+        if p > _P_SMALL * float(np.max(self._pn)):
+            return True
+        t = _rnd.trace(self._q, _rnd.inputs(x), 1)
+        return t is not None and (self._islog or t[0].v > _SAFE * t[0].e)
 
     def _side_traces(self, i, sgn):
         """{node: p s is a power below 1 of the distance} for the nodes of a side, in one evaluation; it does not depend on
@@ -4041,17 +4069,13 @@ class _BoxDensityStructure(ErrorStructure):
             p = np.exp(((q if self._islog else np.log(q)) - self._lz[0]) - self._lz[1])
             ok = np.all(np.isfinite(M), axis=(1, 2))
             M = np.where(ok[:, None, None], M, 0.0)
-            v, B = M[:, i, others], M[:, others][:, :, others]
-            cut = np.zeros(len(M))
-            if np.any(v):
-                Bi = np.where(B > 0.0, 1.0 / np.where(B > 0.0, B, 1.0), 0.0) if len(others) == 1 else np.linalg.pinv(B)
-                cut = np.einsum("ki,kij,kj->k", v, Bi, v)
+            if np.all(M == M[0]):                              # the same matrix at all these points
+                cut = np.full(len(M), _schur_cut(M[:1], i, others)[0])
+            else:
+                cut = _schur_cut(M, i, others)
             a = np.where(ok, p * (M[:, i, i] - cut), np.nan).reshape(N, m)
-        out = {}
-        for k in range(N):
-            side = _side(lambda t, k=k: a[k], e, -sgn, reach, 0.0)
-            out[tuple(float(t) for t in X[:, k])] = side is not None and side.if_power_law == "regular"
-        return out
+        good = _regular_rows(a, seen[0], e)
+        return {tuple(float(t) for t in X[:, k]): bool(good[k]) for k in range(N)}
 
     def _side_check(self, f, which):
         """The conormal flux of f on the sides (``"flux"``) or its trace (``"trace"``), read against its rounding: None, or

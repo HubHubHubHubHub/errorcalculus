@@ -168,8 +168,7 @@ def _side(a, x0, sgn, reach, blur):
     s = np.diff(np.log(v)) / np.diff(np.log(d))
     last = s[-_LAST:]
     alpha, drift = float(last[-1]), float(np.ptp(last))
-    # rounding of x₀ itself (not a float in general) and of the values
-    noise = 4.0 * (abs(alpha) * math.ulp(x0) / float(d[-1]) + 64.0 * _U) / math.log(2.0) if x0 != 0.0 else 512.0 * _U
+    noise = _slope_noise(alpha, x0, float(d[-1]))
     if not drift <= _DRIFT_TOL + noise:
         st = "indeterminate"
     elif alpha <= 1.0 - _ALPHA_GAP and drift <= _LOG_DRIFT * (1.0 - alpha) ** 2 + noise:
@@ -179,6 +178,32 @@ def _side(a, x0, sgn, reach, blur):
     else:
         st = "indeterminate"
     return HamzaSide(alpha, drift, (float(d[-1]), float(d[0])), st)
+
+
+def _regular_rows(a, t, x0):
+    """For each row of a (N, m), the values of :func:`_side` at the points t: the side would be read "regular" (internal)."""
+    ok = np.all(np.isfinite(a) & (a > _TINY), axis=1)
+    out = np.zeros(len(a), dtype=bool)
+    if t.size < _LAST + 2:
+        return out
+    d = np.abs(t - x0)
+    with np.errstate(all="ignore"):
+        last = np.diff(np.log(a[:, -_LAST - 1:]), axis=1) / np.diff(np.log(d[-_LAST - 1:]))
+    alpha, drift = last[:, -1], np.ptp(last, axis=1)
+    noise = _slope_noise(alpha, x0, float(d[-1]))
+    out[ok] = ((drift <= _DRIFT_TOL + noise) & (alpha <= 1.0 - _ALPHA_GAP)
+               & (drift <= _LOG_DRIFT * (1.0 - alpha) ** 2 + noise))[ok]
+    for k in np.flatnonzero(~ok):                              # some values are not usable: one by one
+        s = _side(lambda x, k=k: a[k], x0, math.copysign(1.0, t[0] - x0), 2.0 * float(d[0]), 0.0)
+        out[k] = s is not None and s.if_power_law == "regular"
+    return out
+
+
+def _slope_noise(alpha, x0, d):
+    """The rounding of a slope read at the distance d: that of x₀ (not a float in general) and of the values (internal)."""
+    if x0 == 0.0:
+        return 512.0 * _U
+    return 4.0 * (abs(alpha) * math.ulp(x0) / d + 64.0 * _U) / math.log(2.0)
 
 
 def _statement(x0, left, right, positive):
@@ -511,24 +536,46 @@ class _Function:
         return g
 
     def _is_slope(self, x, g):
-        """The difference quotients of f at x, on both sides along each axis and along the diagonal, approach g when the step
-        is divided by 16 (to the rounding of f) (internal)."""
+        """The difference quotients of f at x, on both sides along each axis and along the diagonal, reach g (internal).
+
+        Steps t = 4^{−k}, k ≤ 22, of the spread of the nodes. At a step t, the slopes of f have the size D = the largest
+        quotient over the steps up to 4¹¹ t; t is usable when the rounding of f, divided by t, is below 5e-7 D. At the two
+        smallest usable steps, the signed gap between the quotient and g, extrapolated linearly to the step 0 with that of
+        the step 4t, must be within 1e-6 D: a corner keeps its gap at every step, whatever smooth term is added, and the gap
+        of a smooth function is proportional to t, up to t². Without usable steps, not shown."""
         X = np.atleast_2d(self._nodes[0])
         s = np.ptp(X, axis=1)
         s = np.where(s > 0.0, s, np.maximum(np.abs(x), 1.0))
-        dirs = list(np.diag(s)) + ([s] if self.d > 1 else [])
-        h = (2.0 ** -14, 2.0 ** -10)
+        x0 = np.array(x)
         with np.errstate(all="ignore"):
             f0 = float(self.f(*x))
-            for e in dirs:
+            for e in list(np.diag(s)) + ([s] if self.d > 1 else []):
                 for sg in (1.0, -1.0):
-                    gaps, size = [], abs(f0)
-                    for t in h:
-                        z = np.array(x) + sg * t * e
-                        v = float(self.f(*[float(c) for c in z]))
-                        size = max(size, abs(v))
-                        gaps.append(abs(v - f0 - float(g @ (z - np.array(x)))) / t)
-                    if not gaps[0] <= 0.5 * gaps[1] + 16.0 * _U * size / h[0]:
+                    rows = []                                  # quotient, signed gap, rounding, step, from the largest
+                    for k in range(23):
+                        t = 4.0 ** -k
+                        z = x0 + sg * t * e
+                        try:
+                            v = float(self.f(*[float(c) for c in z]))
+                        except Exception:  # noqa: BLE001 — outside the domain of f
+                            v = math.nan
+                        dz = z - x0
+                        if not math.isfinite(v) or not np.all((dz != 0.0) | (e == 0.0)):
+                            rows.append((0.0, math.inf, math.inf, t))
+                            continue
+                        t = float(np.max(np.abs(dz) / s))      # the step made, after the rounding of z
+                        rows.append((abs(v - f0) / t, (v - f0 - float(g @ dz)) / t, 16.0 * _U * max(abs(f0), abs(v)) / t, t))
+                    if all(r[1] == 0.0 for r in rows if r[1] < math.inf) and any(r[1] == 0.0 for r in rows):
+                        continue                               # affine along e
+                    good = []
+                    for k in range(22, 0, -1):
+                        D = max(r[0] for r in rows[max(k - 11, 0):k + 1])
+                        if rows[k][2] <= 5e-7 * D:
+                            (_, g1, _, t1), (_, g4, _, t4) = rows[k], rows[k - 1]
+                            good.append(abs(t4 * g1 - t1 * g4) <= 1e-6 * D * (t4 - t1))
+                        if len(good) == 2:
+                            break
+                    if len(good) < 2 or not all(good):
                         return False
         return True
 

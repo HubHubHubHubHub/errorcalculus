@@ -49,6 +49,12 @@ def _const_error(c):
     return U * abs(c)
 
 
+def _rest(p):
+    """The rounding of p − 1: 0 when it is exact (internal)."""
+    q = p - 1.0
+    return 0.0 if q + 1.0 == p and abs(p) >= 0.5 else U * abs(q)
+
+
 def _times(a, b):
     """a·b, 0 where b = 0 (an infinite derivative of a constant counts for 0) (internal)."""
     return np.where(b == 0.0, 0.0, a * b)
@@ -185,11 +191,13 @@ class Traced:
             return self._two(o, _rules.pow_qq, _FUNC)
         p = self._lift(o)
         out = self._one(lambda v: _rules.pow_number(v, p.v), _FUNC)
-        if p.e and self.v > 0.0:
+        if self.v > 0.0:
             lg = math.log(self.v)
             out.e += abs(out.v * lg) * p.e
-            with np.errstate(all="ignore"):
-                out.eg = out.eg + _times(float(abs(np.float64(self.v) ** (p.v - 1.0) * (1.0 + p.v * lg))) * p.e, np.abs(self.g))
+            with np.errstate(all="ignore"):                    # the exponent p, and the rounding of p − 1
+                w = float(np.float64(self.v) ** (p.v - 1.0))
+                q = w * (abs(1.0 + p.v * lg) * p.e + abs(p.v * lg) * _rest(p.v))
+                out.eg = out.eg + _times(q, np.abs(self.g))
         return out
 
     def __rpow__(self, o):
