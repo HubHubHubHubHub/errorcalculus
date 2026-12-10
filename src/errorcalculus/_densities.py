@@ -12,12 +12,13 @@ relative amount of its distance to e that is no longer small. There q is read at
 the rounding by (d/|x − e|)^β, d the exact distance of the node, β the exponent of q as a power of the distance,
 fitted at D, 4D and 16D; only a node rounded onto e itself takes the fitted power. The fit must be validated: the two
 exponents agree to 1e-3, and q, evaluated at points of the band whose distance to e is exact (D/4, D/16, … down to a
-few ulp), agrees with it once each deviation is weighted by the share of the band's mass at its distance,
-(d/D)^(β+1), to 1e-6. A validated exponent ≤ −1 means that the density is not integrable at e. Below half a float of
-e (below the smallest positive float at e = 0), nothing can be read: the density is assumed to keep there the power
-it shows above (a divergence that starts below the floats cannot be seen); the error of the normalisation counts the
-mass there times the deviation from the fitted power at the last probe, and at e = 0 the whole mass below the smallest
-float (no node can carry it). An end with D larger than 2⁻¹⁰ of the width is not resolved in floating point.
+few ulp, and the first 8 floats inside e), agrees with it once each deviation is weighted by the share of the band's
+mass at its distance, (d/D)^(β+1), to 1e-6. A validated exponent ≤ −1 means that the density is not integrable at e.
+Below half a float of e (below the smallest positive float at e = 0), nothing can be read: the density is assumed to
+keep there the power it shows above (a divergence that starts below the floats cannot be seen); the error of the
+normalisation counts the mass there times the largest deviation from the fitted power read in the band and at the
+first floats, and at e = 0 the whole mass below the smallest float (no node can carry it). An end with D larger than
+2⁻¹⁰ of the width is not resolved in floating point.
 
 ``location`` and ``scale`` say where the mass is, on an infinite support (defaults: 0 and 1 on ℝ, the finite end and
 1 on a half-line; on a half-line, a location given by the user farther than ``scale`` from the end splits the rule
@@ -26,8 +27,11 @@ the mass reaches the end, when the split is used); a mass that the rule does not
 narrower than the floats near its location resolve (16 u |location|/scale > 1e-8) is not established. Draws invert the
 distribution function, computed in the variable t of the rule (where the integrand is smooth, even at a singular end)
 by Gauss–Legendre panels, each checked against its two halves above the rounding of its nodes; beyond the rule, near
-a finite end, the mass is that of the power of the distance that q shows at the last nodes, and a u that falls there
-is inverted by that power (relatively, down to the smallest float); within the rule, the distribution function of
+a finite end, the mass is that of the power of the distance that q shows at the last nodes, checked against q at e⁻⁸,
+e⁻³² and e⁻⁶⁴ of the distance of the last node (to 1e-10 relatively, else the draws are refused), and a u that falls
+there is inverted by that power (relatively as far as q keeps that power: the check moves the limit, it does not
+prove an asymptotic, and a density that departs from its power deeper still is not seen); within the rule, the
+distribution function of
 the draws is accurate in absolute value only (to 1e-13 of the mass at worst, by the check of the panels; a few 1e-16
 in the cases measured), so a small u inside the rule is not inverted relatively. The total must be 1 to 1e-8, and the
 mass that no float near an end can represent (within half a float of it) must stay below 1e-6: it bounds the error of
@@ -51,6 +55,9 @@ _NEGLIGIBLE = 2.0 ** -100  # relative mass of a node near a finite end below whi
 _EXT_ULPS = 2.0 ** 20   # extrapolation below 2²⁰ ulp(e) of a finite end e
 _EXT_FRAC = 2.0 ** -10  # ... which must stay below 2⁻¹⁰ of the width
 _FIT_TOL = 1e-6        # agreement of q with the fitted power inside the band, weighted by the share of mass
+_FIRST_FLOATS = 8       # the first floats inside an extrapolated end, read against the fitted power as well
+_TAIL_DEPTHS = (8.0, 32.0, 64.0)   # beyond the rule, the power of the draws is checked at d₀e⁻⁸, d₀e⁻³², d₀e⁻⁶⁴
+_TAIL_FIT = 1e-10       # relative deviation of q from that power beyond which the draws are refused
 _RES_MAX = 1e-8         # resolution 16 u |location| / scale beyond which the mass is not resolved
 _TAB_TOL = 1e-13        # agreement of the panels of the inversion table with their two halves (relative to the mass)
 _MASS_TOL = 1e-8        # agreement of the mass of the table with 1
@@ -325,7 +332,21 @@ class DensityLaw:
             return bad
         with np.errstate(all="ignore"):
             inner = float(np.abs(np.expm1(lq[-1] - (lq[0] + b1 * math.log(r[-1]))))) if r.size else 0.0
-        return (float(ds[0]), float(lq[0]), b1, b2, inner)
+        # the first floats inside the end, where the band ends: a layer there (above half a float) is read with the
+        # same weighting, and the deviation found there, not only at the last probe, multiplies the mass below
+        xf, x = [], e
+        for _ in range(_FIRST_FLOATS):
+            x = float(np.nextafter(x, math.inf if k == 0 else -math.inf))
+            xf.append(x)
+        xf = np.array(xf)
+        df = np.abs(xf - e)                               # exact (Sterbenz)
+        with np.errstate(all="ignore"):
+            lqf = _evaluate(self.logq, xf)
+            rf = df / ds[0]
+            devf = np.abs(np.expm1(lqf - (lq[0] + b1 * np.log(rf))))
+        if not np.all(np.isfinite(devf)) or not np.all(devf * rf ** (b1 + 1.0) <= _FIT_TOL + 2.0 * abs(b1 - b2)):
+            return bad
+        return (float(ds[0]), float(lq[0]), b1, b2, max(inner, float(np.max(devf))))
 
     def _lq(self, x, dl, dh):
         """log q at the nodes x (dl, dh: their exact distances to the ends). Below 2²⁰ ulp of a finite end e, q is
@@ -383,7 +404,10 @@ class DensityLaw:
         return np.concatenate(X), np.concatenate(LM), np.concatenate(OUT)
 
     # --- quadrature ---------------------------------------------------------------------------------------------
-    def _weights(self, x, lm):
+    def _weights(self, x, lm, mass=False):
+        """The nodes and their weights, renormalised to 1; with ``mass``, also the mass of the rule before that
+        renormalisation (1 for a rule that resolves the law: a rule too coarse for it, whose nodes have lost their
+        weight, shows it there and nowhere else) (internal)."""
         if np.any(np.isnan(lm) | (lm == np.inf)):
             from .errors import NonFiniteError
             raise NonFiniteError(f"the {self.what} is not finite (or negative) at some nodes of the rule")
@@ -401,7 +425,8 @@ class DensityLaw:
         if np.any(keep):
             keep &= ~(near & (m < _NEGLIGIBLE * float(np.max(m[keep]))))
         x, m = x[keep], m[keep]
-        return x, m / math.fsum(m)
+        tot = math.fsum(m)
+        return (x, m / tot, tot) if mass else (x, m / tot)
 
     def _normalise(self):
         """Z by doubling n from 64 until the rule and its check (n/2) agree to 1e-12 (at most 1024); the status is
@@ -511,17 +536,17 @@ class DensityLaw:
         with np.errstate(all="ignore"):
             return np.exp(self.log_density(x))
 
-    def rule(self, n):
+    def rule(self, n, mass=False):
         x, lm, _ = self._t_rule(self._pieces(), n, inside=True)
-        return self._weights(x, lm)
+        return self._weights(x, lm, mass)
 
-    def piece_rule(self, breaks, n, wide=False):
+    def piece_rule(self, breaks, n, wide=False, mass=False):
         """One double exponential rule per piece between the breaks (a break is an end of its pieces: a kink there
         costs no order); ``n`` is the number of nodes per panel asked by the structures (16, or 8 for the check),
         mapped to default_nodes·n/16 intervals per piece (internal)."""
         k = max(8, self.default_nodes * int(n) // 16)
         x, lm, _ = self._t_rule(self._pieces(breaks), k, inside=True)
-        return self._weights(x, lm)
+        return self._weights(x, lm, mass)
 
     def describe(self, n):
         return f"double exponential rule, {n} intervals"
@@ -591,6 +616,34 @@ class DensityLaw:
         with np.errstate(all="ignore"):
             mass = float(np.exp(lq[0] - self.logZ + math.log(d[0]) - math.log(beta + 1.0)))
         return (mass, float(d[0]), beta) if math.isfinite(mass) else None
+
+    def _check_power_tail(self, e, pw, sgn, data):
+        """The power q(d₀)(d/d₀)^β that inverts the draws beyond the rule, read against q at d₀e⁻⁸, d₀e⁻³², d₀e⁻⁶⁴
+        (those whose distance is still read exactly, above the band of an end extrapolated by its own fit): a deviation
+        beyond 1e-10 refuses the draws (internal). It moves the limit, it does not prove an asymptotic: a density that
+        departs from its power still deeper is not seen."""
+        from .errors import NonFiniteError
+        _, d0, beta = pw
+        band = data[0] if isinstance(data, tuple) else 0.0
+        x0 = np.array([e + sgn * d0])
+        with np.errstate(all="ignore"):
+            lq0 = float(_evaluate(self.logq, x0)[0]) if abs(float(x0[0]) - e) == d0 and d0 >= band else None
+        if lq0 is None or not math.isfinite(lq0):
+            return
+        for depth in _TAIL_DEPTHS:
+            d = d0 * math.exp(-depth)
+            x = e + sgn * d
+            dx = abs(x - e)
+            if not (dx > 0.0 and dx >= band and math.isfinite(dx)):
+                return
+            with np.errstate(all="ignore"):
+                lq = float(_evaluate(self.logq, np.array([x]))[0])
+                dev = abs(math.expm1(lq - (lq0 + beta * math.log(dx / d0))))
+            if not dev <= _TAIL_FIT:
+                raise NonFiniteError(f"draws by inversion are not resolved: beyond the rule near the end {e!r}, the "
+                                     f"{self.what} does not follow the power of the distance (exponent {beta:.4g}) "
+                                     f"that inverts the draws there (relative deviation {dev:.3g} at the distance "
+                                     f"{dx:.3g}): the power-tail inversion would be wrong for small u")
 
     def _tail(self, P, side, T=None):
         """The mass beyond T in t (side −1: before T, default −T₋; +1: after T, default T₊), from the decay of the mass
@@ -669,6 +722,9 @@ class DensityLaw:
                 if not lost <= _LOST_TOL:
                     raise NonFiniteError(f"draws by inversion are not resolved: a mass {lost:.3g} lies within half a "
                                          f"float of the end {e!r}, where no draw can be represented")
+        for e, pw, sgn in ((self.low, pw0, 1.0), (self.high, pw1, -1.0)):
+            if pw is not None:
+                self._check_power_tail(e, pw, sgn, self._ext[0 if sgn > 0 else 1])
         t = (pieces, np.concatenate(idx), np.concatenate(A), np.concatenate(B), F, M, pw0, pw1)
         self._tab = t
         return t

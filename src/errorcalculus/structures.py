@@ -793,6 +793,36 @@ def _tail_share(h, w, idx):
     return _fsum(a[idx]) / tot if tot > 0.0 else 0.0
 
 
+def _mass_message(tot):
+    """Why a rule of a law with a density is not trusted: its mass before renormalisation is not 1 (internal)."""
+    if abs(tot - 1.0) <= _QUAD_TOL:
+        return None
+    return (f"the rule carries a mass {tot:.6g} of the law before renormalisation, not 1: it is too coarse for the law "
+            "(a smaller budget, or fewer nodes, than the law needs)")
+
+
+def _rule_moment(law, X, W):
+    """Why a Gauss rule is not trusted: it does not integrate the known moment of its law (internal)."""
+    ex = law.moment_exact
+    if ex is None:
+        return None
+    with np.errstate(all="ignore"):
+        v = _fsum(W * law.moment_fn(X))
+    if abs(v - ex) <= _MOMENT_TOL * abs(ex):
+        return None
+    return (f"the rule does not integrate a known moment of the law ({v:.6g} for {ex:.6g}): the law is too "
+            "concentrated near an end for a Gauss rule in floating point")
+
+
+def _law_rule(law, n):
+    """(nodes, weights, reason not to trust the rule or None) of the rule of order n of a law (internal)."""
+    if isinstance(law, _dens.DensityLaw):
+        x, w, tot = law.rule(n, mass=True)
+        return x, w, _mass_message(tot)
+    x, w = law.rule(n)
+    return x, w, _rule_moment(law, x, w)
+
+
 def _integral(h_n, w_n, h_h, w_h, method, evals, what, bad=None, tails=None) -> Integral:
     vn, vh = _fsum(w_n * h_n), _fsum(w_h * h_h)
     if not (math.isfinite(vn) and math.isfinite(vh)):
@@ -1045,8 +1075,14 @@ class ErrorStructure:
             if not self._law.pieces:
                 raise InputError("kinks are not supported on this law in this version (its density is unbounded at an "
                                  "end, and the pieces would need a weighted rule)")
-            xn, wn = self._law.piece_rule(kinks, _PANEL)
-            xh, wh = self._law.piece_rule(kinks, _PANEL // 2, wide=True)
+            if isinstance(self._law, _dens.DensityLaw):
+                xn, wn, mn = self._law.piece_rule(kinks, _PANEL, mass=True)
+                xh, wh, mh = self._law.piece_rule(kinks, _PANEL // 2, wide=True, mass=True)
+                lost = _mass_message(mn) or _mass_message(mh)
+            else:
+                xn, wn = self._law.piece_rule(kinks, _PANEL)
+                xh, wh = self._law.piece_rule(kinks, _PANEL // 2, wide=True)
+                lost = None
             ka = np.asarray(kinks, dtype=float)
             if np.any(np.isin(xn, ka)) or np.any(np.isin(xh, ka)):
                 raise InputError("kinks are too close to one another (or to an end) for the composite rule: a node "
@@ -1056,19 +1092,11 @@ class ErrorStructure:
                       f"double exponential rule on each piece between the kinks ({len(xn)} nodes)")
         else:
             n = getattr(self._law, "default_nodes", _NODES) if nodes is None else int(nodes)
-            xn, wn = self._law.rule(n)
-            xh, wh = self._law.rule(n // 2)
+            xn, wn, bn = _law_rule(self._law, n)
+            xh, wh, bh = _law_rule(self._law, n // 2)
             method = self._law.describe(n)
-        bad = None
-        if self._law.moment_exact is not None:
-            ex = self._law.moment_exact
-            for X, W in ((xn, wn), (xh, wh)):
-                with np.errstate(all="ignore"):
-                    v = _fsum(W * self._law.moment_fn(X))
-                if not abs(v - ex) <= _MOMENT_TOL * abs(ex):
-                    bad = (f"the rule does not integrate a known moment of the law ({v:.6g} for {ex:.6g}): the law is "
-                           "too concentrated near an end for a Gauss rule in floating point")
-                    break
+            return xn, wn, xh, wh, method, bn or bh
+        bad = lost or _rule_moment(self._law, xn, wn) or _rule_moment(self._law, xh, wh)
         return xn, wn, xh, wh, method, bad
 
     def _tails(self, xn, xh):
@@ -2099,13 +2127,13 @@ class ProductStructure(ErrorStructure):
 
         def rule(j, n):
             if (j, n) not in cache:
-                cache[(j, n)] = self._factors[j]._law.rule(n)
+                cache[(j, n)] = _law_rule(self._factors[j]._law, n)
             return cache[(j, n)]
 
         def build(ns):
             allr = [[rule(j, n // k) for j, n in enumerate(ns)] for k in (1, 2)]
-            return allr, math.prod(len(x) for x, _ in allr[0]), calls * sum(math.prod(len(x) for x, _ in r)
-                                                                            for r in allr)
+            return allr, math.prod(len(x) for x, _, _ in allr[0]), calls * sum(math.prod(len(x) for x, _, _ in r)
+                                                                               for r in allr)
 
         smallest = math.prod(len(rule(j, 4)[0]) for j in range(d))
         if smallest > 20000:
@@ -2121,6 +2149,8 @@ class ProductStructure(ErrorStructure):
             ns[i] = max(4, ns[i] // 2 if size > 20000 else ns[i] - 2)
             allr, size, need = build(ns)
         dens = [isinstance(fac._law, _dens.DensityLaw) for fac in self._factors]
+        bad = next((f"factor {j}: {b}" for rules in allr for j, (_, _, b) in enumerate(rules) if b), None)
+        allr = [[(x, w) for x, w, _ in rules] for rules in allr]
         tails = []
         grids = []
         for rules in allr:
@@ -2145,7 +2175,7 @@ class ProductStructure(ErrorStructure):
             grids.append((vals, Wt))
         method_ = f"tensor product of the rules of the factors ({' × '.join(str(n) for n in ns)})"
         return _integral(grids[0][0], grids[0][1], grids[1][0], grids[1][1], method_, cf.n + (cg.n if cg else 0),
-                         "energy", None, tuple(tails) if tails else None)
+                         "energy", bad, tuple(tails) if tails else None)
 
     # --- what is for dimension 1 ------------------------------------------------------------------------------------
     def _one_dim(self, what):
