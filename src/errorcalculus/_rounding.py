@@ -51,8 +51,9 @@ def _const_error(c):
 
 def _rest(p):
     """The rounding of p − 1: 0 when it is exact (internal)."""
-    q = p - 1.0
-    return 0.0 if q + 1.0 == p and abs(p) >= 0.5 else U * abs(q)
+    if 0.5 <= p <= 2.0 ** 53 or (p == math.floor(p) and abs(p) < 2.0 ** 53):
+        return 0.0
+    return U * abs(p - 1.0)
 
 
 def _times(a, b):
@@ -191,7 +192,7 @@ class Traced:
             return self._two(o, _rules.pow_qq, _FUNC)
         p = self._lift(o)
         out = self._one(lambda v: _rules.pow_number(v, p.v), _FUNC)
-        if self.v > 0.0:
+        if self.v > 0.0 and (p.e or _rest(p.v)):
             lg = math.log(self.v)
             out.e += abs(out.v * lg) * p.e
             with np.errstate(all="ignore"):                    # the exponent p, and the rounding of p − 1

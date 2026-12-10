@@ -3830,7 +3830,7 @@ def _schur_cut(M, i, others):
         return np.zeros(len(M))
     if len(others) == 1:
         b = B[:, 0, 0]
-        return np.where(b > 0.0, v[:, 0] ** 2 / np.where(b > 0.0, b, 1.0), 0.0)
+        return np.where(b > 0.0, (v[:, 0] / np.sqrt(np.where(b > 0.0, b, 1.0))) ** 2, 0.0)
     sd = np.sqrt(np.einsum("kii->ki", B))                      # in units of the diagonal
     w = np.where(sd > 0.0, 1.0 / np.where(sd > 0.0, sd, 1.0), 0.0)
     v, B = v * w, B * w[:, :, None] * w[:, None, :]

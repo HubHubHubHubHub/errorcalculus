@@ -520,64 +520,17 @@ class _Function:
                 r = None
         except Exception:  # noqa: BLE001 — not written for arrays: point by point with the engine below
             r = None
-        if r is not None:                                      # 0·∞ in the chain rule: √(x⁴) has a derivative at 0, √(x²) not
-            g = np.array(r.g)
-            for k in np.flatnonzero(~ok):
-                x = tuple(float(t) for t in X[:, k])
-                g[:, k] = st._grad(self.f, x, "the function")[1]
-                if not self._is_slope(x, g[:, k]):
-                    raise NonDifferentiableError(f"the function is not shown differentiable at {x!r}: the chain rule meets an "
-                                                 "infinite or undefined derivative there, and the difference quotients do "
-                                                 "not approach the value of the engine")
-            return g
+        if r is not None:                                      # 0·∞ in the chain rule: the engine says why, or
+            x = tuple(float(t) for t in X[:, np.flatnonzero(~ok)[0]])          # the first order does not tell √(x²) from √(x⁴)
+            st._grad(self.f, x, "the function")
+            raise NonDifferentiableError(f"the function is not shown differentiable at {x!r}: the chain rule meets an infinite "
+                                         "or undefined derivative there, as for the square root of x² (a corner) and of x⁴ "
+                                         "(smooth) at 0; if the function is smooth, write it without this step (x² for the "
+                                         "square root of x⁴)")
         g = np.empty((d, N))
         for k in range(N):
             g[:, k] = st._grad(self.f, tuple(float(t) for t in X[:, k]), "the function")[1]
         return g
-
-    def _is_slope(self, x, g):
-        """The difference quotients of f at x, on both sides along each axis and along the diagonal, reach g (internal).
-
-        Steps t = 4^{−k}, k ≤ 22, of the spread of the nodes. At a step t, the slopes of f have the size D = the largest
-        quotient over the steps up to 4¹¹ t; t is usable when the rounding of f, divided by t, is below 5e-7 D. At the two
-        smallest usable steps, the signed gap between the quotient and g, extrapolated linearly to the step 0 with that of
-        the step 4t, must be within 1e-6 D: a corner keeps its gap at every step, whatever smooth term is added, and the gap
-        of a smooth function is proportional to t, up to t². Without usable steps, not shown."""
-        X = np.atleast_2d(self._nodes[0])
-        s = np.ptp(X, axis=1)
-        s = np.where(s > 0.0, s, np.maximum(np.abs(x), 1.0))
-        x0 = np.array(x)
-        with np.errstate(all="ignore"):
-            f0 = float(self.f(*x))
-            for e in list(np.diag(s)) + ([s] if self.d > 1 else []):
-                for sg in (1.0, -1.0):
-                    rows = []                                  # quotient, signed gap, rounding, step, from the largest
-                    for k in range(23):
-                        t = 4.0 ** -k
-                        z = x0 + sg * t * e
-                        try:
-                            v = float(self.f(*[float(c) for c in z]))
-                        except Exception:  # noqa: BLE001 — outside the domain of f
-                            v = math.nan
-                        dz = z - x0
-                        if not math.isfinite(v) or not np.all((dz != 0.0) | (e == 0.0)):
-                            rows.append((0.0, math.inf, math.inf, t))
-                            continue
-                        t = float(np.max(np.abs(dz) / s))      # the step made, after the rounding of z
-                        rows.append((abs(v - f0) / t, (v - f0 - float(g @ dz)) / t, 16.0 * _U * max(abs(f0), abs(v)) / t, t))
-                    if all(r[1] == 0.0 for r in rows if r[1] < math.inf) and any(r[1] == 0.0 for r in rows):
-                        continue                               # affine along e
-                    good = []
-                    for k in range(22, 0, -1):
-                        D = max(r[0] for r in rows[max(k - 11, 0):k + 1])
-                        if rows[k][2] <= 5e-7 * D:
-                            (_, g1, _, t1), (_, g4, _, t4) = rows[k], rows[k - 1]
-                            good.append(abs(t4 * g1 - t1 * g4) <= 1e-6 * D * (t4 - t1))
-                        if len(good) == 2:
-                            break
-                    if len(good) < 2 or not all(good):
-                        return False
-        return True
 
     def __call__(self, x):
         v, one = self._at(x, "_values")
@@ -860,7 +813,9 @@ class FormEvaluation:
     - ``quadrature``: nodes per panel of the densities and per coordinate of the laws (at least 4 for a structure or a law
       given by a density), checked with half of them.
 
-    The functions take d positional arguments and are written with the functions of errorcalculus (or NumPy ufuncs)."""
+    The functions take d positional arguments and are written with the functions of errorcalculus (or NumPy ufuncs). A
+    function whose chain rule meets an infinite or undefined derivative at a node is refused
+    (:class:`~errorcalculus.NonDifferentiableError`), even if it is smooth: write x², not the square root of x⁴."""
 
     __slots__ = ("_law", "_form", "_core", "_n", "_name", "_rules", "_bad")
 

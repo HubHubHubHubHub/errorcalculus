@@ -1,5 +1,4 @@
-"""The thresholds of layer 3, third list of witnesses (0.3): smooth compositions through a singular step, inverses that
-oscillate, densities that vanish on a side, functions that are not monotone on the interval of their argument. The expected
+"""The thresholds of layer 3, third list of witnesses (0.3): singular steps of the chain rule, inverses that oscillate, densities that vanish on a side, functions that are not monotone on the interval of their argument. The expected
 values are exact (closed forms in the comments)."""
 
 import math
@@ -22,11 +21,15 @@ def _form(P, q=6):
 
 
 # --- the chain rule through √ at 0 --------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("f, energy", [(lambda x: np.sqrt(x ** 4), 2.0), (lambda x: np.hypot(x * x, 0 * x), 2.0),
-                                       (lambda x: x + np.sqrt(0 * x), 0.5), (lambda x: 3 * x + ec.sqrt(x ** 4), 6.5)])
-def test_removable_singularity_is_accepted(f, energy):
-    # √(x⁴) = x², ½E[4X²] = 2 under N(0, 1); 3x + x²: ½E[(3 + 2X)²] = 6.5; the check rule of 3 nodes has the node 0
-    I = _form(Measure.law(Law.normal())).energy(f)
+@pytest.mark.parametrize("f, same, energy", [
+    (lambda x: np.sqrt(x ** 4), lambda x: x * x, 2.0), (lambda x: np.hypot(x * x, 0 * x), lambda x: x * x, 2.0),
+    (lambda x: x + np.sqrt(0 * x), lambda x: x, 0.5), (lambda x: 3 * x + ec.sqrt(x ** 4), lambda x: 3 * x + x * x, 6.5)])
+def test_smooth_through_a_singular_step_is_refused_with_advice(f, same, energy):
+    # a limit: u = 0 and du = 0 at 0 for x⁴ as for x²; ½E[4X²] = 2 and ½E[(3 + 2X)²] = 6.5 under N(0, 1)
+    F = _form(Measure.law(Law.normal()))                       # the check rule of 3 nodes has the node 0
+    with pytest.raises(ec.NonDifferentiableError, match="write it without this step"):
+        F.energy(f)
+    I = F.energy(same)
     assert I.status == "checked" and I.value == pytest.approx(energy, rel=1e-13)
 
 

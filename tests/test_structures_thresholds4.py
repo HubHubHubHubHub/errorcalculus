@@ -1,7 +1,8 @@
 """The thresholds of layer 3, fourth list of witnesses (0.3): a small positive density far from the origin, corners under a
-smooth term, smooth functions at another scale or far from the origin. The expected values are exact."""
+smooth term, large diffusions. The expected values are exact."""
 
 import math
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -46,7 +47,8 @@ def _form(points, weights):
 
 @pytest.mark.parametrize("smooth", [lambda t: 0 * t, lambda t: 4096 * t * t, lambda t: -4096 * t * t, lambda t: 1e9 * t * t,
                                     lambda t: -16 * t * t, lambda t: ec.exp(10 * t), lambda t: 1e12 + 0 * t,
-                                    lambda t: 1e5 * t, lambda t: ec.sin(1000 * t)])
+                                    lambda t: 1e5 * t, lambda t: 2e6 * t, lambda t: 1e12 * t,
+                                    lambda t: ec.sin(1000 * t)])
 def test_corner_under_a_smooth_term_is_refused(smooth):
     one, three = _form([0.0], [1.0]), _form([-10.0, 0.0, 10.0], [0.25, 0.5, 0.25])
     for F in (one, three):
@@ -56,36 +58,36 @@ def test_corner_under_a_smooth_term_is_refused(smooth):
         _form([(0.0, 0.0)], [1.0]).energy(lambda x, y: np.sqrt(x * x + y * y) + smooth(x) + smooth(y))
 
 
-@pytest.mark.parametrize("a", [0.0, 1.0, 1e5, -3e7])
-@pytest.mark.parametrize("width", [1e-5, 1.0, 1e3])
-def test_smooth_through_a_square_root_at_any_place_and_scale(a, width):
-    # √(t⁴/(1 + t²)) = t²/√(1 + t²), t = (x − a)/w: of class C^∞, of slope 0 at a
-    if abs(a) * 2.0 ** -52 > 1e-4 * width:
-        pytest.skip("the floats near a do not resolve the width")
+def test_singular_step_costs_no_extra_evaluation():
+    calls = [0]
 
     def f(x):
-        t = (x - a) / width
-        return np.sqrt(t ** 4 / (t * t + 1))
+        calls[0] += 1
+        return np.sqrt(x ** 4)
 
-    I = _form([a], [1.0]).energy(f)
-    assert I.value == 0.0 and I.status == "checked"
-    J = _form([a], [1.0]).energy(lambda x: 1 + 3 * (x - a) + f(x))
-    assert J.value == pytest.approx(4.5, rel=1e-12)
-
-
-@pytest.mark.parametrize("f", [lambda x: 1e8 + np.sqrt(x ** 4), lambda x: 1e8 + np.sqrt(x * x)])
-def test_not_shown_under_a_large_constant(f):
-    # a limit: the rounding of 1e8 hides the small steps, the smooth function and the corner are both refused
-    with pytest.raises(ec.NonDifferentiableError, match="not shown"):
+    with pytest.raises(ec.NonDifferentiableError):
         _form([0.0], [1.0]).energy(f)
+    assert calls[0] <= 4
 
 
-def test_smooth_in_dimension_2():
-    def f(x, y):
-        r2 = (x - 1000) ** 2 + y * y
-        return np.sqrt(r2 * r2 / (1 + r2)) + 2 * y
+@pytest.mark.parametrize("scale", [1e-160, 1.0, 1e160])
+def test_trace_does_not_depend_on_the_scale_of_the_diffusion(scale):
+    # p ~ √t on the sides, c elliptic: 1 is not in the closure of C¹_c, whatever the unit of c
+    S = st.ErrorStructure.from_density(lambda x, y: np.sqrt(x * (1 - x) * y * (1 - y)) / (math.pi / 8) ** 2,
+                                       lambda x, y: [[scale, scale / 2], [scale / 2, scale]], support=((0.0, 1.0),) * 2,
+                                       normalize=False)
+    assert S.assumptions["coordinates_in_domain"].status == "refuted"
 
-    assert _form([(1000.0, 0.0)], [1.0]).energy(f).value == pytest.approx(2.0, rel=1e-12)
+
+@pytest.mark.parametrize("p, slope", [(0, 0.0), (1, 1.0)])
+def test_exact_powers_of_a_subnormal_have_a_finite_bound(p, slope):
+    t = rnd.trace(lambda x: x ** p, rnd.inputs([1e-310]), 1)[0]
+    assert t.g[0] == slope and math.isfinite(t.eg[0])
+
+
+@pytest.mark.parametrize("p", [2.0 ** 54, -2.0 ** 54, 0.1, 1e-4, -1.3, 0.5, 1.1, 3.7, 1e6 + 0.1, -5.0, 2.0 ** 53, 0.0])
+def test_rounding_of_p_minus_1(p):
+    assert abs(Fraction(p) - 1 - Fraction(p - 1.0)) <= Fraction(rnd._rest(p))
 
 
 def test_rounding_of_the_exponent_of_a_derivative():
