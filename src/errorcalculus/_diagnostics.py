@@ -148,14 +148,14 @@ def _locate(density, gamma, lo, hi):
     return x, 2.0 ** -20 * (hi - lo)
 
 
-def _side(density, gamma, x0, sgn, reach, blur):
-    """The slopes of a on one side of x₀, at the distances reach·2^{−k} (internal)."""
+def _side(a, x0, sgn, reach, blur):
+    """The slopes of a (a function of an array) on one side of x₀, at the distances reach·2^{−k} (internal)."""
     floor = max(2.0 ** 20 * math.ulp(x0), 2.0 ** 10 * blur, 2.0 ** -960)
     d = reach * 2.0 ** -np.arange(1.0, _OCTAVES + 1)
     d = d[d >= floor]
     x = x0 + sgn * d
     d = np.abs(x - x0)                                         # the distances of the rounded points, exact
-    v = _a_values(density, gamma, x) if d.size else np.array([])
+    v = a(x) if d.size else np.array([])
     ok = np.isfinite(v) & (v > 2.0 ** -1000)
     n = int(np.argmin(ok)) if not np.all(ok) else len(v)
     d, v = d[:n], v[:n]
@@ -197,14 +197,14 @@ def _statement(x0, left, right):
 def hamza_report(density, gamma, *, support, grid=None, singular_points=()) -> HamzaReport:
     """The zeros of a = p·c in dimension 1, read against Hamza's criterion (Bouleau 2003, Definition III.20 and
     Proposition III.21, p. 46–47), for the form ½∫a u′² dx with the law of density p ∝ ``density`` on the interval
-    ``support`` (bounds may be infinite) and Γ[u] = c u′², c = ``gamma``(x).
+    ``support`` (bounds may be infinite) and Γ[u] = c u′², c given by ``gamma``.
 
     The report decides nothing about the form. For each point of ``singular_points`` (declared, inside the support) and
     each isolated zero of a detected on ``grid`` (a sorted sequence of points; 257 by default), it gives on each side the
     local exponent α of a ~ K|x − x₀|^α, and what it would say **if** a were such a power: x₀ is a regular point of a (1/a
     integrable near x₀) if and only if α < 1. What is checked is that the slope is constant over the 8 smallest halvings
-    of the distance: the slope alone does not tell |x|^0.9 (regular) from |x| log(1/|x|) (not regular, with a slope below
-    1 at every distance), and a slope that drifts, or is within 1e-3 of 1 without being 1, is "indeterminate"."""
+    of the distance: the slope alone does not tell ``|x|^0.9`` (regular) from ``|x| log(1/|x|)`` (not regular, with a slope
+    below 1 at every distance), and a slope that drifts, or is within 1e-3 of 1 without being 1, is "indeterminate"."""
     st = _s()
     for fn, nm in ((density, "density"), (gamma, "gamma")):
         if not callable(fn):
@@ -269,7 +269,7 @@ def hamza_report(density, gamma, *, support, grid=None, singular_points=()) -> H
         left = [x - t for t in marks if t < x]
         right = [t - x for t in marks if t > x]
         rl, rr = min(left + [1.0]), min(right + [1.0])
-        sl, sr = _side(density, gamma, x, -1.0, rl, blur), _side(density, gamma, x, 1.0, rr, blur)
+        sl, sr = (_side(lambda t: _a_values(density, gamma, t), x, sg, r, blur) for sg, r in ((-1.0, rl), (1.0, rr)))
         if src == "detected" and not any(s is not None and s.exponent > _ZERO_SLOPE for s in (sl, sr)):
             continue                                           # a positive minimum
         status, text = _statement(x, sl, sr)
@@ -787,7 +787,7 @@ class FormEvaluation:
     def along(self, sequence, *, ns, pairs="far", bound=None) -> WitnessTable:
         """The norms and the energies along uₙ = ``sequence``(n), n in ``ns`` (increasing positive numbers), and those of
         the differences uₙ − u_m over the ``pairs``: "far" (m ≥ 2n, the default) or "all". Differences of consecutive
-        terms alone say nothing of a Cauchy sequence: for the maximum M_N of N uniform variables with Γ = |∇|²,
+        terms alone say nothing of a Cauchy sequence: for the maximum M_N of N uniform variables with Γ[f] = ‖∇f‖²,
         ℰ[M_N − M_{N+1}] = 1/(N + 1) → 0 while ℰ[M_N − M_{2N}] = ½ for every N. ``bound``: an analytic bound of
         ℰ[uₙ − u_m], called as bound(n, m) and reported beside the values. The table draws no conclusion."""
         st = _s()

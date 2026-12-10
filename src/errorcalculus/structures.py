@@ -59,6 +59,7 @@ from ._diagnostics import (
     HamzaSide,
     Measure,
     WitnessTable,
+    _side,
     hamza_report,
 )
 from ._core import Model, Quantity, _check_name, _is_number
@@ -2869,28 +2870,63 @@ def _local_scales(S, x, spr):
     return np.array(out)
 
 
-def _inverse_abs(J):
-    """abs(J⁻¹), or 0 when it is not computable (internal; a fallback scale only)."""
-    try:
-        with np.errstate(all="ignore"):
-            A = np.abs(np.linalg.inv(J))
-    except np.linalg.LinAlgError:
-        return np.zeros_like(J)
-    return np.where(np.isfinite(A), A, 0.0)
+def _inverse(J):
+    """J⁻¹ as fractions, exactly, for an invertible J (internal)."""
+    d = J.shape[0]
+    A = [[Fraction(float(v)) for v in J[i]] + [Fraction(int(i == j)) for j in range(d)] for i in range(d)]
+    for k in range(d):
+        p = next(i for i in range(k, d) if A[i][k])
+        A[k], A[p] = A[p], A[k]
+        A[k] = [v / A[k][k] for v in A[k]]
+        for i in range(d):
+            if i != k and A[i][k]:
+                A[i] = [v - A[i][k] * w for v, w in zip(A[i], A[k])]
+    return [row[d:] for row in A]
 
 
-def _roundtrip_rounding(phi, b, y, xb, yb, J, d):
+def _pull(Ji, r, absolute=False):
+    """J⁻¹ r, or abs(J⁻¹) r, with floats r; ∞ where r is not finite or the result is beyond the floats (internal)."""
+    if not np.all(np.isfinite(r)):
+        return np.full(len(r), math.inf)
+    q = [Fraction(float(v)) for v in r]
+    return np.array([_to_float(sum((abs(a) if absolute else a) * v for a, v in zip(row, q))) for row in Ji])
+
+
+def _noise(f, g, z, step, d):
+    """The noise of g(f(·)) near z, for functions that cannot be traced: the spread of g(f(z′)) − z′ over 8 points z′ within
+    ``step`` of z, z excluded, about its median. A wrong inverse has an error, not a noise (internal)."""
+    R = []
+    for k in (-4, -3, -2, -1, 1, 2, 3, 4):
+        w = tuple(float(v + k * h) for v, h in zip(z, step))
+        try:
+            R.append(np.array(_float_map(g, _float_map(f, w, d, "a branch"), d, "func")) - np.array(w))
+        except (TransportError, InputError):
+            continue
+    if len(R) < 4:
+        return np.zeros(d)
+    R = np.array(R)
+    return np.max(np.abs(R - np.median(R, axis=0)), axis=0)
+
+
+def _roundtrip_rounding(S, spr, phi, b, y, xb, yb, J, Ji, d):
     """The rounding bound of φ(x_b(y)), coordinate by coordinate: traced through x_b and φ; where a function cannot be
-    traced, from the sizes of its argument and of its value at the point (internal)."""
+    traced, from the sizes of its argument and of its value at the point, and from the noise of φ∘x_b near y (which shows the
+    large intermediate results) (internal)."""
     with np.errstate(all="ignore"):
         ax, ay = np.abs(np.array(xb)), np.abs(np.array(yb))
         xt = _rnd.trace(b, _rnd.inputs(y), d)
-        if xt is None:
-            xt = _rnd.inputs(xb, 8.0 * _U * (ax + _inverse_abs(J) @ np.abs(np.array(y))))
+        known = xt is not None
+        if not known:
+            xt = _rnd.inputs(xb, 8.0 * _U * (ax + _pull(Ji, np.abs(np.array(y)), True)))
         out = _rnd.trace(phi, xt, d)
         if out is not None:
-            return np.array([t.e for t in out])
-        return np.abs(J) @ np.array([t.e for t in xt]) + 64.0 * _U * (ay + np.abs(J) @ ax)
+            E = np.array([t.e for t in out])
+            if known:
+                return E
+        else:
+            E = np.abs(J) @ np.array([t.e for t in xt]) + 64.0 * _U * (ay + np.abs(J) @ ax)
+        step = 2.0 ** -20 * (np.abs(J) @ _local_scales(S, xb, spr))
+        return np.maximum(E, _noise(b, phi, y, step, d))
 
 
 def _within(gap, tol, cap, E):
@@ -2904,17 +2940,18 @@ def _within(gap, tol, cap, E):
 
 
 def _inverts(S, spr, phi, b, y, xb, yb, J, d, trace):
-    """φ(x_b) agrees with y: an error of x_b of 1e-9 of the local scale of the source, seen through J at x_b, plus the
-    rounding of the evaluation. Neither the size of y nor that of the image enters. Returns (verdict, rounding bound);
-    the evaluation is traced only if ``trace`` (several branches) or if the first term does not suffice (internal)."""
+    """φ(x_b) agrees with y: the residual, brought back to the source by J⁻¹ at x_b, is at most 1e-9 of the local scale of
+    each coordinate of the source, plus the rounding of the evaluation. Neither the size of y nor that of the image enters.
+    Returns (verdict, rounding bound of φ(x_b)); the evaluation is traced only if ``trace`` (several branches) or if the
+    first term does not suffice (internal)."""
+    tol, cap = _MAP_TOL * _local_scales(S, xb, spr), _MAP_CAP * np.array(spr)
+    Ji = _inverse(J)
     with np.errstate(all="ignore"):
-        tol = (_MAP_TOL * np.abs(J)) @ _local_scales(S, xb, spr)
-        cap = (_MAP_CAP * np.abs(J)) @ np.array(spr)
-        gap = np.array(yb) - np.array(y)
+        gap = _pull(Ji, np.array(yb) - np.array(y))
     if not trace and _within(gap, tol, cap, np.zeros(d)):
         return True, None
-    E = _roundtrip_rounding(phi, b, y, xb, yb, J, d)
-    return _within(gap, tol, cap, E), E
+    E = _roundtrip_rounding(S, spr, phi, b, y, xb, yb, J, Ji, d)
+    return _within(gap, tol, cap, _pull(Ji, E, True)), E
 
 
 def _gives_back(S, spr, phi, b, x, xb, y, J, d):
@@ -2925,12 +2962,10 @@ def _gives_back(S, spr, phi, b, x, xb, y, J, d):
         return True
     yt = _rnd.trace(phi, _rnd.inputs(x), d)
     xt = None if yt is None else _rnd.trace(b, yt, d)
-    with np.errstate(all="ignore"):
-        if xt is None:
-            E = 64.0 * _U * (np.abs(np.array(x)) + _inverse_abs(J) @ np.abs(np.array(y)))
-        else:
-            E = np.array([t.e for t in xt])
-    return _within(gap, tol, cap, E)
+    if xt is not None:
+        return _within(gap, tol, cap, np.array([t.e for t in xt]))
+    E = 64.0 * _U * (np.abs(np.array(x)) + _pull(_inverse(J), np.abs(np.array(y)), True))
+    return _within(gap, tol, cap, np.maximum(E, _noise(phi, b, x, 2.0 ** -20 * _local_scales(S, x, spr), d)))
 
 
 def _distinct(p, q):
@@ -3707,13 +3742,14 @@ def _side_lines(box):
     out = []
     for i, (lo, hi) in enumerate(box):
         s, w = _graded((hi - lo) / _ND_PANELS)
+        inside = (math.nextafter(lo, hi), math.nextafter(hi, lo))
         for e, pts, first in ((lo, lo + s, slice(0, _ND_NODES)), (hi, hi - s, slice(n - _ND_NODES, n))):
-            keep = (pts > lo) & (pts < hi)                      # hi − s may round to hi
+            pts = np.clip(pts, *inside)                        # lo + s may round to lo: the node moves, its weight stays
             for k in _ND_LINES:
-                X = np.array([np.full(int(keep.sum()), axes[j][0][k]) for j in range(d)])
-                X[i] = pts[keep]
+                X = np.array([np.full(len(pts), axes[j][0][k]) for j in range(d)])
+                X[i] = pts
                 idx = tuple(slice(None) if j == i else k for j in range(d))
-                out.append((f"x{i} = {e!r}", idx, first, axes[i][1], X, w[keep]))
+                out.append((f"x{i} = {e!r}", idx, first, axes[i][1], X, w))
     return out
 
 
@@ -3975,7 +4011,7 @@ class _BoxDensityStructure(ErrorStructure):
         out = _rnd.trace(self._gam, _rnd.inputs(x), d * d)
         if out is None:
             return floor
-        return self._wt * np.array([t.e for t in out]).reshape(d, d)
+        return self._wt * np.array([t.e for t in out]).reshape(d, d)                         # finite (trace)
 
     def _geometry(self, X):
         """(x, c(x), p(x)) at the points X (d, N), c and p evaluated on arrays when they can be (internal)."""
@@ -3988,14 +4024,38 @@ class _BoxDensityStructure(ErrorStructure):
             p = np.exp(((q if self._islog else np.log(q)) - self._lz[0]) - self._lz[1])
         return [(tuple(float(t) for t in X[:, k]), self._wt * C[:, :, k], float(p[k])) for k in range(X.shape[1])]
 
+    def _has_trace(self, i, sgn, x, C, floor):
+        """The functions of the minimal closure have the trace 0 near the node x of a side normal to eᵢ: the normal
+        diffusion is positive there, or it vanishes as a power t^α, α < 1, of the distance: with s = 1/(c⁻¹)ᵢᵢ ≤ cᵢᵢ
+        (∇uᵀc∇u ≥ s (∂ᵢu)²), u² ≤ ∫p s (∂ᵢu)² dt ∫dt/(p s). False when it is not shown (internal)."""
+        if C[i, i] > _SAFE * self._c_rounding(x, floor)[i, i]:
+            return True
+        others = [j for j in range(self.dim) if j != i]
+
+        def normal(t):
+            X = np.repeat(np.array(x)[:, None], t.size, axis=1)
+            X[i] = t
+            out = np.empty(t.size)
+            for k, (_, M, p) in enumerate(self._geometry(X)):
+                v = M[i, others]
+                out[k] = p * (M[i, i] - (float(v @ np.linalg.pinv(M[np.ix_(others, others)]) @ v) if np.any(v) else 0.0))
+            return out
+
+        lo, hi = self._bx[i]
+        try:
+            side = _side(normal, x[i], -sgn, 0.25 * (hi - lo), 0.0)
+        except (NonFiniteError, np.linalg.LinAlgError):
+            return False
+        return side is not None and side.if_power_law == "regular"
+
     def _side_check(self, f, which):
         """The conormal flux of f on the sides (``"flux"``) or its trace (``"trace"``), read against its rounding: None, or
         (value, margin, label of the side) where it is not 0 (internal).
 
         Flux: at a node of a side normal to eᵢ, p Σⱼ cᵢⱼ ∂ⱼf is 0 only if the rounding of this very contraction
         explains it (the traced bounds of ∂f and c at the node, and 64u of the largest contraction of the same
-        direction in the box): no other direction enters. Trace: f is read only where the normal diffusion p cᵢᵢ is
-        positive (elsewhere the form does not define a trace)."""
+        direction in the box): no other direction enters. Trace: f is read only where the form has one
+        (:meth:`_has_trace`)."""
         cf = _Calls(f)
         inner = []
         for x, C, p in self._geometry(self._r2[0]):
@@ -4018,20 +4078,25 @@ class _BoxDensityStructure(ErrorStructure):
                           + [float(np.max(L * np.abs(t[4]))) for t in faces])
             for i, sgn, x, v, g, C, p in faces:
                 if which == "trace":
-                    if v == 0.0 or not p > 0.0 or not C[i, i] > _SAFE * self._c_rounding(x, cfloor)[i, i]:
+                    if v == 0.0 or not p > 0.0 or (worst is not None and abs(v) <= worst[0]):
                         continue
                     t = _rnd.trace(f, _rnd.inputs(x), 1)
                     F, tol = abs(v), _SAFE * (_ND_ROUND * size if t is None else t[0].e) + _ND_ROUND * size
+                    if F <= tol or not self._has_trace(i, sgn, x, C, cfloor):
+                        continue
                 else:
                     F = abs(p * float(C[i] @ g))
                     if F == 0.0:
                         continue
                     t = _rnd.trace(f, _rnd.inputs(x), 1)
-                    eg = _ND_ROUND * (np.abs(g) + var / L) if t is None else t[0].eg
+                    if t is None or not np.all(np.isfinite(t[0].eg)):
+                        eg = _ND_ROUND * (np.abs(g) + var / L)
+                    else:
+                        eg = t[0].eg
                     ec = self._c_rounding(x, cfloor)[i]
                     N = p * float(np.sum(np.abs(C[i]) * eg + ec * np.abs(g) + 4.0 * _U * np.abs(C[i] * g)))
                     tol = _SAFE * N + _ND_ROUND * float(S[i])
-                if F > tol and (worst is None or F > worst[0]):
+                if not F <= tol and (worst is None or F > worst[0]):       # a tolerance that is not a number refutes
                     worst = (F, tol, f"x{i} = {self._bx[i][0 if sgn < 0 else 1]!r}")
         return worst
 
@@ -4374,21 +4439,22 @@ def _box_coordinates(S, declared):
     src = "dimension ≥ 2: conormal flux at the nodes of the sides (Bouleau 2003, § III.3)"
     if S._nul:
         return Assumption("coordinates_in_domain", "by construction", "the null form", None,
-                          "Γ ≡ 0: the form norm is that of L², every function is in the domain, the generator is 0")
+                          "Γ ≡ 0: the form norm is that of L², every function of L² is in the domain, the generator is 0")
     which = "flux" if S._refl else "trace"
     bad = next((b for b in (S._side_check(_Coordinate(kc), which) for kc in range(S.dim)) if b is not None), None)
     if not S._refl:
         src = "Bouleau 2003, Example III.25, p. 48"
         if bad is not None:
             return Assumption("coordinates_in_domain", "refuted", src, None,
-                              f"a coordinate does not vanish on the side {bad[2]}, where the normal diffusion is positive: "
-                              "it is not in the domain of the minimal closure")
+                              f"a coordinate does not vanish on the side {bad[2]}, where the functions of the minimal "
+                              "closure have the trace 0: it is not in its domain")
         if declared:
             return Assumption("coordinates_in_domain", "declared", "the user (assume=)", None,
-                              "the normal diffusion vanishes at the nodes of the sides; declared")
+                              "no trace is shown at the nodes of the sides, where the normal diffusion vanishes; declared")
         return Assumption("coordinates_in_domain", "not established", src, None,
-                          "the normal diffusion vanishes at the nodes of the sides: the form has no trace there, and the "
-                          "minimal closure may contain the coordinates; assume=('coordinates_in_domain',) declares it")
+                          "the normal diffusion vanishes at the nodes of the sides, and no trace is shown there (∫ dt/(p c) "
+                          "along the normal is not shown finite): the minimal closure may contain the coordinates; "
+                          "assume=('coordinates_in_domain',) declares it")
     if bad is not None:
         return Assumption("coordinates_in_domain", "refuted", src, None,
                           f"the conormal flux p nᵀc eₖ of a coordinate is {bad[0]:.3g} at a node of the side {bad[2]} "

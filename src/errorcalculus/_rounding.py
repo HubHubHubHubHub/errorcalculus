@@ -1,10 +1,11 @@
 """Running error analysis of a user function (private).
 
-A :class:`Traced` number carries the floating-point value of an evaluation, a first-order bound of its rounding error,
-and optionally the gradient with respect to d inputs and a bound of its rounding. It goes through the arithmetic
+A :class:`Traced` number carries the floating-point value of an evaluation, a bound of its rounding error, and the
+gradient with respect to d inputs with a bound of its rounding. An operation adds its own rounding to the variation of its
+function over the interval of its argument (read at the ends of the interval, and by the derivatives at the point). It goes through the arithmetic
 operators and the NumPy ufuncs, hence through the functions of errorcalculus. It also records the inputs on which a
 result depends, and whether a comparison took place: without one, the program is the same at every point, and so are
-its dependencies.
+its dependencies. A comparison that the rounding may have changed leaves no bound (:func:`trace` gives None).
 
 The bounds say how far a computed value may be from the value in exact arithmetic; they are used as margins (is this
 residual explained by the rounding of this evaluation?), never to change a value. A function that cannot be traced
@@ -33,10 +34,10 @@ if _rules.ERF_UFUNCS:
 
 
 class _Context:
-    __slots__ = ("d", "compared")
+    __slots__ = ("d", "compared", "unsure")
 
     def __init__(self, d):
-        self.d, self.compared = d, False
+        self.d, self.compared, self.unsure = d, False, False
 
 
 def _const_error(c):
@@ -44,6 +45,17 @@ def _const_error(c):
     if abs(c) <= 2.0 ** 53 and (c * 1024.0) == math.floor(c * 1024.0):
         return 0.0
     return U * abs(c)
+
+
+def _times(a, b):
+    """a·b, 0 where b = 0 (an infinite derivative of a constant counts for 0) (internal)."""
+    return np.where(b == 0.0, 0.0, a * b)
+
+
+def _gap(f, g):
+    """abs(f − g), ∞ when it is not a number (internal)."""
+    v = abs(f - g)
+    return v if v == v else math.inf
 
 
 class Traced:
@@ -69,21 +81,41 @@ class Traced:
         z = np.zeros(self.c.d)
         return Traced(self.c, float(o), _const_error(float(o)), z, z, frozenset())
 
-    def _chain(self, v, parts, rel, dep):
-        """The value v with partial derivatives: parts = [(x, f_x, [(y, f_xy), …]), …]; rel: the rounding of v and of
-        each term of the gradient, relative to them (internal)."""
-        e = rel * abs(v) + TINY
+    def _chain(self, v, ev, parts, rel, dep):
+        """The value v, of propagated error ev, with parts = [(x, f_x, error of f_x), …]; rel: the rounding of v and of
+        the derivatives, relative to them (internal)."""
         g, eg = np.zeros(self.c.d), np.zeros(self.c.d)
-        for x, fx, second in parts:
-            if x.e:
-                e += abs(fx) * x.e
-            t = fx * x.g
+        for x, fx, efx in parts:
+            t = _times(fx, x.g)
             g = g + t
-            efx = rel * abs(fx) + sum(abs(fxy) * y.e for y, fxy in second if y.e)
-            eg = eg + abs(fx) * x.eg + efx * np.abs(x.g) + 2.0 * U * np.abs(t)
+            eg = eg + _times(abs(fx) + efx, x.eg) + _times(rel * abs(fx) + efx, np.abs(x.g)) + 2.0 * U * np.abs(t)
         if len(parts) > 1:
             eg = eg + 2.0 * U * np.abs(g)
-        return Traced(self.c, v, e, g, eg, dep)
+        return Traced(self.c, v, rel * abs(v) + TINY + ev, g, eg, dep)
+
+    def _one(self, rule, rel):
+        """f(self) with rule(v) = (f, f′, f″) (internal)."""
+        with np.errstate(all="ignore"):
+            f, f1, f2 = (float(t) for t in rule(np.float64(self.v)))
+            ev = ef1 = 0.0
+            if self.e:
+                ev, ef1 = abs(f1) * self.e, abs(f2) * self.e
+                for s in (self.e, -self.e):
+                    h, h1, _ = (float(t) for t in rule(np.float64(self.v + s)))
+                    ev, ef1 = max(ev, _gap(h, f)), max(ef1, _gap(h1, f1))
+            return self._chain(f, ev, [(self, f1, ef1)], rel, self.dep)
+
+    def _two(self, o, rule, rel):
+        """f(self, o) with rule(a, b) = (f, f_a, f_b, …) (internal)."""
+        a, b = self, o
+        with np.errstate(all="ignore"):
+            f, fa, fb = (float(t) for t in rule(np.float64(a.v), np.float64(b.v))[:3])
+            ev = ea = eb = 0.0
+            if a.e or b.e:
+                for s in ((a.e, b.e), (a.e, -b.e), (-a.e, b.e), (-a.e, -b.e)):
+                    h, ha, hb = (float(t) for t in rule(np.float64(a.v + s[0]), np.float64(b.v + s[1]))[:3])
+                    ev, ea, eb = max(ev, _gap(h, f)), max(ea, _gap(ha, fa)), max(eb, _gap(hb, fb))
+            return self._chain(f, ev, [(a, fa, ea), (b, fb, eb)], rel, a.dep | b.dep)
 
     def _add(self, o, sign):
         o = self._lift(o)
@@ -104,15 +136,17 @@ class Traced:
 
     def __mul__(self, o):
         o = self._lift(o)
-        return self._chain(self.v * o.v, [(self, o.v, [(o, 1.0)]), (o, self.v, [(self, 1.0)])], U, self.dep | o.dep)
+        ev = abs(self.v) * o.e + abs(o.v) * self.e + self.e * o.e
+        return self._chain(self.v * o.v, ev, [(self, o.v, o.e), (o, self.v, self.e)], U, self.dep | o.dep)
 
     __rmul__ = __mul__
 
     def __truediv__(self, o):
         o = self._lift(o)
-        with np.errstate(all="ignore"):
-            f, fx, fy, _, fxy, fyy = (float(t) for t in _rules.div(np.float64(self.v), np.float64(o.v)))
-        return self._chain(f, [(self, fx, [(o, fxy)]), (o, fy, [(self, fxy), (o, fyy)])], 2.0 * U, self.dep | o.dep)
+        out = self._two(o, _rules.div, 2.0 * U)
+        if o.e >= abs(o.v):                                    # the divisor may be 0
+            out.e = math.inf
+        return out
 
     def __rtruediv__(self, o):
         return self._lift(o).__truediv__(self)
@@ -128,30 +162,24 @@ class Traced:
 
     def __pow__(self, o):
         if isinstance(o, Traced):
-            with np.errstate(all="ignore"):
-                f, fx, fy, fxx, fxy, fyy = (float(t) for t in _rules.pow_qq(np.float64(self.v), np.float64(o.v)))
-            return self._chain(f, [(self, fx, [(self, fxx), (o, fxy)]), (o, fy, [(self, fxy), (o, fyy)])], _FUNC,
-                               self.dep | o.dep)
+            return self._two(o, _rules.pow_qq, _FUNC)
         p = self._lift(o)
-        with np.errstate(all="ignore"):
-            f, f1, f2 = (float(t) for t in _rules.pow_number(self.v, p.v))
-        out = self._chain(f, [(self, f1, [(self, f2)])], _FUNC, self.dep)
+        out = self._one(lambda v: _rules.pow_number(v, p.v), _FUNC)
         if p.e and self.v > 0.0:
-            out.e += abs(f * math.log(self.v)) * p.e
+            out.e += abs(out.v * math.log(self.v)) * p.e
         return out
 
     def __rpow__(self, o):
         return self._lift(o).__pow__(self)
 
     def _unary(self, name):
-        with np.errstate(all="ignore"):
-            f, f1, f2 = (float(t) for t in _rules.UNARY[name][0](np.float64(self.v)))
         if name == "abs":
             s = math.copysign(1.0, self.v)
-            return Traced(self.c, abs(self.v), self.e, s * self.g, self.eg, self.dep)
-        out = self._chain(f, [(self, f1, [(self, f2)])], _FUNC, self.dep)
-        if name == "sqrt" and self.e:                          # √(v + e) − √v ≤ √e, also where the slope is infinite
-            out.e = min(out.e if math.isfinite(out.e) else math.inf, math.sqrt(self.e) + _FUNC * f)
+            eg = self.eg + 2.0 * np.abs(self.g) if abs(self.v) <= self.e else self.eg       # the sign may be the other one
+            return Traced(self.c, abs(self.v), self.e, s * self.g, eg, self.dep)
+        out = self._one(_rules.UNARY[name][0], _FUNC)
+        if name == "sqrt" and self.e:                          # √(v + e) − √v ≤ √e, also where v − e < 0
+            out.e = min(out.e, math.sqrt(self.e) + _FUNC * out.v + TINY)
         return out
 
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
@@ -176,13 +204,12 @@ class Traced:
         if ufunc in (np.power, np.float_power):
             return a ** (inputs[1] if not isinstance(inputs[1], Traced) else b)
         if ufunc in (np.arctan2, np.hypot):
-            with np.errstate(all="ignore"):
-                rule = _rules.atan2 if ufunc is np.arctan2 else _rules.hypot
-                f, fa, fb, faa, fab, fbb = (float(t) for t in rule(np.float64(a.v), np.float64(b.v)))
-            return self._chain(f, [(a, fa, [(a, faa), (b, fab)]), (b, fb, [(a, fab), (b, fbb)])], _FUNC, a.dep | b.dep)
+            return a._two(b, _rules.atan2 if ufunc is np.arctan2 else _rules.hypot, _FUNC)
         if ufunc in (np.maximum, np.minimum, np.fmax, np.fmin):
-            pick = a if (a.v >= b.v) == (ufunc in (np.maximum, np.fmax)) else b
-            return Traced(self.c, pick.v, max(a.e, b.e), pick.g, pick.eg, a.dep | b.dep)
+            v = float(ufunc(a.v, b.v))
+            pick = a if a.v == v else b
+            eg = np.maximum(a.eg, b.eg) + np.abs(a.g - b.g) if abs(a.v - b.v) <= a.e + b.e else pick.eg
+            return Traced(self.c, v, max(a.e, b.e), pick.g, eg, a.dep | b.dep)
         if ufunc in _COMPARE:
             return _COMPARE[ufunc](a, b)
         return NotImplemented
@@ -190,9 +217,10 @@ class Traced:
     # --- comparisons: by value, and recorded -------------------------------------------------------------------------
     def _cmp(self, o):
         self.c.compared = True
-        if isinstance(o, Traced):
-            return o.v
-        return o
+        w, e = (o.v, self.e + o.e) if isinstance(o, Traced) else (o, self.e)
+        if e and not abs(self.v - w) > e:                      # the rounding may have changed the answer
+            self.c.unsure = True
+        return w
 
     def __lt__(self, o):
         return self.v < self._cmp(o)
@@ -216,6 +244,8 @@ class Traced:
 
     def __bool__(self):
         self.c.compared = True
+        if self.e and not abs(self.v) > self.e:
+            self.c.unsure = True
         return self.v != 0.0
 
 
@@ -245,13 +275,18 @@ def _flat(r):
 
 
 def trace(f, xs, n):
-    """The n traced results of f(*xs), or None when f cannot be traced (internal). ``xs``: traced numbers."""
+    """The n traced results of f(*xs), or None when f cannot be traced, when the rounding may have changed a comparison, or
+    when a bound of a value is not finite (internal; the bounds of the gradients may be infinite). ``xs``: traced
+    numbers."""
     try:
         with np.errstate(all="ignore"):
             out = _flat(f(*xs))
         if len(out) != n:
             return None
-        return [t if isinstance(t, Traced) else xs[0]._lift(t) for t in out]
+        out = [t if isinstance(t, Traced) else xs[0]._lift(t) for t in out]
+        if xs[0].c.unsure or not all(math.isfinite(t.v) and math.isfinite(t.e) for t in out):
+            return None
+        return out
     except Exception:  # noqa: BLE001 — any failure of the user's code on a traced number: not traceable
         return None
 
