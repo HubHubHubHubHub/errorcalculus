@@ -43,15 +43,17 @@ The numerical results of layers 1 and 2 are unchanged, bit for bit, with the def
   is declared; the domain transported), or finitely many inverse branches with the support declared (Γ averaged over
   the branches, the bias when f∘X is in the domain of the source, an inclusion only); the inverse and the branches are
   checked at the nodes of the source, and again at each point asked (`TransportError`): an inverse may be wrong by
-  1e-9 of the local scale of the source, seen through the Jacobian at the point, plus the rounding of the evaluation,
-  followed operation by operation; the sign and the logarithm of the Jacobian are those of its floats, exactly. An image
+  1e-9 of the local scale of each coordinate of the source (the residual is brought back by the inverse of the Jacobian),
+  plus the rounding of the evaluation, followed operation by operation (or read from the noise of the round trip for
+  functions written with `math`); the sign and the logarithm of the Jacobian are those of its floats, exactly. An image
   of a product by a map that acts coordinate by coordinate keeps the status of its coordinates, factor by factor.
   `image(matrix, shift=b)` gives the affine image of an Ornstein–Uhlenbeck structure or of a product of them (exact sums
   of the data, rounded once), with one row in this version.
 - Dimension d ≥ 2: `ErrorStructure.from_density` on a bounded box (`support` a sequence of pairs, `gamma` a matrix),
   with the drift aⱼ = ½ Σᵢ (∂ᵢcᵢⱼ + cᵢⱼ ∂ᵢ log p), the minimal closure by default and the reflecting one declared by
   `assume=("reflecting_closure",)`; `check_generator` with the conormal boundary term ½∮ p g nᵀc∇f; `bias` refuses a
-  function whose conormal flux (reflecting) or trace (minimal, where the normal diffusion is positive) is not 0 at the
+  function whose conormal flux (reflecting) or trace (minimal closure, where the
+  normal diffusion is positive or vanishes as a power below 1 of the distance) is not 0 at the
   nodes of the sides, direction by direction, beyond the rounding of its evaluation. A layer of the density along a side
   is refused, and a layer of an integrand leaves the integral "not established" (a graded rule along two normals of each
   side). `inputs` gives correlated inputs when Γ[I] is a full matrix.
@@ -70,8 +72,8 @@ The numerical results of layers 1 and 2 are unchanged, bit for bit, with the def
   the status "sampled". `ErrorStructure.law` and `ErrorStructure.sample`.
 - Diagnostics of closability, without a verdict: `structures.hamza_report(density, gamma, *, support, grid=None,
   singular_points=())` (dimension 1: at each zero of p·c, declared or detected, the local exponent on each side, whether
-  the slope is constant, and what it says if p·c is a power there; a slope that drifts, as with a logarithm, is
-  "indeterminate") and `structures.FormEvaluation(law, form, *, core, quadrature)`, a declared form (local or not) on its
+  the slope is constant, the distances read, and what it says if p·c is a power there; a slope that drifts, as with a
+  logarithm, or a positive minimum is "indeterminate") and `structures.FormEvaluation(law, form, *, core, quadrature)`, a declared form (local or not) on its
   own law, a `structures.Measure` (atoms, densities, curves, laws of the library), with `norm`, `energy` and
   `along(sequence, ns=..., pairs="far")`: norms, energies and energies of the differences over far pairs and tail
   windows. The tests give the sequences of Bouleau 2003, Examples III.26 and III.27 (p. 48–49; the limit energy of III.27

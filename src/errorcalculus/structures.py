@@ -29,8 +29,8 @@ on a bounded box in dimension d ≥ 2 (:meth:`ErrorStructure.from_density`, with
 form). :meth:`ErrorStructure.germ` gives the germ of a structure for layer 2 (:mod:`errorcalculus.limits`).
 
 Diagnostics of closability, without a verdict: :func:`hamza_report` (dimension 1, the local exponents of p·c at its zeros)
-and :class:`FormEvaluation` (a declared form along a sequence of functions). They answer "does this form close along this
-sequence?"; whether a function is in the domain of the generator, or its bias has a singular part, is the question of
+and :class:`FormEvaluation` (the norms and the energies of a declared form, and those of the differences, along finitely many
+terms of a sequence). Whether a function is in the domain of the generator, or its bias has a singular part, is the question of
 :meth:`ErrorStructure.domain` and :meth:`ErrorStructure.check_generator`; whether a function is in the domain of the closed
 form has no tool here.
 
