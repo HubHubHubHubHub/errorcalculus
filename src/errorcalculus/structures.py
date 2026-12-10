@@ -4029,18 +4029,24 @@ class _BoxDensityStructure(ErrorStructure):
         """The functions of the minimal closure have the trace 0 near the node x of a side normal to eᵢ: p and the normal
         diffusion are positive there, or p s varies as a power t^α, α < 1, of the distance, with s = 1/(c⁻¹)ᵢᵢ ≤ cᵢᵢ
         (∇uᵀc∇u ≥ s (∂ᵢu)²): u² ≤ ∫p s (∂ᵢu)² dt ∫dt/(p s). The power is read at the distances of the floats and assumed to
-        hold closer to the side. False when it is not shown (internal)."""
-        if C[i, i] > _SAFE * self._c_rounding(x, floor)[i, i] and self._p_positive(x, p):
-            return True
-        if (i, sgn) not in self._tr:
-            self._tr[i, sgn] = self._side_traces(i, sgn)
-        return self._tr[i, sgn].get(x, False)
+        hold closer to the side. False when it is not shown. It does not depend on a function, and is kept (internal)."""
+        out = self._tr.get((i, sgn, x))
+        if out is None:
+            out = self._p_positive(x, p) and bool(C[i, i] > _SAFE * self._c_rounding(x, floor)[i, i])
+            if not out:
+                if (i, sgn) not in self._tr:
+                    self._tr[i, sgn] = self._side_traces(i, sgn)
+                out = self._tr[i, sgn].get(x, False)
+            self._tr[i, sgn, x] = out
+        return out
 
     def _p_positive(self, x, p):
         """The density is positive at x beyond the rounding of its evaluation; when it cannot be traced, it is more than
         2⁻²⁰ of its maximum (internal)."""
         if p > _P_SMALL * float(np.max(self._pn)):
             return True
+        if p == 0.0 and not self._islog:
+            return False
         t = _rnd.trace(self._q, _rnd.inputs(x), 1)
         return t is not None and (self._islog or t[0].v > _SAFE * t[0].e)
 

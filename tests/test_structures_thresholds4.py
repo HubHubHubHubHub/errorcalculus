@@ -91,3 +91,26 @@ def test_smooth_in_dimension_2():
 def test_rounding_of_the_exponent_of_a_derivative():
     t = rnd.trace(lambda x: x ** 0.0001, rnd.inputs([1e-200]), 1)[0]
     assert t.eg[0] >= 4.8044e181                               # the error for the exponent 1/10000, with 100 digits
+
+
+@pytest.mark.parametrize("edge", [0.0, 1e-9])
+def test_the_traces_of_the_sides_are_read_once(edge):
+    # the verdict does not depend on f: the calls of the density do not grow with the number of functions
+    calls = [0]
+
+    def p(x, y):
+        calls[0] += 1
+        return (x * (1 - x) + edge) * (y * (1 - y) + edge) / (1 / 6 + edge) ** 2
+
+    S = st.ErrorStructure.from_density(p, lambda x, y: [[1.0, 0.3], [0.3, 1.0]], support=((0.0, 1.0),) * 2, normalize=False)
+
+    def bias(k):
+        n = calls[0]
+        try:
+            S.bias(lambda x, y: k + 0 * x, at=(0.3, 0.4), assume_in_domain=True)
+        except ec.BoundaryError:
+            pass
+        return calls[0] - n
+
+    bias(1.0)
+    assert bias(2.0) <= 20
