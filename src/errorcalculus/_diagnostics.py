@@ -1,0 +1,824 @@
+"""Diagnostics of closability of layer 3 (private; the public names are exported by :mod:`errorcalculus.structures`).
+
+Nothing here decides whether a form is closable. :func:`hamza_report` gives local exponents and conditional statements in
+dimension 1; :class:`FormEvaluation` computes norms and energies of a declared form along a sequence."""
+
+from __future__ import annotations
+
+import math
+import numbers
+from dataclasses import dataclass
+
+import numpy as np
+
+from . import _rules
+from ._rounding import _UFUNC
+from .errors import InputError, StructureError
+
+_U = 2.0 ** -53
+_FAR = 2.0                  # "far" pairs: m ≥ 2n
+_GRID = 257                 # points of the default grid of hamza_report
+_OCTAVES = 48               # halvings of the distance to a point, at most
+_LAST = 8                   # octaves on which the slope must be constant
+_DRIFT_TOL = 1e-5           # drift of the slope beyond which it is not that of a power
+_ALPHA_GAP = 1e-3           # distance of the exponent to 1 beyond which its side of 1 is read
+_ALPHA_ONE = 1e-6           # distance of the exponent to 1 below which it is read as 1
+_ZERO_SLOPE = 0.02          # a minimum whose slope at the smallest distances is below this is not a zero
+_MASS_TOL = 1e-6            # distance of the total mass to 1 beyond which a measure is not a probability
+
+
+def _s():
+    from . import structures
+    return structures
+
+
+# ======================================================================================================================
+# Hamza's criterion in dimension 1
+# ======================================================================================================================
+@dataclass(frozen=True)
+class HamzaSide:
+    """One side of a point x₀: ``exponent``, the slope α of log a against log|x − x₀| at the smallest distances read;
+    ``drift``, the range of that slope over the last 8 halvings of the distance; ``distances``, the smallest and the largest
+    distance read; ``if_power_law`` ("regular", "not regular", "indeterminate")."""
+
+    exponent: float
+    drift: float
+    distances: tuple
+    if_power_law: str
+
+
+@dataclass(frozen=True)
+class HamzaPoint:
+    """A point examined by :func:`hamza_report`: ``x``; ``source`` ("declared" or "detected"); ``left`` and ``right``
+    (:class:`HamzaSide`, None when a side is not read); ``if_power_law``, what the exponents would say **if** a were a
+    power near the point: "regular" (α < 1 on both sides), "not regular" (α ≥ 1 on one side), "indeterminate" (the slope
+    is not constant, or too close to 1 to be told from a power with a logarithm) or "not isolated" (a = 0 on an
+    interval); ``statement``, the conditional sentence."""
+
+    x: float
+    source: str
+    left: HamzaSide | None
+    right: HamzaSide | None
+    if_power_law: str
+    statement: str
+
+
+@dataclass(frozen=True)
+class HamzaReport:
+    """The report of :func:`hamza_report`: ``support``, ``points`` (:class:`HamzaPoint`) and ``notes``."""
+
+    support: tuple
+    points: tuple
+    notes: tuple
+
+    def table(self) -> str:
+        """One line per point and side, the conditional statements, then the notes."""
+        head = f"{'x0':>14} {'side':>6} {'exponent':>12} {'drift':>9} {'distances':>21}  if a is a power near x0"
+        lines = [head, "-" * len(head)]
+        for p in self.points:
+            for nm, s in (("left", p.left), ("right", p.right)):
+                if s is not None:
+                    lines.append(f"{p.x:>14.8g} {nm:>6} {s.exponent:>12.7g} {s.drift:>9.2g} "
+                                 f"{s.distances[0]:>10.3g}–{s.distances[1]:<10.3g}  {s.if_power_law}")
+            if p.left is None and p.right is None:
+                lines.append(f"{p.x:>14.8g} {'':>6} {'':>12} {'':>9} {'':>21}  {p.if_power_law}")
+        if not self.points:
+            lines.append("no isolated zero of a = p·c was found on the grid, and no point was declared")
+        lines += [p.statement for p in self.points]
+        lines += [f"note: {n}" for n in self.notes]
+        return "\n".join(lines)
+
+
+_HAMZA_NOTES = (
+    "Hamza's criterion for the form ½∫a u′² dx, a = p·c, asks a = 0 almost everywhere outside the open set of the regular "
+    "points of a (Bouleau 2003, Definition III.20 and Proposition III.21, p. 46–47); every continuous a ≥ 0 satisfies it "
+    "(Example III.22, p. 47), and an isolated point that is not regular does not contradict it",
+    "values on a grid show neither the continuity of a, nor a zero narrower than the grid, nor an atom of the law",
+    "the ends of the support are not examined (the regular ends of a structure are another notion)",
+)
+
+
+def _a_values(density, gamma, x):
+    """a = p·c at the points x (1-d array), one float per point (internal)."""
+    ev = _s()._eval_points
+    with np.errstate(all="ignore"):
+        return ev(density, x[None, :], "density") * ev(gamma, x[None, :], "gamma")
+
+
+def _a_prime(density, gamma, x):
+    """The sign of a′(x) by the engine, or None (internal)."""
+    jet = _s()._jet
+    try:
+        p, p1, _ = jet(density, x)
+        c, c1, _ = jet(gamma, x)
+        return float(np.sign(p1 * c + p * c1))
+    except Exception:  # noqa: BLE001 — not differentiable by the engine: located from the values
+        return None
+
+
+def _locate(density, gamma, lo, hi):
+    """The minimum of a in the bracket [lo, hi], with the uncertainty of its place: bisection on the sign of a′, or on the
+    values (golden section) (internal)."""
+    a, b = lo, hi
+    for _ in range(200):
+        m = a + 0.5 * (b - a)
+        if not a < m < b:
+            return m, 0.0
+        s = _a_prime(density, gamma, m)
+        if s is None:
+            v = float(_a_values(density, gamma, np.array([m]))[0])
+            if v == 0.0:
+                return m, 0.0
+            break
+        if s == 0.0:
+            return m, 0.0
+        a, b = (m, b) if s < 0.0 else (a, m)
+    else:
+        return 0.5 * (a + b), 0.0
+    r = 0.5 * (math.sqrt(5.0) - 1.0)
+    a, b = lo, hi
+    for _ in range(200):
+        w = b - a
+        x1, x2 = b - r * w, a + r * w
+        if not a < x1 < x2 < b:
+            break
+        v = _a_values(density, gamma, np.array([x1, x2]))
+        a, b = (a, x2) if v[0] <= v[1] else (x1, b)
+    x = 0.5 * (a + b)
+    return x, 2.0 ** -20 * (hi - lo)
+
+
+def _side(density, gamma, x0, sgn, reach, blur):
+    """The slopes of a on one side of x₀, at the distances reach·2^{−k} (internal)."""
+    floor = max(2.0 ** 20 * math.ulp(x0), 2.0 ** 10 * blur, 2.0 ** -960)
+    d = reach * 2.0 ** -np.arange(1.0, _OCTAVES + 1)
+    d = d[d >= floor]
+    x = x0 + sgn * d
+    d = np.abs(x - x0)                                         # the distances of the rounded points, exact
+    v = _a_values(density, gamma, x) if d.size else np.array([])
+    ok = np.isfinite(v) & (v > 2.0 ** -1000)
+    n = int(np.argmin(ok)) if not np.all(ok) else len(v)
+    d, v = d[:n], v[:n]
+    if n < _LAST + 2:
+        return None
+    s = np.diff(np.log(v)) / np.diff(np.log(d))
+    last = s[-_LAST:]
+    alpha, drift = float(last[-1]), float(np.ptp(last))
+    # rounding of x₀ itself (not a float in general) and of the values
+    noise = 4.0 * (abs(alpha) * math.ulp(x0) / float(d[-1]) + 64.0 * _U) / math.log(2.0) if x0 != 0.0 else 512.0 * _U
+    if not drift <= _DRIFT_TOL + noise:
+        st = "indeterminate"
+    elif alpha <= 1.0 - _ALPHA_GAP:
+        st = "regular"
+    elif alpha >= 1.0 + _ALPHA_GAP or abs(alpha - 1.0) <= _ALPHA_ONE + noise:
+        st = "not regular"
+    else:
+        st = "indeterminate"
+    return HamzaSide(alpha, drift, (float(d[-1]), float(d[0])), st)
+
+
+def _statement(x0, left, right):
+    """(the status of the point, the conditional sentence) (internal)."""
+    sides = [s for s in (left, right) if s is not None]
+    al = ", ".join(f"{nm} α = {s.exponent:.6g}" for nm, s in (("left", left), ("right", right)) if s is not None)
+    if not sides:
+        return "indeterminate", f"at x₀ = {x0!r}: a could not be read close enough to the point"
+    sts = [s.if_power_law for s in sides]
+    if "not regular" in sts:
+        return "not regular", (f"at x₀ = {x0!r} ({al}): if a(x) ~ K|x − x₀|^α with this α, then x₀ is not a regular point "
+                               "of a (1/a is integrable near x₀ if and only if α < 1 on both sides)")
+    if "indeterminate" in sts or len(sides) < 2:
+        return "indeterminate", (f"at x₀ = {x0!r} ({al}): the slope is not constant, or too close to 1: a power with a "
+                                 "logarithm, |x − x₀| log^β(1/|x − x₀|), regular if and only if β > 1, has the same slopes")
+    return "regular", (f"at x₀ = {x0!r} ({al}): if a(x) ~ K|x − x₀|^α with this α, then x₀ is a regular point of a (1/a is "
+                       "integrable near x₀ if and only if α < 1 on both sides)")
+
+
+def hamza_report(density, gamma, *, support, grid=None, singular_points=()) -> HamzaReport:
+    """The zeros of a = p·c in dimension 1, read against Hamza's criterion (Bouleau 2003, Definition III.20 and
+    Proposition III.21, p. 46–47), for the form ½∫a u′² dx with the law of density p ∝ ``density`` on the interval
+    ``support`` (bounds may be infinite) and Γ[u] = c u′², c = ``gamma``(x).
+
+    The report decides nothing about the form. For each point of ``singular_points`` (declared, inside the support) and
+    each isolated zero of a detected on ``grid`` (a sorted sequence of points; 257 by default), it gives on each side the
+    local exponent α of a ~ K|x − x₀|^α, and what it would say **if** a were such a power: x₀ is a regular point of a (1/a
+    integrable near x₀) if and only if α < 1. What is checked is that the slope is constant over the 8 smallest halvings
+    of the distance: the slope alone does not tell |x|^0.9 (regular) from |x| log(1/|x|) (not regular, with a slope below
+    1 at every distance), and a slope that drifts, or is within 1e-3 of 1 without being 1, is "indeterminate"."""
+    st = _s()
+    for fn, nm in ((density, "density"), (gamma, "gamma")):
+        if not callable(fn):
+            raise InputError(f"{nm} must be a callable")
+    from . import _densities as _dens
+    lo, hi = _dens.support_of(support, StructureError)
+    decl = st._seq(singular_points)
+    if decl is None:
+        raise InputError("singular_points must be a sequence of numbers")
+    decl = sorted({st._number(t, "a singular point") for t in decl})
+    if not all(lo < t < hi for t in decl):
+        raise InputError("the singular points must be inside the support")
+    if grid is None:
+        t = np.linspace(-1.0, 1.0, _GRID + 2)[1:-1]
+        if math.isfinite(lo) and math.isfinite(hi):
+            g = 0.5 * (lo + hi) + 0.5 * (hi - lo) * t
+        elif math.isfinite(lo):
+            g = lo + (1 + t) / (1 - t)
+        elif math.isfinite(hi):
+            g = hi - (1 - t) / (1 + t)
+        else:
+            g = 4.0 * t / (1 - t * t)
+    else:
+        seq = st._seq(grid)
+        if seq is None or len(seq) < 3:
+            raise InputError("grid must be a sequence of at least 3 numbers")
+        g = np.array([st._number(t, "a point of the grid") for t in seq])
+        if not (np.all(np.diff(g) > 0.0) and lo < g[0] and g[-1] < hi):
+            raise InputError("grid must be increasing and inside the support")
+    g = g[(g > lo) & (g < hi) & ~np.isin(g, decl)]
+    v = _a_values(density, gamma, g)
+    if not np.all(np.isfinite(v)):
+        raise StructureError(f"a = p·c is not finite at {float(g[int(np.argmin(np.isfinite(v)))])!r}: declare its poles "
+                             "with singular_points")
+    if np.any(v < 0.0):
+        raise StructureError(f"a = p·c is negative at {float(g[int(np.argmax(v < 0.0))])!r}")
+
+    spots = [(x, "declared", 0.0) for x in decl]
+    flat = []
+    tail = v <= 2.0 ** -1000                                   # underflow of the density at infinity: not a zero
+    n, i = len(g), 0
+    while i < n:
+        j = i
+        while j + 1 < n and v[j + 1] == v[i]:
+            j += 1
+        if v[i] == 0.0 and j > i:
+            far = (i == 0 and lo == -math.inf) or (j == n - 1 and hi == math.inf)
+            if not far:
+                flat.append((float(g[i]), float(g[j])))
+        elif 0 < i and j < n - 1 and v[i - 1] > v[i] < v[j + 1] and not (tail[i - 1] and tail[j + 1]):
+            x, blur = _locate(density, gamma, float(g[i - 1]), float(g[j + 1]))
+            if v[i] == 0.0:
+                x, blur = float(g[i]), 0.0
+            if not any(float(g[i - 1]) < t < float(g[j + 1]) for t in decl):
+                spots.append((x, "detected", blur))
+        i = j + 1
+    spots.sort()
+
+    marks = sorted({t for t in (lo, hi) if math.isfinite(t)} | {x for x, _, _ in spots} | {t for f in flat for t in f})
+    points = []
+    for x, src, blur in spots:
+        left = [x - t for t in marks if t < x]
+        right = [t - x for t in marks if t > x]
+        rl, rr = min(left + [1.0]), min(right + [1.0])
+        sl, sr = _side(density, gamma, x, -1.0, rl, blur), _side(density, gamma, x, 1.0, rr, blur)
+        if src == "detected" and not any(s is not None and s.exponent > _ZERO_SLOPE for s in (sl, sr)):
+            continue                                           # a positive minimum
+        status, text = _statement(x, sl, sr)
+        points.append(HamzaPoint(x, src, sl, sr, status, text))
+    for a, b in flat:
+        points.append(HamzaPoint(a, "detected", None, None, "not isolated",
+                                 f"a = 0 at the points of the grid from {a!r} to {b!r}: no exponent; the criterion asks "
+                                 "nothing where a = 0"))
+    points.sort(key=lambda p: p.x)
+    return HamzaReport((lo, hi), tuple(points), _HAMZA_NOTES)
+
+
+# ======================================================================================================================
+# First-order forward differentiation on arrays
+# ======================================================================================================================
+class _Dual:
+    """Values (N,) and gradients (d, N) at N points, through the operators and the ufuncs (internal). The derivatives are
+    those of the engine (:mod:`_rules`); a comparison is refused (the caller then goes point by point)."""
+
+    __slots__ = ("v", "g")
+    __array_priority__ = 1000.0
+    __hash__ = None
+
+    def __init__(self, v, g):
+        self.v, self.g = v, g
+
+    def _lift(self, o):
+        if isinstance(o, _Dual):
+            return o
+        o = np.asarray(o, dtype=float)
+        if o.shape not in ((), self.v.shape):
+            raise TypeError("operand of another shape")
+        return _Dual(np.broadcast_to(o, self.v.shape), np.zeros_like(self.g))
+
+    def __add__(self, o):
+        o = self._lift(o)
+        return _Dual(self.v + o.v, self.g + o.g)
+
+    __radd__ = __add__
+
+    def __neg__(self):
+        return _Dual(-self.v, -self.g)
+
+    def __pos__(self):
+        return self
+
+    def __sub__(self, o):
+        o = self._lift(o)
+        return _Dual(self.v - o.v, self.g - o.g)
+
+    def __rsub__(self, o):
+        return self._lift(o) - self
+
+    def __mul__(self, o):
+        o = self._lift(o)
+        return _Dual(self.v * o.v, self.g * o.v + self.v * o.g)
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, o):
+        o = self._lift(o)
+        f, fx, fy = _rules.div(self.v, o.v)[:3]
+        return _Dual(f, fx * self.g + fy * o.g)
+
+    def __rtruediv__(self, o):
+        return self._lift(o) / self
+
+    def __pow__(self, o):
+        if isinstance(o, _Dual):
+            f, fx, fy = _rules.pow_qq(self.v, o.v)[:3]
+            return _Dual(f, fx * self.g + fy * o.g)
+        if np.ndim(o) != 0:
+            raise TypeError("an exponent must be a number")
+        f, f1, _ = _rules.pow_number(self.v, float(o))
+        return _Dual(np.asarray(f), f1 * self.g)
+
+    def __rpow__(self, o):
+        return self._lift(o) ** self
+
+    def __abs__(self):
+        return self._unary("abs")
+
+    def _unary(self, name):
+        if name == "abs":
+            return _Dual(np.abs(self.v), np.where(self.v == 0.0, np.nan, np.sign(self.v)) * self.g)
+        f, f1, _ = _rules.UNARY[name][0](self.v)
+        return _Dual(f, f1 * self.g)
+
+    def _refuse(self, *a):
+        raise TypeError("a comparison: point by point")
+
+    __lt__ = __le__ = __gt__ = __ge__ = __eq__ = __ne__ = __bool__ = __float__ = _refuse
+
+    def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+        if method != "__call__" or kwargs:
+            return NotImplemented
+        if len(inputs) == 1:
+            if ufunc in (np.negative, np.positive):
+                return -self if ufunc is np.negative else self
+            if ufunc is np.square:
+                return self * self
+            if ufunc is np.reciprocal:
+                return 1.0 / self
+            name = _UFUNC.get(ufunc)
+            return NotImplemented if name is None else self._unary(name)
+        if len(inputs) != 2:
+            return NotImplemented
+        if ufunc in (np.power, np.float_power) and not isinstance(inputs[1], _Dual):
+            return self ** inputs[1]
+        a, b = (self._lift(t) for t in inputs)
+        if ufunc in _BINARY:
+            return _BINARY[ufunc](a, b)
+        if ufunc in (np.arctan2, np.hypot):
+            f, fa, fb = (_rules.atan2 if ufunc is np.arctan2 else _rules.hypot)(a.v, b.v)[:3]
+            return _Dual(f, fa * a.g + fb * b.g)
+        if ufunc in (np.maximum, np.minimum, np.fmax, np.fmin):
+            first = a.v > b.v if ufunc in (np.maximum, np.fmax) else a.v < b.v
+            g = np.where(first, a.g, b.g)
+            tie = (a.v == b.v) & np.any(a.g != b.g, axis=0)    # no derivative at a tie of two different slopes
+            return _Dual(ufunc(a.v, b.v), np.where(tie, np.nan, g))
+        return NotImplemented
+
+
+_BINARY = {np.add: lambda a, b: a + b, np.subtract: lambda a, b: a - b, np.multiply: lambda a, b: a * b,
+           np.divide: lambda a, b: a / b, np.power: lambda a, b: a ** b, np.float_power: lambda a, b: a ** b}
+
+
+class _Function:
+    """A function u as a form receives it (internal): ``u(x)`` and ``u.grad(x)`` at points x of shape (d, N) ((N,) when
+    d = 1) or at one point; the values at the nodes of the rule are kept."""
+
+    __slots__ = ("f", "d", "calls", "_kept", "_nodes")
+
+    def __init__(self, f, d, nodes, name="u"):
+        if not callable(f):
+            raise InputError(f"{name} must be a callable")
+        self.f, self.d, self._nodes, self._kept, self.calls = f, d, nodes, {}, 0
+
+    def _at(self, x):
+        for k, n in enumerate(self._nodes):
+            if x is n:
+                if k not in self._kept:
+                    self._kept[k] = self._compute(np.atleast_2d(x))
+                return self._kept[k], False
+        a = np.asarray(x, dtype=float)
+        one = a.ndim == 0 if self.d == 1 else a.ndim == 1
+        X = a.reshape(self.d, 1) if one else a.reshape(self.d, -1)
+        return self._compute(X), one
+
+    def _compute(self, X):
+        d, N = X.shape
+        try:
+            self.calls += 1
+            with np.errstate(all="ignore"):
+                r = self.f(*[_Dual(X[i], np.repeat(np.eye(d)[:, i:i + 1], N, axis=1)) for i in range(d)])
+                if not isinstance(r, _Dual):
+                    r = _Dual(np.broadcast_to(np.asarray(r, dtype=float), (N,)), np.zeros((d, N)))
+            if r.v.shape == (N,) and np.all(np.isfinite(r.v)) and np.all(np.isfinite(r.g)):
+                return r.v, r.g
+        except Exception:  # noqa: BLE001 — not written for arrays: point by point with the engine below
+            pass
+        st = _s()
+        v, g = np.empty(N), np.empty((d, N))
+        for k in range(N):
+            self.calls += 1
+            v[k], g[:, k] = st._grad(self.f, tuple(float(t) for t in X[:, k]), "the function")
+        return v, g
+
+    def __call__(self, x):
+        (v, _), one = self._at(x)
+        return float(v[0]) if one else v
+
+    def grad(self, x):
+        (_, g), one = self._at(x)
+        if self.d == 1:
+            return float(g[0, 0]) if one else g[0]
+        return g[:, 0] if one else g
+
+
+class _Difference:
+    """u − v, from the values of u and v (internal)."""
+
+    __slots__ = ("u", "v")
+
+    def __init__(self, u, v):
+        self.u, self.v = u, v
+
+    def __call__(self, x):
+        return self.u(x) - self.v(x)
+
+    def grad(self, x):
+        return self.u.grad(x) - self.v.grad(x)
+
+
+# ======================================================================================================================
+# Measures
+# ======================================================================================================================
+class Measure:
+    """A law given by its parts, for :class:`FormEvaluation`: a finite sum (``+``) of weighted atoms
+    (:meth:`Measure.atoms`), of densities on a bounded box, possibly carried by a curve or a surface
+    (:meth:`Measure.density`), and of laws of the library (:meth:`Measure.law`)."""
+
+    __slots__ = ("_parts", "_d")
+
+    def __init__(self):
+        raise TypeError("a Measure is built by Measure.atoms, Measure.density or Measure.law")
+
+    @classmethod
+    def _of(cls, parts, d):
+        self = object.__new__(cls)
+        self._parts, self._d = tuple(parts), d
+        return self
+
+    @property
+    def dim(self) -> int:
+        """Number of coordinates."""
+        return self._d
+
+    def __repr__(self) -> str:
+        return f"Measure({' + '.join(p[0] for p in self._parts)}, dim={self._d})"
+
+    def __add__(self, other):
+        if not isinstance(other, Measure):
+            return NotImplemented
+        if other._d != self._d:
+            raise InputError(f"two measures of dimensions {self._d} and {other._d} cannot be added")
+        return Measure._of(self._parts + other._parts, self._d)
+
+    @classmethod
+    def atoms(cls, points, weights, *, remainder=0.0) -> Measure:
+        """Σ wₖ δ at ``points`` (numbers, or sequences of d numbers). ``remainder``: the mass of the atoms left out of an
+        infinite sum, declared; it is reported, not integrated."""
+        st = _s()
+        ps, ws = st._seq(points), st._seq(weights)
+        if ps is None or ws is None or not ps or len(ps) != len(ws):
+            raise InputError("atoms needs as many weights as points")
+        rows = []
+        for p in ps:
+            c = st._seq(p)
+            rows.append([st._number(t, "a coordinate") for t in ([p] if c is None else c)])
+        d = len(rows[0])
+        if d == 0 or any(len(r) != d for r in rows):
+            raise InputError("the atoms must have the same number of coordinates")
+        w = np.array([st._number(t, "a weight") for t in ws])
+        if np.any(w <= 0.0):
+            raise InputError("the weights must be positive")
+        r = st._number(remainder, "remainder")
+        if r < 0.0:
+            raise InputError("remainder must be a mass (≥ 0)")
+        return cls._of([("atoms", np.array(rows).T, w, r)], d)
+
+    @classmethod
+    def density(cls, density, support, *, weight=1.0, breaks=None, path=None) -> Measure:
+        """``weight`` · density(t) dt on a bounded box ``support`` ((low, high), or a sequence of pairs), carried by
+        ``path``: t ↦ the point (a number or a sequence of d numbers; the identity by default), so that a curve, a surface
+        or a part of the space cut along the kinks of the functions can be given. ``density`` and ``path`` take one
+        argument per pair, arrays included. ``breaks``: the ends of the panels of the rule (one increasing sequence from
+        low to high, or one per pair)."""
+        st = _s()
+        if not callable(density) or (path is not None and not callable(path)):
+            raise InputError("density and path must be callables")
+        seq = st._seq(support)
+        if seq is None or len(seq) == 0:
+            raise InputError("support must be a pair (low, high) or a sequence of pairs")
+        single = st._seq(seq[0]) is None
+        box = [seq] if single else [st._seq(s) for s in seq]
+        ends = []
+        for b in box:
+            if b is None or len(b) != 2:
+                raise InputError("support must be a pair (low, high) or a sequence of pairs")
+            lo, hi = (st._number(t, "support") for t in b)
+            if not lo < hi:
+                raise InputError("support must satisfy low < high")
+            ends.append((lo, hi))
+        if breaks is None:
+            cuts = [list(e) for e in ends]
+        else:
+            cuts = [breaks] if single else st._seq(breaks)
+            if cuts is None or len(cuts) != len(ends):
+                raise InputError("breaks must give one sequence per pair of the support")
+            out = []
+            for c, (lo, hi) in zip(cuts, ends):
+                c = st._seq(c)
+                c = None if c is None else [st._number(t, "a break") for t in c]
+                if c is None or len(c) < 2 or c[0] != lo or c[-1] != hi or not all(a < b for a, b in zip(c, c[1:])):
+                    raise InputError("breaks must increase from low to high")
+                out.append(c)
+            cuts = out
+        w = st._number(weight, "weight")
+        if not w > 0.0:
+            raise InputError("the weight must be positive")
+        part = ("density", density, tuple(tuple(c) for c in cuts), w, path)
+        if path is None:
+            return cls._of([part], len(ends))
+        mid = np.array([[0.5 * (c[0] + c[1])] for c in cuts])
+        return cls._of([part], _path_points(path, mid).shape[0])
+
+    @classmethod
+    def law(cls, law, *, weight=1.0) -> Measure:
+        """``weight`` times a law with a quadrature rule: a :class:`errorcalculus.limits.Law`, or the law of a structure of
+        dimension 1 or of a product."""
+        from . import limits as _lim
+        st = _s()
+        w = st._number(weight, "weight")
+        if not w > 0.0:
+            raise InputError("the weight must be positive")
+        if isinstance(law, st.ProductStructure):
+            laws = tuple(f.law for f in law.factors)
+        elif isinstance(law, st.ErrorStructure) and law.dim == 1:
+            laws = (law.law,)
+        elif isinstance(law, _lim.Law):
+            laws = (law,)
+        else:
+            raise InputError("law must be a Law of limits, a structure of dimension 1 or a product of them")
+        return cls._of([("law", laws, w)], sum(L.dim for L in laws))
+
+    def _rule(self, n):
+        """Nodes (d, N) and weights (N,) with n nodes per panel or coordinate (internal)."""
+        X, W = [], []
+        for p in self._parts:
+            if p[0] == "atoms":
+                X.append(p[1])
+                W.append(p[2])
+                continue
+            if p[0] == "law":
+                rules = [L.nodes(n) for L in p[1]]
+            else:
+                t, w = np.polynomial.legendre.leggauss(n)
+                rules = [(np.concatenate([0.5 * (a + b) + 0.5 * (b - a) * t for a, b in zip(c, c[1:])])[None, :],
+                          np.concatenate([0.5 * (b - a) * w for a, b in zip(c, c[1:])])) for c in p[2]]
+            if math.prod(len(w) for _, w in rules) > 2_000_000:
+                raise InputError("more than 2 000 000 nodes in a tensor rule: lower quadrature")
+            idx = np.meshgrid(*[np.arange(len(w)) for _, w in rules], indexing="ij")
+            T = np.concatenate([x[:, i.ravel()] for (x, _), i in zip(rules, idx)])
+            w = np.prod([w[i.ravel()] for (_, w), i in zip(rules, idx)], axis=0)
+            if p[0] == "law":
+                X.append(T)
+                W.append(p[2] * w)
+                continue
+            q = _s()._eval_points(p[1], T, "density")
+            if not np.all(np.isfinite(q) & (q >= 0.0)):
+                raise StructureError("a density of the measure must be finite and nonnegative at the nodes")
+            X.append(T if p[4] is None else _path_points(p[4], T))
+            W.append(p[3] * w * q)
+        return np.concatenate(X, axis=1), np.concatenate(W)
+
+    @property
+    def _remainder(self):
+        return math.fsum(p[3] for p in self._parts if p[0] == "atoms")
+
+
+def _path_points(path, T):
+    """The points path(*t) as an array (d, N) (internal)."""
+    N = T.shape[1]
+    try:
+        r = path(*T)
+        rows = list(r) if isinstance(r, (list, tuple)) or (isinstance(r, np.ndarray) and r.ndim == 2) else [r]
+        X = np.stack([np.broadcast_to(np.asarray(c, dtype=float), (N,)) for c in rows])
+    except (TypeError, ValueError) as exc:
+        raise InputError("path must give a point (a number or a sequence of d numbers) from arrays of parameters") from exc
+    if not np.all(np.isfinite(X)):
+        raise InputError("path must give finite points")
+    return X
+
+
+# ======================================================================================================================
+# Forms along a sequence
+# ======================================================================================================================
+@dataclass(frozen=True)
+class WitnessTable:
+    """The result of :meth:`FormEvaluation.along`: ``ns``; ``norms`` ‖uₙ‖ and ``energies`` ℰ[uₙ]; ``pairs`` (n, m),
+    ``difference_norms`` ‖uₙ − u_m‖ and ``difference_energies`` ℰ[uₙ − u_m] (all
+    :class:`~errorcalculus.structures.Integral` objects); ``bounds``, the analytic bound of ℰ[uₙ − u_m] given by the user
+    (None without one); ``windows``, for each tail n ≥ n₀ the triple (n₀, largest ‖uₙ − u_m‖, largest ℰ[uₙ − u_m]) over the
+    pairs computed; ``name``, ``core``, ``quadrature``."""
+
+    ns: tuple
+    norms: tuple
+    energies: tuple
+    pairs: tuple
+    difference_norms: tuple
+    difference_energies: tuple
+    bounds: tuple | None
+    windows: tuple
+    name: str
+    core: str
+    quadrature: int
+
+    def table(self) -> str:
+        """The values, the status of their quadrature, the tail windows, and what they do not show."""
+        lines = [f"{self.name}; core: {self.core}; {self.quadrature} nodes per panel or coordinate, checked with "
+                 f"{max(self.quadrature // 2, 1)}",
+                 f"{'n':>8} {'norm':>16} {'energy':>16}  quadrature"]
+        for n, a, e in zip(self.ns, self.norms, self.energies):
+            lines.append(f"{n:>8} {a.value:>16.10g} {e.value:>16.10g}  {_worst(a, e)}")
+        lines.append(f"{'n':>8} {'m':>8} {'norm of diff.':>16} {'energy of diff.':>16}"
+                     + (f" {'bound':>12}" if self.bounds else "") + "  quadrature")
+        for k, ((n, m), a, e) in enumerate(zip(self.pairs, self.difference_norms, self.difference_energies)):
+            lines.append(f"{n:>8} {m:>8} {a.value:>16.10g} {e.value:>16.10g}"
+                         + (f" {self.bounds[k]:>12.6g}" if self.bounds else "") + f"  {_worst(a, e)}")
+        for n0, a, e in self.windows:
+            lines.append(f"pairs with n ≥ {n0}: largest norm {a:.6g}, largest energy {e:.6g}")
+        lines.append("the pattern of a form that does not close: norms → 0, energies of the differences → 0 (over all far "
+                     "pairs), energies not → 0; finitely many values do not show a limit, and another sequence may behave "
+                     "otherwise")
+        return "\n".join(lines)
+
+
+def _worst(*I):
+    return "checked" if all(i.status == "checked" for i in I) else "not established"
+
+
+class FormEvaluation:
+    """Norms and energies of a **declared** quadratic form ℰ(u, v) = ½ E[Γ[u, v]] by quadrature against its own law (the
+    measure is not replaced by another one: a form with pointwise derivatives is in general not defined on the L² of a
+    discretised law).
+
+    - ``law``: a :class:`Measure` (atoms, densities, curves, laws of the library) of mass 1;
+    - ``form``: ``form(u, v, x)`` gives Γ[u, v] at the points x, an array (N,) in dimension 1 and (d, N) otherwise; u and v
+      are called there as ``u(x)`` and ``u.grad(x)`` (the derivative (N,), or the gradient (d, N)), also at another point
+      (``u.grad(0.0)``: a form that is not local). Γ is symmetric and bilinear, by declaration;
+    - ``core``: the functions on which the form is declared, in words (required: the same formula on two cores may give two
+      different closures);
+    - ``quadrature``: nodes per panel of the densities and per coordinate of the laws, checked with half of them.
+
+    The functions take d positional arguments and are written with the functions of errorcalculus (or NumPy ufuncs)."""
+
+    __slots__ = ("_law", "_form", "_core", "_n", "_name", "_rules")
+
+    def __init__(self, law, form, *, core, quadrature, name=None):
+        if not isinstance(law, Measure):
+            raise InputError("law must be a Measure (Measure.law for a law of the library)")
+        if not callable(form):
+            raise InputError("form must be a callable form(u, v, x)")
+        if not isinstance(core, str) or not core.strip():
+            raise InputError("core must say, in words, on which functions the form is declared")
+        if isinstance(quadrature, bool) or not isinstance(quadrature, numbers.Integral) or quadrature < 2:
+            raise InputError("quadrature must be an integer of at least 2")
+        n = int(quadrature)
+        self._law, self._form, self._core, self._n = law, form, core, n
+        self._name = _s()._name_arg(name, "form")
+        rules = []
+        for k in (n, max(n // 2, 1)):
+            X, W = law._rule(k)
+            rules.append((X[0] if law.dim == 1 else X, W))
+        self._rules = tuple(rules)
+        mass = math.fsum(rules[0][1])
+        if not abs(mass - 1.0) <= _MASS_TOL + law._remainder:
+            raise StructureError(f"the parts of the law have the total mass {mass!r}, not 1")
+
+    def __repr__(self) -> str:
+        return f"FormEvaluation({self._name}, dim={self._law.dim}, core={self._core!r}, quadrature={self._n})"
+
+    @property
+    def core(self) -> str:
+        """The core of the form, as declared."""
+        return self._core
+
+    @property
+    def measure(self) -> Measure:
+        """The law of the form."""
+        return self._law
+
+    def _function(self, u, name="u"):
+        return _Function(u, self._law.dim, [x for x, _ in self._rules], name)
+
+    def _int(self, values, calls, what):
+        method = f"{self._n} nodes per panel or coordinate, checked with {max(self._n // 2, 1)}"
+        I = _s()._integral(values[0], self._rules[0][1], values[1], self._rules[1][1], method, calls, what)
+        r = self._law._remainder
+        if r > 0.0:
+            msg = f"atoms of total mass {r:.3g} are left out, as declared"
+            I = type(I)(I.value, I.error, I.method, I.evaluations, I.status, "; ".join(t for t in (I.message, msg) if t))
+        return I
+
+    def _norm(self, u, calls):
+        vals = []
+        for x, _ in self._rules:
+            vals.append(np.broadcast_to(np.asarray(u(x), dtype=float), (self._size(x),)))
+        big = max(float(np.max(np.abs(v))) for v in vals)
+        if big == 0.0 or not math.isfinite(big):
+            big = 1.0
+        I = self._int([(v / big) ** 2 for v in vals], calls, "norm")
+        r = math.sqrt(max(I.value, 0.0))
+        err = None if I.error is None else big * (I.error / (2.0 * r) if r > 0.0 else math.sqrt(I.error))
+        return type(I)(big * r, err, I.method, I.evaluations, I.status, I.message)
+
+    def _size(self, x):
+        return x.shape[-1]
+
+    def _energy(self, u, v, calls):
+        vals = []
+        for x, _ in self._rules:
+            with np.errstate(all="ignore"):
+                g = np.asarray(self._form(u, v, x), dtype=float)
+            if g.shape not in ((), (self._size(x),)):
+                raise InputError(f"form must return one number per point: an array of shape ({self._size(x)},), got "
+                                 f"{g.shape}")
+            vals.append(0.5 * np.broadcast_to(g, (self._size(x),)))
+        return self._int(vals, calls, "energy")
+
+    def norm(self, u):
+        """‖u‖ in L²(P), as an :class:`~errorcalculus.structures.Integral`."""
+        f = self._function(u)
+        I = self._norm(f, 0)
+        return type(I)(I.value, I.error, I.method, f.calls, I.status, I.message)
+
+    def energy(self, u, v=None):
+        """ℰ(u, v) = ½ E[Γ[u, v]] (ℰ[u] with v omitted), as an :class:`~errorcalculus.structures.Integral`."""
+        f = self._function(u)
+        g = f if v is None or v is u else self._function(v, "v")
+        I = self._energy(f, g, 0)
+        return type(I)(I.value, I.error, I.method, f.calls + (g.calls if g is not f else 0), I.status, I.message)
+
+    def along(self, sequence, *, ns, pairs="far", bound=None) -> WitnessTable:
+        """The norms and the energies along uₙ = ``sequence``(n), n in ``ns`` (increasing positive numbers), and those of
+        the differences uₙ − u_m over the ``pairs``: "far" (m ≥ 2n, the default) or "all". Differences of consecutive
+        terms alone say nothing of a Cauchy sequence: for the maximum M_N of N uniform variables with Γ = |∇|²,
+        ℰ[M_N − M_{N+1}] = 1/(N + 1) → 0 while ℰ[M_N − M_{2N}] = ½ for every N. ``bound``: an analytic bound of
+        ℰ[uₙ − u_m], called as bound(n, m) and reported beside the values. The table draws no conclusion."""
+        st = _s()
+        if not callable(sequence) or (bound is not None and not callable(bound)):
+            raise InputError("sequence and bound must be callables")
+        seq = st._seq(ns)
+        if seq is None or len(seq) < 2:
+            raise InputError("ns must be a sequence of at least two numbers")
+        for t in seq:
+            st._number(t, "n")
+        if not seq[0] > 0 or not all(a < b for a, b in zip(seq, seq[1:])):
+            raise InputError("ns must be positive and increasing")
+        if not isinstance(pairs, str) or pairs not in ("far", "all"):
+            raise InputError("pairs must be 'far' or 'all'")
+        idx = [(i, j) for i in range(len(seq)) for j in range(i + 1, len(seq))
+               if pairs == "all" or seq[j] >= _FAR * seq[i]]
+        if not idx:
+            raise InputError("ns has no far pair (m ≥ 2n): extend it, or ask pairs='all'")
+        us = [self._function(sequence(n), f"sequence({n!r})") for n in seq]
+        norms = tuple(self._norm(u, 0) for u in us)
+        energies = tuple(self._energy(u, u, 0) for u in us)
+        dn, de = [], []
+        for i, j in idx:
+            w = _Difference(us[i], us[j])
+            dn.append(self._norm(w, 0))
+            de.append(self._energy(w, w, 0))
+        windows = []
+        for i0 in sorted({i for i, _ in idx}):
+            ks = [k for k, (i, _) in enumerate(idx) if i >= i0]
+            windows.append((seq[i0], max(dn[k].value for k in ks), max(de[k].value for k in ks)))
+        bs = None if bound is None else tuple(st._number(bound(seq[i], seq[j]), "bound(n, m)") for i, j in idx)
+        return WitnessTable(tuple(seq), norms, energies, tuple((seq[i], seq[j]) for i, j in idx), tuple(dn), tuple(de), bs,
+                            tuple(windows), self._name, self._core, self._n)
+

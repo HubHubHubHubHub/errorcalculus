@@ -68,6 +68,14 @@ The numerical results of layers 1 and 2 are unchanged, bit for bit, with the def
   structure, to the bit).
 - `ErrorStructure.energy` takes `method` ("auto", "quadrature", "sampling"), `budget` and `seed`; a sampled energy has
   the status "sampled". `ErrorStructure.law` and `ErrorStructure.sample`.
+- Diagnostics of closability, without a verdict: `structures.hamza_report(density, gamma, *, support, grid=None,
+  singular_points=())` (dimension 1: at each zero of p·c, declared or detected, the local exponent on each side, whether
+  the slope is constant, and what it says if p·c is a power there; a slope that drifts, as with a logarithm, is
+  "indeterminate") and `structures.FormEvaluation(law, form, *, core, quadrature)`, a declared form (local or not) on its
+  own law, a `structures.Measure` (atoms, densities, curves, laws of the library), with `norm`, `energy` and
+  `along(sequence, ns=..., pairs="far")`: norms, energies and energies of the differences over far pairs and tail
+  windows. The tests give the sequences of Bouleau 2003, Examples III.26 and III.27 (p. 48–49; the limit energy of III.27
+  is ½, the book prints "≥ 1").
 - Exceptions `StructureError`, `BoundaryError`, `SymbolicTraceError` and the warning `StructureWarning`, at the root.
 - `limits.ou_semigroup` takes `mean` and `std`: the semigroup of N(m, σ²); the defaults take the former path itself.
 

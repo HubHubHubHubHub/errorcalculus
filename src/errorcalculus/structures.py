@@ -28,6 +28,12 @@ box, finitely many inverse branches, the affine image of a Gaussian structure; :
 on a bounded box in dimension d ≥ 2 (:meth:`ErrorStructure.from_density`, with the conormal boundary term of the weak
 form). :meth:`ErrorStructure.germ` gives the germ of a structure for layer 2 (:mod:`errorcalculus.limits`).
 
+Diagnostics of closability, without a verdict: :func:`hamza_report` (dimension 1, the local exponents of p·c at its zeros)
+and :class:`FormEvaluation` (a declared form along a sequence of functions). They answer "does this form close along this
+sequence?"; whether a function is in the domain of the generator, or its bias has a singular part, is the question of
+:meth:`ErrorStructure.domain` and :meth:`ErrorStructure.check_generator`; whether a function is in the domain of the closed
+form has no tool here.
+
 Nothing here is called ``closable`` or ``is_dirichlet``: the hypotheses of each structure carry a status in
 :attr:`ErrorStructure.assumptions` ("by construction", "checked", "declared", "not established", "refuted").
 The ``evaluations`` of a report count the calls of the user's functions (a vectorised call counts once).
@@ -46,6 +52,15 @@ import numpy as np
 
 from . import _densities as _dens
 from . import _rounding as _rnd
+from ._diagnostics import (
+    FormEvaluation,
+    HamzaPoint,
+    HamzaReport,
+    HamzaSide,
+    Measure,
+    WitnessTable,
+    hamza_report,
+)
 from ._core import Model, Quantity, _check_name, _is_number
 from .compare import _fsum
 from .errors import (
@@ -66,7 +81,8 @@ from .operators import BiasOperator
 __all__ = ["ErrorStructure", "OrnsteinUhlenbeck", "ProductStructure", "ImageStructure", "Assumption", "Integral",
            "DomainCheck",
            "GeneratorCheck", "DriftCheck", "STATUSES", "ornstein_uhlenbeck", "uniform", "jacobi", "multiplicative",
-           "lognormal", "product", "StructureError", "BoundaryError", "StructureWarning"]
+           "lognormal", "product", "hamza_report", "HamzaReport", "HamzaPoint", "HamzaSide", "Measure",
+           "FormEvaluation", "WitnessTable", "StructureError", "BoundaryError", "StructureWarning"]
 
 #: The statuses of a hypothesis or of a condition, from the firmest to the gravest. "by construction" (a theorem
 #: applies to the factory), "checked" (a numerical check concluded), "declared" (by the user), "not established" (no
@@ -2887,20 +2903,26 @@ def _within(gap, tol, cap, E):
         return bool(np.all(np.isfinite(m)) and np.all(np.abs(gap) <= m))
 
 
-def _inverts(S, spr, phi, b, y, xb, yb, J, d):
+def _inverts(S, spr, phi, b, y, xb, yb, J, d, trace):
     """φ(x_b) agrees with y: an error of x_b of 1e-9 of the local scale of the source, seen through J at x_b, plus the
-    rounding of the evaluation. Neither the size of y nor that of the image enters. Returns (verdict, rounding bound)
-    (internal)."""
-    E = _roundtrip_rounding(phi, b, y, xb, yb, J, d)
+    rounding of the evaluation. Neither the size of y nor that of the image enters. Returns (verdict, rounding bound);
+    the evaluation is traced only if ``trace`` (several branches) or if the first term does not suffice (internal)."""
     with np.errstate(all="ignore"):
         tol = (_MAP_TOL * np.abs(J)) @ _local_scales(S, xb, spr)
         cap = (_MAP_CAP * np.abs(J)) @ np.array(spr)
         gap = np.array(yb) - np.array(y)
+    if not trace and _within(gap, tol, cap, np.zeros(d)):
+        return True, None
+    E = _roundtrip_rounding(phi, b, y, xb, yb, J, d)
     return _within(gap, tol, cap, E), E
 
 
 def _gives_back(S, spr, phi, b, x, xb, y, J, d):
     """The branch b gives back the node x of the source from y = φ(x) (internal)."""
+    with np.errstate(all="ignore"):
+        gap, tol, cap = np.array(xb) - np.array(x), _MAP_TOL * _local_scales(S, x, spr), _MAP_CAP * np.array(spr)
+    if _within(gap, tol, cap, np.zeros(d)):
+        return True
     yt = _rnd.trace(phi, _rnd.inputs(x), d)
     xt = None if yt is None else _rnd.trace(b, yt, d)
     with np.errstate(all="ignore"):
@@ -2908,7 +2930,7 @@ def _gives_back(S, spr, phi, b, x, xb, y, J, d):
             E = 64.0 * _U * (np.abs(np.array(x)) + _inverse_abs(J) @ np.abs(np.array(y)))
         else:
             E = np.array([t.e for t in xt])
-        return _within(np.array(xb) - np.array(x), _MAP_TOL * _local_scales(S, x, spr), _MAP_CAP * np.array(spr), E)
+    return _within(gap, tol, cap, E)
 
 
 def _distinct(p, q):
@@ -3108,7 +3130,7 @@ class ImageStructure(ErrorStructure):
                 raise InputError(f"at = {y!r} is an interface of the image (the Jacobian of the map vanishes at "
                                  f"the preimage {xb!r}): the image has no value there")
             yb = _float_map(self._phi, xb, d, "func")
-            ok, E = _inverts(self._src, self._spr, self._phi, b, y, xb, yb, J, d)
+            ok, E = _inverts(self._src, self._spr, self._phi, b, y, xb, yb, J, d, len(self._brs) > 1)
             if not ok:
                 raise TransportError(f"a branch does not invert the map at y = {y!r}: φ(x_b(y)) = {yb!r}")
             sol = (xb, yb, J, E)
@@ -3334,7 +3356,7 @@ def _image(S, func, inverse, branches, support):
                                      f"image {y!r} of the node {x!r}")
             yb = _float_map(func, xb, d, "func")
             Jb = _jacobian(func, xb, d, "func")
-            ok, E = _inverts(S, spr, func, b, y, xb, yb, Jb, d)
+            ok, E = _inverts(S, spr, func, b, y, xb, yb, Jb, d, len(brs) > 1)
             if not ok:
                 raise TransportError(f"a branch does not invert the map: φ(x_b(y)) = {yb!r} for y = {y!r}")
             sols.append((xb, yb, Jb, E))
@@ -3955,6 +3977,17 @@ class _BoxDensityStructure(ErrorStructure):
             return floor
         return self._wt * np.array([t.e for t in out]).reshape(d, d)
 
+    def _geometry(self, X):
+        """(x, c(x), p(x)) at the points X (d, N), c and p evaluated on arrays when they can be (internal)."""
+        C = _eval_matrices(self._gam, X, self.dim, "gamma")
+        if not np.all(np.isfinite(C)):
+            k = int(np.argmin(np.all(np.isfinite(C), axis=(0, 1))))
+            raise NonFiniteError(f"Γ[I] is not finite at {tuple(float(t) for t in X[:, k])!r}")
+        with np.errstate(all="ignore"):
+            q = _eval_points(self._q, X, "the density")
+            p = np.exp(((q if self._islog else np.log(q)) - self._lz[0]) - self._lz[1])
+        return [(tuple(float(t) for t in X[:, k]), self._wt * C[:, :, k], float(p[k])) for k in range(X.shape[1])]
+
     def _side_check(self, f, which):
         """The conormal flux of f on the sides (``"flux"``) or its trace (``"trace"``), read against its rounding: None, or
         (value, margin, label of the side) where it is not 0 (internal).
@@ -3964,20 +3997,14 @@ class _BoxDensityStructure(ErrorStructure):
         direction in the box): no other direction enters. Trace: f is read only where the normal diffusion p cᵢᵢ is
         positive (elsewhere the form does not define a trace)."""
         cf = _Calls(f)
-        d = self.dim
-        X2 = self._r2[0]
         inner = []
-        for k in range(X2.shape[1]):
-            x = tuple(float(t) for t in X2[:, k])
-            C = self._cmat(x)
-            inner.append((_value_nd(cf, x), None, C, 0.0) if which == "trace" else
-                         (0.0, _grad(cf, x)[1], C, self.density(at=x)))
+        for x, C, p in self._geometry(self._r2[0]):
+            inner.append((_value_nd(cf, x), None, C, p) if which == "trace" else (0.0, _grad(cf, x)[1], C, p))
         faces = []
         for i, sgn, X, _ in self._s1:
-            for k in range(X.shape[1]):
-                x = tuple(float(t) for t in X[:, k])
+            for x, C, p in self._geometry(X):
                 v, g = (_value_nd(cf, x), None) if which == "trace" else (0.0, _grad(cf, x)[1])
-                faces.append((i, sgn, x, v, g, self._cmat(x), self.density(at=x)))
+                faces.append((i, sgn, x, v, g, C, p))
         cfloor = _ND_ROUND * np.max([np.abs(t[2]) for t in inner] + [np.abs(t[5]) for t in faces], axis=0)
         L = np.array([hi - lo for lo, hi in self._bx])
         worst = None
