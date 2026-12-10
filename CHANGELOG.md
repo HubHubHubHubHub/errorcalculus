@@ -34,8 +34,24 @@ The numerical results of layers 1 and 2 are unchanged, bit for bit, with the def
   assumed to keep that power. A mass narrower than the floats near its location resolve (16 u |location|/scale > 1e-8)
   is not established; on a half-line, a location given farther than `scale` from the end splits the rule, and farther
   than 40 `scale` centres it. The draws check their table (panels against their halves, total mass 1 to 1e-8, mass
-  within half a float of an end below 1e-6) and invert small u relatively (the tail beyond the rule as a power of the
-  distance to a finite end). `centred` and `reduced` stay False when the moment is not established (heavy tails).
+  within half a float of an end below 1e-6) and invert the tail beyond the rule as a power of the distance to a finite
+  end, read against the density at three depths below the last node (the draws are refused when it departs from it:
+  relative accuracy for small u holds as far as that power holds). The first floats inside an extrapolated end are read
+  against the fitted power too. `centred` and `reduced` stay False when the moment is not established (heavy tails).
+- Images: `ErrorStructure.image(func, *, inverse=None, branches=None, support=None)` and `ImageStructure` (Bouleau
+  2003, § IV.1): a diffeomorphism onto a box (acting coordinate by coordinate, or of ℝ^d onto ℝ^d with the support
+  declared; the domain transported), or finitely many inverse branches with the support declared (Γ averaged over the
+  branches, the bias when f∘X is in the domain of the source, an inclusion only); the inverse and the branches are
+  checked at the nodes of the source (`TransportError`). `image(matrix, shift=b)` gives the affine image of an
+  Ornstein–Uhlenbeck structure or of a product of them, with one row in this version.
+- Dimension d ≥ 2: `ErrorStructure.from_density` on a bounded box (`support` a sequence of pairs, `gamma` a matrix),
+  with the drift aⱼ = ½ Σᵢ (∂ᵢcᵢⱼ + cᵢⱼ ∂ᵢ log p), the minimal closure by default and the reflecting one declared by
+  `assume=("reflecting_closure",)`; `check_generator` with the conormal boundary term ½∮ p g nᵀc∇f; `bias` refuses a
+  function whose conormal flux (reflecting) or trace (minimal) is not 0 at the nodes of the sides. `inputs` gives
+  correlated inputs when Γ[I] is a full matrix.
+- The bridge to layer 2: `ErrorStructure.germ(kind="tangent" | "mehler", extend=False)` (the tangent germ
+  x + s a + √s L z; the Mehler germ of an Ornstein–Uhlenbeck structure, to the bit) and
+  `ErrorStructure.points_function(f)`; these germs pickle.
 - Products: `structures.product(*structures, weights=None, names=None)` and `ProductStructure` (Γ = Σ wₙ Γₙ, weights
   kept, nested products flattened with their effective weights; pointwise Γ and ℒ, the energy by the tensor rule of
   the factors (at most 20 000 nodes, a budget counted in calls of f), the bias by sections and only when declared in

@@ -477,7 +477,8 @@ class Germ:
     Germs are not picklable in this version (those of the factories, of :meth:`from_inputs` and of
     :meth:`from_sampler` hold closures, even with numerical parameters or a sampler defined at module level): for
     separate processes, pass the parameters and the seed, and rebuild the germ in each process. That laws and results
-    pickle does not mean that germs do.
+    pickle does not mean that germs do. The germs of :meth:`errorcalculus.structures.ErrorStructure.germ` pickle (their
+    parts are classes defined at module level).
     """
 
     def __init__(self, perturb, *, noise, dim: int = 1, expansion=None, name: str | None = None) -> None:

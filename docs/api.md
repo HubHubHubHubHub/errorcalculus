@@ -83,7 +83,7 @@ ufuncs (`np.exp`, …, `np.arctan2`, `np.hypot`, and the arithmetic ufuncs) are 
 diagnostics, not certified bounds. Until the API review announced for 1.0, a minor version may change exception types
 for unsupported combinations, default values, the strings of `method`, which conditions are notes and which are
 warnings, and the thresholds of `check_germ` and of the rejection of an extrapolation; the changelog will say so, with
-a migration note. Germs are not picklable in this version. Numerical results are covered by the guarantees G25–G40;
+a migration note. Germs are not picklable in this version, except those of `ErrorStructure.germ`. Numerical results are covered by the guarantees G25–G40;
 names of functions and of result fields are not expected to change.
 
 The names of `errorcalculus.limits` stay in that module (only its two exceptions are also at the root).
@@ -140,8 +140,11 @@ The names of `errorcalculus.limits` stay in that module (only its two exceptions
 
 ## Error structures (layer 3, provisional API)
 
-**Provisional API (0.3).** This module is new. It covers dimension 1, and products of structures of dimension 1
-(their pointwise values, energy and bias by sections). Its diagnostics are numerical checks, not
+**Provisional API (0.3).** This module is new. It covers dimension 1, products of structures of dimension 1
+(their pointwise values, energy and bias by sections), images (diffeomorphisms onto a box, finitely many branches,
+the affine image of a Gaussian structure), densities on a bounded box in dimension d ≥ 2 (conormal boundary term,
+minimal or declared reflecting closure), and the germs of the structures for layer 2. Its diagnostics are numerical
+checks, not
 proofs: a status "checked" means that a quadrature, checked against the rule with half the nodes, agrees within its
 tolerance. Until the API review announced for 1.0, a minor version may change defaults, tolerances, the strings of
 statuses and methods, and the exception raised for an unsupported combination; the changelog will say so.
@@ -162,13 +165,16 @@ The names of `errorcalculus.structures` stay in that module (only its exceptions
 .. autoclass:: errorcalculus.structures.ErrorStructure
    :members: from_density, from_drift, dim, support, core, boundary, weights, assumptions, law, sample, density,
              log_density, diffusion, drift, flux, gamma, local_bias, bias, domain, energy, check_generator, check_drift,
-             scaled, inputs, bias_operator
+             scaled, inputs, bias_operator, image, germ, points_function
 
 .. autoclass:: errorcalculus.structures.OrnsteinUhlenbeck
    :members: semigroup
 
 .. autoclass:: errorcalculus.structures.ProductStructure
    :members: factors, factor_names, bias, energy
+
+.. autoclass:: errorcalculus.structures.ImageStructure
+   :members: source, density, diffusion, drift, gamma, local_bias, bias, domain, energy, check_generator, law, sample
 
 .. autoclass:: errorcalculus.structures.Assumption
    :no-members:
