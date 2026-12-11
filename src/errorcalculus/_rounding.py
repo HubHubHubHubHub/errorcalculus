@@ -61,10 +61,17 @@ def _times(a, b):
     return np.where(b == 0.0, 0.0, a * b)
 
 
+def _dpow(x, y, f):
+    """The derivative y·x^(y − 1) of x^y = f: as this product where it is finite (x^y may underflow before a division by
+    x), otherwise as (y·f)/x (x^(y − 1) may overflow before the product by y) (internal)."""
+    d = y * np.power(x, y - 1.0)
+    return np.where(np.isfinite(d) | ~np.isfinite(f), d, (y * f) / x)
+
+
 def _pow_xy(x, y):
-    """x ** y, its derivatives in x (as y·x^(y − 1): x^y may underflow before a division by x) and in y (internal)."""
+    """x ** y, its derivatives in x and in y (internal)."""
     f = np.power(x, y)
-    return f, y * np.power(x, y - 1.0), f * np.log(x)
+    return f, _dpow(x, y, f), f * np.log(x)
 
 
 def _gap(f, g):
@@ -75,7 +82,8 @@ def _gap(f, g):
 
 class Traced:
     """A traced number (internal): value ``v``, rounding bound ``e``, gradient ``g`` and its bound ``eg`` (arrays of
-    length d), ``dep`` (the inputs it depends on)."""
+    length d; both None in a trace of values only, of dimension 0: the bound of a value does not depend on them),
+    ``dep`` (the inputs it depends on)."""
 
     __slots__ = ("c", "v", "e", "g", "eg", "dep")
     __array_priority__ = 1000.0
@@ -93,12 +101,14 @@ class Traced:
             o = o.item()
         if isinstance(o, (bool, np.bool_)) or not isinstance(o, numbers.Real):
             raise TypeError("a traced number meets an operand that is not a real number")
-        z = np.zeros(self.c.d)
+        z = np.zeros(self.c.d) if self.c.d else None
         return Traced(self.c, float(o), _const_error(float(o)), z, z, frozenset())
 
     def _chain(self, v, ev, parts, rel, dep):
         """The value v, of propagated error ev, with parts = [(x, f_x, error of f_x), …]; rel: the rounding of v and of
         the derivatives, relative to them (internal)."""
+        if self.g is None:
+            return Traced(self.c, v, rel * abs(v) + TINY + ev, None, None, dep)
         g, eg = np.zeros(self.c.d), np.zeros(self.c.d)
         for x, fx, efx in parts:
             t = _times(fx, x.g)
@@ -143,7 +153,7 @@ class Traced:
             f, fa, fb = (float(t) for t in (_rules.atan2 if angle else _rules.hypot)(np.float64(a.v), np.float64(b.v))[:3])
             ev = eg = 0.0
             if e:
-                rho = math.hypot(max(abs(a.v) - a.e, 0.0), max(abs(b.v) - b.e, 0.0))
+                rho = float(np.hypot(max(abs(a.v) - a.e, 0.0), max(abs(b.v) - b.e, 0.0)))     # as on arrays
                 ev = eg = e / rho if rho > 0.0 else math.inf
                 if angle:
                     eg = ev / rho if rho > 0.0 else math.inf
@@ -156,6 +166,8 @@ class Traced:
     def _add(self, o, sign):
         o = self._lift(o)
         v = self.v + sign * o.v
+        if self.g is None:
+            return Traced(self.c, v, self.e + o.e + U * abs(v), None, None, self.dep | o.dep)
         g = self.g + sign * o.g
         return Traced(self.c, v, self.e + o.e + U * abs(v), g, self.eg + o.eg + U * np.abs(g), self.dep | o.dep)
 
@@ -188,7 +200,7 @@ class Traced:
         return self._lift(o).__truediv__(self)
 
     def __neg__(self):
-        return Traced(self.c, -self.v, self.e, -self.g, self.eg, self.dep)
+        return Traced(self.c, -self.v, self.e, None if self.g is None else -self.g, self.eg, self.dep)
 
     def __pos__(self):
         return self
@@ -199,9 +211,10 @@ class Traced:
     def __pow__(self, o):
         if isinstance(o, Traced):
             out = self._two(o, _pow_xy, _FUNC)
-            if self.v > 0.0 and _rest(o.v):                    # the rounding of y − 1 in y·x^(y − 1)
+            if self.v > 0.0 and _rest(o.v) and self.g is not None:     # the rounding of y − 1 in y·x^(y − 1)
                 with np.errstate(all="ignore"):
-                    q = abs(o.v * float(np.float64(self.v) ** (o.v - 1.0)) * math.log(self.v)) * _rest(o.v)
+                    x = np.float64(self.v)
+                    q = abs(float(_dpow(x, o.v, x ** o.v)) * math.log(self.v)) * _rest(o.v)
                 out.eg = out.eg + _times(q, np.abs(self.g))
             return out
         p = self._lift(o)
@@ -209,6 +222,8 @@ class Traced:
         if self.v > 0.0 and (p.e or _rest(p.v)):
             lg = math.log(self.v)
             out.e += abs(out.v * lg) * p.e
+            if self.g is None:
+                return out
             with np.errstate(all="ignore"):                    # the exponent p, and the rounding of p − 1
                 w = float(np.float64(self.v) ** (p.v - 1.0))
                 q = w * (abs(1.0 + p.v * lg) * p.e + abs(p.v * lg) * _rest(p.v))
@@ -221,6 +236,8 @@ class Traced:
     def _unary(self, name):
         if name == "abs":
             s = math.copysign(1.0, self.v)
+            if self.g is None:
+                return Traced(self.c, abs(self.v), self.e, None, None, self.dep)
             eg = self.eg + 2.0 * np.abs(self.g) if abs(self.v) <= self.e else self.eg       # the sign may be the other one
             return Traced(self.c, abs(self.v), self.e, s * self.g, eg, self.dep)
         if name in ("sin", "cos"):
@@ -261,6 +278,8 @@ class Traced:
         if ufunc in (np.maximum, np.minimum, np.fmax, np.fmin):
             v = float(ufunc(a.v, b.v))
             pick = a if a.v == v else b
+            if a.g is None:
+                return Traced(self.c, v, max(a.e, b.e), None, None, a.dep | b.dep)
             eg = np.maximum(a.eg, b.eg) + np.abs(a.g - b.g) if abs(a.v - b.v) <= a.e + b.e else pick.eg
             return Traced(self.c, v, max(a.e, b.e), pick.g, eg, a.dep | b.dep)
         if ufunc in _COMPARE:
@@ -315,6 +334,14 @@ def inputs(x, e=None):
     I = np.eye(d)
     z = np.zeros(d)
     return [Traced(c, x[i], 0.0 if e is None else e[i], I[i], z, frozenset((i,))) for i in range(d)]
+
+
+def trace_value(f, x):
+    """(v, e): the value of f at the point x and the bound of its rounding, by :func:`trace` without gradients; None
+    where :func:`trace` gives None (internal)."""
+    c = _Context(0)
+    out = trace(f, [Traced(c, float(t), 0.0, None, None, frozenset((i,))) for i, t in enumerate(x)], 1)
+    return None if out is None else (out[0].v, out[0].e)
 
 
 def _flat(r):

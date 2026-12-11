@@ -4102,10 +4102,10 @@ class _BoxDensityStructure(ErrorStructure):
         ok = np.zeros(N * m, dtype=bool)
         for k in range(N * m):
             if q[k] > 0.0:
-                t = _rnd.trace(self._q, _rnd.inputs(tuple(float(v) for v in Y[:, k])), 1)
+                t = _rnd.trace_value(self._q, tuple(float(v) for v in Y[:, k]))
                 if t is None:
                     return np.ones(N * m, dtype=bool)
-                ok[k] = t[0].v > _SAFE * t[0].e
+                ok[k] = t[0] > _SAFE * t[1]
         return ok
 
     def _side_traces(self, i, sgn):

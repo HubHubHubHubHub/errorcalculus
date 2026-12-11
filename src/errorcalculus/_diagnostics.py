@@ -467,6 +467,9 @@ class _Dual:
                          one)
         f, f1, _ = _rules.UNARY[name][0](self.v)
         if name in _ODD:                                       # f(0) = 0, increasing: the sign is kept
+            if name in _NEAR_ZERO:                             # … only near 0 for sin and tan
+                at0 = self.v == 0.0
+                return _Dual(f, _term(f1, self), self.dep, self.z, self.nn & at0, self.np_ & at0)
             return _Dual(f, _term(f1, self), self.dep, self.z, self.nn, self.np_)
         if name in _NONNEG:
             return _Dual(f, _term(f1, self), self.dep, self.z & (name == "sqrt"), one)
@@ -554,6 +557,7 @@ _BINARY = {np.add: lambda a, b: a + b, np.subtract: lambda a, b: a - b, np.multi
 _COMPARE = {np.less: lambda a, b: a < b, np.less_equal: lambda a, b: a <= b, np.greater: lambda a, b: a > b,
             np.greater_equal: lambda a, b: a >= b, np.equal: lambda a, b: a == b, np.not_equal: lambda a, b: a != b}
 _ODD = frozenset(("sin", "tan", "sinh", "tanh", "atan", "asinh", "asin", "atanh", "expm1", "log1p", "erf"))
+_NEAR_ZERO = frozenset(("sin", "tan"))               # increasing near 0 only: the sign is kept where the argument is 0
 _NONNEG = frozenset(("sqrt", "exp", "cosh"))
 
 
