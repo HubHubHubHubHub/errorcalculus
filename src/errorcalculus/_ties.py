@@ -6,10 +6,13 @@ depends on the point, its branch is decided as on the side s = ±1 of the point 
 the first-order difference along v, or of the second-order one where the first vanishes); the function is then run on
 the other side, and once more at the point itself with every tie decided as the floats decide it (the branch an
 ordinary run takes there). The three jets must agree at the order asked (1: value and gradient; 2: and the Hessian),
-each component within 2⁻³⁶ of the sum of the moduli of the terms that make it (followed operation by operation, as a
-bound of rounding is: a cancellation keeps its scale, a value never sets the tolerance of a derivative, nor one
-component that of another). The two sides are compared first; a run at the point that these jets cannot follow refuses
-the point (its branch is not checked). Otherwise the function is not shown differentiable there at that order:
+component by component, within 2⁶ times a running bound of their rounding (first order, followed operation by operation:
+the rounding of each result, and the errors of the operands carried by the partial derivatives of the operation; a
+library function is taken correct to two ulps, and the error its third derivative would carry into the Hessian is not
+followed). A value never sets the tolerance of a derivative, nor one component that of another; a component whose bound
+is not finite agrees only when its values are equal. The two sides are compared first; a run at the point that these
+jets cannot follow refuses the point (its branch is not checked). Limit: a kink smaller than the rounding of the jets
+(after a cancellation of much larger terms, as 1e15·x − 1e15·x + |x|) is not seen. Otherwise the function is not shown differentiable there at that order:
 :class:`~errorcalculus.NonDifferentiableError`. The check compares the two sides along one direction only; it does not
 look at the pieces that meet the point elsewhere. A function that does not run on these jets is not checked here."""
 import math
@@ -20,7 +23,7 @@ from . import _rules
 from ._array import _UNARY_UFUNCS
 from .errors import NonDifferentiableError
 
-_TOL = 2.0 ** -36
+_ETOL = 2.0 ** -47          # 2⁶ · 2⁻⁵³: the running bounds are counted in units of the rounding of one operation
 
 
 class _Undecided(Exception):
@@ -34,10 +37,10 @@ class _Unsupported(Exception):
 class _Run:
     """The state of one run (internal): the direction, the side, and whether a tie was met."""
 
-    __slots__ = ("v", "s", "tied", "d")
+    __slots__ = ("v", "s", "tied", "d", "track")
 
-    def __init__(self, d, s):
-        self.d, self.s, self.tied = d, s, False
+    def __init__(self, d, s, track=True):
+        self.d, self.s, self.tied, self.track = d, s, False, track
         self.v = np.array([1.0 + ((k + 1) * 0.6180339887498949) % 1.0 for k in range(d)]) if d > 1 else 1.0
 
 
@@ -45,17 +48,38 @@ def _outer(a, b, d):
     return a * b if d == 1 else np.multiply.outer(a, b)
 
 
-class _J:
-    """A value with its gradient and Hessian at one point (internal)."""
+def _nn(t):
+    """A bound with 0·∞ read as 0 (a factor exactly 0 carries no error) (internal)."""
+    with np.errstate(all="ignore"):
+        return np.nan_to_num(t, nan=0.0, posinf=np.inf) if np.ndim(t) else (0.0 if t != t else t)
 
-    __slots__ = ("x", "g", "h", "dep", "r", "m")
+
+def _eprod(c, ec, P, eP, d=None):
+    """The running bound of c·P (c a scalar of bound ec, P of bound eP): |c|eP + ec|P| + |cP| (internal)."""
+    with np.errstate(all="ignore"):
+        return _nn(abs(c) * eP) + _nn(ec * np.abs(P)) + np.abs(c * P)
+
+
+def _eouter(p, ep, q, eq, d):
+    """The running bound of the outer product of p and q (internal)."""
+    with np.errstate(all="ignore"):
+        return _nn(_outer(ep, np.abs(q), d)) + _nn(_outer(np.abs(p), eq, d)) + np.abs(_outer(p, q, d))
+
+
+class _J:
+    """A value with its gradient and Hessian at one point (internal), and, when the run tracks them, the running bounds
+    e = (value, gradient, Hessian) of their rounding, in units of the rounding of one operation."""
+
+    __slots__ = ("x", "g", "h", "dep", "r", "e")
     __array_priority__ = 1000.0
     __hash__ = None
 
-    def __init__(self, x, g, h, dep, r, m=None):
+    def __init__(self, x, g, h, dep, r, e=None):
         self.x, self.g, self.h, self.dep, self.r = float(x), g, h, dep, r
-        # m: the sums of the moduli of the terms of the value, of each component of the gradient and of the Hessian
-        self.m = (abs(self.x), np.abs(g), np.abs(h)) if m is None else m
+        if e is None and r.track:
+            e = (0.0, np.zeros_like(g, dtype=float) if np.ndim(g) else 0.0,
+                 np.zeros_like(h, dtype=float) if np.ndim(h) else 0.0)   # an input, or a constant, is exact
+        self.e = e
 
     def _lift(self, o):
         if isinstance(o, _J):
@@ -78,53 +102,80 @@ class _J:
             g, h = self._zero()
             return _J(f, g, h, False, self.r)
         d = self.r.d
-        _, mg, mh = self.m
-        a1, a2 = abs(f1), abs(f2)
-        return _J(f, f1 * self.g, f1 * self.h + f2 * _outer(self.g, self.g, d), True, self.r,
-                  (abs(f), a1 * mg, a1 * mh + a2 * _outer(mg, mg, d)))
+        g, h = f1 * self.g, f1 * self.h + f2 * _outer(self.g, self.g, d)
+        e = None
+        if self.r.track:
+            ex, eg, eh = self.e
+            e1 = _nn(abs(f2) * ex) + 2.0 * abs(f1)                    # f′ read at x̃, and its own rounding
+            e2 = 2.0 * abs(f2)
+            gg, egg = _outer(self.g, self.g, d), _eouter(self.g, eg, self.g, eg, d)
+            e = (_nn(abs(f1) * ex) + 2.0 * abs(f),
+                 _eprod(f1, e1, self.g, eg) + np.abs(g),
+                 _eprod(f1, e1, self.h, eh) + _eprod(f2, e2, gg, egg) + np.abs(h))
+        return _J(f, g, h, True, self.r, e)
 
-    def _bin(self, o, f, fx, fy, fxx, fxy, fyy, mx=None):
+    def _bin(self, o, f, fx, fy, fxx, fxy, fyy, efx=None, efy=None, ef=None):
+        """f(self, o) from its partial derivatives at the point; efx, efy: bounds of fx, fy (default: carried by the
+        second partials, plus two roundings); ef: the own rounding of f (default two)."""
         g, h = self._zero()
-        mg, mh = self._zero()
         d = self.r.d
-        (_, ag, ah), (_, bg, bh) = self.m, o.m
         if self.dep:
             g = g + fx * self.g
             h = h + fx * self.h + fxx * _outer(self.g, self.g, d)
-            mg = mg + abs(fx) * ag
-            mh = mh + abs(fx) * ah + abs(fxx) * _outer(ag, ag, d)
         if o.dep:
             g = g + fy * o.g
             h = h + fy * o.h + fyy * _outer(o.g, o.g, d)
-            mg = mg + abs(fy) * bg
-            mh = mh + abs(fy) * bh + abs(fyy) * _outer(bg, bg, d)
         if self.dep and o.dep:
             h = h + fxy * (_outer(self.g, o.g, d) + _outer(o.g, self.g, d))
-            mh = mh + abs(fxy) * (_outer(ag, bg, d) + _outer(bg, ag, d))
-        return _J(f, g, h, self.dep or o.dep, self.r, (abs(f) if mx is None else mx, mg, mh))
+        e = None
+        if self.r.track:
+            (ax, ag, ah), (bx, bg, bh) = self.e, o.e
+            efx = _nn(abs(fxx) * ax) + _nn(abs(fxy) * bx) + 2.0 * abs(fx) if efx is None else efx
+            efy = _nn(abs(fxy) * ax) + _nn(abs(fyy) * bx) + 2.0 * abs(fy) if efy is None else efy
+            ex = _nn(abs(fx) * ax) + _nn(abs(fy) * bx) + (2.0 * abs(f) if ef is None else ef)
+            eg, eh = self._zero()
+            if self.dep:
+                eg = eg + _eprod(fx, efx, self.g, ag)
+                eh = eh + _eprod(fx, efx, self.h, ah) + _eprod(fxx, 2.0 * abs(fxx), _outer(self.g, self.g, d),
+                                                               _eouter(self.g, ag, self.g, ag, d))
+            if o.dep:
+                eg = eg + _eprod(fy, efy, o.g, bg)
+                eh = eh + _eprod(fy, efy, o.h, bh) + _eprod(fyy, 2.0 * abs(fyy), _outer(o.g, o.g, d),
+                                                            _eouter(o.g, bg, o.g, bg, d))
+            if self.dep and o.dep:
+                cross = _outer(self.g, o.g, d) + _outer(o.g, self.g, d)
+                ecross = _eouter(self.g, ag, o.g, bg, d) + _eouter(o.g, bg, self.g, ag, d) + np.abs(cross)
+                eh = eh + _eprod(fxy, 2.0 * abs(fxy), cross, ecross)
+            e = (ex, eg + np.abs(g), eh + np.abs(h))
+        return _J(f, g, h, self.dep or o.dep, self.r, e)
 
     def __add__(self, o):
         o = self._lift(o)
-        return self._bin(o, self.x + o.x, 1.0, 1.0, 0.0, 0.0, 0.0, self.m[0] + o.m[0])
+        f = self.x + o.x
+        return self._bin(o, f, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, abs(f))
 
     __radd__ = __add__
 
     def __sub__(self, o):
         o = self._lift(o)
-        return self._bin(o, self.x - o.x, 1.0, -1.0, 0.0, 0.0, 0.0, self.m[0] + o.m[0])
+        f = self.x - o.x
+        return self._bin(o, f, 1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, abs(f))
 
     def __rsub__(self, o):
         return self._lift(o) - self
 
     def __neg__(self):
-        return _J(-self.x, -self.g, -self.h, self.dep, self.r, self.m)
+        return _J(-self.x, -self.g, -self.h, self.dep, self.r, self.e)
 
     def __pos__(self):
         return self
 
     def __mul__(self, o):
         o = self._lift(o)
-        return self._bin(o, self.x * o.x, o.x, self.x, 0.0, 1.0, 0.0)
+        f = self.x * o.x
+        if not self.r.track:
+            return self._bin(o, f, o.x, self.x, 0.0, 1.0, 0.0)
+        return self._bin(o, f, o.x, self.x, 0.0, 1.0, 0.0, o.e[0], self.e[0], abs(f))
 
     __rmul__ = __mul__
 
@@ -269,9 +320,9 @@ class _J:
         raise _Unsupported
 
 
-def _run(f, x, s):
+def _run(f, x, s, track=True):
     d = len(x)
-    r = _Run(d, s)
+    r = _Run(d, s, track)
     args = []
     for k in range(d):
         g = 1.0 if d == 1 else np.eye(d)[k].copy()
@@ -297,9 +348,10 @@ def check(f, x, order) -> None:
     if not callable(f):
         return
     try:
-        plus, tied = _run(f, x, 1.0)
+        _, tied = _run(f, x, 1.0, track=False)          # the common path: no tie met, no bound computed
         if not tied:
             return
+        plus, _ = _run(f, x, 1.0)
         minus, _ = _run(f, x, -1.0)
     except _Undecided:
         raise NonDifferentiableError(f"the function is not shown differentiable at {_pt(x)}: a branch is decided there at "
@@ -311,22 +363,30 @@ def check(f, x, order) -> None:
     attrs = [("x", 0, "value"), ("g", 1, "first derivative")] + ([("h", 2, "second derivative")] if order >= 2 else [])
 
     def differs(runs):
+        """The first order whose components differ beyond the rounding of the jets, as (name, resolved), or None."""
         for attr, k, what in attrs:
             vals = [np.ravel(np.asarray(getattr(j, attr), dtype=float)) for j in runs]
-            mags = [np.ravel(np.asarray(j.m[k], dtype=float)) for j in runs]
-            if not all(np.all(np.isfinite(c)) for c in vals + mags):
-                return None
-            tol = _TOL * np.maximum.reduce(mags)
-            if any(np.any(np.abs(c - vals[0]) > tol) for c in vals[1:]):
-                return what
+            errs = [np.ravel(np.asarray(j.e[k], dtype=float)) for j in runs]
+            ok = np.logical_and.reduce([np.isfinite(c) for c in vals])     # a component not finite is not compared
+            for c, ec in zip(vals[1:], errs[1:]):
+                with np.errstate(all="ignore"):
+                    gap = np.abs(c - vals[0])
+                    bound = _ETOL * (ec + errs[0])
+                bad = ok & (gap > 0.0) & ~(gap <= bound)                   # a bound not finite resolves no difference
+                if np.any(bad):
+                    return what, bool(np.all(np.isfinite(bound[bad])))
         return None
 
-    what = differs((plus, minus))
-    if what is not None:
+    def refuse(found, where):
+        what, resolved = found
         raise NonDifferentiableError(
             f"the function is not shown differentiable at {_pt(x)}: a branch is decided there at a tie, and its "
-            f"{what} differs on the two sides of the interface (as x if x >= 0 else -x at 0); write it with np.abs "
-            "or np.maximum, or move the point")
+            f"{what} differs {where}" + ("" if resolved else " (or its rounding is not bounded)") + "; write it "
+            "without the branch (np.abs, np.maximum), or move the point")
+
+    found = differs((plus, minus))
+    if found is not None:
+        refuse(found, "on the two sides of the interface (as x if x >= 0 else -x at 0)")
     try:
         point, _ = _run(f, x, 0.0)
     except NonDifferentiableError:
@@ -336,12 +396,9 @@ def check(f, x, order) -> None:
             f"the function is not shown differentiable at {_pt(x)}: a branch is decided there at a tie, and the branch "
             "taken at the point itself cannot be followed on jets (its derivatives are not checked against the two "
             "sides); move the point") from None
-    what = differs((plus, minus, point))
-    if what is not None:
-        raise NonDifferentiableError(
-            f"the function is not shown differentiable at {_pt(x)}: a branch is decided there at a tie, and its "
-            f"{what} differs at the point and beside it (a branch reserved to the point, as x if x != 0 else 0.0); "
-            "write it without the special case, or move the point")
+    found = differs((plus, minus, point))
+    if found is not None:
+        refuse(found, "at the point and beside it (a branch reserved to the point, as x if x != 0 else 0.0)")
 
 
 def _pt(x):

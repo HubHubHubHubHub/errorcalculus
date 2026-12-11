@@ -1098,7 +1098,7 @@ def _defined_on_box(c, x, box, vals=None):
     read on the condition as received."""
     if c in (sp.true, sp.false):
         return True
-    if isinstance(c, (sp.And, sp.Or, sp.Not)):
+    if isinstance(c, (sp.And, sp.Or, sp.Not, sp.Implies, sp.Xor, sp.Equivalent)):
         return all(_defined_on_box(a, x, box, vals) for a in c.args)
     if not isinstance(c, sp.core.relational.Relational):
         return False
