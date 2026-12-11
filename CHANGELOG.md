@@ -82,7 +82,9 @@ The numerical results of layers 1 and 2 are unchanged, bit for bit, with the def
   that depends on the point (`x if x >= 0 else -x` at 0) is refused, since a branch cannot be differentiated across its
   interface.
 - The formal layer, `errorcalculus.symbolic` (optional: `pip install "errorcalculus[symbolic]"`, SymPy ≥ 1.12; never
-  imported by `import errorcalculus`): `LocalOperator(coords, *, diffusion, drift, domain, parameters)` with `gamma`,
+  imported by `import errorcalculus`; expressions read by a closed grammar: symbols, finite numbers, π, e, sums,
+  products, powers, a closed list of functions of one argument, and atan2): `LocalOperator(coords, *, diffusion, drift,
+  domain, parameters)` with `gamma`,
   `local_bias` and `by_group` (C block diagonal only); `Formula` (an expression and its conditions: the declared domain
   and the conditions met in every input as received, collected before any simplification; `evaluate` refuses a point
   outside them, or a value that contradicts the assumptions of its symbol); numbers are exact (a float enters as the
@@ -92,8 +94,9 @@ The numerical results of layers 1 and 2 are unchanged, bit for bit, with the def
   `structure_from_density`, `structure_from_drift` (dimension 1: the status of the three conditions of the corrected
   lemma; dimension d ≥ 2 on a box: the potential of c⁻¹(2a − div c), every condition shown on the whole box) and
   `SymbolicStructure.image` (simultaneous substitutions, maps acting coordinate by coordinate up to a permutation),
-  with `to_numeric` to the structures of `errorcalculus.structures` (a declared domain is carried only when it is shown
-  on the whole support).
+  with `to_numeric` to the structures of `errorcalculus.structures` (a condition received with an input — a declared
+  domain, the conditions of a coefficient, of the density or of a map — is carried only when it is shown on the whole
+  support, the members of a relation defined there).
 - Exceptions `StructureError`, `BoundaryError`, `SymbolicTraceError` and the warning `StructureWarning`, at the root.
 - `limits.ou_semigroup` takes `mean` and `std`: the semigroup of N(m, σ²); the defaults take the former path itself.
 
