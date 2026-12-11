@@ -100,6 +100,21 @@ The numerical results of layers 1 and 2 are unchanged, bit for bit, with the def
 - Exceptions `StructureError`, `BoundaryError`, `SymbolicTraceError` and the warning `StructureWarning`, at the root.
 - `limits.ou_semigroup` takes `mean` and `std`: the semigroup of N(m, σ²); the defaults take the former path itself.
 
+### Checked before release (layer 3)
+
+- A change of f between two neighbouring nodes of the rule that its derivatives there do not account for (a jump of
+  f, or a layer thinner than the rule) leaves `domain`, `energy` and `check_generator` "not established"; at a declared
+  kink, a jump of f itself leaves the kink undecided. A step function is no longer taken in the domain with a zero
+  energy. A layer that no node sees stays out of reach of any rule of fixed nodes.
+- `gamma`, `local_bias` and `flux` run f once on dual numbers at the point: a branch decided at a tie there raises
+  `NonDifferentiableError`. The null form is never concluded from the nodes of a callable, in any dimension (a
+  warning). A negative Γ, a matrix that is not positive semidefinite or a negative density read at a point is refused.
+- Γ = c f′ g′ without intermediate underflow; `check_drift` scaled before its squares; the check grid of a product has
+  at most 6⁶ nodes.
+- `symbolic`: a condition with a member of unknown definition (`cot`, `log` with a base) is kept as received, through
+  `to_numeric` and through an image (0·cot x is not cancelled); the negation of a relation is kept; a message never
+  evaluates a pole. The error bound of ∂(x^y)/∂y includes the absolute error of a subnormal x^y.
+
 ## 0.2.1 — 2026-12-09
 
 The numerical results of 0.2.0 are unchanged, bit for bit: this version adds a warning, changes the type of two
