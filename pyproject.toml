@@ -37,9 +37,10 @@ keywords = ["error calculus", "uncertainty propagation", "error propagation", "b
 
 [project.optional-dependencies]
 scipy = ["scipy"]
+symbolic = ["sympy>=1.12"]
 test = ["pytest>=7", "hypothesis", "sympy", "mpmath", "scipy"]
 parity = ["uncertainties>=3.2", "soerp>=1.0.1", "GTC>=1.5", "folx>=0.2", "jax"]
-docs = ["sphinx>=8", "furo", "myst-parser>=4"]
+docs = ["sphinx>=8", "furo", "myst-parser>=4", "sympy>=1.12"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

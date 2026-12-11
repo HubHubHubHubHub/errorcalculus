@@ -160,8 +160,8 @@ class BoundaryError(StructureError):
 
 
 class SymbolicTraceError(ErrorCalculusError, TypeError):
-    """The tracer of the formal layer met a path outside its closed list of primitives (raised by the formal layer,
-    announced for a later version)."""
+    """The tracer of the formal layer (:func:`errorcalculus.symbolic.expression`) met a path outside its closed list of
+    primitives: a comparison or a branch, a conversion to a number, a function of :mod:`math`, a wrapped function."""
 
 
 class StructureWarning(UserWarning):

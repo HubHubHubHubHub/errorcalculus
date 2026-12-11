@@ -76,6 +76,32 @@ jobs:
       - name: Test suite
         run: python -m pytest
 
+  # Guarantee G52: the formal layer with the oldest supported SymPy; then, SymPy removed, the package still imports.
+  symbolic:
+    name: formal layer (SymPy 1.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Build wheel
+        run: python -m pip wheel --no-deps --wheel-dir wheelhouse .
+      - name: Install wheel with SymPy 1.12
+        run: |
+          WHL=$(ls wheelhouse/errorcalculus-*.whl)
+          python -m pip install "${WHL}[symbolic]" "sympy==1.12.*" pytest scipy
+          python -m pip check
+          python -c "import sympy; print('SymPy', sympy.__version__)"
+      - name: Tests of the formal layer
+        run: python -m pytest tests/test_g52_symbolic.py
+      - name: Without SymPy
+        run: |
+          python -m pip uninstall -y sympy
+          python tools/check_installed.py
+          python -c "import sys, errorcalculus; assert 'sympy' not in sys.modules"
+
   # Guarantee G15: parity with uncertainties, soerp, GTC and folx. A parity test may not skip here.
   parity:
     name: parity (uncertainties, soerp, GTC, folx)

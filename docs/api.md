@@ -214,6 +214,31 @@ The names of `errorcalculus.structures` stay in that module (only its exceptions
    :no-value:
 ```
 
+## The formal layer (optional, provisional API)
+
+**Provisional API (0.3); needs SymPy** (`pip install "errorcalculus[symbolic]"`). Importing `errorcalculus` imports
+neither this module nor SymPy. Γ and the local generator are given as SymPy expressions, each with the conditions under
+which it holds; nothing is simplified unless asked.
+
+```{eval-rst}
+.. automodule:: errorcalculus.symbolic
+   :no-members:
+
+.. autoclass:: errorcalculus.symbolic.LocalOperator
+   :members: gamma, local_bias, by_group, coords, parameters, dim, diffusion, drift, domain
+
+.. autoclass:: errorcalculus.symbolic.Formula
+   :members: expr, conditions, symbols, evaluate, holds, simplify
+
+.. autofunction:: errorcalculus.symbolic.expression
+.. autofunction:: errorcalculus.symbolic.equal
+.. autofunction:: errorcalculus.symbolic.structure_from_density
+.. autofunction:: errorcalculus.symbolic.structure_from_drift
+
+.. autoclass:: errorcalculus.symbolic.SymbolicStructure
+   :members: density, support, boundary_flux, assumptions, to_numeric, image
+```
+
 ## Exceptions and warnings
 
 ```{eval-rst}

@@ -77,7 +77,19 @@ The numerical results of layers 1 and 2 are unchanged, bit for bit, with the def
   own law, a `structures.Measure` (atoms, densities, curves, laws of the library), with `norm`, `energy` and
   `along(sequence, ns=..., pairs="far")`: norms, energies and energies of the differences over far pairs and tail
   windows. The tests give the sequences of Bouleau 2003, Examples III.26 and III.27 (p. 48–49; the limit energy of III.27
-  is ½, the book prints "≥ 1").
+  is ½, the book prints "≥ 1"). The gradients of `FormEvaluation` follow which values depend on the point: an operand
+  that does not depend on it adds no term (its derivative may overflow), and a branch decided at a tie of a quantity
+  that depends on the point (`x if x >= 0 else -x` at 0) is refused, since a branch cannot be differentiated across its
+  interface.
+- The formal layer, `errorcalculus.symbolic` (optional: `pip install "errorcalculus[symbolic]"`, SymPy ≥ 1.12; never
+  imported by `import errorcalculus`): `LocalOperator(coords, *, diffusion, drift, domain, parameters)` with `gamma`,
+  `local_bias` and `by_group` (C block diagonal only); `Formula` (an expression and its conditions: the declared domain
+  and the conditions met in the expressions, collected before any simplification; `evaluate` refuses a point outside
+  them); `expression(func, coords)`, a tracer of NumPy ufuncs and operators with a closed list of primitives
+  (`SymbolicTraceError` on any other path, such as a branch); `equal(f, g, *, domain)` (`True` only on a symbolic proof,
+  `False` on an exact counterexample, `None` otherwise); `structure_from_density`, `structure_from_drift` (dimension 1,
+  the status of the three conditions of the corrected lemma) and `SymbolicStructure.image`, with `to_numeric` to the
+  structures of `errorcalculus.structures`.
 - Exceptions `StructureError`, `BoundaryError`, `SymbolicTraceError` and the warning `StructureWarning`, at the root.
 - `limits.ou_semigroup` takes `mean` and `std`: the semigroup of N(m, σ²); the defaults take the former path itself.
 
