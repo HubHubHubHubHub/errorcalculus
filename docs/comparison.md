@@ -64,3 +64,14 @@ and `discrepancy(reference="calculus")` gives the relative gaps on Γ and A.
 What these libraries do and errorcalculus 0.1 does not: formatting and parsing of strings (`uncertainties`);
 degrees of freedom and complex quantities (GTC); skewness, kurtosis and non-normal inputs for the second-order
 variance (soerp); coverage intervals and copulas (R `propagate`); the adaptive Monte Carlo procedure of JCGM 101.
+
+## Error structures (layer 3)
+
+Each ingredient of layer 3 exists elsewhere: the propagation of an error variance and of a second-order term (R
+propagate, soerp, OpenTURNS), Γ computed symbolically (Suncal), the symbolic drift of Itô's formula (Sim.DiffProc),
+generators estimated from data (gEDMD, kramersmoyal), a drift deduced from a density (pyDiffMap, TMDmap) and a carré
+du champ computed from data (DiffusionGeometry). We are not aware of a publicly documented general-purpose software
+library that combines, in one implementation, probability-space error structures specified by a law, a form domain or
+core, and a carré du champ; construction of their associated symmetric generators with explicit attention to domain
+and boundary conditions; non-injective images by conditional expectation and independent products as operations on
+those structures; and propagation of both error variance and bias through user computations.
