@@ -52,6 +52,7 @@ import numpy as np
 
 from . import _densities as _dens
 from . import _rounding as _rnd
+from . import _ties
 from ._diagnostics import (
     FormEvaluation,
     HamzaPoint,
@@ -59,7 +60,6 @@ from ._diagnostics import (
     HamzaSide,
     Measure,
     WitnessTable,
-    _Function as _DualFunction,
     _regular_rows,
     _side,
     hamza_report,
@@ -783,12 +783,13 @@ def _prod3(a, b, c) -> float:
         return math.copysign(math.inf, m)
 
 
-def _no_tie(f, x, d=1):
-    """Refuses the point x when f, run once on dual numbers, decides a branch there at a tie of a quantity that depends
-    on the point (x if x >= 0 else -x, max(x, 0) at 0): :class:`~errorcalculus.NonDifferentiableError` (internal). The
-    engine compares values only; a function that does not run on dual numbers is not checked here."""
-    if callable(f):
-        _DualFunction(f, d, ())._dual(np.asarray(x, dtype=float).reshape(d, 1))
+def _no_tie(f, x, d=1, order=1):
+    """Refuses the point x when f, run on jets of order 2, decides a branch there at a tie of a quantity that depends
+    on the point and the two sides of the interface differ up to ``order`` (x if x >= 0 else -x, max(x, 0) at 0; a
+    plateau joined by a C² polynomial passes): :class:`~errorcalculus.NonDifferentiableError` (internal, see
+    :mod:`._ties`). The engine compares values only; a function that does not run on these jets is not checked here."""
+    _ties.check(f, tuple(float(t) for t in np.ravel(np.asarray(x, dtype=float)))[:d] if d > 1 else
+                (float(np.ravel(np.asarray(x, dtype=float))[0]),), order)
 
 
 def _jets(f, xs):
@@ -1096,7 +1097,7 @@ class ErrorStructure:
         the engine raises :class:`~errorcalculus.NonDifferentiableError` (np.abs, np.maximum…), and so does this method
         when f, run on dual numbers, decides a branch at a tie there (x if x >= 0 else -x, max(x, 0) at 0)."""
         x = self._point(at)
-        _no_tie(f, x)
+        _no_tie(f, x, order=2)
         _, f1, h2 = _jet(_Calls(f), x)
         c = self._c_at(x)
         with np.errstate(all="ignore"):
@@ -1204,30 +1205,42 @@ class ErrorStructure:
                                    [self._c], z[None, :], N, cf, cg)
         ks = self._kinks(kinks)
         xn, wn, xh, wh, method, bad = self._rules(nodes, ks)
+        probes = 0 if self._null else 4 * len(ks) * (1 if cg is None else 2)   # the values on both sides of each kink
         if budget is not None:
             k = 2 if g is f else 1                        # f given twice: two calls of f per node
-            while k * (xn.size + xh.size) > budget and not ks and nodes > 4:
+            while k * (xn.size + xh.size) + probes > budget and not ks and nodes > 4:
                 nodes -= 2
                 xn, wn, xh, wh, method, bad = self._rules(nodes, ks)
-            if k * (xn.size + xh.size) > budget:
+            if k * (xn.size + xh.size) + probes > budget:
                 raise InputError(f"budget {budget} is too small: the rule and its check need "
-                                 f"{k * (xn.size + xh.size)} calls of f"
-                                 + (" (the composite rule between the kinks)" if ks else ""))
+                                 f"{k * (xn.size + xh.size) + probes} calls of f"
+                                 + (" (the composite rule between the kinks, and the values beside them)" if ks
+                                    else ""))
         vals, jn = [], None
         for X in (xn, xh):
             jf = _jets(cf, X)
             jg = jf if cg is None else _jets(cg, X)
             vals.append(0.5 * self._c(X) * jf[1] * jg[1])
             jn = (jf, jg) if jn is None else jn
-        unres = self._unexplained(cf, xn, jn[0], skip=ks)
-        if unres is None and cg is not None:
-            unres = self._unexplained(cg, xn, jn[1], skip=ks)
         I = _integral(vals[0], wn, vals[1], wh, method, cf.n + (cg.n if cg else 0), "energy", bad,
                       self._tails(xn, xh))
-        if unres is not None:
-            I = Integral(I.value, I.error, I.method, cf.n + (cg.n if cg else 0), "not established",
-                         self._unexplained_detail(unres).replace("f changes", "f or g changes", 1))
-        return I
+        if self._null:                                    # Γ ≡ 0 by construction: every f of L² has energy 0
+            return I
+        notes = []
+        for c_, nm in ((cf, "f"),) + (((cg, "g"),) if cg is not None else ()):
+            notes += [m.replace("f itself", f"{nm} itself", 1) for xk, jp, _, m in self._kink_jumps(c_, ks)
+                      if jp is None and m.startswith("f itself jumps")]
+        for c_, j_, nm in ((cf, jn[0], "f"),) + (((cg, jn[1], "g"),) if cg is not None else ()):
+            if notes:
+                break
+            used = cf.n + (cg.n if cg else 0)
+            lim = None if budget is None else c_.n + max(0, budget - used)
+            unres = self._unexplained(c_, xn, j_, skip=ks, limit=lim)
+            if unres is not None:
+                notes.append(self._unexplained_detail(unres).replace("f changes", f"{nm} changes", 1))
+        if notes:
+            return Integral(I.value, I.error, I.method, cf.n + (cg.n if cg else 0), "not established", "; ".join(notes))
+        return Integral(I.value, I.error, I.method, cf.n + (cg.n if cg else 0), I.status, I.message)
 
     def _end_flux(self, f, k, f1max=0.0):
         """The flux at the end k (0: low, 1: high): (state, Q, scale, detail), state "not regular", "known",
@@ -1441,15 +1454,16 @@ class ErrorStructure:
                     u, fu, hu = m, fm, hm
         return None
 
-    def _unexplained(self, f, X, jet, skip=()):
+    def _unexplained(self, f, X, jet, skip=(), limit=None):
         """A change of f between two neighbouring nodes that its derivatives at the nodes do not account for — a jump
-        of f, or a layer thinner than the rule — as (u, v, change, x) or None (internal). On [u, v], the gap
-        f(v) − f(u) − (v − u)(f′(u) + f′(v))/2 is a candidate when it exceeds (v − u)(|f′(u)| + |f′(v)|) +
-        (v − u)²(|f″(u)| + |f″(v)|), 1e-6 of the range of f at the nodes and 2¹⁰ ulps of the values and of the points
-        (no call of f; a smaller jump is not looked for); it is kept when one half of [u, v]
-        keeps at least half of it at the midpoint (a resolved smooth gap drops to an eighth). x: the point found by 60
-        halvings towards the larger half gap. Intervals that contain a point of ``skip`` (declared kinks, whose jumps of
-        f are measured there) are not searched."""
+        of f, or a layer thinner than the rule — as (u, v, change, x) or None (internal). On [u, v] of width w, the gap
+        f(v) − f(u) − w(f′(u) + f′(v))/2 of the trapezoid is, for a smooth f, w³|f‴|/12 ≈ w²|f″(v) − f″(u)|/12; it is a
+        candidate when it exceeds 12 times that, 1e-6 of the range of f at the nodes and 2¹⁰ ulps of the values and of
+        the points (no call of f; a smaller jump is not looked for); it is kept when one half of [u, v] keeps at least
+        half of it at the midpoint (a resolved smooth gap drops to an eighth). x: the point found by up to 60 halvings
+        towards the larger half gap (None when ``limit``, the largest count of calls of f, stops the search before a
+        candidate is decided: then the candidate is reported, undecided). Intervals that contain a point of ``skip``
+        (declared kinks, whose jumps of f are measured there) are not searched."""
         f0, d1, h2 = (np.asarray(t, dtype=float) for t in jet)
         order = np.argsort(X)
         X, f0, d1, h2 = X[order], f0[order], d1[order], h2[order]
@@ -1471,9 +1485,11 @@ class ErrorStructure:
             w = v - u
             fu, du, fv, dv = float(f0[i]), float(d1[i]), float(f0[i + 1]), float(d1[i + 1])
             g = gap(fu, du, fv, dv, w)
-            allowed = w * (abs(du) + abs(dv)) + 2.0 * w * w * (abs(float(h2[i])) + abs(float(h2[i + 1])))
+            allowed = 2.0 * w * w * abs(float(h2[i + 1]) - float(h2[i]))   # 12 × w²|f″(v) − f″(u)|/12, f″ = 2·h2
             if not (g > allowed and g > 1e-6 * span and g > 16.0 * rnd(fu, du, fv, dv, w, max(abs(u), abs(v)))):
                 continue
+            if limit is not None and f.n >= limit:
+                return u, v, fv - fu, None
             m = 0.5 * (u + v)
             try:
                 fm, dm, _ = _jet(f, m)
@@ -1483,7 +1499,7 @@ class ErrorStructure:
                 continue
             for _ in range(60):
                 m = 0.5 * (u + v)
-                if not u < m < v:
+                if not u < m < v or (limit is not None and f.n >= limit):
                     break
                 try:
                     fm, dm, _ = _jet(f, m)
@@ -1499,6 +1515,9 @@ class ErrorStructure:
     @staticmethod
     def _unexplained_detail(found):
         u, v, change, x = found
+        if x is None:
+            return (f"f changes by {change:.6g} between the nodes {u:.6g} and {v:.6g} more than its derivatives there "
+                    "allow, and the budget leaves no call to tell a jump of f or a thin layer from a smooth change")
         return (f"f changes by {change:.6g} between the nodes {u:.6g} and {v:.6g} more than its derivatives there "
                 f"allow (near x ≈ {x:.17g}): a jump of f (not in the domain of the form) or a layer thinner than the "
                 "rule; declare kinks=(x,) at a jump to have it measured, or use more nodes for a thin layer")
@@ -1558,6 +1577,10 @@ class ErrorStructure:
             unres = None
         ends = [self._end_flux(cf, k, f1max) for k in (0, 1)]
         declared = self._kink_jumps(cf, ks, max(f1max, _TINY_DERIV)) if (ks and J is not None) else []
+        vjump = [m for _, jp, _, m in declared if jp is None and m.startswith("f itself jumps")]
+        if vjump:                                         # f is not in the domain of the form there
+            conds = [Assumption(a.name, "not established", "values of f beside a declared kink", None, "; ".join(vjump))
+                     if a.name in ("finite_energy", "bias_in_L2") else a for a in conds]
         if J is not None:
             kink = self._find_kink(cf, xn, J[0], skip=ks)
             nonzero = [(xk, jp) for xk, jp, mag, _ in declared
@@ -1670,6 +1693,8 @@ class ErrorStructure:
                 msgs.append(msg)
                 continue
             J += 0.5 * self._pc(xk) * jump * _value(cg, xk)
+        msgs += [m.replace("f itself", "g itself", 1) for _, jp, _, m in self._kink_jumps(cg, ks)
+                 if jp is None and m.startswith("f itself jumps")]
         ev = cf.n + cg.n
         E = Integral(E.value, E.error, E.method, ev, E.status, E.message)
         H = Integral(H.value, H.error, H.method, ev, H.status, H.message)
@@ -1709,7 +1734,7 @@ class ErrorStructure:
         an, ah = self._a(xn), self._a(xh)
         # scaled to the largest value before any square (a drift of order 1e-200 must not square to 0), then rescaled
         top = float(max(np.max(np.abs(bn)), np.max(np.abs(an)), np.max(np.abs(bh)), np.max(np.abs(ah))))
-        Sd = math.ldexp(1.0, math.frexp(top)[1]) if top > 0.0 else 1.0     # a power of 2: exact scalings
+        Sd = math.ldexp(1.0, math.frexp(top)[1] - 1) if top > 0.0 else 1.0  # 2^e ≤ top: exact, always representable
         un, uh, vn, vh = an / Sd, ah / Sd, bn / Sd, bh / Sd
         D = _integral((vn - un) ** 2, wn, (vh - uh) ** 2, wh, method, cd.n, "‖b − a‖²", bad)
         Na = Sd * math.sqrt(max(_fsum(wn * un * un), 0.0))
@@ -2245,20 +2270,32 @@ class ProductStructure(ErrorStructure):
     def _cn(self, n, x):
         return self._ew[n] * self._factors[n]._coef.c(x)
 
+    def _cn_at(self, n, x) -> float:
+        """wₙ cₙ at one point read by a public method, refused when negative (internal)."""
+        with np.errstate(all="ignore"):
+            c = float(self._cn(n, x))
+        if c < 0.0:
+            raise StructureError(f"Γ[I] of factor {n} must be non-negative: {c!r} at {x!r}")
+        return c
+
     def _an(self, n, x):
         return self._ew[n] * self._factors[n]._coef.a(x)
 
     def _check_nodes(self):
-        """The tensor grid of at most 6 check nodes per factor, (d, N), and at most 6⁶ nodes in all (fewer per factor
-        beyond 6 factors, at least 2) (internal)."""
+        """The tensor grid of at most 6 check nodes per factor, (d, N), and at most 6⁶ nodes in all: fewer per factor
+        beyond 6 factors (at least 2), and beyond 16 factors 6⁶ nodes of that grid drawn with a fixed seed (internal)."""
         axes = []
         d = len(self._factors)
+        cap = _BOX_NODES ** 6
         per = _BOX_NODES if d <= 6 else max(2, int(_BOX_NODES ** (6.0 / d)))
         for f in self._factors:
             x = f._check_nodes()[0]
             if x.size > per:
                 x = x[np.unique(np.round(np.linspace(0, x.size - 1, per)).astype(int))]
             axes.append(x)
+        if math.prod(a.size for a in axes) > cap:
+            rng = np.random.default_rng(0)
+            return np.stack([a[rng.integers(0, a.size, size=cap)] for a in axes])
         G = np.meshgrid(*axes, indexing="ij")
         return np.stack([g.ravel() for g in G])
 
@@ -2292,7 +2329,7 @@ class ProductStructure(ErrorStructure):
         """diag(wₙ cₙ(xₙ)), shape (d, d)."""
         pts = self._pts(at)
         with np.errstate(all="ignore"):
-            return np.diag([_finite(float(self._cn(n, x)), "Γ[I]", x) for n, x in enumerate(pts)])
+            return np.diag([_finite(self._cn_at(n, x), "Γ[I]", x) for n, x in enumerate(pts)])
 
     def drift(self, *, at) -> np.ndarray:
         """(wₙ aₙ(xₙ)), shape (d,)."""
@@ -2300,8 +2337,8 @@ class ProductStructure(ErrorStructure):
         with np.errstate(all="ignore"):
             return np.array([_finite(float(self._an(n, x)), "the drift", x) for n, x in enumerate(pts)])
 
-    def _no_tie(self, f, pts):
-        _no_tie(f, [float(x) for x in pts], self.dim)
+    def _no_tie(self, f, pts, order=1):
+        _no_tie(f, [float(x) for x in pts], self.dim, order)
 
     def _jets_at(self, f, pts, name="f"):
         cf = _Calls(f, name)
@@ -2316,20 +2353,20 @@ class ProductStructure(ErrorStructure):
         jf = self._jets_at(f, pts)
         jg = jf if g is None else self._jets_at(g, pts, "g")
         with np.errstate(all="ignore"):
-            tot = float(self._cn(0, pts[0]) * jf[0][1] * jg[0][1])
+            tot = _prod3(self._cn_at(0, pts[0]), jf[0][1], jg[0][1])
             for n in range(1, self.dim):
-                tot += float(self._cn(n, pts[n]) * jf[n][1] * jg[n][1])
+                tot += _prod3(self._cn_at(n, pts[n]), jf[n][1], jg[n][1])
         return _finite(tot, "Γ", tuple(pts))
 
     def local_bias(self, f, *, at) -> float:
         """ℒf(x) = Σ wₙ (aₙ ∂ₙf + ½ cₙ ∂ₙₙf): the interior differential expression."""
         pts = self._pts(at)
-        self._no_tie(f, pts)
+        self._no_tie(f, pts, order=2)
         jf = self._jets_at(f, pts)
         with np.errstate(all="ignore"):
-            tot = float(self._an(0, pts[0]) * jf[0][1] + self._cn(0, pts[0]) * jf[0][2])
+            tot = float(self._an(0, pts[0]) * jf[0][1] + self._cn_at(0, pts[0]) * jf[0][2])
             for n in range(1, self.dim):
-                tot += float(self._an(n, pts[n]) * jf[n][1] + self._cn(n, pts[n]) * jf[n][2])
+                tot += float(self._an(n, pts[n]) * jf[n][1] + self._cn_at(n, pts[n]) * jf[n][2])
         return _finite(tot, "the bias expression", tuple(pts))
 
     def bias(self, f, *, at, kinks=(), assume_in_domain=False) -> float:
@@ -4176,7 +4213,7 @@ class _BoxDensityStructure(ErrorStructure):
         """ℒf(x) = a·∇f + ½ tr(c ∇²f), by a second-order model of the engine with inputs of covariance c(x) and bias
         a(x) (the path of :meth:`inputs` and :meth:`bias_operator`)."""
         x = self._pt(at)
-        _no_tie(f, x, self.dim)
+        _no_tie(f, x, self.dim, order=2)
         return self._lb(f, x)
 
     def _lb(self, f, x):

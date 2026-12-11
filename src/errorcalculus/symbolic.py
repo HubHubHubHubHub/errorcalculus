@@ -261,11 +261,12 @@ def _unknown_member(c) -> bool:
 
 
 def _transport(c, sub):
-    """The condition c with the symbols of ``sub`` replaced (internal): a condition kept as received (a member of
-    unknown definition) keeps its structure, not evaluated (0·cot x is not cancelled); the others by subs."""
+    """The condition c with the free symbols of ``sub`` replaced (internal): a condition kept as received (a member
+    of unknown definition) keeps its structure, not evaluated (0·cot x is not cancelled), its bound variables kept;
+    the others by subs."""
     if _unknown_member(c):
-        with sp.evaluate(False):
-            return c.xreplace(sub)
+        with sp.evaluate(False):                    # subs respects the bound variables (an index of a Sum); without
+            return c.subs(sub, simultaneous=True)   # evaluation it cancels nothing on the way
     return c.subs(sub, simultaneous=True)
 
 
@@ -341,6 +342,14 @@ def _decide(c, point):
     if isinstance(c, sp.Not):
         r = _decide(c.args[0], point)
         return None if r is None else not r
+    if isinstance(c, sp.Implies):                     # a ⇒ b is (not a) or b, read from the decisions of a and b
+        ra, rb = _decide(c.args[0], point), _decide(c.args[1], point)
+        return True if (ra is False or rb is True) else (False if (ra is True and rb is False) else None)
+    if isinstance(c, (sp.Xor, sp.Equivalent)):
+        rs = [_decide(a, point) for a in c.args]
+        if None in rs:
+            return None
+        return (sum(rs) % 2 == 1) if isinstance(c, sp.Xor) else (len(set(rs)) == 1)
     if isinstance(c, sp.core.relational.Relational):
         # xreplace, not subs(simultaneous=True): the latter turns 0·cot(x) into 0 before x is replaced, hiding a pole
         members = [m.xreplace(point) for m in (c.lhs, c.rhs)]
@@ -1203,7 +1212,7 @@ class SymbolicStructure(LocalOperator):
             if c in self._exempt:
                 continue
             if not _shown_on_box(c, self._coords, box_v, vals):
-                raise InputError(f"the condition {c} is not shown on the whole support: the numeric structure cannot "
+                raise InputError(f"the condition {_show(c)} is not shown on the whole support: the numeric structure cannot "
                                  "carry it; narrow the support instead")
         if self._origin is not None:
             kind = self._origin[0]
