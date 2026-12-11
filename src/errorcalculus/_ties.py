@@ -18,9 +18,9 @@ zeros do not make an exact one); a term that is not resolved (its value or its b
 error may reach its value, as cosh² overflowing under 1/cosh²) makes every bound computed from it infinite, except
 through an exact zero; the error a third derivative would carry into the Hessian is not followed. A value never sets
 the tolerance of a derivative, nor one component that of another, and a coefficient of value 0 adds no term to the
-value of a jet, whatever its bound; a compared component whose value or bound is not finite resolves nothing, and the
-point is refused even when its values agree (so a function written by branches at scales
-beyond about 1e306, where the bounds overflow, is refused at a tie). The two sides are compared first; a run at the
+value of a jet, whatever its bound (a bound NaN stays NaN); a compared component whose value or bound is not
+finite resolves nothing, and the point is refused even when its values agree (so a function written by branches at
+scales beyond about 1e306, where the bounds overflow, is refused at a tie). The two sides are compared first; a run at the
 point that these jets cannot follow refuses the point (its branch is not checked). Limit: a kink smaller than the rounding of the jets
 (after a cancellation of much larger terms, as 1e15·x − 1e15·x + |x|) is not seen. Otherwise the function is not shown differentiable there at that order:
 :class:`~errorcalculus.NonDifferentiableError`. The check compares the two sides along one direction only; it does not
@@ -65,11 +65,22 @@ _TINY = 5e-324               # a bound rounds upward: a product of non-zero boun
 
 
 def _mul(a, b):
-    """The product of two bounds (≥ 0), 0·∞ read as 0, rounded upward (internal)."""
+    """The product of two bounds (≥ 0), 0·∞ read as 0, rounded upward; a bound NaN stays NaN, never a finite floor
+    (P.3 ter; internal)."""
     if isinstance(a, float) and isinstance(b, float):
         return 0.0 if a == 0.0 or b == 0.0 else max(a * b, _TINY)
     a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)    # under the errstate of _run
-    return np.where((a != 0.0) & (b != 0.0), np.fmax(np.multiply(a, b), _TINY), 0.0)   # fmax: NaN read as 0
+    return np.where((a != 0.0) & (b != 0.0), np.maximum(np.multiply(a, b), _TINY), 0.0)   # NaN propagated
+
+
+def _cm(c, X):
+    """c·X in the value of a jet: a coefficient of value 0 adds no term, so a non-finite entry of X reads 0 there, and
+    every finite entry gives the product bit for bit (P.1 bis; internal)."""
+    if c != 0.0:
+        return c * X
+    if isinstance(X, float):
+        return c * (X if math.isfinite(X) else 0.0)
+    return c * np.where(np.isfinite(X), X, 0.0)
 
 
 def _eprod(c, ec, P, eP):
@@ -299,8 +310,8 @@ class _J:
             g, h = self._zero()
             return _J(f, g, h, False, self.r, (ef, g, h) if self.r.track else None)
         d = self.r.d
-        g = f1 * self.g
-        h = f1 * self.h + (0.0 if f2 == 0.0 else f2 * _outer(self.g, self.g, d))   # P.1 bis: a value 0 adds no term
+        g = _cm(f1, self.g)
+        h = _cm(f1, self.h) + (0.0 if f2 == 0.0 else f2 * _outer(self.g, self.g, d))   # P.1 bis: a value 0 adds no term
         e = None
         if self.r.track:
             _, eg, eh = self.e
@@ -324,11 +335,11 @@ class _J:
         # P.1 bis: a coefficient of value 0 adds no term to the value (0·g², g² overflowing, is not NaN), whatever its
         # bound; its uncertainty is carried by the bound below
         if self.dep:
-            g = g + fx * self.g
-            h = h + fx * self.h + (0.0 if fxx == 0.0 else fxx * _outer(self.g, self.g, d))
+            g = g + _cm(fx, self.g)
+            h = h + _cm(fx, self.h) + (0.0 if fxx == 0.0 else fxx * _outer(self.g, self.g, d))
         if o.dep:
-            g = g + fy * o.g
-            h = h + fy * o.h + (0.0 if fyy == 0.0 else fyy * _outer(o.g, o.g, d))
+            g = g + _cm(fy, o.g)
+            h = h + _cm(fy, o.h) + (0.0 if fyy == 0.0 else fyy * _outer(o.g, o.g, d))
         if self.dep and o.dep and fxy != 0.0:
             h = h + fxy * (_outer(self.g, o.g, d) + _outer(o.g, self.g, d))
         e = None

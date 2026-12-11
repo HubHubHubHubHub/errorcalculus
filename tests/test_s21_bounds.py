@@ -167,6 +167,74 @@ def test_the_bound_of_a_function_of_a_difference_in_dimension_two_covers_the_ora
     assert ok, why
 
 
+# --- P.3 ter: scales whose square of the gradient overflows; a bound NaN stays not finite -------------------------------
+OSCALES = [(1e155, 1.0), (1e160, 1.0), (1e200, 1.0), (1e155, 1e20), (1e200, 1e100)]
+OBSCALES = [(1e155, 1e155, 1.0), (1e200, 1e200, 1.0), (1e155, 1.0, 1e20)]
+
+
+def _cases_overflow():
+    for name, fn, F, pts in UNARY:
+        for b in pts:
+            for a, c in OSCALES:
+                yield pytest.param(fn, F, (b,), (a, c), id=f"{name}-{b:g}-{a:g}-{c:g}")
+    for name, fn, F, pts in BINARY:
+        for b in pts + ([(1e150, 1e160)] if name == "atan2" else []):
+            for a, h, c in OBSCALES:
+                yield pytest.param(fn, F, b, (a, h, c), id=f"{name}-{b[0]:g},{b[1]:g}-{a:g},{h:g},{c:g}")
+
+
+@pytest.mark.parametrize("fn, F, b, s", list(_cases_overflow()))
+def test_the_bound_covers_the_oracle_when_the_square_of_the_gradient_overflows(fn, F, b, s):
+    mp.mp.dps = 200
+    with np.errstate(all="ignore"):
+        if len(b) == 1:
+            (b,), (a, c) = b, s
+            j, _ = _ties._run(lambda x, y: c * fn(a * (x - y) + b), (0.0, 0.0), 1.0)
+            f, f1, f2 = F(mp.mpf(b))
+            A, C = mp.mpf(a), mp.mpf(c)
+            v = C * A * A * f2
+            want = (C * f, [C * A * f1, -C * A * f1], [[v, -v], [-v, v]])
+        else:
+            (b1, b2), (a, h, c) = b, s
+            j, _ = _ties._run(lambda x, y: c * fn(a * x + b1, h * y + b2), (0.0, 0.0), 1.0)
+            f, fu, fv, fuu, fuv, fvv = F(mp.mpf(b1), mp.mpf(b2))
+            A, H, C = mp.mpf(a), mp.mpf(h), mp.mpf(c)
+            want = (C * f, [C * A * fu, C * H * fv],
+                    [[C * A * A * fuu, C * A * H * fuv], [C * A * H * fuv, C * H * H * fvv]])
+    ok, why = _covered(j, want)
+    assert ok, why
+
+
+def test_a_kink_behind_a_logarithm_of_a_large_scale_is_refused_on_a_product():
+    A = 1e200
+
+    def q(x):
+        return np.log(A * (1 + x)) - np.log(A + 0 * x) - x          # log(1 + x) − x: q″(0) = −1
+
+    P = st.product(O, O)
+    with pytest.raises(NonDifferentiableError):
+        P.local_bias(lambda x, y: q(x) if x >= 0 else -q(x), at=(0.0, 0.0))
+
+
+def test_a_kink_behind_a_symmetrised_atan2_is_refused_on_a_product():
+    A, B, D, C = 1e155, 1e150, 1e160, 1e20
+
+    def q(x):
+        return C * (np.arctan2(B + A * x, D) + np.arctan2(B - A * x, D) - 2 * np.arctan2(B + 0 * x, D))
+
+    P = st.product(O, O)
+    f = lambda x, y: q(x) if x >= 0 else -q(x)                       # C¹ (q′(0) = 0), q″(0) ≈ −4: Γ is 0
+    assert P.gamma(f, at=(0.0, 0.0)) == 0.0
+    with pytest.raises(NonDifferentiableError):
+        P.local_bias(f, at=(0.0, 0.0))
+
+
+def test_a_first_order_coefficient_of_value_zero_adds_no_term():
+    with np.errstate(all="ignore"):
+        j, _ = _ties._run(lambda x: ((1e160 * x) ** 2) ** 0, (0.0,), 1.0)
+    assert (j.x, j.g, j.h) == (1.0, 0.0, 0.0)
+
+
 # --- P.1 bis, P.3 bis: a computed zero coefficient adds no term to the value of a jet ----------------------------------
 def test_a_computed_zero_coefficient_does_not_make_the_hessian_nan():
     with np.errstate(all="ignore"):
