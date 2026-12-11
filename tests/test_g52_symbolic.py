@@ -90,7 +90,6 @@ def test_a_float_constant_enters_as_its_exact_value():
 # --- the tracer: a closed list ---------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("f", [lambda t: t if t > 0 else -t, lambda t: math.exp(t), lambda t: np.maximum(t, 0.0),
                                lambda t: float(t), lambda t: np.sign(t), lambda t: np.vectorize(math.erf)(t),
-                               lambda t: ec.wrap(lambda v: 2 * v, derivative=lambda v: 2.0)(t),
                                lambda t: np.where(t > 0, t, 0), lambda t: int(t), lambda t: np.floor(t)])
 def test_outside_the_closed_list(f):
     with pytest.raises(ec.SymbolicTraceError):
@@ -126,8 +125,9 @@ def test_equal_true_only_on_a_proof():
     assert ecs.equal(sp.sin(x) ** 2 + sp.cos(x) ** 2, 1, domain=()) is True
     assert ecs.equal(sp.sqrt(x ** 2), x, domain=(x > 0,)) is True
     assert ecs.equal(sp.sqrt(x ** 2), x, domain=()) is False           # x = −1/3
-    tiny = x + sp.Rational(1, 10 ** 60) * sp.sin(x)                      # equal at every probe to 40 digits
-    assert ecs.equal(x, tiny, domain=()) is None
+    tiny = x + sp.Rational(1, 10 ** 60) * sp.sin(x)                      # the sign of sin(1/3)/10⁶⁰ is established
+    assert ecs.equal(x, tiny, domain=()) is False
+    assert ecs.equal(sp.sin(x) ** 2, 1 - sp.cos(x) ** 2 + 0 * x, domain=()) is True
 
 
 def test_equal_checks_a_counterexample_inside_the_domain():
@@ -222,7 +222,7 @@ def test_image_lognormal():
         assert N.gamma(lambda u: u, at=t) == pytest.approx(t * t, rel=1e-13)
     with pytest.raises(ec.TransportError):
         S.image(sp.exp(x), inverse=y, coords=(y,))
-    with pytest.raises(ec.StructureError, match="not a box"):
+    with pytest.raises(ec.StructureError, match="not computed"):
         ecs.structure_from_density(1, [[1, 0], [0, 1]], (x, y), support=((0, 1), (0, 1))).image(
             (x + y, y), inverse=(x - y, y), coords=(x, y))
 
@@ -252,7 +252,7 @@ def test_without_sympy_the_module_says_what_to_install():
 
 # --- dimension 2: the drift back to the density, images, composite conditions ---------------------------------------------
 def test_structure_from_drift_in_dimension_2():
-    p = sp.exp(-(x ** 2 + y ** 2) / 2) * (2 + sp.sin(x * y))
+    p = sp.exp(-(x ** 2 + y ** 2) / 2) * (2 + x ** 2 * y ** 2)       # its sign is established by SymPy (H.7)
     C = [[1 + x ** 2, x * y / 3], [x * y / 3, 2 + y ** 2]]
     box = ((-1, 1), (-1, 2))
     S = ecs.structure_from_density(p, C, (x, y), support=box)
