@@ -897,8 +897,7 @@ def _trace_constant(o):
     """A SymPy constant met by the tracer: the grammar of the formal layer, a real finite value, its conditions true
     (internal; :class:`~errorcalculus.SymbolicTraceError` otherwise)."""
     try:
-        e = _exact(o)
-        conds = _tree_conditions(e, strict=True)
+        e, conds = _parts(o, "a constant", strict=True)        # the tree as received, then made exact
     except InputError as exc:
         raise SymbolicTraceError(f"the tracer meets the constant {o}, outside the grammar ({exc})") from None
     if not (e.is_real is True and e.is_finite is True):
@@ -1010,17 +1009,18 @@ def _rel_shown(rel, d):
     return False
 
 
-def _shown_on_box(c, x, box):
+def _shown_on_box(c, x, box, vals=None):
     """The condition c is shown true on the whole open box (internal): a conjunction member by member, a disjunction by
     one of its members; a relation, and the conditions of the trees of its two members, by writing each coordinate as
     (lo + hi·u)/(1 + u) (finite side), lo + u or hi − u (half-line), u > 0 — or, with the other variants, each
-    coordinate with a finite lower bound as lo + u, or with a finite upper bound as hi − u."""
+    coordinate with a finite lower bound as lo + u, or with a finite upper bound as hi − u. ``vals``: values of the
+    parameters, substituted only after the definition of the members has been read on the condition as received."""
     if c is sp.true:
         return True
     if isinstance(c, sp.And):
-        return all(_shown_on_box(a, x, box) for a in c.args)
+        return all(_shown_on_box(a, x, box, vals) for a in c.args)
     if isinstance(c, sp.Or):
-        return any(_shown_on_box(a, x, box) for a in c.args)
+        return any(_shown_on_box(a, x, box, vals) for a in c.args)
     if not isinstance(c, sp.core.relational.Relational):
         return False
     for m in (c.lhs, c.rhs):                                  # both members defined, real and finite on the box
@@ -1028,8 +1028,14 @@ def _shown_on_box(c, x, box):
         if dc is None:
             return False
         for cc in dc:
-            if not _shown_on_box(sp.sympify(cc), x, box):
+            if not _shown_on_box(sp.sympify(cc), x, box, vals):
                 return False
+    if vals:
+        c = c.subs(vals, simultaneous=True)
+        if c is sp.true:
+            return True
+        if not isinstance(c, sp.core.relational.Relational):
+            return False
     u = [sp.Dummy(f"u{k}", positive=True) for k in range(len(x))]
     inside = {}
     for k, (s, (lo, hi)) in enumerate(zip(x, box)):
@@ -1139,7 +1145,7 @@ class SymbolicStructure(LocalOperator):
         for c in _unique(self._domain + self._coef_conditions):
             if c in self._exempt:
                 continue
-            if not _shown_on_box(c.subs(vals, simultaneous=True), self._coords, box_v):
+            if not _shown_on_box(c, self._coords, box_v, vals):
                 raise InputError(f"the condition {c} is not shown on the whole support: the numeric structure cannot "
                                  "carry it; narrow the support instead")
         if self._origin is not None:
