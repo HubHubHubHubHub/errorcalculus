@@ -122,6 +122,6 @@ def test_the_constant_affine_image_names_the_perimeter():
 def test_gamma_keeps_its_bits_in_the_normal_range():
     S = st.ornstein_uhlenbeck(mean=0.3, std=1.7, gamma=2.0)
     for x in (-3.0, -0.4, 0.0, 0.9, 2.5):
-        f1 = math.cos(x) * 3.0
+        f1 = float(np.cos(x)) * 3.0          # the cosine the library uses (math.cos may differ by an ulp)
         assert S.gamma(lambda t: 3.0 * ec.sin(t), at=x) == (2.0 * f1) * f1
     assert np.isfinite(S.gamma(lambda t: t * t, at=1e150))
