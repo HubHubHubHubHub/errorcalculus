@@ -95,7 +95,7 @@ jobs:
           python -m pip check
           python -c "import sympy; print('SymPy', sympy.__version__)"
       - name: Tests of the formal layer
-        run: python -m pytest tests/test_g52_symbolic.py
+        run: python -m pytest tests/test_g52_symbolic*.py tests/test_s21_docs.py
       - name: Without SymPy
         run: |
           python -m pip uninstall -y sympy
