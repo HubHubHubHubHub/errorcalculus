@@ -135,3 +135,21 @@ def test_fisher_bound_of_the_temperature():
     J = 3 * sp.integrate(score ** 2 * dens, (u, -sp.oo, sp.oo))
     var = 3 * sp.Rational(1, 9) * (sp.integrate(u ** 4 * dens, (u, -sp.oo, sp.oo)) - T ** 2)
     assert sp.simplify(1 / J - var) == 0 and sp.simplify(var - T ** 2 / sp.Rational(3, 2)) == 0
+
+
+def test_a_jacobi_structure_can_have_a_boundary_part():
+    # Beta(1/2, 2), c = x(1 − x), f = √x: p c f′ = (3/8)(1 − x)², outgoing part ½[Q] = −3/16 (end 0 regular)
+    from errorcalculus import structures as st
+    import numpy as np
+    r = st.jacobi(0.5, 2.0).check_generator(np.sqrt, lambda x: 1.0 + 0.0 * x)
+    assert r.boundary == pytest.approx(-3 / 16, rel=1e-9)
+
+
+def test_the_bias_operator_gives_the_interior_expression():
+    from errorcalculus import structures as st
+    import numpy as np
+    O = st.ornstein_uhlenbeck()
+    assert O.bias_operator().apply(abs, at=np.array([1.0])) == pytest.approx(-0.5, rel=1e-15)
+    with pytest.raises(ec.BoundaryError):
+        O.bias(abs, at=1.0, kinks=(0.0,))
+

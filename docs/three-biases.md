@@ -7,12 +7,14 @@ the drift a = (p c)′/(2p):
 | Meaning | Method | Exists |
 |---|---|---|
 | the interior expression ℒf(x) = a f′ + ½ c f″ | `local_bias(f, at=x)` | wherever f is twice differentiable; says nothing about the domain |
-| the weak form v ↦ −ℰ(f, v) = E[ℒf·v] − B + J | `check_generator(f, v)` | for every f of finite energy; B is the outgoing boundary part ½[p c f′ v], J the singular part at the kinks of f |
+| the weak form v ↦ −ℰ(f, v) | `check_generator(f, v)` | for every f of finite energy; for f regular on each piece between its kinks, with ℒf integrable against v, it splits as E[ℒf·v] − B + J, B the outgoing boundary part ½[p c f′ v], J the singular part at the kinks of f |
 | the value Af of the generator | `bias(f, at=x)` | only when f is in the domain of the generator; otherwise {class}`~errorcalculus.BoundaryError` |
 
 When f is in the domain, the three agree: B = J = 0 and Af = ℒf. When it is not, ℒf is still a number, but it is
-not the bias of f in the sense of the structure: the bias of f is then a measure, with a part on the boundary or at
-the kinks.
+not the bias of f in the sense of the structure. f can be outside the domain for different reasons: a flux p c f′
+that does not vanish at a regular end (a part of the weak form on the boundary, as below), a jump of f′ (a part at a
+kink), or only ℒf ∉ L²(P), with no boundary or kink at all (the identity in the counterexample of
+{doc}`choosing-gamma-and-a`). For a function that is not regular by pieces, the weak form need not split at all.
 
 ## The uniform law
 

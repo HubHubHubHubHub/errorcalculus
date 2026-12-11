@@ -242,3 +242,15 @@ def test_the_bound_of_hypot_is_normalised_before_it_overflows():
     assert O.gamma(f, at=0.0) == pytest.approx(0.5, rel=1e-14)
     assert O.local_bias(f, at=0.0) == pytest.approx(1 / (4 * math.sqrt(2) * A), rel=1e-12)
 
+
+@pytest.mark.parametrize("big", [
+    lambda x: 1e200 * x - 1e200 * x,
+    lambda x: np.sin(1e200 * x) / 1e200 - x,
+])
+def test_a_smooth_join_after_an_overflowing_square_is_accepted(big):
+    # an exact zero coefficient adds no term to the bound either (0 times an overflowing square is not NaN)
+    def f(x):
+        return big(x) + (x * x / 100 if x >= 0 else (x / 10) * (x / 10))
+
+    assert O.local_bias(f, at=0.0) == pytest.approx(0.01 + O.local_bias(big, at=0.0), rel=1e-12, abs=1e-15)
+

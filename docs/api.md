@@ -148,8 +148,9 @@ zeros of p·c in dimension 1, a declared form along a sequence). Its diagnostics
 counter-check within its tolerance; the counter-check is named in the status (the Gauss rule with half the nodes in
 dimension 1, a composite rule with fewer nodes per panel in dimension d ≥ 2, the double exponential rule with half the
 intervals for a normalisation). `drift(at=x)` gives the local coefficient a(x) at any point of the support, whether or
-not the coordinates are in the domain of the generator; the methods that return a bias (`bias`, `inputs` at order 2,
-`bias_operator`) need the domain. A density may vanish at points inside the support (Hamza's criterion asks only
+not the coordinates are in the domain of the generator; `bias(f, at=x)` checks that f is in the domain of the generator; `inputs` at order 2
+and `bias_operator` need the coordinates in the domain, but not each function propagated afterwards: they give the
+interior expression ℒf, as `local_bias` does, and do not certify that a formula propagated through them is in the domain. A density may vanish at points inside the support (Hamza's criterion asks only
 p·c ≥ 0); the pointwise values there are those of the formulas, and `hamza_report` reads the local exponents. This
 version has no `cov=` argument and no density on the whole of ℝ^d for d ≥ 2 (they need affine images with several
 rows); a correlated structure is given by `from_density` on a box. Until the API review announced for 1.0, a minor version may change defaults, tolerances, the strings of

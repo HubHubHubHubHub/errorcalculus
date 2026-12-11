@@ -74,7 +74,10 @@ def _mul(a, b):
 
 def _eprod(c, ec, P, eP):
     """The running bound of c·P (c a scalar of bound ec, P of bound eP): |c|eP + ec|P| + |cP|, and the floor of an
-    underflow where both factors are non-zero (a factor exactly 0 gives an exact 0) (internal)."""
+    underflow where both factors are non-zero (a factor exactly 0 gives an exact 0); an exact zero c (value and bound 0)
+    gives 0, whatever P, so that 0 times an overflowing square is not NaN (internal)."""
+    if c == 0.0 and ec == 0.0:
+        return 0.0 if isinstance(P, float) else np.zeros(np.shape(P))
     if isinstance(P, float):
         return _mul(abs(c), eP) + _mul(ec, abs(P)) + abs(c * P) + (_FLOOR if c != 0.0 and P != 0.0 else 0.0)
     with np.errstate(all="ignore"):

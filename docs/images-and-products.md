@@ -20,15 +20,18 @@ The image of the Ornstein–Uhlenbeck structure by exp is the lognormal structur
 the two agree. `image` takes one of three forms:
 
 - `image(func, inverse=…)`: a diffeomorphism onto a box (a map acting coordinate by coordinate, or a map of ℝ^d onto
-  ℝ^d with the support declared); the domain of the generator is transported;
+  ℝ^d); in dimension d ≥ 2, `support=` is required, even for a map acting coordinate by coordinate (in dimension 1 the
+  support is the image of the ends); the domain of the generator is transported;
 - `image(func, branches=(…), support=…)`: finitely many inverse branches, such as |x| or x²; Γ_Y is then a
   conditional mean over the branches (Bouleau 2003, Example IV.2, p. 53–54), and `branches_exhaustive` is "declared",
   checked at the nodes of the source only;
 - `image(matrix, shift=b)`: y = M x + b for a Gaussian structure, with M of one row in this version; the result is an
   Ornstein–Uhlenbeck structure in closed form.
 
-The inverse and the branches are checked at the check nodes of the source; a map whose Jacobian vanishes there, or
-an inverse that does not invert, raises {class}`~errorcalculus.TransportError`.
+The inverse and the branches are checked at the check nodes of the source: for a diffeomorphism, a Jacobian that
+vanishes at a node, or an inverse that does not invert, raises {class}`~errorcalculus.TransportError`; for branches, a
+node where the Jacobian vanishes (an interface between branches) is skipped, and only a Jacobian that vanishes at
+every node is refused. The exhaustiveness of the branches stays declared.
 
 ## Products
 
