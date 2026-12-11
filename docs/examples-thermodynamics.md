@@ -99,7 +99,8 @@ u = x[0]
 var_T = 3 * (mass / (3 * k)) ** 2 * ((w @ u ** 4) - (w @ u ** 2) ** 2)   # Var T̂, three independent components
 score = -1 / (2 * T) + mass * u ** 2 / (2 * k * T * T)       # ∂_T log p(u | T)
 J = 3 * (w @ score ** 2)                                     # Fisher information of one velocity
-print(var_T, 1 / J, k * T * T / 1.5)                         # 2.66666666666667 2.6666666666666634 2.6666666666666665
+print(round(var_T, 12), round(1 / J, 12), round(k * T * T / 1.5, 12))   # 2.666666666667 2.666666666667 2.666666666667
 ```
 
-The three numbers are 2T²/3 = 8/3, up to rounding.
+The three numbers are 2T²/3 = 8/3, up to rounding (printed to 12 decimals: the last digits of a sum over the nodes
+depend on the machine).

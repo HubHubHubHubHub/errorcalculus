@@ -44,7 +44,7 @@ P = st.product(O, st.ornstein_uhlenbeck(gamma=2.0))   # independent; Γ[y] = 2, 
 f = lambda x, y: x * y
 print(P.gamma(f, at=(1.0, 2.0)))                    # 6.0 = y² + 2x²
 print(P.local_bias(f, at=(1.0, 2.0)))               # -3.0 = y(−x/2) + x(−y)
-print(P.energy(f).value)                            # 1.5000000000000002 = ½E[y² + 2x²] = 3/2
+print(round(P.energy(f).value, 12))                # 1.5 = ½E[y² + 2x²] (a quadrature: the last digit depends on the machine)
 ```
 
 The energy and the bias of a product are computed by sections: for f(x)g(y), ℰ[fg] = w₁ℰ₁[f]E[g²] + w₂E[f²]ℰ₂[g].
