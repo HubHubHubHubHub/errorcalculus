@@ -126,8 +126,9 @@ The numerical results of layers 1 and 2 are unchanged, bit for bit, with the def
   computed zero keeps the bound of its terms; the floor of a product is read on its factors, not on the rounded
   product (in dimension d ≥ 2, on the outer product of the masks); a value of a library function carries a floor of
   2⁻¹⁰²² for its own underflow (erfc(27) is 0 in SciPy), except an exact value at an exact 0 or 1 (sin 0, exp 0, 0^p);
-  an exact zero coefficient adds no term to the jets or to their bounds (0 times an overflowing square gave NaN, and the
-  component was not compared); the bounds of `hypot` and `atan2` are normalised before their products; the bounds
+  an exact zero coefficient adds no term to the jets or to their bounds (0 times an overflowing square gave NaN: a NaN
+  component of the jets was not compared, so that a kink could be accepted, and a NaN bound demanded exact equality,
+  so that a smooth join could be refused); the bounds of `hypot` and `atan2` are normalised before their products; the bounds
   themselves round upward and never underflow to 0.
   A jump found between two nodes is kept only if, after the halvings, its last gap stays above sixteen times the
   rounding of the last interval and above 10⁻⁶ of the span of f; the limit is written in the guarantees.
