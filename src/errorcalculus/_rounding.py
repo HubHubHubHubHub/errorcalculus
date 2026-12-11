@@ -134,8 +134,9 @@ class Traced:
                     ev, ef1 = max(ev, _gap(h, f)), max(ef1, _gap(h1, f1))
             return self._chain(f, ev, [(self, f1, ef1 + 4.0 * TINY * under)], rel, self.dep)
 
-    def _two(self, o, rule, rel):
-        """f(self, o) with rule(a, b) = (f, f_a, f_b, …) (internal)."""
+    def _two(self, o, rule, rel, under_b=1.0):
+        """f(self, o) with rule(a, b) = (f, f_a, f_b, …) (internal); f_b computed in floating point may underflow: an
+        absolute error 4·2⁻¹⁰⁷⁴·under_b, part of the error of f_b (it multiplies both |∂b| and its bound)."""
         a, b = self, o
         with np.errstate(all="ignore"):
             f, fa, fb = (float(t) for t in rule(np.float64(a.v), np.float64(b.v))[:3])
@@ -144,7 +145,7 @@ class Traced:
                 for s in ((a.e, b.e), (a.e, -b.e), (-a.e, b.e), (-a.e, -b.e)):
                     h, ha, hb = (float(t) for t in rule(np.float64(a.v + s[0]), np.float64(b.v + s[1]))[:3])
                     ev, ea, eb = max(ev, _gap(h, f)), max(ea, _gap(ha, fa)), max(eb, _gap(hb, fb))
-            ea, eb = ea + 4.0 * TINY * max(1.0, abs(b.v)), eb + 4.0 * TINY      # underflow of the derivatives
+            ea, eb = ea + 4.0 * TINY * max(1.0, abs(b.v)), eb + 4.0 * TINY * under_b    # underflow of the derivatives
             return self._chain(f, ev, [(a, fa, ea), (b, fb, eb)], rel, a.dep | b.dep)
 
     def _polar(self, o, angle):
@@ -212,9 +213,9 @@ class Traced:
 
     def __pow__(self, o):
         if isinstance(o, Traced):
-            out = self._two(o, _pow_xy, _FUNC)
-            if self.v > 0.0 and self.g is not None:          # ∂_y = f·log x: a subnormal f has an absolute error
-                out.eg = out.eg + _times(4.0 * TINY * max(1.0, abs(math.log(self.v))), np.abs(o.g))
+            # ∂_y = f·log x: a subnormal f has an absolute error 4·2⁻¹⁰⁷⁴·|log x|, part of the error of ∂_y
+            under = 1.0 + max(1.0, abs(math.log(self.v))) if self.v > 0.0 else 1.0
+            out = self._two(o, _pow_xy, _FUNC, under)
             if self.v > 0.0 and _rest(o.v) and self.g is not None:     # the rounding of y − 1 in y·x^(y − 1)
                 with np.errstate(all="ignore"):
                     x = np.float64(self.v)

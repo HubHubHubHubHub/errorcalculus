@@ -238,11 +238,19 @@ def _received(c, what):
     raw = sp.sympify(c)
     if not isinstance(raw, sp.logic.boolalg.Boolean):
         raise InputError(f"{what} must be a sequence of SymPy conditions (relations)")
-    extra = []
+    if isinstance(raw, sp.core.relational.Relational) and all(m.is_Symbol or m.is_Number for m in raw.args):
+        return [_exact(raw)]                                   # nothing to read in the members of a plain relation
+    extra, unknown = [], False
     for node in sp.preorder_traversal(raw):
         if isinstance(node, sp.core.relational.Relational):
             for m in (node.lhs, node.rhs):
-                extra += _definition_conditions(m) or []
+                dc = _definition_conditions(m)
+                unknown = unknown or dc is None
+                extra += dc or []
+    if unknown:                     # kept as received (its floats made exact, the tree not evaluated again), so that no
+        with sp.evaluate(False):    # cancellation (0.0·cot x) removes the member whose definition is not known
+            kept = _exact(raw)
+        return [_exact(sp.sympify(e)) for e in extra] + [kept]
     return [_exact(sp.sympify(e)) for e in extra] + [_exact(raw)]
 
 
@@ -308,7 +316,8 @@ def _decide(c, point):
         r = _decide(c.args[0], point)
         return None if r is None else not r
     if isinstance(c, sp.core.relational.Relational):
-        members = [m.subs(point, simultaneous=True) for m in (c.lhs, c.rhs)]
+        # xreplace, not subs(simultaneous=True): the latter turns 0·cot(x) into 0 before x is replaced, hiding a pole
+        members = [m.xreplace(point) for m in (c.lhs, c.rhs)]
         if any(not _real_finite(m) for m in members):
             return None
         s = _sign(members[0] - members[1])
