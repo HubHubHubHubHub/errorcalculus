@@ -61,6 +61,12 @@ def _times(a, b):
     return np.where(b == 0.0, 0.0, a * b)
 
 
+def _pow_xy(x, y):
+    """x ** y, its derivatives in x (as y·x^(y − 1): x^y may underflow before a division by x) and in y (internal)."""
+    f = np.power(x, y)
+    return f, y * np.power(x, y - 1.0), f * np.log(x)
+
+
 def _gap(f, g):
     """abs(f − g), ∞ when it is not a number (internal)."""
     v = abs(f - g)
@@ -192,7 +198,12 @@ class Traced:
 
     def __pow__(self, o):
         if isinstance(o, Traced):
-            return self._two(o, _rules.pow_qq, _FUNC)
+            out = self._two(o, _pow_xy, _FUNC)
+            if self.v > 0.0 and _rest(o.v):                    # the rounding of y − 1 in y·x^(y − 1)
+                with np.errstate(all="ignore"):
+                    q = abs(o.v * float(np.float64(self.v) ** (o.v - 1.0)) * math.log(self.v)) * _rest(o.v)
+                out.eg = out.eg + _times(q, np.abs(self.g))
+            return out
         p = self._lift(o)
         out = self._one(lambda v: _rules.pow_number(v, p.v), _FUNC, max(1.0, abs(p.v)))
         if self.v > 0.0 and (p.e or _rest(p.v)):
@@ -331,6 +342,203 @@ def trace(f, xs, n):
         return out
     except Exception:  # noqa: BLE001 — any failure of the user's code on a traced number: not traceable
         return None
+
+
+class _Values:
+    """Traced values on arrays (internal): the values ``v`` (N,) and their rounding bounds ``e``, by the rules of
+    :class:`Traced` for the bound of a value (the same operations in the same order). A comparison, a truth value or a
+    conversion raises TypeError: the caller then traces point by point."""
+
+    __slots__ = ("v", "e")
+    __array_priority__ = 1000.0
+    __hash__ = None
+
+    def __init__(self, v, e):
+        self.v, self.e = v, e
+
+    def _lift(self, o):
+        if isinstance(o, _Values):
+            return o
+        if isinstance(o, np.ndarray) and o.ndim == 0:
+            o = o.item()
+        if isinstance(o, (bool, np.bool_)) or not isinstance(o, numbers.Real):
+            raise TypeError("a traced value meets an operand that is not a real number")
+        c = float(o)
+        return _Values(np.full(self.v.shape, c), np.full(self.v.shape, _const_error(c)))
+
+    @staticmethod
+    def _out(v, ev, rel):
+        return _Values(v, rel * np.abs(v) + TINY + ev)
+
+    def _one(self, rule, rel):
+        with np.errstate(all="ignore"):
+            v, e = self.v, self.e
+            f, f1, _ = rule(v)
+            f, f1 = np.asarray(f, dtype=float), np.asarray(f1, dtype=float)
+            on = e != 0.0
+            ev = np.where(on, np.abs(f1) * e, 0.0)
+            for w, use in ((v + e, on), (v - e, on), (np.zeros_like(v), on & (0.0 < np.abs(v)) & (np.abs(v) < e))):
+                h = np.asarray(rule(w)[0], dtype=float)
+                gap = np.abs(h - f)
+                gap = np.where(gap == gap, gap, np.inf)
+                ev = np.where(use, np.maximum(ev, gap), ev)
+            return self._out(f, ev, rel)
+
+    def _two(self, o, rule, rel):
+        a, b = self, o
+        with np.errstate(all="ignore"):
+            f = np.asarray(rule(a.v, b.v)[0], dtype=float)
+            on = (a.e != 0.0) | (b.e != 0.0)
+            ev = np.zeros_like(f)
+            for sa, sb in ((1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)):
+                h = np.asarray(rule(a.v + sa * a.e, b.v + sb * b.e)[0], dtype=float)
+                gap = np.abs(h - f)
+                gap = np.where(gap == gap, gap, np.inf)
+                ev = np.where(on, np.maximum(ev, gap), ev)
+            return self._out(f, ev, rel)
+
+    def _polar(self, o, angle):
+        a, b = self, o
+        e = a.e + b.e
+        with np.errstate(all="ignore"):
+            f = np.asarray((_rules.atan2 if angle else _rules.hypot)(a.v, b.v)[0], dtype=float)
+            rho = np.hypot(np.maximum(np.abs(a.v) - a.e, 0.0), np.maximum(np.abs(b.v) - b.e, 0.0))
+            ev = np.where(rho > 0.0, e / np.where(rho > 0.0, rho, 1.0), np.inf)
+            if angle:
+                cut = (a.e != 0.0) & (np.abs(a.v) <= a.e) & (b.v - b.e < 0.0)
+                ev = np.where(cut, np.inf, ev)
+            else:
+                ev = e
+            ev = np.where(e != 0.0, ev, 0.0)
+            return self._out(f, ev, _FUNC)
+
+    def _add(self, o, sign):
+        o = self._lift(o)
+        v = self.v + sign * o.v
+        return _Values(v, self.e + o.e + U * np.abs(v))
+
+    def __add__(self, o):
+        return self._add(o, 1.0)
+
+    __radd__ = __add__
+
+    def __sub__(self, o):
+        return self._add(o, -1.0)
+
+    def __rsub__(self, o):
+        return self._lift(o)._add(self, -1.0)
+
+    def __mul__(self, o):
+        o = self._lift(o)
+        ev = np.abs(self.v) * o.e + np.abs(o.v) * self.e + self.e * o.e
+        return self._out(self.v * o.v, ev, U)
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, o):
+        o = self._lift(o)
+        out = self._two(o, _rules.div, 2.0 * U)
+        out.e = np.where(o.e >= np.abs(o.v), np.inf, out.e)
+        return out
+
+    def __rtruediv__(self, o):
+        return self._lift(o).__truediv__(self)
+
+    def __neg__(self):
+        return _Values(-self.v, self.e)
+
+    def __pos__(self):
+        return self
+
+    def __abs__(self):
+        return _Values(np.abs(self.v), self.e)
+
+    def __pow__(self, o):
+        if isinstance(o, _Values):
+            return self._two(o, _pow_xy, _FUNC)
+        p = self._lift(o)
+        pv, pe = float(p.v.flat[0]) if p.v.size else 0.0, float(p.e.flat[0]) if p.e.size else 0.0
+        out = self._one(lambda v: _rules.pow_number(v, pv), _FUNC)
+        if pe or _rest(pv):
+            with np.errstate(all="ignore"):
+                lg = np.log(np.where(self.v > 0.0, self.v, 1.0))
+                out.e = out.e + np.where(self.v > 0.0, np.abs(out.v * lg) * pe, 0.0)
+        return out
+
+    def __rpow__(self, o):
+        return self._lift(o).__pow__(self)
+
+    def _unary(self, name):
+        if name == "abs":
+            return abs(self)
+        if name in ("sin", "cos"):
+            with np.errstate(all="ignore"):
+                f = np.asarray(_rules.UNARY[name][0](self.v)[0], dtype=float)
+            return self._out(f, np.minimum(self.e, 2.0), _FUNC)
+        out = self._one(_rules.UNARY[name][0], _FUNC)
+        v, e = self.v, self.e
+        if name == "tan":
+            with np.errstate(all="ignore"):
+                pole = (e != 0.0) & ((2.0 * e >= math.pi) | (np.cos(v + e) * np.cos(v - e) <= 0.0))
+            out.e = np.where(pole, np.inf, out.e)
+        if name == "sqrt":
+            with np.errstate(all="ignore"):
+                out.e = np.where(e != 0.0, np.minimum(out.e, np.sqrt(e) + _FUNC * out.v + TINY), out.e)
+        return out
+
+    def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+        if method != "__call__" or kwargs:
+            return NotImplemented
+        if len(inputs) == 1:
+            if ufunc is np.negative:
+                return -self
+            if ufunc is np.positive:
+                return self
+            if ufunc is np.square:
+                return self * self
+            if ufunc is np.reciprocal:
+                return 1.0 / self
+            name = _UFUNC.get(ufunc)
+            return NotImplemented if name is None else self._unary(name)
+        if len(inputs) != 2:
+            return NotImplemented
+        a, b = (self._lift(t) for t in inputs)
+        if ufunc in _ARITHMETIC:
+            return _ARITHMETIC[ufunc](a, b)
+        if ufunc in (np.power, np.float_power):
+            return a ** (inputs[1] if not isinstance(inputs[1], _Values) else b)
+        if ufunc in (np.arctan2, np.hypot):
+            return a._polar(b, ufunc is np.arctan2)
+        if ufunc in (np.maximum, np.minimum, np.fmax, np.fmin):
+            return _Values(ufunc(a.v, b.v), np.maximum(a.e, b.e))
+        return NotImplemented
+
+    def _refuse(self, *a):
+        raise TypeError("a traced value on arrays: point by point")
+
+    __lt__ = __le__ = __gt__ = __ge__ = __eq__ = __ne__ = __bool__ = __float__ = __int__ = __index__ = _refuse
+
+
+def trace_values(f, X):
+    """(v, e): the values of f at the points X (d, N) and the bounds of their rounding, traced on arrays, e = ∞ where the
+    bound is not finite; None when f cannot be traced on arrays (a comparison, ``math``…) (internal)."""
+    d, N = X.shape
+    try:
+        with np.errstate(all="ignore"):
+            r = f(*[_Values(np.array(X[i], dtype=float), np.zeros(N)) for i in range(d)])
+        if not isinstance(r, _Values):
+            if isinstance(r, np.ndarray) and r.ndim == 0:
+                r = r.item()
+            if isinstance(r, (bool, np.bool_)) or not isinstance(r, numbers.Real):
+                return None
+            c = float(r)
+            r = _Values(np.full(N, c), np.full(N, _const_error(c)))
+        if r.v.shape != (N,):
+            return None
+    except Exception:  # noqa: BLE001 — not written for arrays of traced values
+        return None
+    ok = np.isfinite(r.v) & np.isfinite(r.e)
+    return r.v, np.where(ok, r.e, np.inf)
 
 
 def separable(f, x):

@@ -13,7 +13,7 @@ import numpy as np
 
 from . import _rules
 from ._rounding import _UFUNC
-from .errors import InputError, NonDifferentiableError, StructureError
+from .errors import DomainError, InputError, NonDifferentiableError, StructureError
 
 _U = 2.0 ** -53
 _FAR = 2.0                  # "far" pairs: m ≥ 2n
@@ -371,16 +371,22 @@ def _term(fx, x):
 class _Dual:
     """Values (N,), gradients (d, N) and dependencies (N,) at N points, through the operators and the ufuncs (internal).
     The derivatives are those of the engine (:mod:`_rules`). An operand that does not depend on the inputs adds no term
-    to a chain rule, even where its partial derivative overflows; a product by a constant exactly 0 depends on nothing.
-    A comparison is refused on arrays (the caller then goes point by point); at one point it gives a bool, and a tie of a
-    quantity that depends on the inputs raises :class:`_Tie`: the branch is decided at an interface."""
+    to a chain rule, even where its partial derivative overflows; a product by an exact zero (a constant 0, or a result
+    that is 0 by an exact rule, never by an underflow) depends on nothing. ``z``: the value is an exact zero; ``nn``, ``np_``:
+    the value is ≥ 0, ≤ 0 near the point (by continuity where it is not 0, by structure at 0), used only at the cut of
+    arctan2. A comparison is refused on arrays (the caller then goes point by point); at one point it gives a bool, and a
+    tie of a quantity that depends on the inputs raises :class:`_Tie`: the branch is decided at an interface."""
 
-    __slots__ = ("v", "g", "dep")
+    __slots__ = ("v", "g", "dep", "z", "nn", "np_")
     __array_priority__ = 1000.0
     __hash__ = None
 
-    def __init__(self, v, g, dep):
+    def __init__(self, v, g, dep, z=None, nn=None, np_=None):
         self.v, self.g, self.dep = v, g, dep
+        f = np.zeros(np.shape(v), dtype=bool)
+        self.z = f if z is None else z
+        self.nn = (v > 0.0) | (f if nn is None else nn)
+        self.np_ = (v < 0.0) | (f if np_ is None else np_)
 
     def _lift(self, o):
         if isinstance(o, _Dual):
@@ -388,38 +394,48 @@ class _Dual:
         o = np.asarray(o, dtype=float)
         if o.shape not in ((), self.v.shape):
             raise TypeError("operand of another shape")
-        return _Dual(np.broadcast_to(o, self.v.shape), np.zeros_like(self.g), np.zeros(self.v.shape, dtype=bool))
+        v = np.broadcast_to(o, self.v.shape)
+        zero = v == 0.0
+        return _Dual(v, np.zeros_like(self.g), np.zeros(self.v.shape, dtype=bool), zero, zero, zero)
 
     def __add__(self, o):
         o = self._lift(o)
-        return _Dual(self.v + o.v, self.g + o.g, self.dep | o.dep)
+        return _Dual(self.v + o.v, self.g + o.g, self.dep | o.dep, self.z & o.z, self.nn & o.nn, self.np_ & o.np_)
 
     __radd__ = __add__
 
     def __neg__(self):
-        return _Dual(-self.v, -self.g, self.dep)
+        return _Dual(-self.v, -self.g, self.dep, self.z, self.np_, self.nn)
 
     def __pos__(self):
         return self
 
     def __sub__(self, o):
         o = self._lift(o)
-        return _Dual(self.v - o.v, self.g - o.g, self.dep | o.dep)
+        return _Dual(self.v - o.v, self.g - o.g, self.dep | o.dep, self.z & o.z, self.nn & o.np_, self.np_ & o.nn)
 
     def __rsub__(self, o):
         return self._lift(o) - self
 
+    def _sign_product(self, o):
+        if o is self:
+            return np.ones(self.v.shape, dtype=bool), self.z
+        return (self.nn & o.nn) | (self.np_ & o.np_), (self.nn & o.np_) | (self.np_ & o.nn)
+
     def __mul__(self, o):
         o = self._lift(o)
-        zero_a, zero_o = ~self.dep & (self.v == 0.0), ~o.dep & (o.v == 0.0)
-        return _Dual(self.v * o.v, _term(o.v, self) + _term(self.v, o), (self.dep & ~zero_o) | (o.dep & ~zero_a))
+        zero_a, zero_o = ~self.dep & self.z, ~o.dep & o.z
+        nn, np_ = self._sign_product(o)
+        return _Dual(self.v * o.v, _term(o.v, self) + _term(self.v, o), (self.dep & ~zero_o) | (o.dep & ~zero_a),
+                     self.z | o.z, nn, np_)
 
     __rmul__ = __mul__
 
     def __truediv__(self, o):
         o = self._lift(o)
         f, fx, fy = _rules.div(self.v, o.v)[:3]
-        return _Dual(f, _term(fx, self) + _term(fy, o), self.dep | o.dep)
+        nn, np_ = self._sign_product(o)
+        return _Dual(f, _term(fx, self) + _term(fy, o), self.dep | o.dep, self.z & (o.v != 0.0), nn, np_)
 
     def __rtruediv__(self, o):
         return self._lift(o) / self
@@ -428,11 +444,15 @@ class _Dual:
         if isinstance(o, _Dual):
             x = np.where(self.v > 0.0, self.v, np.nan)         # y x^(y − 1): x^y may underflow before its derivative
             return _Dual(self.v ** o.v, _term(o.v * x ** (o.v - 1.0), self) + _term(x ** o.v * np.log(x), o),
-                         self.dep | o.dep)
+                         self.dep | o.dep, None, np.ones(self.v.shape, dtype=bool))
         if np.ndim(o) != 0:
             raise TypeError("an exponent must be a number")
-        f, f1, _ = _rules.pow_number(self.v, float(o))
-        return _Dual(np.asarray(f), _term(f1, self), self.dep)
+        p = float(o)
+        f, f1, _ = _rules.pow_number(self.v, p)
+        even, odd = p == math.floor(p) and p % 2 == 0, p == math.floor(p) and p % 2 == 1
+        nn = np.full(self.v.shape, even) | self.nn
+        np_ = self.np_ & odd
+        return _Dual(np.asarray(f), _term(f1, self), self.dep, self.z & (p > 0), nn, np_)
 
     def __rpow__(self, o):
         return self._lift(o) ** self
@@ -441,9 +461,15 @@ class _Dual:
         return self._unary("abs")
 
     def _unary(self, name):
+        one = np.ones(self.v.shape, dtype=bool)
         if name == "abs":
-            return _Dual(np.abs(self.v), _term(np.where(self.v == 0.0, np.nan, np.sign(self.v)), self), self.dep)
+            return _Dual(np.abs(self.v), _term(np.where(self.v == 0.0, np.nan, np.sign(self.v)), self), self.dep, self.z,
+                         one)
         f, f1, _ = _rules.UNARY[name][0](self.v)
+        if name in _ODD:                                       # f(0) = 0, increasing: the sign is kept
+            return _Dual(f, _term(f1, self), self.dep, self.z, self.nn, self.np_)
+        if name in _NONNEG:
+            return _Dual(f, _term(f1, self), self.dep, self.z & (name == "sqrt"), one)
         return _Dual(f, _term(f1, self), self.dep)
 
     def _compare(self, o, op):
@@ -499,22 +525,36 @@ class _Dual:
         a, b = (self._lift(t) for t in inputs)
         if ufunc in _BINARY:
             return _BINARY[ufunc](a, b)
+        if ufunc in _COMPARE:
+            return a._compare(b, _COMPARE[ufunc])
         if ufunc in (np.arctan2, np.hypot):
             f, fa, fb = (_rules.atan2 if ufunc is np.arctan2 else _rules.hypot)(a.v, b.v)[:3]
             d = _term(fa, a) + _term(fb, b)
-            if ufunc is np.arctan2:                            # the cut
-                d = np.where((a.v == 0.0) & (b.v < 0.0) & a.dep, np.nan, d)
+            if ufunc is np.hypot:
+                return _Dual(f, d, a.dep | b.dep, a.z & b.z, np.ones(f.shape, dtype=bool))
+            neg = np.signbit(a.v)                              # the cut: y = ±0, x < 0, y may change side
+            one_side = (a.nn & ~neg) | (a.np_ & neg)
+            d = np.where((a.v == 0.0) & (b.v < 0.0) & a.dep & ~one_side, np.nan, d)
             return _Dual(f, d, a.dep | b.dep)
         if ufunc in (np.maximum, np.minimum, np.fmax, np.fmin):
-            first = a.v > b.v if ufunc in (np.maximum, np.fmax) else a.v < b.v
+            big = ufunc in (np.maximum, np.fmax)
+            first = a.v > b.v if big else a.v < b.v
+            second = b.v > a.v if big else b.v < a.v
             g = np.where(first, a.g, b.g)
             tie = (a.v == b.v) & np.any(a.g != b.g, axis=0)    # no derivative at a tie of two different slopes
-            return _Dual(ufunc(a.v, b.v), np.where(tie, np.nan, g), a.dep | b.dep)
+            dep = np.where(first, a.dep, np.where(second, b.dep, a.dep | b.dep))
+            z = np.where(first, a.z, np.where(second, b.z, a.z & b.z))
+            nn, np_ = ((a.nn | b.nn), (a.np_ & b.np_)) if big else ((a.nn & b.nn), (a.np_ | b.np_))
+            return _Dual(ufunc(a.v, b.v), np.where(tie, np.nan, g), dep, z, nn, np_)
         return NotImplemented
 
 
 _BINARY = {np.add: lambda a, b: a + b, np.subtract: lambda a, b: a - b, np.multiply: lambda a, b: a * b,
            np.divide: lambda a, b: a / b, np.power: lambda a, b: a ** b, np.float_power: lambda a, b: a ** b}
+_COMPARE = {np.less: lambda a, b: a < b, np.less_equal: lambda a, b: a <= b, np.greater: lambda a, b: a > b,
+            np.greater_equal: lambda a, b: a >= b, np.equal: lambda a, b: a == b, np.not_equal: lambda a, b: a != b}
+_ODD = frozenset(("sin", "tan", "sinh", "tanh", "atan", "asinh", "asin", "atanh", "expm1", "log1p", "erf"))
+_NONNEG = frozenset(("sqrt", "exp", "cosh"))
 
 
 class _Function:
@@ -572,7 +612,12 @@ class _Function:
         if np.all(ok):
             return r.g
         x = tuple(float(t) for t in X[:, np.flatnonzero(~ok)[0]])  # 0·∞ in the chain rule: the engine says why, or
-        _s()._grad(self.f, x, "the function")                         # the first order does not tell √(x²) from √(x⁴)
+        try:                                                          # the first order does not tell √(x²) from √(x⁴)
+            _s()._grad(self.f, x, "the function")
+        except DomainError:
+            raise
+        except Exception:  # noqa: BLE001 — the engine cannot run this function (maximum…): our message
+            pass
         raise NonDifferentiableError(f"the function is not shown differentiable at {x!r}: the chain rule meets an infinite "
                                      "or undefined derivative there, as for the square root of x² (a corner) and of x⁴ "
                                      "(smooth) at 0; if the function is smooth, write it without this step (x² for the "

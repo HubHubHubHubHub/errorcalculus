@@ -3861,11 +3861,19 @@ def _schur_exact(a, v, B):
 def _schur_complement(M, i, others):
     """s = Mᵢᵢ − vᵀB⁻¹v for the matrices M (K, d, d), v = M[i, others], B = M[others, others] (internal): in floating
     point, and in rationals where the floating-point value does not show s > 2⁻²⁶ Mᵢᵢ (a cancellation, or a sign that is not
-    shown); never a negative s replaced by 0."""
+    shown) or where B has a condition number ≥ 2²⁶ (the error of B⁻¹v is then not bounded by that comparison); never a
+    negative s replaced by 0."""
     a = M[:, i, i]
     with np.errstate(all="ignore"):
         s = a - _schur_cut(M, i, others)
         doubt = ~(s > 2.0 ** -26 * a)
+        if len(others) >= 2:
+            B = M[:, others][:, :, others]
+            fin = np.all(np.isfinite(B), axis=(1, 2))
+            cond = np.full(len(M), np.inf)
+            if np.any(fin):
+                cond[fin] = np.linalg.cond(B[fin])
+            doubt |= ~(cond < 2.0 ** 26)
     for k in np.flatnonzero(doubt):
         if np.all(np.isfinite(M[k])):
             e = _schur_exact(M[k, i, i], M[k, i, others], M[k][np.ix_(others, others)])
@@ -4083,22 +4091,21 @@ class _BoxDensityStructure(ErrorStructure):
         return self._islog or t[0].v > _SAFE * t[0].e
 
     def _p_readable(self, Y, q, N, m):
-        """Where the values q of the density at the points Y (d, N·m) — N normals of m points each, from the farthest to
-        the nearest — are above 4 times their traced rounding (all of them for a log-density, or a density that cannot be
-        traced). On each normal the points are traced from the nearest one, up to the first readable one: the farther
-        ones, where the density is larger, are taken readable (internal)."""
-        ok = np.ones(N * m, dtype=bool)
+        """Where the values q of the density at the points Y (d, N·m) are above 4 times their traced rounding, value by
+        value (all of them for a log-density, or a density that cannot be traced): traced on arrays, or point by point
+        where the density compares (internal)."""
         if self._islog:
-            return ok
-        for r in range(N):
-            for k in range(r * m + m - 1, r * m - 1, -1):
-                if q[k] > 0.0:
-                    t = _rnd.trace(self._q, _rnd.inputs(tuple(float(v) for v in Y[:, k])), 1)
-                    if t is None:
-                        return np.ones(N * m, dtype=bool)
-                    if t[0].v > _SAFE * t[0].e:
-                        break
-                ok[k] = False
+            return np.ones(N * m, dtype=bool)
+        tv = _rnd.trace_values(self._q, Y)
+        if tv is not None:
+            return (q > 0.0) & (q > _SAFE * tv[1])
+        ok = np.zeros(N * m, dtype=bool)
+        for k in range(N * m):
+            if q[k] > 0.0:
+                t = _rnd.trace(self._q, _rnd.inputs(tuple(float(v) for v in Y[:, k])), 1)
+                if t is None:
+                    return np.ones(N * m, dtype=bool)
+                ok[k] = t[0].v > _SAFE * t[0].e
         return ok
 
     def _side_traces(self, i, sgn):
