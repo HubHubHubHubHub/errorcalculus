@@ -116,6 +116,11 @@ def _tree_conditions(e, strict=True):
             out += _pow_conditions(*node.args)
         elif isinstance(node, sp.Function):
             rule = _FUNCTIONS.get(type(node))
+            if rule is not None and len(node.args) != 1:       # log(a, b) left unevaluated, and the like
+                if strict:
+                    raise InputError(f"the expression uses {type(node).__name__} with {len(node.args)} arguments: the "
+                                     "functions of the closed list take one")
+                continue
             if rule is None:
                 if isinstance(node, sp.atan2):
                     yy, xx = node.args
@@ -141,7 +146,7 @@ def _tree_conditions(e, strict=True):
 def _in_grammar(node):
     """A node that is not a power nor a function may be a symbol, a finite number, a constant such as pi or e, a sum or
     a product (internal)."""
-    if isinstance(node, (sp.Symbol, sp.Add, sp.Mul, sp.NumberSymbol)):
+    if isinstance(node, (sp.Symbol, sp.Add, sp.Mul)) or node in (sp.pi, sp.E):
         return True
     return bool(node.is_Number and node.is_finite)
 
@@ -172,7 +177,7 @@ def _definition_conditions(e):
             out.append(sp.Or(xx > 0, sp.Ne(yy, 0)))
         elif isinstance(node, sp.Function):
             rule = _DEFINED.get(type(node))
-            if rule is None:
+            if rule is None or len(node.args) != 1:
                 return None
             out += rule(node.args[0])
         elif not _in_grammar(node):
@@ -678,9 +683,14 @@ def equal(f, g, *, domain) -> bool | None:
     """Whether f = g on the domain. ``True`` only when SymPy shows f − g = 0 there (``domain`` is a sequence of
     conditions; simple bounds on a symbol are passed to SymPy as assumptions); ``False`` when, at an exact point of the
     domain where both are defined, SymPy establishes that the difference is not 0; ``None`` otherwise. Points never
-    prove an equality. Floats are taken at their exact values."""
-    fe, fc = _parts(f, "f", strict=False)
-    ge, gc = _parts(g, "g", strict=False)
+    prove an equality. Floats are taken at their exact values. f and g follow the grammar of the formal layer."""
+    return _equal(f, g, domain, strict=True)
+
+
+def _equal(f, g, domain, strict):
+    """equal; ``strict=False`` for expressions the module has already read (internal)."""
+    fe, fc = _parts(f, "f", strict=strict)
+    ge, gc = _parts(g, "g", strict=strict)
     conds = [_condition(c, "domain") for c in ((domain,) if isinstance(domain, sp.Basic) else domain)]
     conds = _unique(conds + list(fc) + list(gc))
     diff = fe - ge
@@ -780,7 +790,7 @@ class _Tracer:
             if _is_cond(o) or o.free_symbols:
                 raise SymbolicTraceError("a SymPy expression of symbols (or a condition) enters the trace: only "
                                          "constants may (write the function of its arguments only)")
-            return _Tracer(_exact(o), self._tr)
+            return _Tracer(_trace_constant(o), self._tr)
         if isinstance(o, numbers.Complex) and not isinstance(o, numbers.Real):
             raise SymbolicTraceError("the tracer meets a complex number")
         try:
@@ -883,6 +893,25 @@ class _Tracer:
         raise SymbolicTraceError("the tracer is a scalar: it cannot be iterated")
 
 
+def _trace_constant(o):
+    """A SymPy constant met by the tracer: the grammar of the formal layer, a real finite value, its conditions true
+    (internal; :class:`~errorcalculus.SymbolicTraceError` otherwise)."""
+    try:
+        e = _exact(o)
+        conds = _tree_conditions(e, strict=True)
+    except InputError as exc:
+        raise SymbolicTraceError(f"the tracer meets the constant {o}, outside the grammar ({exc})") from None
+    if not (e.is_real is True and e.is_finite is True):
+        raise SymbolicTraceError(f"the tracer meets the constant {o}, not shown to be a real finite number")
+    try:
+        ok = all(_decide(sp.sympify(c), {}) is True for c in conds)
+    except Exception:  # noqa: BLE001
+        ok = False
+    if not ok:
+        raise SymbolicTraceError(f"the tracer meets the constant {o}, whose conditions are not shown true")
+    return e
+
+
 def expression(func, coords) -> Formula | tuple:
     """The formula of the Python function ``func`` of the coordinates ``coords`` (real symbols or names), by tracing:
     ``func`` is called once with tracer values. The operations on them may be the arithmetic operators, the NumPy ufuncs
@@ -910,7 +939,7 @@ def expression(func, coords) -> Formula | tuple:
                 raise SymbolicTraceError("two traces are mixed")
             return Formula(v._x, t.conditions, x, _internal=True)
         if isinstance(v, sp.Basic) and not _is_cond(v) and not v.free_symbols:
-            return Formula(_exact(v), t.conditions, x, _internal=True)
+            return Formula(_trace_constant(v), t.conditions, x, _internal=True)
         if isinstance(v, numbers.Number) and not isinstance(v, (bool, np.bool_)):
             try:
                 return Formula(_number(v), t.conditions, x, _internal=True)
@@ -1041,7 +1070,7 @@ class SymbolicStructure(LocalOperator):
         self._build(*args, **kwargs)
 
     def _build(self, coords, *, density, diffusion, drift, support, parameters=(), declared=(), domain=(),
-               assumptions=None, origin=None, exempt=()):
+               assumptions=None, origin=None, exempt=(), inputs=()):
         x = _symbols(coords, "coords")
         params = _symbols(parameters, "parameters")
         box = _support(support, len(x), params)
@@ -1052,8 +1081,9 @@ class SymbolicStructure(LocalOperator):
         LocalOperator.__init__(self, x, diffusion=diffusion, drift=drift, domain=dom, parameters=params, _lenient=True)
         self._p, self._box, self._declared = p, box, _unique(declared)
         # carried by the numeric structure: the interior of the box, p > 0 and p ≠ 0 (for an image, p∘ψ > 0)
-        self._exempt = set(_unique(list(_interior(x, box)) + [p > 0, sp.Ne(p, 0)] + list(exempt))) \
-            - set(self._declared)                              # a declared condition is never exempted
+        # a received condition (declared, or carried by an input) is never exempted, whatever it reads
+        self._inputs = _unique(list(self._declared) + [sp.sympify(c) for c in inputs])
+        self._exempt = set(_unique(list(_interior(x, box)) + [p > 0, sp.Ne(p, 0)] + list(exempt))) - set(self._inputs)
         self._assumptions = dict(assumptions or {})
         self._origin = origin
 
@@ -1099,9 +1129,9 @@ class SymbolicStructure(LocalOperator):
         """The structure of :mod:`errorcalculus.structures` with the parameters fixed first:
         :meth:`errorcalculus.structures.ErrorStructure.from_density` with p and C as NumPy functions (``from_drift``
         for a structure built from a drift, ``image`` of the numeric source for an image), which checks and normalises
-        them. Only the conditions that the module adds itself are not checked here: the interior of the box, and
-        p > 0 (the convention of the drift, ∂ log p; the numeric structure evaluates Γ even where p vanishes, a null
-        set, where the formula refuses). Every other condition — the declared domain, those of the coefficients, of
+        them. Only the conditions that the module adds itself, and that no input carries, are not checked here: the
+        interior of the box, and p > 0 (the convention of the drift, ∂ log p; the numeric structure evaluates Γ even
+        where p vanishes, a null set, where the formula refuses). Every other condition — the declared domain, those of the coefficients, of
         the density, of the maps of an image — must be shown true on the whole box, its members defined there, or
         :class:`~errorcalculus.InputError` (narrow the support instead)."""
         vals = self._values(parameter_values)
@@ -1161,7 +1191,7 @@ class SymbolicStructure(LocalOperator):
         status = "checked"
         for k in range(d):
             comp = ps[k].subs(back, simultaneous=True)
-            r = equal(comp, x[k], domain=self._domain + self._coef_conditions + tuple(cphi))
+            r = _equal(comp, x[k], self._domain + self._coef_conditions + tuple(cphi), strict=False)
             if r is False:
                 raise TransportError(f"inverse is not the inverse of phi: ψ(φ(x)) ≠ x for coordinate {k + 1}")
             if r is None:
@@ -1202,6 +1232,8 @@ class SymbolicStructure(LocalOperator):
         return SymbolicStructure(y, density=pY, diffusion=CY, drift=bY, support=box, parameters=self._params,
                                  domain=[c for c in dom if c is not sp.true], assumptions=A,
                                  origin=("image", self, tuple(ph), tuple(ps)),
+                                 inputs=[c.subs(sub, simultaneous=True) for c in list(self._inputs) + list(cphi)]
+                                 + list(cpsi),
                                  exempt=(sp.sympify(self._p > 0).subs(sub, simultaneous=True),), _token=_FACTORY)
 
     def _map(self, m, x, what):
@@ -1235,7 +1267,7 @@ def structure_from_density(p, c, coords, *, support, parameters=(), domain=()) -
     a = [sp.Rational(1, 2) * sp.Add(*[sp.diff(C[i, j], x[i]) + C[i, j] * sp.diff(pe, x[i]) / pe for i in range(d)])
          for j in range(d)]
     return SymbolicStructure(x, density=Formula(pe, pc, _internal=True), diffusion=C, drift=a, support=support,
-                             parameters=params, declared=domain, domain=tuple(cc),
+                             parameters=params, declared=domain, domain=tuple(cc), inputs=tuple(pc) + tuple(cc),
                              assumptions={"symmetric": "checked", "density_positive": "condition",
                                           "closure_and_boundary": "left to to_numeric"}, _token=_FACTORY)
 
@@ -1283,6 +1315,7 @@ def structure_from_drift(c, a, coord, *, support, parameters=(), domain=()) -> S
         status[name] = _integral_status(integrand, s, lo, hi)
     return SymbolicStructure(x, density=p, diffusion=ce, drift=(ae,), support=support, parameters=params,
                              declared=domain, domain=tuple(cc) + tuple(ac), assumptions=status,
+                             inputs=tuple(cc) + tuple(ac),
                              origin=("drift", ce, ae), _token=_FACTORY)
 
 
@@ -1339,7 +1372,7 @@ def _from_drift_d(c, a, x, support, params, domain):
                              "there): the theorem of the box does not apply")
     p = sp.exp(V)
     return SymbolicStructure(x, density=p, diffusion=C, drift=av, support=support, parameters=params, declared=domain,
-                             domain=tuple(cc) + tuple(ac) + (sp.Ne(det, 0),),
+                             domain=tuple(cc) + tuple(ac) + (sp.Ne(det, 0),), inputs=tuple(cc) + tuple(ac),
                              assumptions={"gradient": "checked", "symmetric": "checked",
                                           "closure_and_boundary": "left to to_numeric"}, _token=_FACTORY)
 
