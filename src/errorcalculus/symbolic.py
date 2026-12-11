@@ -368,8 +368,9 @@ def _decide(c, point):
 
 def _fresh_bound(e, fresh):
     """e with the variables bound by a Sum, a Product or an Integral renamed to fresh symbols (one per bound symbol,
-    shared through ``fresh`` by the members of a condition), nothing evaluated; the bounds of a limit keep their
-    symbols, which belong to the enclosing scope (internal)."""
+    shared through ``fresh`` by the members of a condition), nothing evaluated, each in its scope: the body and, in the
+    bounds of a limit, the variables of the limits outside it (written after it); the other symbols of the bounds
+    belong to the enclosing scope and stay (internal)."""
     if not getattr(e, "args", ()):
         return e
     args = tuple(_fresh_bound(a, fresh) for a in e.args)
@@ -377,7 +378,11 @@ def _fresh_bound(e, fresh):
         if isinstance(e, sp.concrete.expr_with_limits.ExprWithLimits):
             body, limits = args[0], args[1:]
             ren = {lim[0]: fresh.setdefault(lim[0], sp.Dummy(lim[0].name, **lim[0].assumptions0)) for lim in limits}
-            return e.func(body.xreplace(ren), *[sp.Tuple(ren[lim[0]], *lim[1:]) for lim in limits])
+            out = []
+            for k, lim in enumerate(limits):
+                outer = {lm[0]: ren[lm[0]] for lm in limits[k + 1:]}
+                out.append(sp.Tuple(ren[lim[0]], *[b.xreplace(outer) for b in lim[1:]]))
+            return e.func(body.xreplace(ren), *out)
         return e if args == e.args else e.func(*args)
 
 
@@ -1088,9 +1093,25 @@ def _rel_shown(rel, d):
     return False
 
 
+def _defined_on_box(c, x, box, vals=None):
+    """Every relation of the condition c has both members shown defined, real and finite on the open box (internal),
+    read on the condition as received."""
+    if c in (sp.true, sp.false):
+        return True
+    if isinstance(c, (sp.And, sp.Or, sp.Not)):
+        return all(_defined_on_box(a, x, box, vals) for a in c.args)
+    if not isinstance(c, sp.core.relational.Relational):
+        return False
+    for m in (c.lhs, c.rhs):
+        dc = _definition_conditions(m)
+        if dc is None or not all(_shown_on_box(sp.sympify(cc), x, box, vals) for cc in dc):
+            return False
+    return True
+
+
 def _shown_on_box(c, x, box, vals=None):
     """The condition c is shown true on the whole open box (internal): a conjunction member by member, a disjunction by
-    one of its members; a relation, and the conditions of the trees of its two members, by writing each coordinate as
+    one of its members once every member is shown defined on the box; a relation, and the conditions of the trees of its two members, by writing each coordinate as
     (lo + hi·u)/(1 + u) (finite side), lo + u or hi − u (half-line), u > 0 — or, with the other variants, each
     coordinate with a finite lower bound as lo + u, or with a finite upper bound as hi − u. ``vals``: values of the
     parameters, substituted only after the definition of the members has been read on the condition as received."""
@@ -1099,7 +1120,8 @@ def _shown_on_box(c, x, box, vals=None):
     if isinstance(c, sp.And):
         return all(_shown_on_box(a, x, box, vals) for a in c.args)
     if isinstance(c, sp.Or):
-        return any(_shown_on_box(a, x, box, vals) for a in c.args)
+        return (all(_defined_on_box(a, x, box, vals) for a in c.args)
+                and any(_shown_on_box(a, x, box, vals) for a in c.args))
     if isinstance(c, sp.Not) and isinstance(c.args[0], sp.core.relational.Relational):
         return _shown_on_box(c.args[0].negated, x, box, vals)     # not (a = b) is a ≠ b, not (a < b) is a ≥ b, …
     if not isinstance(c, sp.core.relational.Relational):
