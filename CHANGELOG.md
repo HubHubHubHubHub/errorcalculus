@@ -143,8 +143,9 @@ bit for bit, with the default arguments.
   themselves round upward and never underflow to 0. A product keeps the product of the uncertainties of its two
   factors (two computed zeros no longer make an exact zero); a quotient whose denominator may be wrong by as much as
   its value (cosh² overflowing under 1/cosh²), and a library function, a power, `hypot` or `atan2` of a term whose
-  value or bound is not finite, get an infinite bound; and a compared component whose bound is not finite resolves
-  nothing: the point is refused even when the values on the two sides agree (two branches of 1e308·tanh(356 ± x) both
+  value or bound is not finite, get an infinite bound; a coefficient of value 0 adds no term to the value of a jet,
+  whatever its bound (0 times an overflowing square is not NaN); and a compared component whose value or bound is not
+  finite resolves nothing: the point is refused even when the values on the two sides agree (two branches of 1e308·tanh(356 ± x) both
   had a zero derivative, and were accepted). The bounds of the outer products are computed by broadcasting.
   A jump found between two nodes is kept only if, after the halvings, its last gap stays above sixteen times the
   rounding of the last interval and above 10⁻⁶ of the span of f; the limit is written in the guarantees.

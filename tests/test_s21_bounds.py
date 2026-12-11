@@ -20,15 +20,23 @@ TINY = mp.mpf(2) ** -1075
 O = st.ornstein_uhlenbeck()
 
 
+BIG = mp.mpf(np.finfo(float).max)
+
+
 def _covered(j, want):
-    """Each finite component of the jet j (any shape) is within 2⁶ times its bound of the exact value (or within half
-    the smallest subnormal of it), or its bound is not finite."""
+    """Each component of the jet j (any shape) is within 2⁶ times its bound of the exact value (or within half the
+    smallest subnormal of it), or its bound is not finite (a tie refuses it); a component computed not finite has an
+    exact value beyond the floats, or a bound not finite."""
     for got, err, w in zip((j.x, j.g, j.h), j.e, want):
         got = np.ravel(np.asarray(got, dtype=float))
         err = np.ravel(np.asarray(err, dtype=float))
         w = np.ravel(np.asarray(w, dtype=object))
         for g, e, x in zip(got, err, w):
-            if not math.isfinite(g) or not math.isfinite(e):
+            if not math.isfinite(e):
+                continue
+            if not math.isfinite(g):
+                if abs(x) <= BIG:
+                    return False, (float(g), float(e), mp.nstr(x, 17))
                 continue
             gap = abs(mp.mpf(float(g)) - x)
             if not (gap <= mp.mpf(float(e)) * U * 64 or gap <= TINY):
@@ -157,6 +165,36 @@ def test_the_bound_of_a_function_of_a_difference_in_dimension_two_covers_the_ora
     v = C * A * A * f2
     ok, why = _covered(j, (C * f, [C * A * f1, -C * A * f1], [[v, -v], [-v, v]]))
     assert ok, why
+
+
+# --- P.1 bis, P.3 bis: a computed zero coefficient adds no term to the value of a jet ----------------------------------
+def test_a_computed_zero_coefficient_does_not_make_the_hessian_nan():
+    with np.errstate(all="ignore"):
+        j, _ = _ties._run(lambda x: np.arctan2(1e-200 + 1e200 * x, 1e200), (0.0,), 1.0)
+    assert math.isfinite(j.h)
+
+
+def test_a_kink_next_to_an_underflowed_coefficient_is_refused():
+    def f(x):
+        return np.arctan2(1e-200 + 1e200 * x, 1e200) + (x * x if x >= 0 else -x * x)
+
+    with pytest.raises(NonDifferentiableError):
+        O.local_bias(f, at=0.0)
+
+
+def test_a_kink_next_to_an_underflowed_coefficient_is_refused_on_a_product():
+    P = st.product(st.ornstein_uhlenbeck(), st.ornstein_uhlenbeck())
+
+    def f(x, y):
+        return np.arctan2(1e-200 + 1e200 * x, 1e200) + (x * x if x >= 0 else -x * x) + y
+
+    with pytest.raises(NonDifferentiableError):
+        P.local_bias(f, at=(0.0, 0.0))
+
+
+def test_the_bound_of_a_product_keeps_the_product_of_the_uncertainties():
+    # _eprod(c, ec, P, eP) with c = P = 0 computed: ec·eP·u
+    assert _ties._eprod(0.0, 1.0, 0.0, 1.0) == 2.0 ** -53
 
 
 # --- what must stay accepted ------------------------------------------------------------------------------------------

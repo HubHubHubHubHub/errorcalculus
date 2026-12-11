@@ -324,9 +324,9 @@ The edge cases found by reviews are kept as tests: `tests/test_review_replays.py
   derivative computed by its own formula, see the changelog of 0.3): the pieces that meet the point along other
   directions are not examined; a kink smaller than the rounding of the jets (after a cancellation of much larger
   terms, as 1e15·x − 1e15·x + |x|) is not seen; the error that a third derivative would carry into the Hessian is not
-  followed; a function that does not run on these jets is not checked there. A component whose bound is not finite
-  (an intermediate that overflows, a denominator that its own error may reach) resolves nothing, and the point is
-  refused even when the two sides agree; since the bound is counted in units of rounding, it overflows for components
+  followed; a function that does not run on these jets is not checked there. A component whose value or bound is not
+  finite (an intermediate that overflows, a denominator that its own error may reach) resolves nothing, and the point
+  is refused even when the two sides agree; since the bound is counted in units of rounding, it overflows for components
   or intermediates beyond about 10³⁰⁶, so that a smooth function written by branches at such scales is refused at a
   tie.
 - **Layer 3: cost.** The pointwise Γ and local bias run the function once more on jets when it compares a quantity

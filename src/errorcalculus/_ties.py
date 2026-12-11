@@ -17,8 +17,9 @@ upward (a non-zero bound never underflows to 0); a product keeps the product of 
 zeros do not make an exact one); a term that is not resolved (its value or its bound not finite, or a denominator whose
 error may reach its value, as cosh² overflowing under 1/cosh²) makes every bound computed from it infinite, except
 through an exact zero; the error a third derivative would carry into the Hessian is not followed. A value never sets
-the tolerance of a derivative, nor one component that of another; a compared component whose bound is not finite
-resolves nothing, and the point is refused even when its values agree (so a function written by branches at scales
+the tolerance of a derivative, nor one component that of another, and a coefficient of value 0 adds no term to the
+value of a jet, whatever its bound; a compared component whose value or bound is not finite resolves nothing, and the
+point is refused even when its values agree (so a function written by branches at scales
 beyond about 1e306, where the bounds overflow, is refused at a tie). The two sides are compared first; a run at the
 point that these jets cannot follow refuses the point (its branch is not checked). Limit: a kink smaller than the rounding of the jets
 (after a cancellation of much larger terms, as 1e15·x − 1e15·x + |x|) is not seen. Otherwise the function is not shown differentiable there at that order:
@@ -72,9 +73,9 @@ def _mul(a, b):
 
 
 def _eprod(c, ec, P, eP):
-    """The running bound of c·P (c a scalar of bound ec, P of bound eP): |c|eP + ec|P| + |cP|, and the floor of an
-    underflow where both factors are non-zero (a factor exactly 0 gives an exact 0); an exact zero c (value and bound 0)
-    gives 0, whatever P, so that 0 times an overflowing square is not NaN (internal)."""
+    """The running bound of c·P (c a scalar of bound ec, P of bound eP): |c|eP + ec|P| + ec·eP·u + |cP|, and the floor
+    of an underflow where both factors are non-zero (a factor exactly 0 gives an exact 0); an exact zero c (value and
+    bound 0) gives 0, whatever P, so that 0 times an overflowing square is not NaN (internal)."""
     if c == 0.0 and ec == 0.0:
         return 0.0 if isinstance(P, float) else np.zeros(np.shape(P))
     if isinstance(P, float):
@@ -299,7 +300,7 @@ class _J:
             return _J(f, g, h, False, self.r, (ef, g, h) if self.r.track else None)
         d = self.r.d
         g = f1 * self.g
-        h = f1 * self.h + (0.0 if f2 == 0.0 and e2 == 0.0 else f2 * _outer(self.g, self.g, d))   # exact 0: no term
+        h = f1 * self.h + (0.0 if f2 == 0.0 else f2 * _outer(self.g, self.g, d))   # P.1 bis: a value 0 adds no term
         e = None
         if self.r.track:
             _, eg, eh = self.e
@@ -320,14 +321,15 @@ class _J:
         (f, ef), (fx, efx), (fy, efy), (fxx, exx), (fxy, exy), (fyy, eyy) = (_vb(t) for t in (f, fx, fy, fxx, fxy, fyy))
         g, h = self._zero()
         d = self.r.d
-        z = lambda c, ec: c == 0.0 and ec == 0.0              # an exact zero adds no term (0·g², g² overflowing)
+        # P.1 bis: a coefficient of value 0 adds no term to the value (0·g², g² overflowing, is not NaN), whatever its
+        # bound; its uncertainty is carried by the bound below
         if self.dep:
             g = g + fx * self.g
-            h = h + fx * self.h + (0.0 if z(fxx, exx) else fxx * _outer(self.g, self.g, d))
+            h = h + fx * self.h + (0.0 if fxx == 0.0 else fxx * _outer(self.g, self.g, d))
         if o.dep:
             g = g + fy * o.g
-            h = h + fy * o.h + (0.0 if z(fyy, eyy) else fyy * _outer(o.g, o.g, d))
-        if self.dep and o.dep and not z(fxy, exy):
+            h = h + fy * o.h + (0.0 if fyy == 0.0 else fyy * _outer(o.g, o.g, d))
+        if self.dep and o.dep and fxy != 0.0:
             h = h + fxy * (_outer(self.g, o.g, d) + _outer(o.g, self.g, d))
         e = None
         if self.r.track:
@@ -587,8 +589,8 @@ def check(f, x, order) -> None:
             for attr, k, what in attrs:
                 vals = [float(getattr(j, attr)) for j in runs]
                 errs = [float(j.e[k]) for j in runs]
-                if not all(math.isfinite(c) for c in vals):           # a component not finite is not compared
-                    continue
+                if not all(math.isfinite(c) for c in vals):           # P.3 bis: a value not finite resolves nothing
+                    return what, False
                 for c, ec in zip(vals[1:], errs[1:]):
                     bound = _ETOL * ec + _ETOL * errs[0]
                     finite = math.isfinite(ec) and math.isfinite(errs[0]) and math.isfinite(bound)
@@ -598,15 +600,15 @@ def check(f, x, order) -> None:
         for attr, k, what in attrs:
             vals = [np.ravel(np.asarray(getattr(j, attr), dtype=float)) for j in runs]
             errs = [np.ravel(np.asarray(j.e[k], dtype=float)) for j in runs]
-            ok = np.logical_and.reduce([np.isfinite(c) for c in vals])     # a component not finite is not compared
+            ok = np.logical_and.reduce([np.isfinite(c) for c in vals])     # P.3 bis: a value not finite: refused
             for c, ec in zip(vals[1:], errs[1:]):
                 with np.errstate(all="ignore"):
                     gap = np.abs(c - vals[0])
                     bound = _ETOL * ec + _ETOL * errs[0]                  # scaled first: the sum alone may overflow
                 finite = np.isfinite(ec) & np.isfinite(errs[0]) & np.isfinite(bound)
-                bad = ok & (~finite | (gap > bound))      # P.3: a bound not finite resolves nothing, equal values too
+                bad = ~ok | ~finite | (gap > bound)       # P.3: a bound not finite resolves nothing, equal values too
                 if np.any(bad):
-                    return what, bool(np.all(finite[bad]))
+                    return what, bool(np.all(finite[bad] & ok[bad]))
         return None
 
     def refuse(found, where):
