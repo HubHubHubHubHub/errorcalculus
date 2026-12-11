@@ -8,8 +8,9 @@ the other side, and once more at the point itself with every tie decided as the 
 ordinary run takes there). The three jets must agree at the order asked (1: value and gradient; 2: and the Hessian),
 component by component, within 2⁶ times a running bound of their rounding (first order, followed operation by operation:
 the rounding of each result, and the errors of the operands carried by the partial derivatives of the operation; a
-library function is taken correct to two ulps, every rounding may also lose 2⁻¹⁰⁷⁴ to an underflow, and the error
-its third derivative would carry into the Hessian is not followed). A value never sets the tolerance of a derivative, nor one component that of another; a component whose bound
+library function and its derivatives are taken correct to two ulps, every rounding that may underflow (a product of
+non-zero factors, a value or a derivative of a function) may also lose 2⁻¹⁰⁷⁴, a factor exactly 0 gives an exact 0,
+and the error a third derivative would carry into the Hessian is not followed). A value never sets the tolerance of a derivative, nor one component that of another; a component whose bound
 is not finite agrees only when its values are equal. The two sides are compared first; a run at the point that these
 jets cannot follow refuses the point (its branch is not checked). Limit: a kink smaller than the rounding of the jets
 (after a cancellation of much larger terms, as 1e15·x − 1e15·x + |x|) is not seen. Otherwise the function is not shown differentiable there at that order:
@@ -64,20 +65,22 @@ def _mul(a, b):
 
 def _eprod(c, ec, P, eP):
     """The running bound of c·P (c a scalar of bound ec, P of bound eP): |c|eP + ec|P| + |cP|, and the floor of an
-    underflow (internal)."""
+    underflow where both factors are non-zero (a factor exactly 0 gives an exact 0) (internal)."""
     if isinstance(P, float):
-        return _mul(abs(c), eP) + _mul(ec, abs(P)) + abs(c * P) + _FLOOR
+        return _mul(abs(c), eP) + _mul(ec, abs(P)) + abs(c * P) + (_FLOOR if c != 0.0 and P != 0.0 else 0.0)
     with np.errstate(all="ignore"):
-        return _mul(abs(c), eP) + _mul(ec, np.abs(P)) + np.abs(c * P) + _FLOOR
+        return (_mul(abs(c), eP) + _mul(ec, np.abs(P)) + np.abs(c * P)
+                + (np.where(P != 0.0, _FLOOR, 0.0) if c != 0.0 else 0.0))
 
 
 def _eouter(p, ep, q, eq, d):
     """The running bound of the outer product of p and q (internal)."""
     if d == 1:
-        return _mul(ep, abs(q)) + _mul(abs(p), eq) + abs(p * q) + _FLOOR
+        return _mul(ep, abs(q)) + _mul(abs(p), eq) + abs(p * q) + (_FLOOR if p != 0.0 and q != 0.0 else 0.0)
     with np.errstate(all="ignore"):
-        return (_nn(_outer(ep, np.abs(q), d)) + _nn(_outer(np.abs(p), eq, d)) + np.abs(_outer(p, q, d))
-                + _FLOOR)
+        pq = _outer(p, q, d)
+        return (_nn(_outer(ep, np.abs(q), d)) + _nn(_outer(np.abs(p), eq, d)) + np.abs(pq)
+                + np.where(pq != 0.0, _FLOOR, 0.0))
 
 
 class _J:
@@ -120,17 +123,18 @@ class _J:
         e = None
         if self.r.track:
             ex, eg, eh = self.e
-            e1 = _mul(abs(f2), ex) + 2.0 * abs(f1)                    # f′ read at x̃, and its own rounding
-            e2 = 2.0 * abs(f2)
+            e1 = _mul(abs(f2), ex) + 2.0 * abs(f1) + _FLOOR           # f′ read at x̃, and its own rounding
+            e2 = 2.0 * abs(f2) + _FLOOR
             gg, egg = _outer(self.g, self.g, d), _eouter(self.g, eg, self.g, eg, d)
             e = (_mul(abs(f1), ex) + 2.0 * abs(f) + _FLOOR,
                  _eprod(f1, e1, self.g, eg) + abs(g),
                  _eprod(f1, e1, self.h, eh) + _eprod(f2, e2, gg, egg) + abs(h))
         return _J(f, g, h, True, self.r, e)
 
-    def _bin(self, o, f, fx, fy, fxx, fxy, fyy, efx=None, efy=None, ef=None):
+    def _bin(self, o, f, fx, fy, fxx, fxy, fyy, efx=None, efy=None, ef=None, exact2=False):
         """f(self, o) from its partial derivatives at the point; efx, efy: bounds of fx, fy (default: carried by the
-        second partials, plus two roundings); ef: the own rounding of f (default two)."""
+        second partials, plus two roundings and the floor of an underflow); ef: the own rounding of f, floor included
+        (default two roundings and the floor); exact2: the second partials are exact constants."""
         g, h = self._zero()
         d = self.r.d
         if self.dep:
@@ -144,36 +148,38 @@ class _J:
         e = None
         if self.r.track:
             (ax, ag, ah), (bx, bg, bh) = self.e, o.e
-            efx = _mul(abs(fxx), ax) + _mul(abs(fxy), bx) + 2.0 * abs(fx) if efx is None else efx
-            efy = _mul(abs(fxy), ax) + _mul(abs(fyy), bx) + 2.0 * abs(fy) if efy is None else efy
-            ex = _mul(abs(fx), ax) + _mul(abs(fy), bx) + (2.0 * abs(f) if ef is None else ef) + _FLOOR
+            efx = _mul(abs(fxx), ax) + _mul(abs(fxy), bx) + 2.0 * abs(fx) + _FLOOR if efx is None else efx
+            efy = _mul(abs(fxy), ax) + _mul(abs(fyy), bx) + 2.0 * abs(fy) + _FLOOR if efy is None else efy
+            ex = _mul(abs(fx), ax) + _mul(abs(fy), bx) + (2.0 * abs(f) + _FLOOR if ef is None else ef)
+            exx, exy, eyy = (0.0, 0.0, 0.0) if exact2 else (2.0 * abs(fxx) + _FLOOR, 2.0 * abs(fxy) + _FLOOR,
+                                                             2.0 * abs(fyy) + _FLOOR)
             eg, eh = self._zero()
             if self.dep:
                 eg = eg + _eprod(fx, efx, self.g, ag)
-                eh = eh + _eprod(fx, efx, self.h, ah) + _eprod(fxx, 2.0 * abs(fxx), _outer(self.g, self.g, d),
+                eh = eh + _eprod(fx, efx, self.h, ah) + _eprod(fxx, exx, _outer(self.g, self.g, d),
                                                                _eouter(self.g, ag, self.g, ag, d))
             if o.dep:
                 eg = eg + _eprod(fy, efy, o.g, bg)
-                eh = eh + _eprod(fy, efy, o.h, bh) + _eprod(fyy, 2.0 * abs(fyy), _outer(o.g, o.g, d),
+                eh = eh + _eprod(fy, efy, o.h, bh) + _eprod(fyy, eyy, _outer(o.g, o.g, d),
                                                             _eouter(o.g, bg, o.g, bg, d))
             if self.dep and o.dep:
                 cross = _outer(self.g, o.g, d) + _outer(o.g, self.g, d)
                 ecross = _eouter(self.g, ag, o.g, bg, d) + _eouter(o.g, bg, self.g, ag, d) + np.abs(cross)
-                eh = eh + _eprod(fxy, 2.0 * abs(fxy), cross, ecross)
+                eh = eh + _eprod(fxy, exy, cross, ecross)
             e = (ex, eg + abs(g), eh + abs(h))
         return _J(f, g, h, self.dep or o.dep, self.r, e)
 
     def __add__(self, o):
         o = self._lift(o)
-        f = self.x + o.x
-        return self._bin(o, f, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, abs(f))
+        f = self.x + o.x                                    # a sum is exact when it underflows: no floor
+        return self._bin(o, f, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, abs(f), True)
 
     __radd__ = __add__
 
     def __sub__(self, o):
         o = self._lift(o)
         f = self.x - o.x
-        return self._bin(o, f, 1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, abs(f))
+        return self._bin(o, f, 1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, abs(f), True)
 
     def __rsub__(self, o):
         return self._lift(o) - self
@@ -189,7 +195,8 @@ class _J:
         f = self.x * o.x
         if not self.r.track:
             return self._bin(o, f, o.x, self.x, 0.0, 1.0, 0.0)
-        return self._bin(o, f, o.x, self.x, 0.0, 1.0, 0.0, o.e[0], self.e[0], abs(f))
+        own = abs(f) + (_FLOOR if self.x != 0.0 and o.x != 0.0 else 0.0)     # a factor exactly 0: an exact 0
+        return self._bin(o, f, o.x, self.x, 0.0, 1.0, 0.0, o.e[0], self.e[0], own, True)
 
     __rmul__ = __mul__
 
