@@ -254,6 +254,32 @@ def _received(c, what):
     return [_exact(sp.sympify(e)) for e in extra] + [_exact(raw)]
 
 
+def _unknown_member(c) -> bool:
+    """A relation of c has a member with no known rule of definition (internal)."""
+    return any(_definition_conditions(m) is None for node in sp.preorder_traversal(c)
+               if isinstance(node, sp.core.relational.Relational) for m in (node.lhs, node.rhs))
+
+
+def _transport(c, sub):
+    """The condition c with the symbols of ``sub`` replaced (internal): a condition kept as received (a member of
+    unknown definition) keeps its structure, not evaluated (0·cot x is not cancelled); the others by subs."""
+    if _unknown_member(c):
+        with sp.evaluate(False):
+            return c.xreplace(sub)
+    return c.subs(sub, simultaneous=True)
+
+
+def _show(c) -> str:
+    """c as text for a message, even where printing evaluates a pole (cot(0)) (internal)."""
+    try:
+        return str(c)
+    except Exception:  # noqa: BLE001 — the printer evaluates a node
+        try:
+            return sp.srepr(c)
+        except Exception:  # noqa: BLE001
+            return "a condition that cannot be printed"
+
+
 def _symbols(coords, what, *, allow_one=True):
     """A tuple of real SymPy symbols (names give real symbols) (internal). Other assumptions of a symbol (positive,
     integer…) are kept and checked on each value given to it."""
@@ -342,7 +368,7 @@ def _holds(conditions, point):
     for c in conditions:
         r = _decide(c, point)
         if r is None:
-            raise DomainError(f"the condition {c} cannot be decided at the point")
+            raise DomainError(f"the condition {_show(c)} cannot be decided at the point")
         if not r:
             return False
     return True
@@ -491,7 +517,7 @@ class Formula:
         return out
 
     def _failed(self, point):
-        return " ; ".join(str(c) for c in self._conditions if _decide(c, point) is not True)
+        return " ; ".join(_show(c) for c in self._conditions if _decide(c, point) is not True)
 
 
 def _formula_of(f, coords, parameters, what):
@@ -1254,7 +1280,7 @@ class SymbolicStructure(LocalOperator):
             if any(e.has(sp.nan, sp.zoo) or isinstance(e, sp.AccumBounds) for e in ends):
                 raise StructureError("the support of this image is not computed: the images of the ends are not defined")
             box[k] = (sp.Min(*ends), sp.Max(*ends))
-        dom = [c.subs(sub, simultaneous=True) for c in self._domain + self._coef_conditions + tuple(cphi)]
+        dom = [_transport(c, sub) for c in self._domain + self._coef_conditions + tuple(cphi)]
         dom += list(cpsi) + [sp.Ne(det, 0)]
         A = {k: v for k, v in self._assumptions.items() if k in ("symmetric", "density_positive", "closure_and_boundary")}
         A["inverse"] = status
@@ -1269,7 +1295,7 @@ class SymbolicStructure(LocalOperator):
         return SymbolicStructure(y, density=pY, diffusion=CY, drift=bY, support=box, parameters=self._params,
                                  domain=[c for c in dom if c is not sp.true], assumptions=A,
                                  origin=("image", self, tuple(ph), tuple(ps)),
-                                 inputs=[c.subs(sub, simultaneous=True) for c in list(self._inputs) + list(cphi)]
+                                 inputs=[_transport(c, sub) for c in list(self._inputs) + list(cphi)]
                                  + list(cpsi),
                                  exempt=(sp.sympify(self._p > 0).subs(sub, simultaneous=True),), _token=_FACTORY)
 
