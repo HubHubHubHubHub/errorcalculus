@@ -334,25 +334,26 @@ _REL = {sp.StrictGreaterThan: lambda s: s > 0, sp.GreaterThan: lambda s: s >= 0,
 def _decide(c, point):
     """True, False or None (undecided) for the condition c at the exact point, from signs that SymPy establishes
     (internal)."""
-    if isinstance(c, (sp.And, sp.Or)):
-        rs = [_decide(a, point) for a in c.args]
-        if isinstance(c, sp.Or):
-            return True if True in rs else (False if all(r is False for r in rs) else None)
-        return False if False in rs else (True if all(r is True for r in rs) else None)
-    if isinstance(c, sp.Not):
-        r = _decide(c.args[0], point)
-        return None if r is None else not r
-    if isinstance(c, sp.Implies):                     # a ⇒ b is (not a) or b, read from the decisions of a and b
-        ra, rb = _decide(c.args[0], point), _decide(c.args[1], point)
-        return True if (ra is False or rb is True) else (False if (ra is True and rb is False) else None)
-    if isinstance(c, (sp.Xor, sp.Equivalent)):
+    # A connector is decided only when every member is: a member left undecided (undefined at the point, or of a sign
+    # SymPy does not establish) leaves the whole condition undecided, whatever the other members say (no short circuit).
+    if isinstance(c, (sp.And, sp.Or, sp.Not, sp.Implies, sp.Xor, sp.Equivalent)):
         rs = [_decide(a, point) for a in c.args]
         if None in rs:
             return None
+        if isinstance(c, sp.Or):
+            return any(rs)
+        if isinstance(c, sp.And):
+            return all(rs)
+        if isinstance(c, sp.Not):
+            return not rs[0]
+        if isinstance(c, sp.Implies):                 # a ⇒ b is (not a) or b
+            return (not rs[0]) or rs[1]
         return (sum(rs) % 2 == 1) if isinstance(c, sp.Xor) else (len(set(rs)) == 1)
     if isinstance(c, sp.core.relational.Relational):
-        # xreplace, not subs(simultaneous=True): the latter turns 0·cot(x) into 0 before x is replaced, hiding a pole
-        members = [m.xreplace(point) for m in (c.lhs, c.rhs)]
+        # xreplace, not subs(simultaneous=True): the latter turns 0·cot(x) into 0 before x is replaced, hiding a pole;
+        # the bound variables (of a Sum, an Integral) are first renamed to fresh symbols, so the point does not reach them
+        fresh = {}
+        members = [_fresh_bound(m, fresh).xreplace(point) for m in (c.lhs, c.rhs)]
         if any(not _real_finite(m) for m in members):
             return None
         s = _sign(members[0] - members[1])
@@ -363,6 +364,21 @@ def _decide(c, point):
     if r is sp.false or r is False:
         return False
     return None
+
+
+def _fresh_bound(e, fresh):
+    """e with the variables bound by a Sum, a Product or an Integral renamed to fresh symbols (one per bound symbol,
+    shared through ``fresh`` by the members of a condition), nothing evaluated; the bounds of a limit keep their
+    symbols, which belong to the enclosing scope (internal)."""
+    if not getattr(e, "args", ()):
+        return e
+    args = tuple(_fresh_bound(a, fresh) for a in e.args)
+    with sp.evaluate(False):
+        if isinstance(e, sp.concrete.expr_with_limits.ExprWithLimits):
+            body, limits = args[0], args[1:]
+            ren = {lim[0]: fresh.setdefault(lim[0], sp.Dummy(lim[0].name, **lim[0].assumptions0)) for lim in limits}
+            return e.func(body.xreplace(ren), *[sp.Tuple(ren[lim[0]], *lim[1:]) for lim in limits])
+        return e if args == e.args else e.func(*args)
 
 
 def _real_finite(v):

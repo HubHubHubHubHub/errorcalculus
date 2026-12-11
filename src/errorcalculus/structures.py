@@ -1190,11 +1190,11 @@ class ErrorStructure:
 
         ``method``: "auto" (= "quadrature") or "sampling" (the mean of ½ c f′ g′ over exact draws of the law, its
         ``error`` the standard error, its status "sampled": an estimate, not a check). ``budget``: the largest number
-        of nodes of the rule and its check together (quadrature, with n + n/2 ≤ budget) or the number of draws
-        (sampling, default 10 000); ``seed``: sampling only. ``nodes`` and ``budget`` exclude each other."""
+        of calls of f and g together (quadrature: the rule and its check, one call of f per node and one of g when g is
+        given, and the calls that look for a jump between nodes) or the number of draws (sampling, default 10 000); ``seed``: sampling only. ``nodes`` and ``budget`` exclude each other."""
         cf = _Calls(f)
         cg = None if g is None else _Calls(g, "g")
-        half = budget is not None and g is f and method != "sampling" and not isinstance(budget, bool) and \
+        half = budget is not None and g is not None and method != "sampling" and not isinstance(budget, bool) and \
             isinstance(budget, numbers.Integral) and budget >= 1
         mode, nodes, N = _energy_args(method, max(1, budget // 2) if half else budget, seed, nodes)
         if mode == "sampling":
@@ -1207,13 +1207,13 @@ class ErrorStructure:
         xn, wn, xh, wh, method, bad = self._rules(nodes, ks)
         probes = 0 if self._null else 4 * len(ks) * (1 if cg is None else 2)   # the values on both sides of each kink
         if budget is not None:
-            k = 2 if g is f else 1                        # f given twice: two calls of f per node
+            k = 1 if g is None else 2                     # a bilinear energy: a call of f and one of g per node
             while k * (xn.size + xh.size) + probes > budget and not ks and nodes > 4:
                 nodes -= 2
                 xn, wn, xh, wh, method, bad = self._rules(nodes, ks)
             if k * (xn.size + xh.size) + probes > budget:
                 raise InputError(f"budget {budget} is too small: the rule and its check need "
-                                 f"{k * (xn.size + xh.size) + probes} calls of f"
+                                 f"{k * (xn.size + xh.size) + probes} calls of f" + ("" if g is None else " and g")
                                  + (" (the composite rule between the kinks, and the values beside them)" if ks
                                     else ""))
         vals, jn = [], None
@@ -1457,11 +1457,15 @@ class ErrorStructure:
     def _unexplained(self, f, X, jet, skip=(), limit=None):
         """A change of f between two neighbouring nodes that its derivatives at the nodes do not account for — a jump
         of f, or a layer thinner than the rule — as (u, v, change, x) or None (internal). On [u, v] of width w, the gap
-        f(v) − f(u) − w(f′(u) + f′(v))/2 of the trapezoid is, for a smooth f, w³|f‴|/12 ≈ w²|f″(v) − f″(u)|/12; it is a
-        candidate when it exceeds 12 times that, 1e-6 of the range of f at the nodes and 2¹⁰ ulps of the values and of
-        the points (no call of f; a smaller jump is not looked for); it is kept when one half of [u, v] keeps at least
-        half of it at the midpoint (a resolved smooth gap drops to an eighth). x: the point found by up to 60 halvings
-        towards the larger half gap (None when ``limit``, the largest count of calls of f, stops the search before a
+        f(v) − f(u) − w(f′(u) + f′(v))/2 of the trapezoid is, for a smooth f, w³|f‴|/12 ≈ w²|f″(v) − f″(u)|/12, and the
+        gap of the corrected trapezoid (the same minus w²(f″(u) − f″(v))/12, exact on cubics) is of a higher order. The
+        interval is a candidate when the first gap exceeds 12 times that prediction, or else when the second exceeds
+        half of the correction w²|f″(u) − f″(v)|/12 (the correction does not account for the change), the gap t so
+        chosen exceeding 1e-6 of the range of f at the nodes and 2¹⁰ ulps of the values and of the points (no call of f;
+        a smaller jump is not looked for); it is kept when one half of [u, v] keeps at least t/2 of the same gap at the
+        midpoint (a resolved smooth gap drops to an eighth for the trapezoid, to a thirty-second for the corrected one).
+        A heuristic: a jump can still hide where both gaps stay within these margins. x: the point found by up to 60
+        halvings towards the larger half gap (None when ``limit``, the largest count of calls of f, stops the search before a
         candidate is decided: then the candidate is reported, undecided). Intervals that contain a point of ``skip``
         (declared kinks, whose jumps of f are measured there) are not searched."""
         f0, d1, h2 = (np.asarray(t, dtype=float) for t in jet)
@@ -1474,6 +1478,9 @@ class ErrorStructure:
         def gap(fu, du, fv, dv, w):
             return abs(fv - fu - 0.5 * (du + dv) * w)
 
+        def gapc(fu, du, hu, fv, dv, hv, w):                     # Hermite: minus w²(f″(u) − f″(v))/12
+            return abs(fv - fu - 0.5 * (du + dv) * w - w * w * (hu - hv) / 6.0)
+
         def rnd(fu, du, fv, dv, w, at):
             # the values, the trapezoid, and the rounding of the points themselves (an ulp of x times f′)
             return _KINK_ROUND * _U * (abs(fu) + abs(fv) + (abs(du) + abs(dv)) * (w + at)) + _U * scale
@@ -1485,30 +1492,39 @@ class ErrorStructure:
             w = v - u
             fu, du, fv, dv = float(f0[i]), float(d1[i]), float(f0[i + 1]), float(d1[i + 1])
             g = gap(fu, du, fv, dv, w)
-            allowed = 2.0 * w * w * abs(float(h2[i + 1]) - float(h2[i]))   # 12 × w²|f″(v) − f″(u)|/12, f″ = 2·h2
-            if not (g > allowed and g > 1e-6 * span and g > 16.0 * rnd(fu, du, fv, dv, w, max(abs(u), abs(v)))):
+            hu, hv = float(h2[i]), float(h2[i + 1])
+            allowed = 2.0 * w * w * abs(hv - hu)                  # 12 × w²|f″(v) − f″(u)|/12, f″ = 2·h2
+            gc = gapc(fu, du, hu, fv, dv, hv, w)
+            r = 16.0 * (rnd(fu, du, fv, dv, w, max(abs(u), abs(v))) + _KINK_ROUND * _U * w * w * (abs(hu) + abs(hv)))
+            if g > allowed and g > 1e-6 * span and g > r:
+                pick, t = (lambda a, b, c, d, e, f_, ww: gap(a, b, d, e, ww)), g     # the trapezoid
+            elif gc > w * w * abs(hu - hv) / 12.0 and gc > 1e-6 * span and gc > r:
+                pick, t = gapc, gc                                # the corrected trapezoid: more than half its correction
+            else:
                 continue
             if limit is not None and f.n >= limit:
                 return u, v, fv - fu, None
             m = 0.5 * (u + v)
             try:
-                fm, dm, _ = _jet(f, m)
+                fm, dm, hm = _jet(f, m)
             except _UNDEFINED:
                 return u, v, fv - fu, m
-            if max(gap(fu, du, fm, dm, m - u), gap(fm, dm, fv, dv, v - m)) < 0.5 * g:
+            hm = float(hm)
+            if max(pick(fu, du, hu, fm, dm, hm, m - u), pick(fm, dm, hm, fv, dv, hv, v - m)) < 0.5 * t:
                 continue
             for _ in range(60):
                 m = 0.5 * (u + v)
                 if not u < m < v or (limit is not None and f.n >= limit):
                     break
                 try:
-                    fm, dm, _ = _jet(f, m)
+                    fm, dm, hm = _jet(f, m)
                 except _UNDEFINED:
                     break
-                if gap(fu, du, fm, dm, m - u) >= gap(fm, dm, fv, dv, v - m):
-                    v, fv, dv = m, fm, dm
+                hm = float(hm)
+                if pick(fu, du, hu, fm, dm, hm, m - u) >= pick(fm, dm, hm, fv, dv, hv, v - m):
+                    v, fv, dv, hv = m, fm, dm, hm
                 else:
-                    u, fu, du = m, fm, dm
+                    u, fu, du, hu = m, fm, dm, hm
             return float(X[i]), float(X[i + 1]), float(f0[i + 1] - f0[i]), 0.5 * (u + v)
         return None
 
@@ -2401,8 +2417,8 @@ class ProductStructure(ErrorStructure):
     def energy(self, f, g=None, *, kinks=(), nodes=None, method="auto", budget=None, seed=None) -> Integral:
         """ℰ(f, g) = ½ E[Σ wₙ cₙ ∂ₙf ∂ₙg] by the tensor product of the rules of the factors (at most 20 000 nodes:
         fewer nodes per factor otherwise), checked with half the nodes per factor; ``method``, ``budget`` and ``seed``
-        as for dimension 1 (``budget``: calls of f by the tensor rule and its check together, one per node and
-        coordinate). When the smallest tensor rule exceeds 20 000 nodes, the quadrature is refused
+        as for dimension 1 (``budget``: calls of f and g by the tensor rule and its check together, one of each per node
+        and coordinate). When the smallest tensor rule exceeds 20 000 nodes, the quadrature is refused
         (:class:`~errorcalculus.InputError`): use ``method="sampling"``. A product of one factor is its factor, with its
         effective weight (every argument, ``kinks`` included). With a factor whose law has a density, the share of the
         integral at the outermost nodes of its rule is checked as in dimension 1."""
@@ -2434,7 +2450,7 @@ class ProductStructure(ErrorStructure):
             ns = [int(nodes) if nodes is not None else getattr(fac._law, "default_nodes", _NODES)
                   for fac in self._factors]
         cache = {}
-        calls = d * (2 if g is f else 1)                  # calls of f per node of the tensor rule
+        calls = d * (1 if g is None else 2)               # calls of f (and of g) per node of the tensor rule
 
         def rule(j, n):
             if (j, n) not in cache:
@@ -2454,8 +2470,8 @@ class ProductStructure(ErrorStructure):
             if all(n <= 4 for n in ns):
                 if size > 20000:
                     raise InputError(f"the smallest tensor rule has {size} nodes, beyond 20 000: use method='sampling'")
-                raise InputError(f"budget {budget} is too small: the tensor rule and its check need {need} calls of f "
-                                 f"({calls} per node)")
+                raise InputError(f"budget {budget} is too small: the tensor rule and its check need {need} calls of f"
+                                 + ("" if g is None else " and g") + f" ({calls} per node)")
             i = int(np.argmax(ns))
             ns[i] = max(4, ns[i] // 2 if size > 20000 else ns[i] - 2)
             allr, size, need = build(ns)

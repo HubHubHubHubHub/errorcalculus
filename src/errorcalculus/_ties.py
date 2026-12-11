@@ -4,8 +4,10 @@ A function written with comparisons (``x if x >= 0 else -x``, ``max(x, 0)``, a p
 once at the point on jets of order 2 (value, gradient, Hessian). Where a comparison meets a tie of a quantity that
 depends on the point, its branch is decided as on the side s = ±1 of the point along a fixed direction v (by the sign of
 the first-order difference along v, or of the second-order one where the first vanishes); the function is then run on
-the other side, and the two jets must agree at the order asked (1: value and gradient; 2: and the Hessian), within
-2⁻³⁶ of the largest component of the two jets. Otherwise the function is not shown differentiable there at that order:
+the other side, and once more at the point itself with every tie decided as the floats decide it (the branch an
+ordinary run takes there). The three jets must agree at the order asked (1: value and gradient; 2: and the Hessian),
+each order within 2⁻³⁶ of the largest component of that order in the three jets (a value never sets the tolerance of a
+derivative). Otherwise the function is not shown differentiable there at that order:
 :class:`~errorcalculus.NonDifferentiableError`. The check compares the two sides along one direction only; it does not
 look at the pieces that meet the point elsewhere. A function that does not run on these jets is not checked here."""
 import math
@@ -139,13 +141,15 @@ class _J:
 
     def __abs__(self):
         if self.x == 0.0 and self.dep:                 # |x| at 0: the branch x ≥ 0 decided at a tie
-            return self if self._side(self) > 0 else -self
+            return self if self._side(self) >= 0 else -self
         return self if self.x >= 0.0 else -self
 
     def _side(self, diff):
         """+1 or −1: the side of 0 on which diff lies near the point, on the side s of the run (internal)."""
         r = self.r
         r.tied = True
+        if r.s == 0.0:                                 # the run at the point: the tie stays a tie, as for floats
+            return 0.0
         v = r.v
         first = float(np.dot(diff.g, v)) if r.d > 1 else diff.g * v
         if first != 0.0:
@@ -282,6 +286,7 @@ def check(f, x, order) -> None:
         if not tied:
             return
         minus, _ = _run(f, x, -1.0)
+        point, _ = _run(f, x, 0.0)
     except _Undecided:
         raise NonDifferentiableError(f"the function is not shown differentiable at {_pt(x)}: a branch is decided there at "
                                      "a tie that its first two orders do not resolve") from None
@@ -289,18 +294,21 @@ def check(f, x, order) -> None:
         raise
     except Exception:  # noqa: BLE001 — not written for these jets, or an operation not followed: no check here
         return
-    parts = [(plus.x, minus.x, "value"), (plus.g, minus.g, "first derivative")]
+    runs = (plus, minus, point)
+    parts = [("x", "value"), ("g", "first derivative")]
     if order >= 2:
-        parts.append((plus.h, minus.h, "second derivative"))
-    comps = [np.ravel(np.asarray(t, dtype=float)) for p in parts for t in p[:2]]
-    if not all(np.all(np.isfinite(c)) for c in comps):
-        return
-    scale = max(float(np.max(np.abs(c))) for c in comps)
-    for a, b, what in parts:
-        if np.any(np.abs(np.asarray(a, dtype=float) - np.asarray(b, dtype=float)) > _TOL * scale):
+        parts.append(("h", "second derivative"))
+    for attr, what in parts:
+        comps = [np.ravel(np.asarray(getattr(j, attr), dtype=float)) for j in runs]
+        if not all(np.all(np.isfinite(c)) for c in comps):
+            return
+        scale = max(float(np.max(np.abs(c))) for c in comps)
+        if any(np.any(np.abs(c - comps[0]) > _TOL * scale) for c in comps[1:]):
+            where = ("on the two sides of the interface" if np.any(np.abs(comps[1] - comps[0]) > _TOL * scale)
+                     else "at the point and beside it (a branch reserved to the point)")
             raise NonDifferentiableError(
                 f"the function is not shown differentiable at {_pt(x)}: a branch is decided there at a tie, and its "
-                f"{what} differs on the two sides of the interface (as x if x >= 0 else -x at 0); write it with np.abs "
+                f"{what} differs {where} (as x if x >= 0 else -x at 0); write it with np.abs "
                 "or np.maximum, or move the point")
 
 
