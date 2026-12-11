@@ -59,6 +59,7 @@ from ._diagnostics import (
     HamzaSide,
     Measure,
     WitnessTable,
+    _Function as _DualFunction,
     _regular_rows,
     _side,
     hamza_report,
@@ -768,6 +769,28 @@ def _jet(f, x):
     return out
 
 
+def _prod3(a, b, c) -> float:
+    """a·b·c by mantissas and exponents: the same bits as (a·b)·c where no partial product leaves the normal range,
+    and no intermediate underflow or overflow when the result is representable (internal)."""
+    (ma, ea), (mb, eb), (mc, ec) = (math.frexp(float(t)) if math.isfinite(t) else (float(t), 0) for t in (a, b, c))
+    with np.errstate(all="ignore"):
+        m = float(np.float64(ma) * mb * mc)
+    if not math.isfinite(m) or m == 0.0:
+        return m
+    try:
+        return math.ldexp(m, ea + eb + ec)
+    except OverflowError:
+        return math.copysign(math.inf, m)
+
+
+def _no_tie(f, x, d=1):
+    """Refuses the point x when f, run once on dual numbers, decides a branch there at a tie of a quantity that depends
+    on the point (x if x >= 0 else -x, max(x, 0) at 0): :class:`~errorcalculus.NonDifferentiableError` (internal). The
+    engine compares values only; a function that does not run on dual numbers is not checked here."""
+    if callable(f):
+        _DualFunction(f, d, ())._dual(np.asarray(x, dtype=float).reshape(d, 1))
+
+
 def _jets(f, xs):
     J = np.array([_jet(f, x) for x in xs])
     return J[:, 0], J[:, 1], J[:, 2]
@@ -997,6 +1020,15 @@ class ErrorStructure:
     def _c(self, x):
         return self._w * self._coef.c(x)
 
+    def _c_at(self, x) -> float:
+        """c at one point read by a public method, refused when negative (the nodes of the construction do not show
+        c ≥ 0 between them) (internal)."""
+        with np.errstate(all="ignore"):
+            c = float(self._c(x))
+        if c < 0.0:
+            raise StructureError(f"Γ[I] = gamma(x) must be non-negative: gamma({x!r}) = {c!r}")
+        return c
+
     def _a(self, x):
         return self._w * self._coef.a(x)
 
@@ -1030,8 +1062,7 @@ class ErrorStructure:
     def diffusion(self, *, at) -> np.ndarray:
         """c(x) = Γ[I](x), shape (1, 1)."""
         x = self._point(at)
-        with np.errstate(all="ignore"):
-            return np.array([[_finite(float(self._c(x)), "Γ[I]", x)]])
+        return np.array([[_finite(self._c_at(x), "Γ[I]", x)]])
 
     def drift(self, *, at) -> np.ndarray:
         """The coefficient a(x) = (p c)′(x)/(2p(x)), shape (1,). It is A[I](x) only if I is in the domain of the
@@ -1043,6 +1074,7 @@ class ErrorStructure:
     def flux(self, f, *, at) -> np.ndarray:
         """The flux p(x) c(x) f′(x), shape (1,); at a finite end, the product of the limit of p c and of f′(e)."""
         x = self._point(at)
+        _no_tie(f, x)
         _, d1, _ = _jet(_Calls(f), x)
         pc = self._pc(x)
         return np.array([_finite(0.0 if pc == 0.0 else pc * d1, "the flux", x)])
@@ -1051,20 +1083,24 @@ class ErrorStructure:
     def gamma(self, f, g=None, *, at) -> float:
         """Γ[f, g](x) = c(x) f′(x) g′(x) (Γ[f] with g omitted): the error variance (quadratic error) at the point."""
         x = self._point(at)
+        _no_tie(f, x)
+        _no_tie(g, x)
         cf = _Calls(f)
         _, f1, _ = _jet(cf, x)
         g1 = f1 if g is None else _jet(_Calls(g, "g"), x)[1]
-        with np.errstate(all="ignore"):
-            return _finite(float(self._c(x) * f1 * g1), "Γ", x)
+        return _finite(_prod3(self._c_at(x), f1, g1), "Γ", x)
 
     def local_bias(self, f, *, at) -> float:
         """ℒf(x) = a(x) f′(x) + ½ c(x) f″(x): this is the interior differential expression, not the value of the
         generator unless f is in its domain (:meth:`bias`). It is defined where f is twice differentiable; at a kink,
-        the engine raises :class:`~errorcalculus.NonDifferentiableError`."""
+        the engine raises :class:`~errorcalculus.NonDifferentiableError` (np.abs, np.maximum…), and so does this method
+        when f, run on dual numbers, decides a branch at a tie there (x if x >= 0 else -x, max(x, 0) at 0)."""
         x = self._point(at)
+        _no_tie(f, x)
         _, f1, h2 = _jet(_Calls(f), x)
+        c = self._c_at(x)
         with np.errstate(all="ignore"):
-            return _finite(float(self._a(x) * f1 + self._c(x) * h2), "the bias expression", x)
+            return _finite(float(self._a(x) * f1 + c * h2), "the bias expression", x)
 
     def bias(self, f, *, at, kinks=(), assume_in_domain=False) -> float:
         """Af(x), the value of the generator at an interior point, for f in its domain: f ∈ L²(P), ℰ[f] < ∞, ℒf ∈
@@ -1177,13 +1213,21 @@ class ErrorStructure:
                 raise InputError(f"budget {budget} is too small: the rule and its check need "
                                  f"{k * (xn.size + xh.size)} calls of f"
                                  + (" (the composite rule between the kinks)" if ks else ""))
-        vals = []
+        vals, jn = [], None
         for X in (xn, xh):
-            _, f1, _ = _jets(cf, X)
-            g1 = f1 if cg is None else _jets(cg, X)[1]
-            vals.append(0.5 * self._c(X) * f1 * g1)
-        return _integral(vals[0], wn, vals[1], wh, method, cf.n + (cg.n if cg else 0), "energy", bad,
-                         self._tails(xn, xh))
+            jf = _jets(cf, X)
+            jg = jf if cg is None else _jets(cg, X)
+            vals.append(0.5 * self._c(X) * jf[1] * jg[1])
+            jn = (jf, jg) if jn is None else jn
+        unres = self._unexplained(cf, xn, jn[0], skip=ks)
+        if unres is None and cg is not None:
+            unres = self._unexplained(cg, xn, jn[1], skip=ks)
+        I = _integral(vals[0], wn, vals[1], wh, method, cf.n + (cg.n if cg else 0), "energy", bad,
+                      self._tails(xn, xh))
+        if unres is not None:
+            I = Integral(I.value, I.error, I.method, cf.n + (cg.n if cg else 0), "not established",
+                         self._unexplained_detail(unres).replace("f changes", "f or g changes", 1))
+        return I
 
     def _end_flux(self, f, k, f1max=0.0):
         """The flux at the end k (0: low, 1: high): (state, Q, scale, detail), state "not regular", "known",
@@ -1282,15 +1326,23 @@ class ErrorStructure:
                 out.append((xk, None, 0.0, f"the kink at {xk!r} cannot be probed: its neighbours are too close in "
                                            "floating point"))
                 continue
-            jumps, mag = [], 0.0
+            jumps, vjumps, mag, vmag = [], [], 0.0, 0.0
             try:
                 for dd in (d, d / 2):
-                    _, r1, r2 = _jet(cf, xk + dd)
-                    _, l1, l2 = _jet(cf, xk - dd)
+                    r0, r1, r2 = _jet(cf, xk + dd)
+                    l0, l1, l2 = _jet(cf, xk - dd)
                     jumps.append((r1 - 2.0 * dd * r2) - (l1 + 2.0 * dd * l2))
+                    vjumps.append((r0 - l0) - dd * (r1 + l1))      # f itself: its change beyond ∫f′ across the kink
                     mag = max(mag, abs(r1), abs(l1))
+                    vmag = max(vmag, abs(r0), abs(l0))
             except _UNDEFINED as exc:
                 out.append((xk, None, mag, f"f is not differentiable next to the kink at {xk!r} ({exc})"))
+                continue
+            vround = _KINK_ROUND * _U * (vmag + (d + abs(xk)) * mag)      # values, and the rounding of x ± d itself
+            if min(abs(vjumps[0]), abs(vjumps[1])) > 16.0 * vround and \
+                    abs(vjumps[0] - vjumps[1]) <= 1e-3 * abs(vjumps[1]):
+                out.append((xk, None, mag, f"f itself jumps by {vjumps[1]:.6g} at the kink {xk!r}: a function with a "
+                                           "jump is not in the domain of the form"))
                 continue
             rounding = 64.0 * _U * mag if not scale else _KINK_ROUND * _U * max(mag, scale)
             if abs(jumps[0] - jumps[1]) > 1e-6 * max(abs(jumps[1]), mag) + rounding:
@@ -1389,6 +1441,68 @@ class ErrorStructure:
                     u, fu, hu = m, fm, hm
         return None
 
+    def _unexplained(self, f, X, jet, skip=()):
+        """A change of f between two neighbouring nodes that its derivatives at the nodes do not account for — a jump
+        of f, or a layer thinner than the rule — as (u, v, change, x) or None (internal). On [u, v], the gap
+        f(v) − f(u) − (v − u)(f′(u) + f′(v))/2 is a candidate when it exceeds (v − u)(|f′(u)| + |f′(v)|) +
+        (v − u)²(|f″(u)| + |f″(v)|), 1e-6 of the range of f at the nodes and 2¹⁰ ulps of the values and of the points
+        (no call of f; a smaller jump is not looked for); it is kept when one half of [u, v]
+        keeps at least half of it at the midpoint (a resolved smooth gap drops to an eighth). x: the point found by 60
+        halvings towards the larger half gap. Intervals that contain a point of ``skip`` (declared kinks, whose jumps of
+        f are measured there) are not searched."""
+        f0, d1, h2 = (np.asarray(t, dtype=float) for t in jet)
+        order = np.argsort(X)
+        X, f0, d1, h2 = X[order], f0[order], d1[order], h2[order]
+        scale = float(np.max(np.abs(f0)))
+        span = float(np.max(f0) - np.min(f0))     # a value computed by cancellation carries the rounding of its terms
+        sk = np.asarray(skip, dtype=float)
+
+        def gap(fu, du, fv, dv, w):
+            return abs(fv - fu - 0.5 * (du + dv) * w)
+
+        def rnd(fu, du, fv, dv, w, at):
+            # the values, the trapezoid, and the rounding of the points themselves (an ulp of x times f′)
+            return _KINK_ROUND * _U * (abs(fu) + abs(fv) + (abs(du) + abs(dv)) * (w + at)) + _U * scale
+
+        for i in range(len(X) - 1):
+            u, v = float(X[i]), float(X[i + 1])
+            if sk.size and np.any((sk >= u) & (sk <= v)):
+                continue
+            w = v - u
+            fu, du, fv, dv = float(f0[i]), float(d1[i]), float(f0[i + 1]), float(d1[i + 1])
+            g = gap(fu, du, fv, dv, w)
+            allowed = w * (abs(du) + abs(dv)) + 2.0 * w * w * (abs(float(h2[i])) + abs(float(h2[i + 1])))
+            if not (g > allowed and g > 1e-6 * span and g > 16.0 * rnd(fu, du, fv, dv, w, max(abs(u), abs(v)))):
+                continue
+            m = 0.5 * (u + v)
+            try:
+                fm, dm, _ = _jet(f, m)
+            except _UNDEFINED:
+                return u, v, fv - fu, m
+            if max(gap(fu, du, fm, dm, m - u), gap(fm, dm, fv, dv, v - m)) < 0.5 * g:
+                continue
+            for _ in range(60):
+                m = 0.5 * (u + v)
+                if not u < m < v:
+                    break
+                try:
+                    fm, dm, _ = _jet(f, m)
+                except _UNDEFINED:
+                    break
+                if gap(fu, du, fm, dm, m - u) >= gap(fm, dm, fv, dv, v - m):
+                    v, fv, dv = m, fm, dm
+                else:
+                    u, fu, du = m, fm, dm
+            return float(X[i]), float(X[i + 1]), float(f0[i + 1] - f0[i]), 0.5 * (u + v)
+        return None
+
+    @staticmethod
+    def _unexplained_detail(found):
+        u, v, change, x = found
+        return (f"f changes by {change:.6g} between the nodes {u:.6g} and {v:.6g} more than its derivatives there "
+                f"allow (near x ≈ {x:.17g}): a jump of f (not in the domain of the form) or a layer thinner than the "
+                "rule; declare kinks=(x,) at a jump to have it measured, or use more nodes for a thin layer")
+
     def domain(self, f, *, kinks=(), nodes=None) -> DomainCheck:
         """Checks numerically whether f is in the domain of the generator, condition by condition: f ∈ L²(P),
         ℰ[f] < ∞, ℒf ∈ L²(P) (Gauss rule of the law, checked with half the nodes, on f scaled to its largest value at
@@ -1435,6 +1549,13 @@ class ErrorStructure:
                 I = _integral(hn, wn, hh, wh, method, cf.n, nm, bad, self._tails(xn, xh))
                 conds.append(Assumption(nm, I.status, f"{method}, checked with half the nodes", I.error,
                                         I.message or "the rule and its check agree (f scaled to its largest value)"))
+            unres = self._unexplained(cf, xn, J[0], skip=ks)
+            if unres is not None:                         # the rule does not see what f does between the nodes
+                conds = [Assumption(a.name, "not established", "values of f against its derivatives at the nodes",
+                                    None, self._unexplained_detail(unres))
+                         if a.name in ("finite_energy", "bias_in_L2") else a for a in conds]
+        else:
+            unres = None
         ends = [self._end_flux(cf, k, f1max) for k in (0, 1)]
         declared = self._kink_jumps(cf, ks, max(f1max, _TINY_DERIV)) if (ks and J is not None) else []
         if J is not None:
@@ -1450,6 +1571,10 @@ class ErrorStructure:
             elif undecided:
                 conds.append(Assumption("no_interior_singular_part", "not established", "declared kinks", None,
                                         "; ".join(undecided)))
+            elif unres is not None:
+                conds.append(Assumption("no_interior_singular_part", "not established",
+                                        "values of f against its derivatives at the nodes", None,
+                                        self._unexplained_detail(unres)))
             elif kink is not None:
                 xk, jump = kink
                 conds.append(Assumption(
@@ -1505,15 +1630,22 @@ class ErrorStructure:
         cf, cg = _Calls(f), _Calls(g, "g")
         ks = self._kinks(kinks)
         xn, wn, xh, wh, method, bad = self._rules(nodes, ks)
-        en, hn = [], []
+        en, hn, jn = [], [], None
         for X in (xn, xh):
-            _, f1, h2 = _jets(cf, X)
-            g0, g1, _ = _jets(cg, X)
+            jf = _jets(cf, X)
+            jg = _jets(cg, X)
+            _, f1, h2 = jf
+            g0, g1, _ = jg
             en.append(0.5 * self._c(X) * f1 * g1)
             hn.append((self._a(X) * f1 + self._c(X) * h2) * g0)
+            jn = (jf, jg) if jn is None else jn
         E = _integral(en[0], wn, en[1], wh, method, 0, "energy", bad)
         H = _integral(hn[0], wn, hn[1], wh, method, 0, "interior part E[ℒf·g]", bad)
         msgs = []
+        for c_, j_, nm in ((cf, jn[0], "f"), (cg, jn[1], "g")):
+            unres = self._unexplained(c_, xn, j_, skip=ks)
+            if unres is not None:
+                msgs.append(self._unexplained_detail(unres).replace("f changes", f"{nm} changes", 1))
         B = 0.0
         for k, sign in ((0, -0.5), (1, 0.5)):
             state, Q, _, detail = self._end_flux(cf, k)
@@ -1575,12 +1707,16 @@ class ErrorStructure:
 
         bn, bh = values(xn), values(xh)
         an, ah = self._a(xn), self._a(xh)
-        D = _integral((bn - an) ** 2, wn, (bh - ah) ** 2, wh, method, cd.n, "‖b − a‖²", bad)
-        Na = math.sqrt(max(_fsum(wn * an * an), 0.0))
-        Nb = math.sqrt(max(_fsum(wn * bn * bn), 0.0))
-        l2 = math.sqrt(max(D.value, 0.0))
+        # scaled to the largest value before any square (a drift of order 1e-200 must not square to 0), then rescaled
+        top = float(max(np.max(np.abs(bn)), np.max(np.abs(an)), np.max(np.abs(bh)), np.max(np.abs(ah))))
+        Sd = math.ldexp(1.0, math.frexp(top)[1]) if top > 0.0 else 1.0     # a power of 2: exact scalings
+        un, uh, vn, vh = an / Sd, ah / Sd, bn / Sd, bh / Sd
+        D = _integral((vn - un) ** 2, wn, (vh - uh) ** 2, wh, method, cd.n, "‖b − a‖²", bad)
+        Na = Sd * math.sqrt(max(_fsum(wn * un * un), 0.0))
+        Nb = Sd * math.sqrt(max(_fsum(wn * vn * vn), 0.0))
+        l2 = Sd * math.sqrt(max(D.value, 0.0))
         i = int(np.argmax(np.abs(bn - an)))
-        err = None if D.error is None else math.sqrt(D.error)
+        err = None if D.error is None else Sd * math.sqrt(D.error)
         if D.status != "checked":
             status = "not established"
         elif l2 <= 1e-10 * max(Na, Nb) + (err or 0.0) or l2 == 0.0:
@@ -2113,12 +2249,15 @@ class ProductStructure(ErrorStructure):
         return self._ew[n] * self._factors[n]._coef.a(x)
 
     def _check_nodes(self):
-        """The tensor grid of at most 6 check nodes per factor, (d, N) (internal)."""
+        """The tensor grid of at most 6 check nodes per factor, (d, N), and at most 6⁶ nodes in all (fewer per factor
+        beyond 6 factors, at least 2) (internal)."""
         axes = []
+        d = len(self._factors)
+        per = _BOX_NODES if d <= 6 else max(2, int(_BOX_NODES ** (6.0 / d)))
         for f in self._factors:
             x = f._check_nodes()[0]
-            if x.size > _BOX_NODES:
-                x = x[np.unique(np.round(np.linspace(0, x.size - 1, _BOX_NODES)).astype(int))]
+            if x.size > per:
+                x = x[np.unique(np.round(np.linspace(0, x.size - 1, per)).astype(int))]
             axes.append(x)
         G = np.meshgrid(*axes, indexing="ij")
         return np.stack([g.ravel() for g in G])
@@ -2161,6 +2300,9 @@ class ProductStructure(ErrorStructure):
         with np.errstate(all="ignore"):
             return np.array([_finite(float(self._an(n, x)), "the drift", x) for n, x in enumerate(pts)])
 
+    def _no_tie(self, f, pts):
+        _no_tie(f, [float(x) for x in pts], self.dim)
+
     def _jets_at(self, f, pts, name="f"):
         cf = _Calls(f, name)
         return [_jet(cf, x) if self.dim == 1 else _jet(_Calls(_Section(cf, pts, n), name), x)
@@ -2169,6 +2311,8 @@ class ProductStructure(ErrorStructure):
     def gamma(self, f, g=None, *, at) -> float:
         """Γ[f, g](x) = Σ wₙ cₙ(xₙ) ∂ₙf ∂ₙg (Γ[f] with g omitted)."""
         pts = self._pts(at)
+        self._no_tie(f, pts)
+        self._no_tie(g, pts)
         jf = self._jets_at(f, pts)
         jg = jf if g is None else self._jets_at(g, pts, "g")
         with np.errstate(all="ignore"):
@@ -2180,6 +2324,7 @@ class ProductStructure(ErrorStructure):
     def local_bias(self, f, *, at) -> float:
         """ℒf(x) = Σ wₙ (aₙ ∂ₙf + ½ cₙ ∂ₙₙf): the interior differential expression."""
         pts = self._pts(at)
+        self._no_tie(f, pts)
         jf = self._jets_at(f, pts)
         with np.errstate(all="ignore"):
             tot = float(self._an(0, pts[0]) * jf[0][1] + self._cn(0, pts[0]) * jf[0][2])
@@ -3516,7 +3661,8 @@ def _affine_image(S, matrix, shift):
     var = sum((a * a * sd * sd for a, (_, sd, _) in zip(row, terms)), Fraction(0))
     gam = sum((a * a * g for a, (_, _, g) in zip(row, terms)), Fraction(0))
     if var == 0:
-        raise StructureError("the affine image is a Dirac law (variance 0): not an error structure")
+        raise StructureError("the affine image is a Dirac law (variance 0): a Dirac law with Γ = 0 is admissible, but "
+                             "laws with atoms are outside the perimeter of this version")
     fmu, fstd, fgam = _to_float(mu), _sqrt_fraction(var), _to_float(gam)
     if not all(math.isfinite(v) for v in (fmu, fstd, fgam)) or fstd == 0.0 or (gam > 0 and fgam == 0.0):
         raise InputError("the affine image is not representable (its mean, standard deviation or Γ[I] is beyond the "
@@ -3951,10 +4097,12 @@ class _BoxDensityStructure(ErrorStructure):
         return all(lo < v < hi for v, (lo, hi) in zip(x, self._bx))
 
     def _cmat(self, x):
-        C = _eval_matrices(self._gam, np.array(x, dtype=float)[:, None], self.dim, "gamma")[:, :, 0]
-        if not np.all(np.isfinite(C)):
+        X = np.array(x, dtype=float)[:, None]
+        C3 = _eval_matrices(self._gam, X, self.dim, "gamma")
+        if not np.all(np.isfinite(C3)):
             raise NonFiniteError(f"Γ[I] is not finite at {x!r}")
-        return self._wt * C
+        _check_psd(C3, X)                     # the nodes of the construction do not show it between them
+        return self._wt * C3[:, :, 0]
 
     def _lq_grad(self, xs, m, ids):
         """(log q, ∇ log q) at the point of the inputs xs (internal)."""
@@ -3995,6 +4143,8 @@ class _BoxDensityStructure(ErrorStructure):
         """log p(x) = log q(x) − log Z, read directly (without the density, which may underflow)."""
         x = self._pt(at)
         lq = _eval_points(self._q, np.array(x)[:, None], "the density")[0]
+        if not self._islog and lq < 0.0:
+            raise StructureError(f"the density must be non-negative: it is {lq!r} at {tuple(x)!r}")
         top, lz1 = self._lz
         return float(((lq if self._islog else math.log(lq) if lq > 0.0 else -math.inf) - top) - lz1)
 
@@ -4009,12 +4159,15 @@ class _BoxDensityStructure(ErrorStructure):
     def flux(self, f, *, at) -> np.ndarray:
         """The flux p c ∇f at a point of the closed box, shape (d,)."""
         x = self._pt(at)
+        _no_tie(f, x, self.dim)
         _, g = _grad(_Calls(f), x)
         return self.density(at=x) * (self._cmat(x) @ g)
 
     def gamma(self, f, g=None, *, at) -> float:
         """Γ[f, g](x) = ∇fᵀ c ∇g."""
         x = self._pt(at)
+        _no_tie(f, x, self.dim)
+        _no_tie(g, x, self.dim)
         _, gf = _grad(_Calls(f), x)
         gg = gf if g is None else _grad(_Calls(g, "g"), x, "g")[1]
         return _finite(float(gf @ self._cmat(x) @ gg), "Γ", x)
@@ -4023,6 +4176,7 @@ class _BoxDensityStructure(ErrorStructure):
         """ℒf(x) = a·∇f + ½ tr(c ∇²f), by a second-order model of the engine with inputs of covariance c(x) and bias
         a(x) (the path of :meth:`inputs` and :meth:`bias_operator`)."""
         x = self._pt(at)
+        _no_tie(f, x, self.dim)
         return self._lb(f, x)
 
     def _lb(self, f, x):
@@ -4211,7 +4365,14 @@ class _BoxDensityStructure(ErrorStructure):
                 raise BoundaryError("the membership of f in L² (the domain of the null form) is not established: the "
                                     "nodes of a rule do not decide it; assume_in_domain=True declares it (then Af = 0)")
             return 0.0
-        bad = self._side_check(f, "flux" if self._refl else "trace")
+        try:
+            bad = self._side_check(f, "flux" if self._refl else "trace")
+        except (ArithmeticError, *_UNDEFINED) as exc:            # f (or ∇f) cannot be read on a side (1/x at x = 0)
+            if not assume_in_domain:
+                raise BoundaryError(f"the membership of f in the domain of the generator is not established: f cannot "
+                                    f"be read at a node of a side ({type(exc).__name__}: {exc}); assume_in_domain=True "
+                                    "declares it; local_bias gives the interior expression") from None
+            bad = None
         if bad is not None:
             what = ("its conormal flux p nᵀc∇f on the boundary is not 0" if self._refl else
                     "its trace on the boundary is not 0 (the minimal closure)")
@@ -4443,7 +4604,10 @@ def _box_density(density, gamma, support, log, location, scale, normalize, assum
             raise StructureError("Γ[I] = gamma(x) must be finite inside the support")
         _check_psd(C, X)
         Cs.append(C)
-    null = not any(np.any(C) for C in Cs)
+    null = False                                      # Γ ≡ 0 is never concluded from the nodes of a callable
+    if not any(np.any(C) for C in Cs):
+        warnings.warn("from_density: gamma vanishes at every node of the rules: the integrals do not see the error "
+                      "it carries (it is not taken as the null form)", StructureWarning, stacklevel=3)
     refl = "reflecting_closure" in asm_in
     S = object.__new__(_BoxDensityStructure)
     for k in ErrorStructure.__slots__:

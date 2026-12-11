@@ -82,8 +82,10 @@ def test_log_density_without_round_trip():
 
 
 def test_null_form_coordinates_in_the_domain():
-    S = st.ErrorStructure.from_density(_one, lambda x, y: [[0.0, 0.0], [0.0, 0.0]], support=SQ)
-    assert S.assumptions["coordinates_in_domain"].status == "by construction"
+    # a callable that vanishes at the nodes is not taken as the null form (a warning)
+    with pytest.warns(ec.StructureWarning, match="not taken as the null form"):
+        S = st.ErrorStructure.from_density(_one, lambda x, y: [[0.0, 0.0], [0.0, 0.0]], support=SQ)
+    assert S.assumptions["coordinates_in_domain"].status != "by construction"
     assert S.bias(lambda x, y: 1.0 + x, at=(0.2, 0.3), assume_in_domain=True) == 0.0
 
 

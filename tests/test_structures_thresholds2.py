@@ -121,5 +121,7 @@ def test_uniform_density_far_from_the_origin(t0):
 
 
 def test_null_form_message():
-    S = st.ErrorStructure.from_density(_one, lambda x, y: [[0.0, 0.0], [0.0, 0.0]], support=SQ)
-    assert "every function of L²" in S.assumptions["coordinates_in_domain"].detail
+    # Γ ≡ 0 is never concluded from the nodes of a callable, in dimension 2 as in dimension 1
+    with pytest.warns(ec.StructureWarning, match="not taken as the null form"):
+        S = st.ErrorStructure.from_density(_one, lambda x, y: [[0.0, 0.0], [0.0, 0.0]], support=SQ)
+    assert "every function of L²" not in S.assumptions["coordinates_in_domain"].detail
