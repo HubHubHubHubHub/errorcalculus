@@ -232,6 +232,20 @@ def _condition(c, what):
     return _exact(c)
 
 
+def _received(c, what):
+    """A condition received from the user, with the conditions of definition of the members of its relations, read on
+    its tree as received, before its floats are made exact (internal; prudent under Or and Not)."""
+    raw = sp.sympify(c)
+    if not isinstance(raw, sp.logic.boolalg.Boolean):
+        raise InputError(f"{what} must be a sequence of SymPy conditions (relations)")
+    extra = []
+    for node in sp.preorder_traversal(raw):
+        if isinstance(node, sp.core.relational.Relational):
+            for m in (node.lhs, node.rhs):
+                extra += _definition_conditions(m) or []
+    return [_exact(sp.sympify(e)) for e in extra] + [_exact(raw)]
+
+
 def _symbols(coords, what, *, allow_one=True):
     """A tuple of real SymPy symbols (names give real symbols) (internal). Other assumptions of a symbol (positive,
     integer…) are kept and checked on each value given to it."""
@@ -384,7 +398,11 @@ class Formula:
             e, own = _parts(expr, "a Formula")                 # strict: the closed list, exact numbers
         if _is_cond(e):
             raise InputError("a Formula is an expression, not a condition")
-        conds = [_condition(c, "conditions") for c in conditions] + list(own)
+        if _internal:
+            conds = [_condition(c, "conditions") for c in conditions]
+        else:
+            conds = [cc for c in conditions for cc in _received(c, "conditions")]
+        conds += list(own)
         object.__setattr__(self, "_expr", e)
         object.__setattr__(self, "_conditions", _unique(conds))
         object.__setattr__(self, "_symbols", tuple(sorted(e.free_symbols, key=str)) if symbols is None
@@ -526,7 +544,8 @@ class LocalOperator:
             for e in self._b:
                 _check_free(e, allowed, "drift")
         dom = (domain,) if isinstance(domain, sp.Basic) else tuple(domain)
-        dom = tuple(_condition(c, "domain") for c in dom)
+        dom = tuple(_condition(c, "domain") for c in dom) if _lenient else \
+            tuple(cc for c in dom for cc in _received(c, "domain"))
         for c in dom:
             _check_free(c, allowed, "domain")
         self._domain = _unique(dom)
@@ -691,7 +710,7 @@ def _equal(f, g, domain, strict):
     """equal; ``strict=False`` for expressions the module has already read (internal)."""
     fe, fc = _parts(f, "f", strict=strict)
     ge, gc = _parts(g, "g", strict=strict)
-    conds = [_condition(c, "domain") for c in ((domain,) if isinstance(domain, sp.Basic) else domain)]
+    conds = [cc for c in ((domain,) if isinstance(domain, sp.Basic) else domain) for cc in _received(c, "domain")]
     conds = _unique(conds + list(fc) + list(gc))
     diff = fe - ge
     if _is_zero(diff) or _is_zero(_refined(diff, conds)):
@@ -1021,6 +1040,8 @@ def _shown_on_box(c, x, box, vals=None):
         return all(_shown_on_box(a, x, box, vals) for a in c.args)
     if isinstance(c, sp.Or):
         return any(_shown_on_box(a, x, box, vals) for a in c.args)
+    if isinstance(c, sp.Not) and isinstance(c.args[0], sp.core.relational.Relational):
+        return _shown_on_box(c.args[0].negated, x, box, vals)     # not (a = b) is a ≠ b, not (a < b) is a ≥ b, …
     if not isinstance(c, sp.core.relational.Relational):
         return False
     for m in (c.lhs, c.rhs):                                  # both members defined, real and finite on the box
@@ -1082,7 +1103,8 @@ class SymbolicStructure(LocalOperator):
         box = _support(support, len(x), params)
         p, pc = _parts(density, "density", strict=False)
         _check_free(p, x + params, "density")
-        declared = tuple(_condition(c, "domain") for c in ((declared,) if isinstance(declared, sp.Basic) else declared))
+        declared = tuple(cc for c in ((declared,) if isinstance(declared, sp.Basic) else declared)
+                         for cc in _received(c, "domain"))
         dom = declared + tuple(domain) + tuple(pc) + tuple(_interior(x, box)) + (p > 0,)
         LocalOperator.__init__(self, x, diffusion=diffusion, drift=drift, domain=dom, parameters=params, _lenient=True)
         self._p, self._box, self._declared = p, box, _unique(declared)

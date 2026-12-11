@@ -925,7 +925,10 @@ class FormEvaluation:
 
     The functions take d positional arguments and are written with the functions of errorcalculus (or NumPy ufuncs). A
     function whose chain rule meets an infinite or undefined derivative at a node is refused
-    (:class:`~errorcalculus.NonDifferentiableError`), even if it is smooth: write x², not the square root of x⁴."""
+    (:class:`~errorcalculus.NonDifferentiableError`), even if it is smooth: write x², not the square root of x⁴. At the
+    cut of arctan2 (first argument 0, second negative), the side follows the sign of the first argument, known by
+    structure only (squares, absolute values, odd increasing functions of an argument of known sign; sin and tan only
+    where their argument is 0): sin a − sin b has no known sign, write it −2 cos((a + b)/2) sin((b − a)/2)."""
 
     __slots__ = ("_law", "_form", "_core", "_n", "_name", "_rules", "_bad")
 

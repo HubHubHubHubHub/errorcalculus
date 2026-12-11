@@ -65,6 +65,8 @@ def _dpow(x, y, f):
     """The derivative y·x^(y − 1) of x^y = f: as this product where it is finite (x^y may underflow before a division by
     x), otherwise as (y·f)/x (x^(y − 1) may overflow before the product by y) (internal)."""
     d = y * np.power(x, y - 1.0)
+    if np.ndim(d) == 0:
+        return d if (np.isfinite(d) or not np.isfinite(f)) else (y * f) / x
     return np.where(np.isfinite(d) | ~np.isfinite(f), d, (y * f) / x)
 
 
@@ -211,6 +213,8 @@ class Traced:
     def __pow__(self, o):
         if isinstance(o, Traced):
             out = self._two(o, _pow_xy, _FUNC)
+            if self.v > 0.0 and self.g is not None:          # ∂_y = f·log x: a subnormal f has an absolute error
+                out.eg = out.eg + _times(4.0 * TINY * max(1.0, abs(math.log(self.v))), np.abs(o.g))
             if self.v > 0.0 and _rest(o.v) and self.g is not None:     # the rounding of y − 1 in y·x^(y − 1)
                 with np.errstate(all="ignore"):
                     x = np.float64(self.v)
