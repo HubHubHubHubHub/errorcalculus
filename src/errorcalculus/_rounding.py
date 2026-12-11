@@ -97,13 +97,15 @@ class Traced:
         for x, fx, efx in parts:
             t = _times(fx, x.g)
             g = g + t
-            eg = eg + _times(abs(fx) + efx, x.eg) + _times(rel * abs(fx) + efx, np.abs(x.g)) + 2.0 * U * np.abs(t)
+            eg = (eg + _times(abs(fx) + efx, x.eg) + _times(rel * abs(fx) + efx, np.abs(x.g)) + 2.0 * U * np.abs(t)
+                  + np.where(x.g == 0.0, 0.0, TINY))                # the product fx·∂x may underflow
         if len(parts) > 1:
             eg = eg + 2.0 * U * np.abs(g)
         return Traced(self.c, v, rel * abs(v) + TINY + ev, g, eg, dep)
 
-    def _one(self, rule, rel):
-        """f(self) with rule(v) = (f, f′, f″) (internal)."""
+    def _one(self, rule, rel, under=1.0):
+        """f(self) with rule(v) = (f, f′, f″) (internal). f′ computed in floating point may underflow: an absolute error
+        4·2⁻¹⁰⁷⁴·under (under = max(1, |p|) for a power p)."""
         with np.errstate(all="ignore"):
             f, f1, f2 = (float(t) for t in rule(np.float64(self.v)))
             ev = ef1 = 0.0
@@ -112,7 +114,7 @@ class Traced:
                 for w in (self.v + self.e, self.v - self.e) + ((0.0,) if 0.0 < abs(self.v) < self.e else ()):
                     h, h1, _ = (float(t) for t in rule(np.float64(w)))
                     ev, ef1 = max(ev, _gap(h, f)), max(ef1, _gap(h1, f1))
-            return self._chain(f, ev, [(self, f1, ef1)], rel, self.dep)
+            return self._chain(f, ev, [(self, f1, ef1 + 4.0 * TINY * under)], rel, self.dep)
 
     def _two(self, o, rule, rel):
         """f(self, o) with rule(a, b) = (f, f_a, f_b, …) (internal)."""
@@ -124,6 +126,7 @@ class Traced:
                 for s in ((a.e, b.e), (a.e, -b.e), (-a.e, b.e), (-a.e, -b.e)):
                     h, ha, hb = (float(t) for t in rule(np.float64(a.v + s[0]), np.float64(b.v + s[1]))[:3])
                     ev, ea, eb = max(ev, _gap(h, f)), max(ea, _gap(ha, fa)), max(eb, _gap(hb, fb))
+            ea, eb = ea + 4.0 * TINY * max(1.0, abs(b.v)), eb + 4.0 * TINY      # underflow of the derivatives
             return self._chain(f, ev, [(a, fa, ea), (b, fb, eb)], rel, a.dep | b.dep)
 
     def _polar(self, o, angle):
@@ -191,7 +194,7 @@ class Traced:
         if isinstance(o, Traced):
             return self._two(o, _rules.pow_qq, _FUNC)
         p = self._lift(o)
-        out = self._one(lambda v: _rules.pow_number(v, p.v), _FUNC)
+        out = self._one(lambda v: _rules.pow_number(v, p.v), _FUNC, max(1.0, abs(p.v)))
         if self.v > 0.0 and (p.e or _rest(p.v)):
             lg = math.log(self.v)
             out.e += abs(out.v * lg) * p.e

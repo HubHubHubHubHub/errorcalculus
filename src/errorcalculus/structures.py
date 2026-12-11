@@ -3842,6 +3842,38 @@ def _schur_cut(M, i, others):
     return np.einsum("ki,kij,kj->k", v, np.linalg.pinv(B), v)
 
 
+def _schur_exact(a, v, B):
+    """a − vᵀB⁻¹v in rationals from the stored floats, rounded once; None when B is singular (internal)."""
+    k = len(v)
+    R = [[Fraction(float(B[r, c])) for c in range(k)] + [Fraction(float(v[r]))] for r in range(k)]
+    for c in range(k):
+        piv = next((r for r in range(c, k) if R[r][c] != 0), None)
+        if piv is None:
+            return None
+        R[c], R[piv] = R[piv], R[c]
+        for r in range(k):
+            if r != c and R[r][c] != 0:
+                q = R[r][c] / R[c][c]
+                R[r] = [s - q * t for s, t in zip(R[r], R[c])]
+    return float(Fraction(float(a)) - sum(Fraction(float(v[r])) * R[r][k] / R[r][r] for r in range(k)))
+
+
+def _schur_complement(M, i, others):
+    """s = Mᵢᵢ − vᵀB⁻¹v for the matrices M (K, d, d), v = M[i, others], B = M[others, others] (internal): in floating
+    point, and in rationals where the floating-point value does not show s > 2⁻²⁶ Mᵢᵢ (a cancellation, or a sign that is not
+    shown); never a negative s replaced by 0."""
+    a = M[:, i, i]
+    with np.errstate(all="ignore"):
+        s = a - _schur_cut(M, i, others)
+        doubt = ~(s > 2.0 ** -26 * a)
+    for k in np.flatnonzero(doubt):
+        if np.all(np.isfinite(M[k])):
+            e = _schur_exact(M[k, i, i], M[k, i, others], M[k][np.ix_(others, others)])
+            if e is not None:
+                s[k] = e
+    return s
+
+
 class _BoxDensityStructure(ErrorStructure):
     """A structure of dimension d ≥ 2 given by a density on a bounded box (internal; built by
     :meth:`ErrorStructure.from_density`)."""
@@ -4041,14 +4073,33 @@ class _BoxDensityStructure(ErrorStructure):
         return out
 
     def _p_positive(self, x, p):
-        """The density is positive at x beyond the rounding of its evaluation; when it cannot be traced, it is more than
-        2⁻²⁰ of its maximum (internal)."""
-        if p > _P_SMALL * float(np.max(self._pn)):
-            return True
+        """The density is positive at x beyond the rounding of its evaluation, traced; only when it cannot be traced, it
+        is more than 2⁻²⁰ of its maximum (internal)."""
         if p == 0.0 and not self._islog:
             return False
         t = _rnd.trace(self._q, _rnd.inputs(x), 1)
-        return t is not None and (self._islog or t[0].v > _SAFE * t[0].e)
+        if t is None:
+            return p > _P_SMALL * float(np.max(self._pn))
+        return self._islog or t[0].v > _SAFE * t[0].e
+
+    def _p_readable(self, Y, q, N, m):
+        """Where the values q of the density at the points Y (d, N·m) — N normals of m points each, from the farthest to
+        the nearest — are above 4 times their traced rounding (all of them for a log-density, or a density that cannot be
+        traced). On each normal the points are traced from the nearest one, up to the first readable one: the farther
+        ones, where the density is larger, are taken readable (internal)."""
+        ok = np.ones(N * m, dtype=bool)
+        if self._islog:
+            return ok
+        for r in range(N):
+            for k in range(r * m + m - 1, r * m - 1, -1):
+                if q[k] > 0.0:
+                    t = _rnd.trace(self._q, _rnd.inputs(tuple(float(v) for v in Y[:, k])), 1)
+                    if t is None:
+                        return np.ones(N * m, dtype=bool)
+                    if t[0].v > _SAFE * t[0].e:
+                        break
+                ok[k] = False
+        return ok
 
     def _side_traces(self, i, sgn):
         """{node: p s is a power below 1 of the distance} for the nodes of a side, in one evaluation; it does not depend on
@@ -4076,10 +4127,11 @@ class _BoxDensityStructure(ErrorStructure):
             ok = np.all(np.isfinite(M), axis=(1, 2))
             M = np.where(ok[:, None, None], M, 0.0)
             if np.all(M == M[0]):                              # the same matrix at all these points
-                cut = np.full(len(M), _schur_cut(M[:1], i, others)[0])
+                sc = np.full(len(M), _schur_complement(M[:1], i, others)[0])
             else:
-                cut = _schur_cut(M, i, others)
-            a = np.where(ok, p * (M[:, i, i] - cut), np.nan).reshape(N, m)
+                sc = _schur_complement(M, i, others)
+            ok &= self._p_readable(Y, q, N, m)                       # a value under its rounding is not read
+            a = np.where(ok, p * sc, np.nan).reshape(N, m)
         good = _regular_rows(a, seen[0], e)
         return {tuple(float(t) for t in X[:, k]): bool(good[k]) for k in range(N)}
 

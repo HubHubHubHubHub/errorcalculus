@@ -359,16 +359,28 @@ def hamza_report(density, gamma, *, support, grid=None, singular_points=()) -> H
 # ======================================================================================================================
 # First-order forward differentiation on arrays
 # ======================================================================================================================
-class _Dual:
-    """Values (N,) and gradients (d, N) at N points, through the operators and the ufuncs (internal). The derivatives are
-    those of the engine (:mod:`_rules`); a comparison is refused (the caller then goes point by point)."""
+class _Tie(Exception):
+    """A branch decided at a tie of a quantity that depends on the inputs (internal)."""
 
-    __slots__ = ("v", "g")
+
+def _term(fx, x):
+    """The term fx·∂x of a chain rule: none when x does not depend on the inputs, whatever fx (internal)."""
+    return np.where(x.dep, fx * x.g, 0.0)
+
+
+class _Dual:
+    """Values (N,), gradients (d, N) and dependencies (N,) at N points, through the operators and the ufuncs (internal).
+    The derivatives are those of the engine (:mod:`_rules`). An operand that does not depend on the inputs adds no term
+    to a chain rule, even where its partial derivative overflows; a product by a constant exactly 0 depends on nothing.
+    A comparison is refused on arrays (the caller then goes point by point); at one point it gives a bool, and a tie of a
+    quantity that depends on the inputs raises :class:`_Tie`: the branch is decided at an interface."""
+
+    __slots__ = ("v", "g", "dep")
     __array_priority__ = 1000.0
     __hash__ = None
 
-    def __init__(self, v, g):
-        self.v, self.g = v, g
+    def __init__(self, v, g, dep):
+        self.v, self.g, self.dep = v, g, dep
 
     def _lift(self, o):
         if isinstance(o, _Dual):
@@ -376,37 +388,38 @@ class _Dual:
         o = np.asarray(o, dtype=float)
         if o.shape not in ((), self.v.shape):
             raise TypeError("operand of another shape")
-        return _Dual(np.broadcast_to(o, self.v.shape), np.zeros_like(self.g))
+        return _Dual(np.broadcast_to(o, self.v.shape), np.zeros_like(self.g), np.zeros(self.v.shape, dtype=bool))
 
     def __add__(self, o):
         o = self._lift(o)
-        return _Dual(self.v + o.v, self.g + o.g)
+        return _Dual(self.v + o.v, self.g + o.g, self.dep | o.dep)
 
     __radd__ = __add__
 
     def __neg__(self):
-        return _Dual(-self.v, -self.g)
+        return _Dual(-self.v, -self.g, self.dep)
 
     def __pos__(self):
         return self
 
     def __sub__(self, o):
         o = self._lift(o)
-        return _Dual(self.v - o.v, self.g - o.g)
+        return _Dual(self.v - o.v, self.g - o.g, self.dep | o.dep)
 
     def __rsub__(self, o):
         return self._lift(o) - self
 
     def __mul__(self, o):
         o = self._lift(o)
-        return _Dual(self.v * o.v, self.g * o.v + self.v * o.g)
+        zero_a, zero_o = ~self.dep & (self.v == 0.0), ~o.dep & (o.v == 0.0)
+        return _Dual(self.v * o.v, _term(o.v, self) + _term(self.v, o), (self.dep & ~zero_o) | (o.dep & ~zero_a))
 
     __rmul__ = __mul__
 
     def __truediv__(self, o):
         o = self._lift(o)
         f, fx, fy = _rules.div(self.v, o.v)[:3]
-        return _Dual(f, fx * self.g + fy * o.g)
+        return _Dual(f, _term(fx, self) + _term(fy, o), self.dep | o.dep)
 
     def __rtruediv__(self, o):
         return self._lift(o) / self
@@ -414,11 +427,12 @@ class _Dual:
     def __pow__(self, o):
         if isinstance(o, _Dual):
             x = np.where(self.v > 0.0, self.v, np.nan)         # y x^(y − 1): x^y may underflow before its derivative
-            return _Dual(self.v ** o.v, o.v * x ** (o.v - 1.0) * self.g + x ** o.v * np.log(x) * o.g)
+            return _Dual(self.v ** o.v, _term(o.v * x ** (o.v - 1.0), self) + _term(x ** o.v * np.log(x), o),
+                         self.dep | o.dep)
         if np.ndim(o) != 0:
             raise TypeError("an exponent must be a number")
         f, f1, _ = _rules.pow_number(self.v, float(o))
-        return _Dual(np.asarray(f), f1 * self.g)
+        return _Dual(np.asarray(f), _term(f1, self), self.dep)
 
     def __rpow__(self, o):
         return self._lift(o) ** self
@@ -428,14 +442,43 @@ class _Dual:
 
     def _unary(self, name):
         if name == "abs":
-            return _Dual(np.abs(self.v), np.where(self.v == 0.0, np.nan, np.sign(self.v)) * self.g)
+            return _Dual(np.abs(self.v), _term(np.where(self.v == 0.0, np.nan, np.sign(self.v)), self), self.dep)
         f, f1, _ = _rules.UNARY[name][0](self.v)
-        return _Dual(f, f1 * self.g)
+        return _Dual(f, _term(f1, self), self.dep)
+
+    def _compare(self, o, op):
+        if self.v.shape != (1,):
+            raise TypeError("a comparison: point by point")
+        o = self._lift(o)
+        if self.v[0] == o.v[0] and (self.dep[0] or o.dep[0]):
+            raise _Tie
+        return bool(op(self.v[0], o.v[0]))
+
+    def __lt__(self, o):
+        return self._compare(o, lambda a, b: a < b)
+
+    def __le__(self, o):
+        return self._compare(o, lambda a, b: a <= b)
+
+    def __gt__(self, o):
+        return self._compare(o, lambda a, b: a > b)
+
+    def __ge__(self, o):
+        return self._compare(o, lambda a, b: a >= b)
+
+    def __eq__(self, o):
+        return self._compare(o, lambda a, b: a == b)
+
+    def __ne__(self, o):
+        return self._compare(o, lambda a, b: a != b)
+
+    def __bool__(self):
+        return self._compare(0.0, lambda a, b: a != b)
 
     def _refuse(self, *a):
-        raise TypeError("a comparison: point by point")
+        raise TypeError("float() of a dual number")
 
-    __lt__ = __le__ = __gt__ = __ge__ = __eq__ = __ne__ = __bool__ = __float__ = _refuse
+    __float__ = _refuse
 
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
         if method != "__call__" or kwargs:
@@ -458,15 +501,15 @@ class _Dual:
             return _BINARY[ufunc](a, b)
         if ufunc in (np.arctan2, np.hypot):
             f, fa, fb = (_rules.atan2 if ufunc is np.arctan2 else _rules.hypot)(a.v, b.v)[:3]
-            d = fa * a.g + fb * b.g
+            d = _term(fa, a) + _term(fb, b)
             if ufunc is np.arctan2:                            # the cut
-                d = np.where((a.v == 0.0) & (b.v < 0.0) & np.any(a.g != 0.0, axis=0), np.nan, d)
-            return _Dual(f, d)
+                d = np.where((a.v == 0.0) & (b.v < 0.0) & a.dep, np.nan, d)
+            return _Dual(f, d, a.dep | b.dep)
         if ufunc in (np.maximum, np.minimum, np.fmax, np.fmin):
             first = a.v > b.v if ufunc in (np.maximum, np.fmax) else a.v < b.v
             g = np.where(first, a.g, b.g)
             tie = (a.v == b.v) & np.any(a.g != b.g, axis=0)    # no derivative at a tie of two different slopes
-            return _Dual(ufunc(a.v, b.v), np.where(tie, np.nan, g))
+            return _Dual(ufunc(a.v, b.v), np.where(tie, np.nan, g), a.dep | b.dep)
         return NotImplemented
 
 
@@ -504,32 +547,50 @@ class _Function:
     def _values(self, X):
         return _s()._eval_points(self.f, X, "the function")
 
-    def _gradients(self, X):
+    def _dual(self, X):
+        """f on dual numbers at the points X (d, N): a :class:`_Dual`, or None when f is not written for them (internal)."""
         d, N = X.shape
-        st = _s()
         try:
             with np.errstate(all="ignore"):
-                r = self.f(*[_Dual(X[i], np.repeat(np.eye(d)[:, i:i + 1], N, axis=1)) for i in range(d)])
+                r = self.f(*[_Dual(X[i], np.repeat(np.eye(d)[:, i:i + 1], N, axis=1), np.ones(N, dtype=bool))
+                             for i in range(d)])
                 if not isinstance(r, _Dual):
-                    r = _Dual(np.broadcast_to(np.asarray(r, dtype=float), (N,)), np.zeros((d, N)))
-            if r.v.shape == (N,) and r.g.shape == (d, N):
-                ok = np.isfinite(r.v) & np.all(np.isfinite(r.g), axis=0)
-                if np.all(ok):
-                    return r.g
-            else:
-                r = None
-        except Exception:  # noqa: BLE001 — not written for arrays: point by point with the engine below
-            r = None
-        if r is not None:                                      # 0·∞ in the chain rule: the engine says why, or
-            x = tuple(float(t) for t in X[:, np.flatnonzero(~ok)[0]])          # the first order does not tell √(x²) from √(x⁴)
-            st._grad(self.f, x, "the function")
-            raise NonDifferentiableError(f"the function is not shown differentiable at {x!r}: the chain rule meets an infinite "
-                                         "or undefined derivative there, as for the square root of x² (a corner) and of x⁴ "
-                                         "(smooth) at 0; if the function is smooth, write it without this step (x² for the "
-                                         "square root of x⁴)")
+                    r = _Dual(np.broadcast_to(np.asarray(r, dtype=float), (N,)), np.zeros((d, N)), np.zeros(N, dtype=bool))
+        except _Tie:
+            x = tuple(float(t) for t in X[:, 0])
+            raise NonDifferentiableError(f"the function is not shown differentiable at {x!r}: a branch is decided there at "
+                                         "a tie of a quantity that depends on the point (as x if x >= 0 else -x at 0), and "
+                                         "a branch cannot be differentiated across its interface; write it with np.abs or "
+                                         "np.maximum, or move the point") from None
+        except Exception:  # noqa: BLE001 — not written for dual numbers
+            return None
+        return r if r.v.shape == (N,) and r.g.shape == (d, N) else None
+
+    def _checked(self, r, X):
+        """The gradients of r, refused where the chain rule met an infinite or undefined derivative (internal)."""
+        ok = np.isfinite(r.v) & np.all(np.isfinite(r.g), axis=0)
+        if np.all(ok):
+            return r.g
+        x = tuple(float(t) for t in X[:, np.flatnonzero(~ok)[0]])  # 0·∞ in the chain rule: the engine says why, or
+        _s()._grad(self.f, x, "the function")                         # the first order does not tell √(x²) from √(x⁴)
+        raise NonDifferentiableError(f"the function is not shown differentiable at {x!r}: the chain rule meets an infinite "
+                                     "or undefined derivative there, as for the square root of x² (a corner) and of x⁴ "
+                                     "(smooth) at 0; if the function is smooth, write it without this step (x² for the "
+                                     "square root of x⁴)")
+
+    def _gradients(self, X):
+        """On arrays of dual numbers; point by point where the function compares (a tie of a quantity that depends on
+        the point is refused); with the engine of layer 1 only where dual numbers cannot run (``float``, ``math``)."""
+        d, N = X.shape
+        r = self._dual(X)
+        if r is not None:
+            return self._checked(r, X)
         g = np.empty((d, N))
         for k in range(N):
-            g[:, k] = st._grad(self.f, tuple(float(t) for t in X[:, k]), "the function")[1]
+            x = X[:, k:k + 1]
+            r = self._dual(x) if N > 1 else None
+            g[:, k] = (self._checked(r, x)[:, 0] if r is not None
+                       else _s()._grad(self.f, tuple(float(t) for t in x[:, 0]), "the function")[1])
         return g
 
     def __call__(self, x):
