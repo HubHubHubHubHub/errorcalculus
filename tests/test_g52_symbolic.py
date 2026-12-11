@@ -248,3 +248,45 @@ def test_without_sympy_the_module_says_what_to_install():
             "try:\n    import errorcalculus.symbolic\nexcept ImportError as e:\n    print('IMPORT', e)\n")
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, env=ENV)
     assert "IMPORT" in r.stdout and "errorcalculus[symbolic]" in r.stdout
+
+
+# --- dimension 2: the drift back to the density, images, composite conditions ---------------------------------------------
+def test_structure_from_drift_in_dimension_2():
+    p = sp.exp(-(x ** 2 + y ** 2) / 2) * (2 + sp.sin(x * y))
+    C = [[1 + x ** 2, x * y / 3], [x * y / 3, 2 + y ** 2]]
+    box = ((-1, 1), (-1, 2))
+    S = ecs.structure_from_density(p, C, (x, y), support=box)
+    T = ecs.structure_from_drift(C, list(S.drift), (x, y), support=box)
+    for t in (x, y):                                                     # the same density up to a constant
+        assert ecs.equal(sp.diff(sp.log(T.density) - sp.log(p), t), 0, domain=()) is True
+    N = T.to_numeric()
+    assert N.local_bias(lambda a, b: a * b, at=(0.2, 0.3)) == pytest.approx(S.local_bias(x * y).evaluate(x=0.2, y=0.3),
+                                                                            rel=1e-12)
+    with pytest.raises(ec.InputError, match="gradient"):                 # a = (−y, x), c = I: a rotation
+        ecs.structure_from_drift([[1, 0], [0, 1]], (-y, x), (x, y), support=((0, 1), (0, 1)))
+
+
+def test_image_in_dimension_2():
+    u, v = sp.symbols("u v", real=True)
+    S = ecs.structure_from_density(1 + x * y, [[1, 0], [0, 1]], (x, y), support=((0, 1), (0, 1)))
+    I = S.image((2 * x, y + 1), inverse=(u / 2, v - 1), coords=(u, v))
+    assert I.support == ((0, 2), (1, 2))
+    assert ecs.equal(I.density, (1 + u * (v - 1) / 2) / 2, domain=()) is True       # p∘ψ·|det Dψ|, det Dψ = 1/2
+    N = I.to_numeric()
+    # Γ_Y[uv] = 4 v² + u² (C_Y = diag(4, 1)); ℒ_Y(u²v) by the generator of the source: the drift is moved by φ
+    assert N.gamma(lambda a, b: a * b, at=(1.0, 1.5)) == pytest.approx(4 * 1.5 ** 2 + 1.0, rel=1e-14)
+    assert I.gamma(u * v).evaluate(u=1.0, v=1.5) == 10.0
+    assert N.local_bias(lambda a, b: a * a * b, at=(1.0, 1.5)) == pytest.approx(
+        I.local_bias(u * u * v).evaluate(u=1.0, v=1.5), rel=1e-12)
+
+
+def test_composite_conditions_are_decided():
+    F = ecs.expression(lambda a, b: np.arctan2(b, a), (x, y))
+    assert F.holds(x=-1, y=0) is False and F.holds(x=-1, y=1) is True and F.holds(x=1, y=0) is True
+    with pytest.raises(ec.DomainError):
+        F.evaluate(x=-1, y=0)                                            # on the cut of atan2
+
+
+def test_equal_false_is_shown_nonzero():
+    assert ecs.equal(sp.exp(x), 1 + x, domain=()) is False
+    assert ecs.equal(sp.exp(x), 1 + x, domain=(x > 0,)) is False

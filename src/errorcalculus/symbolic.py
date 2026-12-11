@@ -225,7 +225,10 @@ class Formula:
         v = sp.N(v, 30)
         if not v.is_number or v.has(sp.zoo, sp.oo, -sp.oo, sp.nan) or v.is_real is False:
             raise NonFiniteError(f"the formula is not a finite real number at the point ({v})")
-        out = float(sp.re(v))
+        re_, im_ = sp.re(v), sp.im(v)
+        if im_ != 0 and abs(im_) > sp.Float(10) ** -25 * max(1, abs(re_)):
+            raise NonFiniteError(f"the formula is not a real number at the point ({v})")
+        out = float(re_)
         if not math.isfinite(out):
             raise NonFiniteError(f"the formula is not finite in floating point at the point ({v})")
         return out
@@ -236,6 +239,14 @@ class Formula:
 
 def _decide(c, point):
     """True, False or None (undecided) for the condition c at the exact point (internal)."""
+    if isinstance(c, (sp.And, sp.Or)):
+        rs = [_decide(a, point) for a in c.args]
+        if isinstance(c, sp.Or):
+            return True if True in rs else (False if all(r is False for r in rs) else None)
+        return False if False in rs else (True if all(r is True for r in rs) else None)
+    if isinstance(c, sp.Not):
+        r = _decide(c.args[0], point)
+        return None if r is None else not r
     r = c.subs(point)
     if r is sp.true or r is True:
         return True
@@ -505,8 +516,20 @@ def equal(f, g, *, domain) -> bool | None:
         except Exception:  # noqa: BLE001 — a point SymPy cannot evaluate: try another
             continue
         if v.is_number and v.is_real and not v.has(sp.nan, sp.zoo, sp.oo, -sp.oo) and abs(v) > sp.Float(10) ** -40:
-            return False
+            if _nonzero(diff.subs(point)):
+                return False
     return None
+
+
+def _nonzero(v):
+    """The number v is shown nonzero: by SymPy, or at 100 digits as well as at 50 (internal)."""
+    try:
+        if v.is_zero is False:
+            return True
+        w = sp.N(v, 100)
+        return bool(w.is_real and abs(w) > sp.Float(10) ** -80)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _refined(e, conds):
@@ -813,8 +836,9 @@ class SymbolicStructure(LocalOperator):
             if kind == "image":
                 _, source, phi, psi = self._origin
                 S = source.to_numeric(**{str(k): v for k, v in vals.items() if k in source._params})
+                extra = {} if self.dim == 1 else {"support": _float_box(self._box, vals)}
                 return S.image(_vector_fn([e.subs(vals) for e in phi], source._coords),
-                               inverse=_vector_fn([e.subs(vals) for e in psi], self._coords))
+                               inverse=_vector_fn([e.subs(vals) for e in psi], self._coords), **extra)
         box = _float_box(self._box, vals)
         p = _scalar_fn(self._p.subs(vals), self._coords)
         d = self.dim
@@ -908,17 +932,24 @@ def structure_from_density(p, c, coords, *, support, parameters=(), domain=()) -
 
 
 def structure_from_drift(c, a, coord, *, support, parameters=(), domain=()) -> SymbolicStructure:
-    """The symbolic structure of dimension 1 with Γ[I] = c and A[I] = a (Bouleau 2003, § V.1.3, lemma p. 72–73, with its
-    conditions corrected): p ∝ exp(∫ 2a/c)/c, the integral computed by SymPy (:class:`~errorcalculus.InputError` when it
-    cannot). The three conditions of the corrected lemma — ∫(1 + x²) p < ∞, ∫ c p < ∞ (the energy of I) and ∫ a² p < ∞ —
-    are given a status from SymPy's integrals ("checked", "refuted", "not established");
-    :meth:`SymbolicStructure.to_numeric` gives
+    """The symbolic structure with Γ[I] = c and A[I] = a.
+
+    Dimension 1 (Bouleau 2003, § V.1.3, lemma p. 72–73, with its conditions corrected): p ∝ exp(∫ 2a/c)/c, the integral
+    computed by SymPy (:class:`~errorcalculus.InputError` when it cannot). The three conditions of the corrected lemma —
+    ∫(1 + x²) p < ∞, ∫ c p < ∞ (the energy of I) and ∫ a² p < ∞ — are given a status from SymPy's integrals ("checked",
+    "refuted", "not established"); :meth:`SymbolicStructure.to_numeric` gives
     :meth:`errorcalculus.structures.ErrorStructure.from_drift`, which evaluates them by quadrature and refuses the bias
-    of I when one is not established. The drift of the structure is ``a`` itself."""
+    of I when one is not established.
+
+    Dimension d ≥ 2, on a box: 2a − div c = c ∇log p, so c⁻¹(2a − div c) must be a gradient (on a box, a field whose
+    cross derivatives agree is one); its potential V gives p = exp V. A field not shown to be a gradient, or a potential
+    SymPy cannot integrate, raises :class:`~errorcalculus.InputError`; det c ≠ 0 joins the conditions. The
+    normalisation and the boundary are left to :meth:`SymbolicStructure.to_numeric` (``from_density`` of p and c).
+    The drift of the structure is ``a`` itself."""
     x = _symbols(coord, "coord")
-    if len(x) != 1:
-        raise InputError("structure_from_drift is for dimension 1 in this version")
     params = _symbols(parameters, "parameters")
+    if len(x) >= 2:
+        return _from_drift_d(c, a, x, support, params, domain)
     s = x[0]
     ce, ae = _sym(c, "c"), _sym(a, "a")
     for e, nm in ((ce, "c"), (ae, "a")):
@@ -939,6 +970,46 @@ def structure_from_drift(c, a, coord, *, support, parameters=(), domain=()) -> S
     S = SymbolicStructure(x, density=p, diffusion=ce, drift=(ae,), support=support, parameters=params, domain=domain,
                           assumptions=status, origin=("drift", ce, ae))
     return S
+
+
+def _from_drift_d(c, a, x, support, params, domain):
+    d = len(x)
+    C = LocalOperator._matrix(c, d)
+    if not _is_seq(a) or len(tuple(a)) != d:
+        raise InputError(f"a must have {d} entries")
+    av = [_sym(t, "a") for t in a]
+    for e in list(C) + av:
+        _check_free(e, x + params, "c and a")
+    det = C.det()
+    if _is_zero(det):
+        raise InputError("c is singular: not covered")
+    div = [sp.Add(*[sp.diff(C[i, j], x[i]) for i in range(d)]) for j in range(d)]
+    g = C.inv() * sp.Matrix([2 * av[j] - div[j] for j in range(d)])
+    g = [sp.simplify(t) for t in g]
+    for i, j in itertools.combinations(range(d), 2):
+        if not _is_zero(sp.diff(g[i], x[j]) - sp.diff(g[j], x[i])):
+            raise InputError(f"c⁻¹(2a − div c) is not shown to be a gradient (cross derivatives {i + 1}, {j + 1}): no "
+                             "density has this drift, or SymPy cannot show it")
+    V = sp.Integer(0)
+    for k in range(d):
+        h = sp.simplify(g[k] - sp.diff(V, x[k]))
+        if h.free_symbols & set(x[:k]):
+            raise InputError("the potential of c⁻¹(2a − div c) cannot be built")
+        try:
+            I = sp.integrate(h, x[k])
+        except Exception as exc:  # noqa: BLE001
+            raise InputError(f"SymPy cannot integrate the potential ({exc})") from exc
+        if I.has(sp.Integral):
+            raise InputError("SymPy cannot integrate the potential in closed form")
+        V = V + I
+    for k in range(d):
+        if not _is_zero(sp.diff(V, x[k]) - g[k]):
+            raise InputError("the potential found does not have the gradient c⁻¹(2a − div c)")
+    p = sp.exp(V)
+    dom = tuple((domain,) if isinstance(domain, sp.Basic) else domain) + (sp.Ne(det, 0),)
+    return SymbolicStructure(x, density=p, diffusion=C, drift=av, support=support, parameters=params, domain=dom,
+                             assumptions={"gradient": "checked", "symmetric": "checked",
+                                          "closure_and_boundary": "left to to_numeric"})
 
 
 def _integral_status(e, s, lo, hi):
