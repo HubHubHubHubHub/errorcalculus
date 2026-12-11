@@ -131,6 +131,52 @@ def _tree_conditions(e, strict=True):
                          or (isinstance(node, sp.Basic) and node.is_Relational)):
             raise InputError(f"the expression uses {type(node).__name__}: a branch, outside the closed list of the formal "
                              "layer")
+        elif strict and not _in_grammar(node):
+            raise InputError(f"the expression uses {node} ({type(node).__name__}), outside the grammar of the formal layer "
+                             "(symbols, finite numbers, pi, e, sums, products, powers and the functions of the closed "
+                             "list)")
+    return out
+
+
+def _in_grammar(node):
+    """A node that is not a power nor a function may be a symbol, a finite number, a constant such as pi or e, a sum or
+    a product (internal)."""
+    if isinstance(node, (sp.Symbol, sp.Add, sp.Mul, sp.NumberSymbol)):
+        return True
+    return bool(node.is_Number and node.is_finite)
+
+
+# Conditions of DEFINITION (a real finite value), not of differentiability: |u| needs nothing.
+_DEFINED = {
+    sp.exp: lambda u: (), sp.sin: lambda u: (), sp.cos: lambda u: (), sp.atan: lambda u: (), sp.sinh: lambda u: (),
+    sp.cosh: lambda u: (), sp.tanh: lambda u: (), sp.asinh: lambda u: (), sp.erf: lambda u: (), sp.erfc: lambda u: (),
+    sp.Abs: lambda u: (), sp.log: lambda u: (u > 0,), sp.tan: lambda u: (sp.Ne(sp.cos(u), 0),),
+    sp.asin: lambda u: (u ** 2 <= 1,), sp.acos: lambda u: (u ** 2 <= 1,), sp.atanh: lambda u: (u ** 2 < 1,),
+    sp.acosh: lambda u: (u >= 1,),
+}
+
+
+def _definition_conditions(e):
+    """The conditions under which e has a real finite value (a power with a non-integer or variable exponent: base > 0,
+    prudently), or None when a node has no known rule (internal)."""
+    out = []
+    for node in sp.preorder_traversal(e):
+        if isinstance(node, sp.Pow):
+            base, ex = node.args
+            if _integral(ex):
+                out += [sp.Ne(base, 0)] if ex < 0 else []
+            else:
+                out.append(base > 0)
+        elif isinstance(node, sp.atan2):
+            yy, xx = node.args
+            out.append(sp.Or(xx > 0, sp.Ne(yy, 0)))
+        elif isinstance(node, sp.Function):
+            rule = _DEFINED.get(type(node))
+            if rule is None:
+                return None
+            out += rule(node.args[0])
+        elif not _in_grammar(node):
+            return None
     return out
 
 
@@ -284,6 +330,8 @@ def _value(k, v):
         if not _real_finite(val):
             raise DomainError(f"the value {v} of {k} is not a real finite number")
         return val
+    if isinstance(v, (float, np.floating)) and not math.isfinite(float(v)):
+        raise DomainError(f"the value {v} of {k} is not a real finite number")
     return _number(v)
 
 
@@ -946,8 +994,11 @@ def _shown_on_box(c, x, box):
         return any(_shown_on_box(a, x, box) for a in c.args)
     if not isinstance(c, sp.core.relational.Relational):
         return False
-    for m in (c.lhs, c.rhs):
-        for cc in _tree_conditions(m, strict=False):
+    for m in (c.lhs, c.rhs):                                  # both members defined, real and finite on the box
+        dc = _definition_conditions(m)
+        if dc is None:
+            return False
+        for cc in dc:
             if not _shown_on_box(sp.sympify(cc), x, box):
                 return False
     u = [sp.Dummy(f"u{k}", positive=True) for k in range(len(x))]
@@ -1001,7 +1052,8 @@ class SymbolicStructure(LocalOperator):
         LocalOperator.__init__(self, x, diffusion=diffusion, drift=drift, domain=dom, parameters=params, _lenient=True)
         self._p, self._box, self._declared = p, box, _unique(declared)
         # carried by the numeric structure: the interior of the box, p > 0 and p ≠ 0 (for an image, p∘ψ > 0)
-        self._exempt = set(_unique(list(_interior(x, box)) + [p > 0, sp.Ne(p, 0)] + list(exempt)))
+        self._exempt = set(_unique(list(_interior(x, box)) + [p > 0, sp.Ne(p, 0)] + list(exempt))) \
+            - set(self._declared)                              # a declared condition is never exempted
         self._assumptions = dict(assumptions or {})
         self._origin = origin
 
@@ -1047,9 +1099,11 @@ class SymbolicStructure(LocalOperator):
         """The structure of :mod:`errorcalculus.structures` with the parameters fixed first:
         :meth:`errorcalculus.structures.ErrorStructure.from_density` with p and C as NumPy functions (``from_drift``
         for a structure built from a drift, ``image`` of the numeric source for an image), which checks and normalises
-        them. The numeric structure carries only the interior of the box and the positivity of p: every other
-        condition (the declared domain, those of the coefficients, of the density, of the maps of an image) must be
-        shown true on the whole box, or :class:`~errorcalculus.InputError` (narrow the support instead)."""
+        them. Only the conditions that the module adds itself are not checked here: the interior of the box, and
+        p > 0 (the convention of the drift, ∂ log p; the numeric structure evaluates Γ even where p vanishes, a null
+        set, where the formula refuses). Every other condition — the declared domain, those of the coefficients, of
+        the density, of the maps of an image — must be shown true on the whole box, its members defined there, or
+        :class:`~errorcalculus.InputError` (narrow the support instead)."""
         vals = self._values(parameter_values)
         box_v = [(lo.subs(vals), hi.subs(vals)) for lo, hi in self._box]
         for c in _unique(self._domain + self._coef_conditions):
