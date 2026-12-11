@@ -103,17 +103,23 @@ The numerical results of layers 1 and 2 are unchanged, bit for bit, with the def
 ### Checked before release (layer 3)
 
 - A change of f between two neighbouring nodes of the rule that its derivatives there do not account for (a jump of
-  f, or a layer thinner than the rule) leaves `domain`, `energy` and `check_generator` "not established"; at a declared
-  kink, a jump of f itself leaves the kink undecided. A step function is no longer taken in the domain with a zero
-  energy. A layer that no node sees stays out of reach of any rule of fixed nodes.
-- `gamma`, `local_bias` and `flux` run f once on dual numbers at the point: a branch decided at a tie there raises
-  `NonDifferentiableError`. The null form is never concluded from the nodes of a callable, in any dimension (a
-  warning). A negative Γ, a matrix that is not positive semidefinite or a negative density read at a point is refused.
+  f, found by the trapezoid or, beside a cubic, by the corrected trapezoid and kept only if it persists when the
+  interval is halved; or a layer thinner than the rule) leaves `domain`, `energy` and `check_generator` "not
+  established"; at a declared kink, a jump of f itself leaves the kink undecided. A step function is no longer taken
+  in the domain with a zero energy. A layer that no node sees stays out of reach of any rule of fixed nodes.
+- `gamma`, `local_bias` and `flux`: where f decides a branch at a tie at the point (`x if x >= 0 else -x`), f is run
+  on jets of order 2 on both sides of the interface and at the point itself; the jets must agree at the order the
+  form needs, within a running bound of their rounding, or `NonDifferentiableError` is raised. A plateau joined in C²
+  is accepted; |x|, max(x, 0), x|x| for `local_bias`, and a branch reserved to the point are refused. Limit: the two
+  sides are compared along one direction, and a kink smaller than the rounding of the jets is not seen. The null form
+  is never concluded from the nodes of a callable, in any dimension (a warning). A negative Γ, a matrix that is not positive semidefinite or a negative density read at a point is refused.
 - Γ = c f′ g′ without intermediate underflow; `check_drift` scaled before its squares; the check grid of a product has
   at most 6⁶ nodes.
 - `symbolic`: a condition with a member of unknown definition (`cot`, `log` with a base) is kept as received, through
   `to_numeric` and through an image (0·cot x is not cancelled); the negation of a relation is kept; a message never
-  evaluates a pole. The error bound of ∂(x^y)/∂y includes the absolute error of a subnormal x^y.
+  evaluates a pole. A connector with an undecided member is undecided; a disjunction is converted only once every
+  member is shown defined on the support; the indices of a `Sum`, a `Product` or an `Integral` keep their scope.
+- `energy(f, g, budget=n)`: the budget counts the calls of f and of g together. The error bound of ∂(x^y)/∂y includes the absolute error of a subnormal x^y.
 
 ## 0.2.1 — 2026-12-09
 
