@@ -1463,8 +1463,9 @@ class ErrorStructure:
         half of the correction w²|f″(u) − f″(v)|/12 (the correction does not account for the change), the gap t so
         chosen exceeding 1e-6 of the range of f at the nodes and 2¹⁰ ulps of the values and of the points (no call of f;
         a smaller jump is not looked for); it is kept when one half of [u, v] keeps at least t/2 of the same gap at the
-        midpoint (a resolved smooth gap drops to an eighth for the trapezoid, to a thirty-second for the corrected one).
-        A heuristic: a jump can still hide where both gaps stay within these margins. x: the point found by up to 60
+        midpoint (a resolved smooth gap drops to an eighth for the trapezoid, to a thirty-second for the corrected one);
+        a candidate of the corrected trapezoid is kept only if its gap is still at least t/2 at the end of the halvings
+        (a jump keeps it; a smooth f under nodes too coarse for it ends resolved). A heuristic: a jump can still hide where both gaps stay within these margins. x: the point found by up to 60
         halvings towards the larger half gap (None when ``limit``, the largest count of calls of f, stops the search before a
         candidate is decided: then the candidate is reported, undecided). Intervals that contain a point of ``skip``
         (declared kinks, whose jumps of f are measured there) are not searched."""
@@ -1512,9 +1513,13 @@ class ErrorStructure:
             hm = float(hm)
             if max(pick(fu, du, hu, fm, dm, hm, m - u), pick(fm, dm, hm, fv, dv, hv, v - m)) < 0.5 * t:
                 continue
+            budget_out = False
             for _ in range(60):
                 m = 0.5 * (u + v)
-                if not u < m < v or (limit is not None and f.n >= limit):
+                if not u < m < v:
+                    break
+                if limit is not None and f.n >= limit:
+                    budget_out = True
                     break
                 try:
                     fm, dm, hm = _jet(f, m)
@@ -1525,6 +1530,12 @@ class ErrorStructure:
                     v, fv, dv, hv = m, fm, dm, hm
                 else:
                     u, fu, du, hu = m, fm, dm, hm
+            if pick is gapc:
+                # a jump keeps its gap down to the last halving; a smooth f, however coarse its nodes, ends resolved
+                if budget_out:
+                    return float(X[i]), float(X[i + 1]), float(f0[i + 1] - f0[i]), None
+                if pick(fu, du, hu, fv, dv, hv, v - u) < 0.5 * t:
+                    continue
             return float(X[i]), float(X[i + 1]), float(f0[i + 1] - f0[i]), 0.5 * (u + v)
         return None
 
