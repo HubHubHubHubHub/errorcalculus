@@ -221,10 +221,14 @@ class _T:
             s = _slope(ufunc, a.v, v)
             if s is None:
                 raise _Unsupported
+            if a.e == 0.0 and a.v in (0.0, 1.0) and v in (0.0, 1.0):
+                return _T(v, 0.0)                   # sin 0, exp 0, log 1, sqrt 1...: exact in any libm, no floor
             return _T(v, _fmul(s, a.e) + 2.0 * abs(v) + _LIBFLOOR)
         a, b = args
         with np.errstate(all="ignore"):
             if ufunc is np.power:                   # |b a^b / a| e_a + |a^b log a| e_b
+                if a.e == 0.0 and b.e == 0.0 and ((a.v == 0.0 and b.v > 0.0) or a.v == 1.0 or b.v == 0.0):
+                    return _T(v, 0.0)               # 0^p (p > 0), 1^b, a^0: exact, no floor
                 ca = _fmul(abs(b.v) * float(np.power(abs(a.v), b.v - 1.0)), a.e) if a.e else 0.0
                 lg = abs(math.log(abs(a.v))) if a.v != 0.0 else math.inf
                 cb = _fmul(_fmul(abs(v), lg), b.e) if b.e else 0.0
@@ -232,12 +236,13 @@ class _T:
             if ufunc is np.hypot:
                 if v == 0.0:
                     raise _Unsupported
-                return _T(v, (_fmul(abs(a.v), a.e) + _fmul(abs(b.v), b.e)) / v + 2.0 * abs(v) + _LIBFLOOR)
+                # normalised before the products, so that a bound does not overflow when the result does not
+                return _T(v, _fmul(abs(a.v) / v, a.e) + _fmul(abs(b.v) / v, b.e) + 2.0 * abs(v) + _LIBFLOOR)
             if ufunc is np.arctan2:                 # arctan2(a, b): a is y
                 h = float(np.hypot(a.v, b.v))
                 if h == 0.0:
                     raise _Unsupported
-                return _T(v, (_fmul(abs(b.v), a.e) + _fmul(abs(a.v), b.e)) / h / h + 2.0 * abs(v) + _LIBFLOOR)
+                return _T(v, _fmul(abs(b.v) / h, a.e) / h + _fmul(abs(a.v) / h, b.e) / h + 2.0 * abs(v) + _LIBFLOOR)
         raise _Unsupported
 
 
@@ -287,7 +292,8 @@ class _J:
             g, h = self._zero()
             return _J(f, g, h, False, self.r, (ef, g, h) if self.r.track else None)
         d = self.r.d
-        g, h = f1 * self.g, f1 * self.h + f2 * _outer(self.g, self.g, d)
+        g = f1 * self.g
+        h = f1 * self.h + (0.0 if f2 == 0.0 and e2 == 0.0 else f2 * _outer(self.g, self.g, d))   # exact 0: no term
         e = None
         if self.r.track:
             _, eg, eh = self.e
@@ -308,13 +314,14 @@ class _J:
         (f, ef), (fx, efx), (fy, efy), (fxx, exx), (fxy, exy), (fyy, eyy) = (_vb(t) for t in (f, fx, fy, fxx, fxy, fyy))
         g, h = self._zero()
         d = self.r.d
+        z = lambda c, ec: c == 0.0 and ec == 0.0              # an exact zero adds no term (0·g², g² overflowing)
         if self.dep:
             g = g + fx * self.g
-            h = h + fx * self.h + fxx * _outer(self.g, self.g, d)
+            h = h + fx * self.h + (0.0 if z(fxx, exx) else fxx * _outer(self.g, self.g, d))
         if o.dep:
             g = g + fy * o.g
-            h = h + fy * o.h + fyy * _outer(o.g, o.g, d)
-        if self.dep and o.dep:
+            h = h + fy * o.h + (0.0 if z(fyy, eyy) else fyy * _outer(o.g, o.g, d))
+        if self.dep and o.dep and not z(fxy, exy):
             h = h + fxy * (_outer(self.g, o.g, d) + _outer(o.g, self.g, d))
         e = None
         if self.r.track:

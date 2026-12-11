@@ -120,6 +120,27 @@ The numerical results of layers 1 and 2 are unchanged, bit for bit, with the def
   evaluates a pole. A connector with an undecided member is undecided; a disjunction is converted only once every
   member is shown defined on the support; the indices of a `Sum`, a `Product` or an `Integral` keep their scope.
 - `energy(f, g, budget=n)`: the budget counts the calls of f and of g together. The error bound of ∂(x^y)/∂y includes the absolute error of a subnormal x^y.
+- The running bound of the rounding of the jets at a tie follows one rule per operation, each checked against an
+  oracle in 80 digits: each partial derivative is computed by its own formula and carries its own bound, so that a
+  derivative that is structurally zero (the second derivative of a quotient in its numerator) gets no floor; a
+  computed zero keeps the bound of its terms; the floor of a product is read on its factors, not on the rounded
+  product (in dimension d ≥ 2, on the outer product of the masks); a value of a library function carries a floor of
+  2⁻¹⁰²² for its own underflow (erfc(27) is 0 in SciPy); the bounds themselves round upward and never underflow to 0.
+  A jump found between two nodes is kept only if, after the halvings, its last gap stays above sixteen times the
+  rounding of the last interval and above 10⁻⁶ of the span of f; the limit is written in the guarantees.
+
+### Documentation
+
+- New pages: "Choosing Γ and A" (the three ways to give a structure, and the lemma of Bouleau 2003, p. 73,
+  with the condition its proof needs), "Three meanings of a bias" (the interior expression, the weak form and the value of the
+  generator, on the uniform law), "Images and products", and "Examples: thermodynamic fluctuations" (fluctuations of an
+  ideal gas and of a van der Waals gas at order 1, the Fisher bound of the temperature); every value printed in them is
+  checked by `tests/test_s20_docs.py`, against SymPy for the thermodynamic table.
+- GUARANTEES: the layer 3 guarantees G42–G54 and their written limits.
+- Citations corrected after a reading of the books: the reflecting closure in dimension d ≥ 2 is Example III.6, p. 36
+  (not § III.3); Remark III.5 puts the C² functions with f′ = 0 at the ends in the domain; the hypothesis `closable`
+  of `from_density` asks p·c ≥ 0, which may vanish inside, not p > 0; an infinite end is treated as not regular,
+  which is said to fail for some densities.
 
 ## 0.2.1 — 2026-12-09
 

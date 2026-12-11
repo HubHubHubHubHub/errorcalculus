@@ -75,6 +75,34 @@ by `tests/test_limits_rounding_warnings.py`; the edge cases of the sampling esti
 The API itself (the public names, the exception hierarchy) is checked by `tests/test_api_names.py`, and the contract
 of `compare_methods` (arguments, refusals, first order, inputs without error, results) by `tests/test_compare_api.py`.
 
+## Layer 3: error structures (`errorcalculus.structures`, `errorcalculus.symbolic`, provisional API)
+
+An error structure is a law P with its carré du champ Γ; its generator A is deduced. The guarantees are of three
+kinds: **T**, a theorem under stated hypotheses (cited), tested on a corpus; **I**, a property of the implementation
+(the same code path); **C**, a success measured on a stated corpus. The oracles do not use the module: closed forms,
+sympy outside the module, derivatives by hand; a comparison with another path of the same engine is called a
+consistency. The statuses `"checked"`, `"not established"`, `"declared"` and `"by construction"` are those of
+{doc}`api`: "checked" is a numerical check, not a proof.
+
+| # | Kind | Guarantee | Oracle | Tolerance | Test file |
+|---|---|---|---|---|---|
+| G42 | T | `ornstein_uhlenbeck(mean=m, std=σ, gamma=γ)`: Γ and the bias at a point (Bouleau 2003, Example III.2, p. 34: Af = ½f″ − ½x f′); the drift −(γ/σ²)(x − m)/2; the energy of the normalised Hermite polynomials He_q((x − m)/σ)/√q! is γq/(2σ²), q = 1 … 6; the semigroup is Mehler's formula on e^{λx} and on the Hermite polynomials; `semigroup` and `limits.ou_semigroup(…, mean, std)` agree bit for bit (I) | closed forms, sympy | 1e-14 to 1e-13; 1e-12 on the semigroup; bit for bit | `tests/test_g42_ornstein_uhlenbeck.py`, `tests/test_m8_ou_semigroup_mean_std.py` |
+| G43 | T | `from_density(p, c, support=…)`: the drift b = (1/2p) div(p c) on one-dimensional densities and on boxes in dimension 2 with cross terms and a non-constant p; Γ symmetric and semidefinite; invariant under p ↦ λp | sympy outside the module | 1e-12 of the scale of the terms | `tests/test_g43_from_density.py`, `tests/test_structures_dim2.py` |
+| G44 | T | `check_generator(f, g)`: −ℰ(f, g) = H − B + J, with H = E[ℒf·g], B the outgoing boundary part (½[p c f′ g] at the ends; ½∮ p g nᵀc∇f on a box) and J the singular part at the declared kinks (½ p c [f′] g); the uniform law with Γ = u′² and f = g = x: (ℰ, H, B) = (½, 0, ½); with f = g = x²/2 − x³/3, whose derivative vanishes at both ends: (1/60, −1/60, 0); Jacobi structures: no boundary part; a call at the strike under the lognormal structure (s₀ = K = 100, σ = 0.2, t = 1, r = 0.02) with g = 1: J = 10/√(2π) exactly, and the naive bias E[1_{x>K} ℒf] = −10/√(2π); the conormal boundary part on a square with cross terms | closed forms, sympy | 1e-11 relatively; the gap within the scale of the terms | `tests/test_g44_check_generator.py`, `tests/test_structures_dim2.py` |
+| G45 | T | `from_drift(c, a)`: the three conditions of the corrected lemma ({doc}`choosing-gamma-and-a`); admissible cases (Ornstein–Uhlenbeck by its drift; c = 1 + x², a = −x) give a structure whose drift is a; the counterexamples (c = e^{x²}, a = −x e^{x²}; an oscillating density) leave `drift_in_L2` "not established" and refuse `bias` of the coordinate, naming the condition; a density that cannot be normalised is refused | sympy; closed forms | 1e-12; exact (statuses) | `tests/test_g45_from_drift.py`, `tests/test_g49_bridge.py` |
+| G46 | T | Images by a diffeomorphism onto a box (`image(func, inverse=…)`): the density, Γ and the drift of the image are those of the second-order rule, increasing or decreasing; the image of N(0, 1) by exp at y = 2 (c = 4, a = 1 − log 2), and of Beta(2, 3) by 1/(1 + x) (decreasing); the image by exp agrees with `lognormal`; a shear of a Gaussian product in dimension 2; the domain is transported | sympy | 1e-13 to 1e-12 | `tests/test_structures_images.py` |
+| G47 | T | Images by finitely many branches (`branches=…`): Γ of the image is the conditional mean of Γ: Bouleau 2003, Example IV.2, p. 53–54 (min and max − min of two Exp(1), with g = 1 and with h = 1 + x²); \|x\| under N(0, 1): Γ_X[I] = 1, a = −y/2, ℒy² = 1 − y², and \|x\| itself not established in the domain of the source; the affine image of a Gaussian product (one row) | closed forms, sympy | 1e-13 to 1e-12 | `tests/test_structures_images.py` |
+| G48 | T | Products (Bouleau 2003, § IV.2, p. 56–59): Γ = Σ wₙ Γₙ; the energy by sections (ℰ[fg] = w₁ℰ₁[f]E[g²] + w₂E[f²]ℰ₂[g]); the local bias on tensors; weights kept through `scaled` and nesting, nested products flattened | closed forms | 1e-13 | `tests/test_g48_products.py` |
+| G49 | I + C | Bridge with layer 1: `bias_operator()` is `gamma` and `bias` bit for bit (the same routine); `inputs(model, at=…)` gives inputs whose Γ and A are the pointwise values (the test xy); refusals: a coordinate outside the domain of the generator, order 1 without `first_order=True`, a certified model; a failure leaves the model unchanged | closed forms; layer 1 | bit for bit; 1e-13 | `tests/test_g49_bridge.py` |
+| G50 | T + C | Bridge with layer 2: the tangent germ of a structure gives back Γ and the local bias through `emergence`; `weak_limits` gives the four limits on cases in the domain; outside the domain (uniform law, Γ constant, f = x) under an external additive germ the four limits are (0, −1, −½, ½); a germ off the support is refused | Gaussian moments, closed forms | as G40; exact | `tests/test_structures_germ.py` |
+| G51 | T | Diagnostics of closability: `hamza_report` reads the exponent α of a zero of p·c, \|x − x₀\|^α: "regular" for α < 1, "not regular" for α ≥ 1 (Bouleau 2003, Definition III.20, Proposition III.21, p. 46); \|x\| log^β(1/\|x\|) is "indeterminate"; statements are conditional, never a verdict; `FormEvaluation` along the sequences of Examples III.26 and III.27 (p. 48–49) in closed form | closed forms | 1e-6 on the exponent; exact (statuses) | `tests/test_g51_diagnostics.py`, `tests/test_g51_diagnostics2.py` |
+| G52 | T | `symbolic`: Γ and the local bias of xy (Γ = 84, ℒ = 2 at the test point, Γ[xy, x − y] = −7); `to_numeric()` agrees with `from_density`; the conditions of every argument are collected before any cancellation; `equal` is `True` only on a proof; outside its closed list of functions the tracer raises `SymbolicTraceError` | derivatives by hand; an independent numerical oracle | 1e-13 | `tests/test_g52_symbolic.py`, `tests/test_g52_symbolic_review*.py` |
+| G53 | I | Named refusals on constructed cases: a Dirac law with Γ ≠ 0, laws with atoms, Γ negative, `uniform` without `gamma`, a support empty or infinite where a box is needed, kinks outside the support or unsorted; no public name gives a verdict of closability. Finite evaluations of a callable do not decide its positivity, its continuity or the shape of its support: what is not recognised is "not established" or declared, with no promise of exhaustive detection | constructed cases | exact | `tests/test_g53_structure_refusals.py` |
+| G54 | I | Layers 1 and 2 are unchanged bit for bit by layer 3 (fingerprints of 0.2.1 replayed on two processors, AVX-512 and AVX2); `import errorcalculus` imports neither sympy nor `errorcalculus.symbolic` | stored fingerprints | bit for bit | `tests/test_g52_symbolic.py` (import); fingerprints outside the suite |
+
+The edge cases found by reviews are kept as tests: `tests/test_review_replays.py`, `tests/test_structures_review*.py`,
+`tests/test_structures_thresholds*.py`, `tests/test_s19_audit*.py`, `tests/test_s20_*.py`.
+
 ## What is not guaranteed
 
 - **Rounded intermediates.** Like any automatic differentiation, the engine is exact with respect to the rounded
@@ -278,3 +306,28 @@ of `compare_methods` (arguments, refusals, first order, inputs without error, re
   the rejection of an extrapolation (with a migration note in the changelog). Germs are not picklable in this version
   (the factories, `Germ.from_inputs` and `Germ.from_sampler` hold closures): to use separate processes, pass the
   parameters and the seed, and rebuild the germ in each process.
+- **Layer 3: numerical checks are not proofs.** A status "checked" says that a quadrature agreed with its own check
+  within its tolerance; "not established" says that a check did not conclude, not that the property fails. The
+  closability of a pre-structure given by the user, a hypothesis "declared", the exhaustiveness of the branches of an
+  image, a conditional expectation outside the cases with branches, and the accuracy of a quadrature beyond its
+  estimated error are not guaranteed.
+- **Layer 3: what a rule with fixed nodes does not see.** A feature of f narrower than the spacing of the nodes can
+  stay unseen by every check: a layer such as exp(−x²/(2·10⁻⁶)) is seen by no rule of a few dozen nodes, and a
+  change of f smaller than 10⁻⁶ of the range of f at the nodes is not looked for. A jump of f between two nodes is
+  looked for by the trapezoid and the trapezoid corrected by Hermite (an heuristic): a jump can still hide under both
+  margins (measured: x⁵ + 0.00016·[x > 0.1] under the uniform law on [−1, 1] is "checked" with 16 nodes, and not with
+  12 or 24). A kink that no node separates, and whose mass vanishes against the test functions 1 and the centred
+  coordinate, is not seen either: declare it with `kinks=`.
+- **Layer 3: a branch decided at a tie.** At a point where a function written with comparisons (`x if x >= 0 else
+  -x`, a plateau joined by a polynomial) decides a branch at a tie, the two sides are compared along one fixed
+  direction, on jets of order 2, within 2⁶ times a running bound of their rounding (first order; each partial
+  derivative computed by its own formula, see the changelog of 0.3): the pieces that meet the point along other
+  directions are not examined; a kink smaller than the rounding of the jets (after a cancellation of much larger
+  terms, as 1e15·x − 1e15·x + |x|) is not seen; the error that a third derivative would carry into the Hessian is not
+  followed; a function that does not run on these jets is not checked there.
+- **Layer 3: cost.** The pointwise Γ and local bias run the function once more on jets when it compares a quantity
+  that depends on the point (measured: about 14 µs for Γ of x², 60 µs on a product of two structures, 100 to 230 µs
+  at a tie; ×1.3 to ×2.3 against the engine alone).
+- **Layer 3: a provisional API.** `errorcalculus.structures` and `errorcalculus.symbolic` are published for the
+  first time: until the API review announced for 1.0, a minor version may change defaults, tolerances, the strings of
+  statuses and of methods, and the exception raised for an unsupported combination, with a migration note.

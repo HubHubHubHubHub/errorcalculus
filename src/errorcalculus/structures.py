@@ -20,7 +20,9 @@ This version covers dimension 1: a law with a density p on an interval ]l, h[ (b
 and the drift deduced from the law, a = (p c)′/(2p) (the generator is symmetric in L²(P)). In dimension 1, f is in the
 domain of the generator if and only if f ∈ L²(P), ℰ[f] < ∞, the flux Q = p c f′ is absolutely continuous,
 Q′/(2p) ∈ L²(P), and Q → 0 at every regular end (an end e is regular when ∫ dx/(p c) < ∞ near e); at an end that is
-not regular, among them every infinite end, the flux condition follows from the others. :meth:`ErrorStructure.domain`
+not regular the flux condition follows from the others. This version treats every infinite end as not regular, which
+holds for the factories but not for every density: with p = 1/(π(1 + x²)) and c = (1 + x²)², ∫ dx/(p c) < ∞ at ±∞
+(such an end is outside the perimeter of this version, and the flux there is not checked). :meth:`ErrorStructure.domain`
 checks these conditions numerically, function by function.
 
 Beyond dimension 1: products of structures (Bouleau 2003, § IV.2), images by a map (§ IV.1: a diffeomorphism onto a
@@ -2142,8 +2144,8 @@ def _common(closable_source, in_domain, identity_energy="∫ p c < ∞"):
     }
 
 
-_HAMZA = ("p and c continuous, p > 0 inside (Hamza's criterion: Bouleau 2003, Proposition III.21 and Example III.22, "
-          "p. 46–47)")
+_HAMZA = ("p and c continuous, p·c ≥ 0, which may vanish at points inside (Hamza's criterion: Bouleau 2003, "
+          "Proposition III.21 and Example III.22, p. 46–47)")
 
 
 def _identity(x):
@@ -2825,7 +2827,8 @@ def uniform(low, high, *, gamma=None) -> ErrorStructure:
     ``gamma`` is required:
 
     - a number γ ≥ 0: Γ[u] = γ u′² (Bouleau 2003, Example III.3, p. 34), drift 0; the ends are regular, so that
-      f ∈ 𝒟A needs f′(low) = f′(high) = 0 (Remark III.5, p. 36) — I is NOT in the domain: its bias is the measure
+      f ∈ 𝒟A needs f′(low) = f′(high) = 0 (Remark III.5, p. 36, prints the inclusion of the C² functions with
+      f′(0) = f′(1) = 0; the necessity is the boundary part of :meth:`ErrorStructure.check_generator`) — I is NOT in the domain: its bias is the measure
       (γ/2(h − l))(δ_low − δ_high);
     - ``"no_boundary"``: Γ[u] = (x − l)²(h − x)²u′²/(h − l)², the structure without border terms (Bouleau 2003,
       § VI.1.1, Lemma VI.2, p. 93–95, on [0, 1]): A[I] = (x − l)(h − x)(l + h − 2x)/(h − l)², and I is in the domain.
@@ -4767,7 +4770,7 @@ class _Coordinate:
 
 
 def _box_coordinates(S, declared):
-    src = "dimension ≥ 2: conormal flux at the nodes of the sides (Bouleau 2003, § III.3)"
+    src = "dimension ≥ 2: conormal flux at the nodes of the sides (reflecting closure: Bouleau 2003, Example III.6, p. 36)"
     if S._nul:
         return Assumption("coordinates_in_domain", "by construction", "the null form", None,
                           "Γ ≡ 0: the form norm is that of L², every function of L² is in the domain, the generator is 0")

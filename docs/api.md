@@ -144,8 +144,15 @@ The names of `errorcalculus.limits` stay in that module (only its two exceptions
 (their pointwise values, energy and bias by sections), images (diffeomorphisms onto a box, finitely many branches,
 the affine image of a Gaussian structure), densities on a bounded box in dimension d ≥ 2 (conormal boundary term,
 minimal or declared reflecting closure), the germs of the structures for layer 2, and diagnostics of closability (the
-zeros of p·c in dimension 1, a declared form along a sequence). Its diagnostics are numerical checks, not proofs: a status "checked" means that a quadrature, checked against the rule with half the nodes, agrees within its
-tolerance. Until the API review announced for 1.0, a minor version may change defaults, tolerances, the strings of
+zeros of p·c in dimension 1, a declared form along a sequence). Its diagnostics are numerical checks, not proofs: a status "checked" means that a quadrature agrees with its own
+counter-check within its tolerance; the counter-check is named in the status (the Gauss rule with half the nodes in
+dimension 1, a composite rule with fewer nodes per panel in dimension d ≥ 2, the double exponential rule with half the
+intervals for a normalisation). `drift(at=x)` gives the local coefficient a(x) at any point of the support, whether or
+not the coordinates are in the domain of the generator; the methods that return a bias (`bias`, `inputs` at order 2,
+`bias_operator`) need the domain. A density may vanish at points inside the support (Hamza's criterion asks only
+p·c ≥ 0); the pointwise values there are those of the formulas, and `hamza_report` reads the local exponents. This
+version has no `cov=` argument and no density on the whole of ℝ^d for d ≥ 2 (they need affine images with several
+rows); a correlated structure is given by `from_density` on a box. Until the API review announced for 1.0, a minor version may change defaults, tolerances, the strings of
 statuses and methods, and the exception raised for an unsupported combination; the changelog will say so.
 
 The names of `errorcalculus.structures` stay in that module (only its exceptions are also at the root).

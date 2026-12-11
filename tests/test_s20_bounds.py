@@ -217,3 +217,28 @@ def test_two_writings_of_one_polynomial_join_on_a_product():
         return 1e300 * ((1e-200 * x) * (1e-200 * x)) if x > 0 else (1e300 * (1e-200 * x)) * (1e-200 * x)
 
     assert P.local_bias(f, at=(0.0, 0.0)) == pytest.approx(1e-100, rel=1e-12)
+
+
+# --- the floor of a library value is not put on an exact value (0^p, sin 0, exp 0) -----------------------------------
+@pytest.mark.parametrize("f", [
+    lambda x: 1e307 * x ** 3 + (x * x if x >= 0 else -x * x),
+    lambda x: 1e307 * x ** 3 + (1.0 if x >= 0 else -1.0),
+    lambda x: 1e307 * x ** 2 + (x if x >= 0 else -x),
+    lambda x: 1e307 * np.sin(x) + (x * x if x >= 0 else -x * x),
+    lambda x: 1e307 * np.tan(x) + (x * x if x >= 0 else -x * x),
+    lambda x: 1e307 * x + (x * x if x >= 0 else -x * x),        # 0·g² with g² overflowing: no NaN
+])
+def test_a_large_exact_term_does_not_hide_a_kink(f):
+    with pytest.raises(NonDifferentiableError):
+        O.local_bias(f, at=0.0)
+
+
+def test_the_bound_of_hypot_is_normalised_before_it_overflows():
+    A = 1e155
+
+    def f(x):
+        return np.hypot(A * (1 + x / A), A) if x >= 0 else A * np.sqrt((1 + x / A) ** 2 + 1)
+
+    assert O.gamma(f, at=0.0) == pytest.approx(0.5, rel=1e-14)
+    assert O.local_bias(f, at=0.0) == pytest.approx(1 / (4 * math.sqrt(2) * A), rel=1e-12)
+

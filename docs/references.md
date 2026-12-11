@@ -4,16 +4,28 @@
   Expositions in Mathematics 37, Walter de Gruyter, Berlin, 2003. ISBN 3-11-018036-7, doi:10.1515/9783110199291.
   Cited: chap. I § 2.1, p. 3 (error variance and bias at a gauge ε); chap. II, p. 26–27, eq. (10)–(13) (the
   Ornstein–Uhlenbeck generator on N(0, 1); Γ from the generator); chap. II–III (generator and error structures); chap. V § 1.2, p. 71, and the preface (classification of
-  error calculi); chap. V § 2, p. 78–80 (gradient and sharp).
+  error calculi); chap. V § 2, p. 78–80 (gradient and sharp). Layer 3: Example III.2, p. 34 (the Ornstein–Uhlenbeck
+  structure); Example III.3, p. 34, and Remark III.5, p. 35–36 (the uniform law, the domain of its generator);
+  Example III.6, p. 36 (H¹ on a domain of ℝ^d); Definition III.20, Proposition III.21 and Example III.22, p. 46–47
+  (Hamza's criterion); Examples III.26 and III.27, p. 48–49; § IV.1, p. 51–56, and Example IV.2, p. 53–54 (images);
+  § IV.2, p. 56–59 (finite products); § V.1.3, p. 72–73 (choice of Γ[X] and A[X]: the lemma of p. 73, whose proof
+  needs the drift in L², see the page "Choosing Γ and A"); Remark V.1, p. 74 (no error on the constants);
+  Example V.2 a), p. 75; § VI.1.1, p. 93–95 (the structure without border terms).
 - **Bouleau 2021.** N. Bouleau, *The Mathematics of Errors*, Springer, Cham, 2021, doi:10.1007/978-3-030-88575-5
   (translated from *Théorie des erreurs*, Cassini/Spartacus-IDH, 2019). Cited: chap. 4, § 4.1, p. 41–43 (weakly and
   strongly random errors), Theorem 4.1, p. 44 (graduations), doi:10.1007/978-3-030-88575-5_4; chap. 10, section 10.1,
   p. 209–211 and 215–216 (hypotheses (H1)–(H3), Theorem 10.3, the theoretical, practical, symmetric and singular bias
-  operators, Proposition 10.8), Remark 10.17, section 10.2, p. 221–222 (the empirical approximation of
+  operators, Proposition 10.8; Remark 10.17, semigroups in duality), section 10.2, p. 221–222 (the empirical approximation of
   Glivenko–Cantelli), Propositions 10.18–10.20, p. 223–224, doi:10.1007/978-3-030-88575-5_10; section 11.1, "The Bias
   Simulated by Clusters", p. 249–251 (estimating the bias by drawing points in a neighbourhood of x),
   doi:10.1007/978-3-030-88575-5_11; section 18.2.1, "The Cluster-Based Simulation Method", p. 406 (which distribution
   to take for the points, left open), doi:10.1007/978-3-030-88575-5_18.
+- **Landau and Lifshitz.** L. D. Landau, E. M. Lifshitz, *Statistical Physics*, Part 1, 3rd edition, Pergamon,
+  Oxford, 1980, § 112 (fluctuations of the fundamental thermodynamic quantities).
+- **Paris 2016.** M. G. A. Paris, "Achieving the Landau bound to precision of quantum thermometry in systems with
+  vanishing gap", *Journal of Physics A: Mathematical and Theoretical* 49(3), 03LT02, 2016,
+  doi:10.1088/1751-8113/49/3/03LT02 (preprint arXiv:1510.08111). p. 1: the Landau bound ΔT² = T²/C; p. 2, eq. (1):
+  the Cramér–Rao bound with the Fisher information F(T) = c_V(T)/T².
 - **Li et al. 2024.** R. Li, H. Ye, D. Jiang, X. Wen, C. Wang, Z. Li, X. Li, D. He, J. Chen, W. Ren, L. Wang,
   "A computational framework for neural network-based variational Monte Carlo with Forward Laplacian",
   *Nature Machine Intelligence* 6(2), 209–219, 2024, doi:10.1038/s42256-024-00794-x (preprint arXiv:2307.08214, 2023,
