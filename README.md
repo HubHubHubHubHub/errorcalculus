@@ -12,9 +12,11 @@ F♯   = Σᵢ ∂ᵢF · xᵢ♯                                    (the "sharp
 A[F] = Σᵢ ∂ᵢF A[xᵢ] + ½ Σᵢⱼ ∂ᵢⱼF Γ[xᵢ, xⱼ]
 ```
 
-> **Status: 0.2.1, alpha.** Two layers: the calculus in finite dimension, with a certified mode, and the limits
-> (`errorcalculus.limits`, from an error germ to Γ and A; its API is provisional). The API of the 0.x series is not
-> stable: names and signatures may still change, and every change is listed in the [changelog](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/CHANGELOG.md).
+> **Status: 0.3.0, alpha.** Three layers: the calculus in finite dimension, with a certified mode; the limits
+> (`errorcalculus.limits`, from an error germ to Γ and A); and the error structures (`errorcalculus.structures`, a law
+> with its Γ and the generator it determines), with an optional formal layer (`errorcalculus.symbolic`). The APIs of
+> layers 2 and 3 are provisional. The API of the 0.x series is not stable: names and signatures may still change, and
+> every change is listed in the [changelog](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/CHANGELOG.md).
 
 ## Install
 
@@ -22,7 +24,12 @@ A[F] = Σᵢ ∂ᵢF A[xᵢ] + ½ Σᵢⱼ ∂ᵢⱼF Γ[xᵢ, xⱼ]
 python -m pip install errorcalculus
 ```
 
-Python 3.10 or later; NumPy is the only dependency (SciPy is used when present, for vectorised `erf`/`erfc`).
+Python 3.10 or later; NumPy is the only dependency (SciPy is used when present, for vectorised `erf`/`erfc`). The
+optional formal layer needs SymPy 1.12 or later:
+
+```sh
+python -m pip install "errorcalculus[symbolic]"
+```
 
 ## A first computation
 
@@ -47,7 +54,37 @@ print(f.summary(scale=1.0))         # ... (bias assumed zero for: y)
 In a first-order model, asking for a bias raises `FirstOrderError` instead of returning 0 or `None`: Gauss's calculus
 excludes biases by construction, and the library says so.
 
-## What is in 0.2
+## An error structure
+
+Layer 3 starts from a law and its carré du champ Γ, and deduces the generator A (Bouleau 2003, chapters III and IV):
+
+```python
+from errorcalculus import structures as st
+
+S = st.ornstein_uhlenbeck()         # the law N(0, 1) with Γ[u] = u′²; its generator is A u = ½ u″ − ½ x u′
+f = lambda x: x**3
+print(S.gamma(f, at=0.5))           # 0.5625
+print(S.bias(f, at=0.5))            # 1.3125
+E = S.energy(f)
+print(round(E.value, 12), E.status)
+# 13.5 checked
+```
+
+Γ[x³] = 9x⁴ is 9/16 at x = ½; A[x³] = 3x − 3x³/2 is 21/16 there; the energy ℰ[x³] = ½ E[Γ[x³]] is 27/2, computed by
+a Gauss–Hermite rule and checked against half its nodes. Where a law has ends, the value of the generator and the
+interior expression differ:
+
+```python
+U = st.uniform(0.0, 1.0, gamma=1.0)            # the uniform law on [0, 1], with Γ[u] = u′²
+print(U.local_bias(lambda x: x, at=0.3))       # 0.0
+U.bias(lambda x: x, at=0.3)                    # BoundaryError: the identity is not in the domain of the generator
+```
+
+The interior expression of the identity is ½ u″ = 0, but its weak bias is carried by the two ends (the flux p c f′ is
+1 there): `bias` refuses rather than return the interior value, and `check_generator` gives the weak form with its
+boundary part.
+
+## What is in 0.3
 
 Layer 1, the calculus in finite dimension:
 
@@ -78,7 +115,18 @@ Layer 2, the limits (`errorcalculus.limits`, provisional API), after N. Bouleau,
 - `weak_limits`: the theoretical, practical, symmetric and singular biases and the energy, averaged over a law of x;
   `finite_form`, `ou_semigroup` and `MehlerGauge` for the Ornstein–Uhlenbeck semigroup.
 
-Every guarantee is tested; the register of the 41 guarantees, each with its test file, is
+Layer 3, the error structures (`errorcalculus.structures`, provisional API), after Bouleau 2003:
+
+- `ErrorStructure` in dimension 1 (a law with a density and Γ[u] = c u′²) and on a box in dimension d ≥ 2, from a
+  density or from a drift; factories `ornstein_uhlenbeck`, `uniform`, `jacobi`, `multiplicative`, `lognormal`;
+- the three meanings of a bias: `local_bias` (the interior expression), `check_generator` (the weak form, with its
+  boundary part) and `bias` (the value of the generator, only for a function in its domain); `domain`, `energy`, `flux`;
+- images (`ErrorStructure.image`), products (`structures.product`), the bridges to layer 1 (`inputs`,
+  `bias_operator`) and to layer 2 (`germ`); diagnostics of closability (`hamza_report`, `FormEvaluation`);
+- the formal layer `errorcalculus.symbolic` (optional, SymPy): `LocalOperator`, `structure_from_density`,
+  `structure_from_drift`, with exact Γ and A, and a conversion to the numerical structures.
+
+Every guarantee is tested; the register of the 54 guarantees, each with its test file, is
 [docs/GUARANTEES.md](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/docs/GUARANTEES.md).
 
 ## Relation to other libraries

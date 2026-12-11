@@ -3,9 +3,20 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
-## Unreleased
+## 0.3.0 — 2026-12-11
 
-The numerical results of layers 1 and 2 are unchanged, bit for bit, with the default arguments.
+Layer 3, the error structures, and an optional formal layer. The numerical results of layers 1 and 2 are unchanged,
+bit for bit, with the default arguments.
+
+### Migration from 0.2
+
+- Nothing to change in code written for 0.2.1: the API of layers 1 and 2 is unchanged (one addition: `mean` and `std`
+  of `limits.ou_semigroup`), and so are their results, bit for bit, with the default arguments.
+- New modules: `errorcalculus.structures` (imported with the package) and `errorcalculus.symbolic` (never imported by
+  `import errorcalculus`; it needs SymPy 1.12 or later: `pip install "errorcalculus[symbolic]"`). Their API is
+  provisional (see the guarantees, "a provisional API").
+- New exceptions at the root of the package: `StructureError`, `BoundaryError`, `SymbolicTraceError`, and the warning
+  `StructureWarning` (a `UserWarning`); the three exceptions derive from `errorcalculus.ErrorCalculusError`.
 
 ### Added
 

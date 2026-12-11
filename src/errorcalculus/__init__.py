@@ -13,7 +13,7 @@ from .calculus import *  # noqa: F401,F403
 from .calculus import __all__ as _calculus_all
 from .errors import BoundaryError, GermError, LimitWarning, StructureError, StructureWarning, SymbolicTraceError
 
-__version__ = "0.2.1"
+__version__ = "0.3.0"
 
 __all__ = [*_calculus_all, "GermError", "LimitWarning", "StructureError", "BoundaryError", "SymbolicTraceError",
            "StructureWarning", "linalg", "compare", "limits", "structures", "__version__"]
