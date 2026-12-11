@@ -324,10 +324,14 @@ The edge cases found by reviews are kept as tests: `tests/test_review_replays.py
   derivative computed by its own formula, see the changelog of 0.3): the pieces that meet the point along other
   directions are not examined; a kink smaller than the rounding of the jets (after a cancellation of much larger
   terms, as 1e15·x − 1e15·x + |x|) is not seen; the error that a third derivative would carry into the Hessian is not
-  followed; a function that does not run on these jets is not checked there.
+  followed; a function that does not run on these jets is not checked there. A component whose bound is not finite
+  (an intermediate that overflows, a denominator that its own error may reach) resolves nothing, and the point is
+  refused even when the two sides agree; since the bound is counted in units of rounding, it overflows for components
+  or intermediates beyond about 10³⁰⁶, so that a smooth function written by branches at such scales is refused at a
+  tie.
 - **Layer 3: cost.** The pointwise Γ and local bias run the function once more on jets when it compares a quantity
   that depends on the point (measured: about 14 µs for Γ of x², 60 µs on a product of two structures, 100 to 230 µs
-  at a tie; ×1.3 to ×2.3 against the engine alone).
+  at a tie, about 0.9 ms at a tie on a product of two structures; ×1.3 to ×2.3 against the engine alone).
 - **Layer 3: a provisional API.** `errorcalculus.structures` and `errorcalculus.symbolic` are published for the
   first time: until the API review announced for 1.0, a minor version may change defaults, tolerances, the strings of
   statuses and of methods, and the exception raised for an unsupported combination, with a migration note.

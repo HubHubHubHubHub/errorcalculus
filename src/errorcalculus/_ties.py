@@ -13,10 +13,14 @@ the formula of ``_rules`` itself on terms that carry their bounds, so that the f
 the factors that follow it; a constant of the formula is an exact structural zero or one; a product of non-zero factors
 (read on the factors, never on the rounded product) and a quotient may lose 2⁻¹⁰⁷⁴ to an underflow, a sum is exact when
 it underflows, a library function is taken correct to two ulps and to 2⁻¹⁰²² below the smallest normal; bounds round
-upward (a non-zero bound never underflows to 0); the error a third derivative would carry into the Hessian is not
-followed. A value never sets the tolerance of a derivative, nor one component that of another; a component whose bound
-is not finite agrees only when its values are equal. The two sides are compared first; a run at the point that these
-jets cannot follow refuses the point (its branch is not checked). Limit: a kink smaller than the rounding of the jets
+upward (a non-zero bound never underflows to 0); a product keeps the product of the two uncertainties (two computed
+zeros do not make an exact one); a term that is not resolved (its value or its bound not finite, or a denominator whose
+error may reach its value, as cosh² overflowing under 1/cosh²) makes every bound computed from it infinite, except
+through an exact zero; the error a third derivative would carry into the Hessian is not followed. A value never sets
+the tolerance of a derivative, nor one component that of another; a compared component whose bound is not finite
+resolves nothing, and the point is refused even when its values agree (so a function written by branches at scales
+beyond about 1e306, where the bounds overflow, is refused at a tie). The two sides are compared first; a run at the
+point that these jets cannot follow refuses the point (its branch is not checked). Limit: a kink smaller than the rounding of the jets
 (after a cancellation of much larger terms, as 1e15·x − 1e15·x + |x|) is not seen. Otherwise the function is not shown differentiable there at that order:
 :class:`~errorcalculus.NonDifferentiableError`. The check compares the two sides along one direction only; it does not
 look at the pieces that meet the point elsewhere. A function that does not run on these jets is not checked here."""
@@ -31,6 +35,7 @@ from .errors import NonDifferentiableError
 _ETOL = 2.0 ** -47          # 2⁶ · 2⁻⁵³: the running bounds are counted in units of the rounding of one operation
 _FLOOR = 2.0 ** -1021       # 2⁻¹⁰⁷⁴ (an underflow) in those units: the absolute floor of every rounding
 _LIBFLOOR = 2.0 ** -969     # 2⁻¹⁰²² (the smallest normal): a library function may flush a subnormal value (erfc(27))
+_U = 2.0 ** -53             # one unit: the product of two bounds counted in units is e_a·e_b·u units
 
 
 class _Undecided(Exception):
@@ -55,11 +60,6 @@ def _outer(a, b, d):
     return a * b if d == 1 else np.multiply.outer(a, b)
 
 
-def _nn(t):
-    """An array bound with 0·∞ read as 0 (a factor exactly 0 carries no error) (internal)."""
-    return np.nan_to_num(t, nan=0.0, posinf=np.inf)
-
-
 _TINY = 5e-324               # a bound rounds upward: a product of non-zero bounds never underflows to 0
 
 
@@ -67,9 +67,8 @@ def _mul(a, b):
     """The product of two bounds (≥ 0), 0·∞ read as 0, rounded upward (internal)."""
     if isinstance(a, float) and isinstance(b, float):
         return 0.0 if a == 0.0 or b == 0.0 else max(a * b, _TINY)
-    with np.errstate(all="ignore"):
-        a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
-        return np.where((a != 0.0) & (b != 0.0), np.maximum(_nn(np.multiply(a, b)), _TINY), 0.0)
+    a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)    # under the errstate of _run
+    return np.where((a != 0.0) & (b != 0.0), np.fmax(np.multiply(a, b), _TINY), 0.0)   # fmax: NaN read as 0
 
 
 def _eprod(c, ec, P, eP):
@@ -79,22 +78,22 @@ def _eprod(c, ec, P, eP):
     if c == 0.0 and ec == 0.0:
         return 0.0 if isinstance(P, float) else np.zeros(np.shape(P))
     if isinstance(P, float):
-        return _mul(abs(c), eP) + _mul(ec, abs(P)) + abs(c * P) + (_FLOOR if c != 0.0 and P != 0.0 else 0.0)
-    with np.errstate(all="ignore"):
-        return (_mul(abs(c), eP) + _mul(ec, np.abs(P)) + np.abs(c * P)
-                + (np.where(P != 0.0, _FLOOR, 0.0) if c != 0.0 else 0.0))
+        return (_mul(abs(c), eP) + _mul(ec, abs(P)) + _mul(_mul(ec, _U), eP) + abs(c * P)
+                + (_FLOOR if c != 0.0 and P != 0.0 else 0.0))
+    return (_mul(abs(c), eP) + _mul(ec, np.abs(P)) + _mul(_mul(ec, _U), eP) + np.abs(c * P)
+            + (np.where(P != 0.0, _FLOOR, 0.0) if c != 0.0 else 0.0))
 
 
 def _eouter(p, ep, q, eq, d):
-    """The running bound of the outer product of p and q; the floor of an underflow is read on the factors (p_i ≠ 0 and
-    q_j ≠ 0), never on the rounded product (internal)."""
+    """The running bound of the outer product of p and q, the product of their uncertainties included; the floor of an
+    underflow is read on the factors (p_i ≠ 0 and q_j ≠ 0), never on the rounded product; in d ≥ 2 a column times a
+    row, by broadcasting (internal)."""
     if d == 1:
-        return _mul(ep, abs(q)) + _mul(abs(p), eq) + abs(p * q) + (_FLOOR if p != 0.0 and q != 0.0 else 0.0)
-    with np.errstate(all="ignore"):
-        pq = _outer(p, q, d)
-        return (_mul(_outer(ep, np.ones_like(q), d), _outer(np.ones_like(p), np.abs(q), d))
-                + _mul(_outer(np.abs(p), np.ones_like(q), d), _outer(np.ones_like(p), eq, d)) + np.abs(pq)
-                + np.where(np.logical_and.outer(p != 0.0, q != 0.0), _FLOOR, 0.0))
+        return (_mul(ep, abs(q)) + _mul(abs(p), eq) + _mul(_mul(ep, _U), eq) + abs(p * q)
+                + (_FLOOR if p != 0.0 and q != 0.0 else 0.0))
+    P, Q, EP, EQ = p[:, None], q[None, :], np.asarray(ep, dtype=float)[:, None], np.asarray(eq, dtype=float)[None, :]
+    return (_mul(EP, np.abs(Q)) + _mul(np.abs(P), EQ) + _mul(_mul(EP, _U), EQ) + np.abs(P * Q)
+            + np.where((P != 0.0) & (Q != 0.0), _FLOOR, 0.0))
 
 
 def _fmul(a, b):
@@ -176,8 +175,8 @@ class _T:
 
     def __mul__(self, o):
         o = self._t(o)
-        v = self.v * o.v
-        return _T(v, _fmul(abs(self.v), o.e) + _fmul(abs(o.v), self.e) + abs(v)
+        v = self.v * o.v                        # P.1: the product of the two uncertainties is kept
+        return _T(v, _fmul(abs(self.v), o.e) + _fmul(abs(o.v), self.e) + _fmul(_fmul(self.e, _U), o.e) + abs(v)
                   + (_FLOOR if self.v != 0.0 and o.v != 0.0 else 0.0))
 
     __rmul__ = __mul__
@@ -187,6 +186,8 @@ class _T:
         with np.errstate(all="ignore"):         # IEEE semantics, as in the formulas on NumPy floats
             v = float(np.float64(self.v) / o.v)
             ib = float(np.float64(1.0) / abs(o.v))
+        if not (math.isfinite(o.v) and math.isfinite(o.e) and _ETOL * o.e < abs(o.v)):
+            return _T(v, math.inf)              # P.2: a denominator not resolved (1/cosh² with cosh² overflowing)
         e = _fmul(self.e, ib) + _fmul(_fmul(abs(v), o.e), ib) + abs(v) + (_FLOOR if self.v != 0.0 else 0.0)
         return _T(v, e)
 
@@ -217,6 +218,8 @@ class _T:
         args = [self._t(t) for t in inputs]
         with np.errstate(all="ignore"):
             v = float(ufunc(*(t.v for t in args)))
+        if ufunc is not np.negative and not all(math.isfinite(t.v) and math.isfinite(t.e) for t in args):
+            return _T(v, math.inf)                  # P.2: a function of a term that is not resolved
         if len(args) == 1:
             a = args[0]
             if ufunc is np.negative:
@@ -580,6 +583,18 @@ def check(f, x, order) -> None:
 
     def differs(runs):
         """The first order whose components differ beyond the rounding of the jets, as (name, resolved), or None."""
+        if len(x) == 1:                    # scalars: the same rule in Python floats (P.4)
+            for attr, k, what in attrs:
+                vals = [float(getattr(j, attr)) for j in runs]
+                errs = [float(j.e[k]) for j in runs]
+                if not all(math.isfinite(c) for c in vals):           # a component not finite is not compared
+                    continue
+                for c, ec in zip(vals[1:], errs[1:]):
+                    bound = _ETOL * ec + _ETOL * errs[0]
+                    finite = math.isfinite(ec) and math.isfinite(errs[0]) and math.isfinite(bound)
+                    if not finite or abs(c - vals[0]) > bound:       # P.3: a bound not finite resolves nothing
+                        return what, finite
+            return None
         for attr, k, what in attrs:
             vals = [np.ravel(np.asarray(getattr(j, attr), dtype=float)) for j in runs]
             errs = [np.ravel(np.asarray(j.e[k], dtype=float)) for j in runs]
@@ -589,7 +604,7 @@ def check(f, x, order) -> None:
                     gap = np.abs(c - vals[0])
                     bound = _ETOL * ec + _ETOL * errs[0]                  # scaled first: the sum alone may overflow
                 finite = np.isfinite(ec) & np.isfinite(errs[0]) & np.isfinite(bound)
-                bad = ok & (gap > 0.0) & (~finite | (gap > bound))       # a bound not finite resolves no difference
+                bad = ok & (~finite | (gap > bound))      # P.3: a bound not finite resolves nothing, equal values too
                 if np.any(bad):
                     return what, bool(np.all(finite[bad]))
         return None
