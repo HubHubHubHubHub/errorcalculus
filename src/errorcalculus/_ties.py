@@ -76,10 +76,13 @@ def _mul(a, b):
 def _cm(c, X):
     """c·X in the value of a jet: a coefficient of value 0 adds no term, so a non-finite entry of X reads 0 there, and
     every finite entry gives the product bit for bit (P.1 bis; internal)."""
+    r = c * X
     if c != 0.0:
-        return c * X
-    if isinstance(X, float):
-        return c * (X if math.isfinite(X) else 0.0)
+        return r
+    if isinstance(r, float):
+        return r if r == r else c * 0.0                        # 0·±∞ = NaN only where X is not finite
+    if not r.any():                                            # every entry ±0: X finite (the usual path, P.4)
+        return r
     return c * np.where(np.isfinite(X), X, 0.0)
 
 
@@ -310,8 +313,10 @@ class _J:
             g, h = self._zero()
             return _J(f, g, h, False, self.r, (ef, g, h) if self.r.track else None)
         d = self.r.d
-        g = _cm(f1, self.g)
-        h = _cm(f1, self.h) + (0.0 if f2 == 0.0 else f2 * _outer(self.g, self.g, d))   # P.1 bis: a value 0 adds no term
+        tr = self.r.track                    # the first pass (no bound) keeps its plain products: P.4
+        g = _cm(f1, self.g) if tr else f1 * self.g
+        # P.1 bis: a value 0 adds no term
+        h = (_cm(f1, self.h) if tr else f1 * self.h) + (0.0 if f2 == 0.0 else f2 * _outer(self.g, self.g, d))
         e = None
         if self.r.track:
             _, eg, eh = self.e
@@ -334,12 +339,13 @@ class _J:
         d = self.r.d
         # P.1 bis: a coefficient of value 0 adds no term to the value (0·g², g² overflowing, is not NaN), whatever its
         # bound; its uncertainty is carried by the bound below
+        tr = self.r.track                    # the first pass (no bound) keeps its plain products: P.4
         if self.dep:
-            g = g + _cm(fx, self.g)
-            h = h + _cm(fx, self.h) + (0.0 if fxx == 0.0 else fxx * _outer(self.g, self.g, d))
+            g = g + (_cm(fx, self.g) if tr else fx * self.g)
+            h = h + (_cm(fx, self.h) if tr else fx * self.h) + (0.0 if fxx == 0.0 else fxx * _outer(self.g, self.g, d))
         if o.dep:
-            g = g + _cm(fy, o.g)
-            h = h + _cm(fy, o.h) + (0.0 if fyy == 0.0 else fyy * _outer(o.g, o.g, d))
+            g = g + (_cm(fy, o.g) if tr else fy * o.g)
+            h = h + (_cm(fy, o.h) if tr else fy * o.h) + (0.0 if fyy == 0.0 else fyy * _outer(o.g, o.g, d))
         if self.dep and o.dep and fxy != 0.0:
             h = h + fxy * (_outer(self.g, o.g, d) + _outer(o.g, self.g, d))
         e = None
