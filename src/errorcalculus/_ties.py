@@ -8,8 +8,8 @@ the other side, and once more at the point itself with every tie decided as the 
 ordinary run takes there). The three jets must agree at the order asked (1: value and gradient; 2: and the Hessian),
 component by component, within 2⁶ times a running bound of their rounding (first order, followed operation by operation:
 the rounding of each result, and the errors of the operands carried by the partial derivatives of the operation; a
-library function is taken correct to two ulps, and the error its third derivative would carry into the Hessian is not
-followed). A value never sets the tolerance of a derivative, nor one component that of another; a component whose bound
+library function is taken correct to two ulps, every rounding may also lose 2⁻¹⁰⁷⁴ to an underflow, and the error
+its third derivative would carry into the Hessian is not followed). A value never sets the tolerance of a derivative, nor one component that of another; a component whose bound
 is not finite agrees only when its values are equal. The two sides are compared first; a run at the point that these
 jets cannot follow refuses the point (its branch is not checked). Limit: a kink smaller than the rounding of the jets
 (after a cancellation of much larger terms, as 1e15·x − 1e15·x + |x|) is not seen. Otherwise the function is not shown differentiable there at that order:
@@ -24,6 +24,7 @@ from ._array import _UNARY_UFUNCS
 from .errors import NonDifferentiableError
 
 _ETOL = 2.0 ** -47          # 2⁶ · 2⁻⁵³: the running bounds are counted in units of the rounding of one operation
+_FLOOR = 2.0 ** -1021       # 2⁻¹⁰⁷⁴ (an underflow) in those units: the absolute floor of every rounding
 
 
 class _Undecided(Exception):
@@ -49,21 +50,34 @@ def _outer(a, b, d):
 
 
 def _nn(t):
-    """A bound with 0·∞ read as 0 (a factor exactly 0 carries no error) (internal)."""
-    with np.errstate(all="ignore"):
-        return np.nan_to_num(t, nan=0.0, posinf=np.inf) if np.ndim(t) else (0.0 if t != t else t)
+    """An array bound with 0·∞ read as 0 (a factor exactly 0 carries no error) (internal)."""
+    return np.nan_to_num(t, nan=0.0, posinf=np.inf)
 
 
-def _eprod(c, ec, P, eP, d=None):
-    """The running bound of c·P (c a scalar of bound ec, P of bound eP): |c|eP + ec|P| + |cP| (internal)."""
+def _mul(a, b):
+    """The product of two bounds (≥ 0), 0·∞ read as 0 (internal)."""
+    if isinstance(a, float) and isinstance(b, float):
+        return 0.0 if a == 0.0 or b == 0.0 else a * b
     with np.errstate(all="ignore"):
-        return _nn(abs(c) * eP) + _nn(ec * np.abs(P)) + np.abs(c * P)
+        return _nn(np.multiply(a, b))
+
+
+def _eprod(c, ec, P, eP):
+    """The running bound of c·P (c a scalar of bound ec, P of bound eP): |c|eP + ec|P| + |cP|, and the floor of an
+    underflow (internal)."""
+    if isinstance(P, float):
+        return _mul(abs(c), eP) + _mul(ec, abs(P)) + abs(c * P) + _FLOOR
+    with np.errstate(all="ignore"):
+        return _mul(abs(c), eP) + _mul(ec, np.abs(P)) + np.abs(c * P) + _FLOOR
 
 
 def _eouter(p, ep, q, eq, d):
     """The running bound of the outer product of p and q (internal)."""
+    if d == 1:
+        return _mul(ep, abs(q)) + _mul(abs(p), eq) + abs(p * q) + _FLOOR
     with np.errstate(all="ignore"):
-        return _nn(_outer(ep, np.abs(q), d)) + _nn(_outer(np.abs(p), eq, d)) + np.abs(_outer(p, q, d))
+        return (_nn(_outer(ep, np.abs(q), d)) + _nn(_outer(np.abs(p), eq, d)) + np.abs(_outer(p, q, d))
+                + _FLOOR)
 
 
 class _J:
@@ -106,12 +120,12 @@ class _J:
         e = None
         if self.r.track:
             ex, eg, eh = self.e
-            e1 = _nn(abs(f2) * ex) + 2.0 * abs(f1)                    # f′ read at x̃, and its own rounding
+            e1 = _mul(abs(f2), ex) + 2.0 * abs(f1)                    # f′ read at x̃, and its own rounding
             e2 = 2.0 * abs(f2)
             gg, egg = _outer(self.g, self.g, d), _eouter(self.g, eg, self.g, eg, d)
-            e = (_nn(abs(f1) * ex) + 2.0 * abs(f),
-                 _eprod(f1, e1, self.g, eg) + np.abs(g),
-                 _eprod(f1, e1, self.h, eh) + _eprod(f2, e2, gg, egg) + np.abs(h))
+            e = (_mul(abs(f1), ex) + 2.0 * abs(f) + _FLOOR,
+                 _eprod(f1, e1, self.g, eg) + abs(g),
+                 _eprod(f1, e1, self.h, eh) + _eprod(f2, e2, gg, egg) + abs(h))
         return _J(f, g, h, True, self.r, e)
 
     def _bin(self, o, f, fx, fy, fxx, fxy, fyy, efx=None, efy=None, ef=None):
@@ -130,9 +144,9 @@ class _J:
         e = None
         if self.r.track:
             (ax, ag, ah), (bx, bg, bh) = self.e, o.e
-            efx = _nn(abs(fxx) * ax) + _nn(abs(fxy) * bx) + 2.0 * abs(fx) if efx is None else efx
-            efy = _nn(abs(fxy) * ax) + _nn(abs(fyy) * bx) + 2.0 * abs(fy) if efy is None else efy
-            ex = _nn(abs(fx) * ax) + _nn(abs(fy) * bx) + (2.0 * abs(f) if ef is None else ef)
+            efx = _mul(abs(fxx), ax) + _mul(abs(fxy), bx) + 2.0 * abs(fx) if efx is None else efx
+            efy = _mul(abs(fxy), ax) + _mul(abs(fyy), bx) + 2.0 * abs(fy) if efy is None else efy
+            ex = _mul(abs(fx), ax) + _mul(abs(fy), bx) + (2.0 * abs(f) if ef is None else ef) + _FLOOR
             eg, eh = self._zero()
             if self.dep:
                 eg = eg + _eprod(fx, efx, self.g, ag)
@@ -146,7 +160,7 @@ class _J:
                 cross = _outer(self.g, o.g, d) + _outer(o.g, self.g, d)
                 ecross = _eouter(self.g, ag, o.g, bg, d) + _eouter(o.g, bg, self.g, ag, d) + np.abs(cross)
                 eh = eh + _eprod(fxy, 2.0 * abs(fxy), cross, ecross)
-            e = (ex, eg + np.abs(g), eh + np.abs(h))
+            e = (ex, eg + abs(g), eh + abs(h))
         return _J(f, g, h, self.dep or o.dep, self.r, e)
 
     def __add__(self, o):
@@ -371,10 +385,11 @@ def check(f, x, order) -> None:
             for c, ec in zip(vals[1:], errs[1:]):
                 with np.errstate(all="ignore"):
                     gap = np.abs(c - vals[0])
-                    bound = _ETOL * (ec + errs[0])
-                bad = ok & (gap > 0.0) & ~(gap <= bound)                   # a bound not finite resolves no difference
+                    bound = _ETOL * ec + _ETOL * errs[0]                  # scaled first: the sum alone may overflow
+                finite = np.isfinite(ec) & np.isfinite(errs[0]) & np.isfinite(bound)
+                bad = ok & (gap > 0.0) & (~finite | (gap > bound))       # a bound not finite resolves no difference
                 if np.any(bad):
-                    return what, bool(np.all(np.isfinite(bound[bad])))
+                    return what, bool(np.all(finite[bad]))
         return None
 
     def refuse(found, where):
