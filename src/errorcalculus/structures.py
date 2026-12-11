@@ -1464,8 +1464,10 @@ class ErrorStructure:
         chosen exceeding 1e-6 of the range of f at the nodes and 2¹⁰ ulps of the values and of the points (no call of f;
         a smaller jump is not looked for); it is kept when one half of [u, v] keeps at least t/2 of the same gap at the
         midpoint (a resolved smooth gap drops to an eighth for the trapezoid, to a thirty-second for the corrected one);
-        a candidate of the corrected trapezoid is kept only if its gap is still at least t/2 at the end of the halvings
-        (a jump keeps it; a smooth f under nodes too coarse for it ends resolved). A heuristic: a jump can still hide where both gaps stay within these margins. x: the point found by up to 60
+        a candidate of the corrected trapezoid is kept only if, at the end of the halvings, its gap on the last interval
+        still exceeds 16 times the rounding of that interval and 1e-6 of the range of f (a jump keeps its size; a smooth
+        f under nodes too coarse for it ends resolved, down to the rounding; a halving stopped where f is not defined
+        keeps the candidate). A heuristic: a jump can still hide where both gaps stay within these margins. x: the point found by up to 60
         halvings towards the larger half gap (None when ``limit``, the largest count of calls of f, stops the search before a
         candidate is decided: then the candidate is reported, undecided). Intervals that contain a point of ``skip``
         (declared kinks, whose jumps of f are measured there) are not searched."""
@@ -1513,7 +1515,7 @@ class ErrorStructure:
             hm = float(hm)
             if max(pick(fu, du, hu, fm, dm, hm, m - u), pick(fm, dm, hm, fv, dv, hv, v - m)) < 0.5 * t:
                 continue
-            budget_out = False
+            budget_out = undefined = False
             for _ in range(60):
                 m = 0.5 * (u + v)
                 if not u < m < v:
@@ -1524,6 +1526,7 @@ class ErrorStructure:
                 try:
                     fm, dm, hm = _jet(f, m)
                 except _UNDEFINED:
+                    undefined = True
                     break
                 hm = float(hm)
                 if pick(fu, du, hu, fm, dm, hm, m - u) >= pick(fm, dm, hm, fv, dv, hv, v - m):
@@ -1531,10 +1534,16 @@ class ErrorStructure:
                 else:
                     u, fu, du, hu = m, fm, dm, hm
             if pick is gapc:
-                # a jump keeps its gap down to the last halving; a smooth f, however coarse its nodes, ends resolved
+                # a jump keeps its gap down to the last halving; a smooth f, however coarse its nodes, ends resolved:
+                # the last gap is compared with the rounding of the last interval (the smooth part of the first gap
+                # does not set the threshold), and with the smallest jump looked for
                 if budget_out:
                     return float(X[i]), float(X[i + 1]), float(f0[i + 1] - f0[i]), None
-                if pick(fu, du, hu, fv, dv, hv, v - u) < 0.5 * t:
+                wl = v - u
+                last = pick(fu, du, hu, fv, dv, hv, wl)
+                floor = 16.0 * (rnd(fu, du, fv, dv, wl, max(abs(u), abs(v)))
+                                + _KINK_ROUND * _U * wl * wl * (abs(hu) + abs(hv)))
+                if not undefined and not (last > floor and last > 1e-6 * span):
                     continue
             return float(X[i]), float(X[i + 1]), float(f0[i + 1] - f0[i]), 0.5 * (u + v)
         return None

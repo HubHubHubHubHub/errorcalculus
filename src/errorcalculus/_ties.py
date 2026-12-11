@@ -7,10 +7,14 @@ the first-order difference along v, or of the second-order one where the first v
 the other side, and once more at the point itself with every tie decided as the floats decide it (the branch an
 ordinary run takes there). The three jets must agree at the order asked (1: value and gradient; 2: and the Hessian),
 component by component, within 2⁶ times a running bound of their rounding (first order, followed operation by operation:
-the rounding of each result, and the errors of the operands carried by the partial derivatives of the operation; a
-library function and its derivatives are taken correct to two ulps, every rounding that may underflow (a product of
-non-zero factors, a value or a derivative of a function) may also lose 2⁻¹⁰⁷⁴, a factor exactly 0 gives an exact 0,
-and the error a third derivative would carry into the Hessian is not followed). A value never sets the tolerance of a derivative, nor one component that of another; a component whose bound
+the rounding of each result, and the errors of the operands carried by the partial derivatives of the operation). One
+rule per operation: each partial derivative of an operation, and each derivative of a library function, is computed by
+the formula of ``_rules`` itself on terms that carry their bounds, so that the floor of an intermediate is carried by
+the factors that follow it; a constant of the formula is an exact structural zero or one; a product of non-zero factors
+(read on the factors, never on the rounded product) and a quotient may lose 2⁻¹⁰⁷⁴ to an underflow, a sum is exact when
+it underflows, a library function is taken correct to two ulps and to 2⁻¹⁰²² below the smallest normal; bounds round
+upward (a non-zero bound never underflows to 0); the error a third derivative would carry into the Hessian is not
+followed. A value never sets the tolerance of a derivative, nor one component that of another; a component whose bound
 is not finite agrees only when its values are equal. The two sides are compared first; a run at the point that these
 jets cannot follow refuses the point (its branch is not checked). Limit: a kink smaller than the rounding of the jets
 (after a cancellation of much larger terms, as 1e15·x − 1e15·x + |x|) is not seen. Otherwise the function is not shown differentiable there at that order:
@@ -26,6 +30,7 @@ from .errors import NonDifferentiableError
 
 _ETOL = 2.0 ** -47          # 2⁶ · 2⁻⁵³: the running bounds are counted in units of the rounding of one operation
 _FLOOR = 2.0 ** -1021       # 2⁻¹⁰⁷⁴ (an underflow) in those units: the absolute floor of every rounding
+_LIBFLOOR = 2.0 ** -969     # 2⁻¹⁰²² (the smallest normal): a library function may flush a subnormal value (erfc(27))
 
 
 class _Undecided(Exception):
@@ -55,12 +60,16 @@ def _nn(t):
     return np.nan_to_num(t, nan=0.0, posinf=np.inf)
 
 
+_TINY = 5e-324               # a bound rounds upward: a product of non-zero bounds never underflows to 0
+
+
 def _mul(a, b):
-    """The product of two bounds (≥ 0), 0·∞ read as 0 (internal)."""
+    """The product of two bounds (≥ 0), 0·∞ read as 0, rounded upward (internal)."""
     if isinstance(a, float) and isinstance(b, float):
-        return 0.0 if a == 0.0 or b == 0.0 else a * b
+        return 0.0 if a == 0.0 or b == 0.0 else max(a * b, _TINY)
     with np.errstate(all="ignore"):
-        return _nn(np.multiply(a, b))
+        a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+        return np.where((a != 0.0) & (b != 0.0), np.maximum(_nn(np.multiply(a, b)), _TINY), 0.0)
 
 
 def _eprod(c, ec, P, eP):
@@ -74,13 +83,169 @@ def _eprod(c, ec, P, eP):
 
 
 def _eouter(p, ep, q, eq, d):
-    """The running bound of the outer product of p and q (internal)."""
+    """The running bound of the outer product of p and q; the floor of an underflow is read on the factors (p_i ≠ 0 and
+    q_j ≠ 0), never on the rounded product (internal)."""
     if d == 1:
         return _mul(ep, abs(q)) + _mul(abs(p), eq) + abs(p * q) + (_FLOOR if p != 0.0 and q != 0.0 else 0.0)
     with np.errstate(all="ignore"):
         pq = _outer(p, q, d)
-        return (_nn(_outer(ep, np.abs(q), d)) + _nn(_outer(np.abs(p), eq, d)) + np.abs(pq)
-                + np.where(pq != 0.0, _FLOOR, 0.0))
+        return (_mul(_outer(ep, np.ones_like(q), d), _outer(np.ones_like(p), np.abs(q), d))
+                + _mul(_outer(np.abs(p), np.ones_like(q), d), _outer(np.ones_like(p), eq, d)) + np.abs(pq)
+                + np.where(np.logical_and.outer(p != 0.0, q != 0.0), _FLOOR, 0.0))
+
+
+def _fmul(a, b):
+    """a·b for two bounds or magnitudes (≥ 0), 0·∞ read as 0, rounded upward (internal)."""
+    return 0.0 if a == 0.0 or b == 0.0 else max(a * b, _TINY)
+
+
+def _exact_const(c):
+    """A constant of a derivative formula is exact when it is an integer or a power of two; otherwise it rounds a real
+    number (log 2, 2/√π) and carries one rounding (internal)."""
+    return c == 0.0 or not math.isfinite(c) or float(c).is_integer() or math.frexp(c)[0] == 0.5
+
+
+def _slope(ufunc, a, v):
+    """|φ′(a)| for a library function φ of value v at a (internal); None when φ is not followed."""
+    ln2, ln10 = math.log(2.0), math.log(10.0)
+    with np.errstate(all="ignore"):
+        if ufunc is np.exp:
+            return abs(v)
+        if ufunc is np.expm1:
+            return float(np.exp(a))
+        if ufunc is np.log:
+            return abs(1.0 / a)
+        if ufunc is np.log1p:
+            return abs(1.0 / (1.0 + a))
+        if ufunc is np.log2:
+            return abs(1.0 / a) / ln2
+        if ufunc is np.log10:
+            return abs(1.0 / a) / ln10
+        if ufunc is np.sqrt:
+            return 0.5 / abs(v) if v != 0.0 else math.inf
+        if ufunc is np.sin:
+            return abs(float(np.cos(a)))
+        if ufunc is np.cos:
+            return abs(float(np.sin(a)))
+        if ufunc is np.tan:
+            return 1.0 + v * v
+        if ufunc in (np.arcsin, np.arccos):
+            w = (1.0 - a) * (1.0 + a)
+            return 1.0 / math.sqrt(w) if w > 0.0 else math.inf
+        if ufunc is np.arctan:
+            return 1.0 / (1.0 + a * a) if abs(a) < 1e154 else 1.0 / a / a
+        if ufunc is np.sinh:
+            return float(np.cosh(a))
+        if ufunc is np.cosh:
+            return abs(float(np.sinh(a)))
+        if ufunc is np.tanh:
+            return abs((1.0 - v) * (1.0 + v)) + 2.0 ** -52     # 1 − tanh² rounds to 0 where sech² does not
+        if ufunc is np.arcsinh:
+            return 1.0 / float(np.hypot(1.0, a))
+        if ufunc is np.arccosh:
+            w = math.sqrt(a - 1.0) * math.sqrt(a + 1.0) if a > 1.0 else 0.0
+            return 1.0 / w if w > 0.0 else math.inf
+        if ufunc is np.arctanh:
+            w = abs((1.0 - a) * (1.0 + a))
+            return 1.0 / w if w > 0.0 else math.inf
+        if ufunc in _rules.ERF_UFUNCS:
+            return float(_rules._TWO_OVER_SQRT_PI * np.exp(-a * a))
+    return None
+
+
+class _T:
+    """A scalar of a derivative formula with the running bound e of its rounding (in units of the rounding of one
+    operation): the partial derivatives of an operation are computed by the formula of ``_rules`` itself on these, so
+    that the floor of an intermediate is carried by the factors that follow it (internal)."""
+
+    __slots__ = ("v", "e")
+    __array_priority__ = 1001.0
+
+    def __init__(self, v, e=0.0):
+        self.v, self.e = float(v), e
+
+    @staticmethod
+    def _t(o):
+        if isinstance(o, _T):
+            return o
+        c = float(o)
+        return _T(c, 0.0 if _exact_const(c) else abs(c))
+
+    def __mul__(self, o):
+        o = self._t(o)
+        v = self.v * o.v
+        return _T(v, _fmul(abs(self.v), o.e) + _fmul(abs(o.v), self.e) + abs(v)
+                  + (_FLOOR if self.v != 0.0 and o.v != 0.0 else 0.0))
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, o):
+        o = self._t(o)
+        with np.errstate(all="ignore"):         # IEEE semantics, as in the formulas on NumPy floats
+            v = float(np.float64(self.v) / o.v)
+            ib = float(np.float64(1.0) / abs(o.v))
+        e = _fmul(self.e, ib) + _fmul(_fmul(abs(v), o.e), ib) + abs(v) + (_FLOOR if self.v != 0.0 else 0.0)
+        return _T(v, e)
+
+    def __rtruediv__(self, o):
+        return self._t(o) / self
+
+    def __add__(self, o):
+        o = self._t(o)
+        v = self.v + o.v
+        b = v - self.v                          # TwoSum (Knuth): the sum is exact when its error is 0
+        exact = math.isfinite(v) and (self.v - (v - b)) + (o.v - b) == 0.0
+        return _T(v, self.e + o.e + (0.0 if exact else abs(v)))
+
+    __radd__ = __add__
+
+    def __sub__(self, o):
+        return self + (-self._t(o))
+
+    def __rsub__(self, o):
+        return self._t(o) + (-self)
+
+    def __neg__(self):
+        return _T(-self.v, self.e)
+
+    def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+        if method != "__call__" or kwargs:
+            return NotImplemented
+        args = [self._t(t) for t in inputs]
+        with np.errstate(all="ignore"):
+            v = float(ufunc(*(t.v for t in args)))
+        if len(args) == 1:
+            a = args[0]
+            if ufunc is np.negative:
+                return -a
+            s = _slope(ufunc, a.v, v)
+            if s is None:
+                raise _Unsupported
+            return _T(v, _fmul(s, a.e) + 2.0 * abs(v) + _LIBFLOOR)
+        a, b = args
+        with np.errstate(all="ignore"):
+            if ufunc is np.power:                   # |b a^b / a| e_a + |a^b log a| e_b
+                ca = _fmul(abs(b.v) * float(np.power(abs(a.v), b.v - 1.0)), a.e) if a.e else 0.0
+                lg = abs(math.log(abs(a.v))) if a.v != 0.0 else math.inf
+                cb = _fmul(_fmul(abs(v), lg), b.e) if b.e else 0.0
+                return _T(v, ca + cb + 2.0 * abs(v) + _LIBFLOOR)
+            if ufunc is np.hypot:
+                if v == 0.0:
+                    raise _Unsupported
+                return _T(v, (_fmul(abs(a.v), a.e) + _fmul(abs(b.v), b.e)) / v + 2.0 * abs(v) + _LIBFLOOR)
+            if ufunc is np.arctan2:                 # arctan2(a, b): a is y
+                h = float(np.hypot(a.v, b.v))
+                if h == 0.0:
+                    raise _Unsupported
+                return _T(v, (_fmul(abs(b.v), a.e) + _fmul(abs(a.v), b.e)) / h / h + 2.0 * abs(v) + _LIBFLOOR)
+        raise _Unsupported
+
+
+def _vb(t):
+    """(value, bound) of a term of a derivative formula: a constant of the formula is exact (internal)."""
+    if isinstance(t, _T):
+        return t.v, t.e
+    return float(t), 0.0
 
 
 class _J:
@@ -115,26 +280,32 @@ class _J:
         return (0.0, 0.0) if d == 1 else (np.zeros(d), np.zeros((d, d)))
 
     def _un(self, f, f1, f2):
+        """φ(self) from (φ, φ′, φ″) at the point: floats, or, when the run tracks bounds, terms of the formula (``_T``)
+        that carry theirs, the error of the operand included (internal)."""
+        (f, ef), (f1, e1), (f2, e2) = _vb(f), _vb(f1), _vb(f2)
         if not self.dep:
             g, h = self._zero()
-            return _J(f, g, h, False, self.r)
+            return _J(f, g, h, False, self.r, (ef, g, h) if self.r.track else None)
         d = self.r.d
         g, h = f1 * self.g, f1 * self.h + f2 * _outer(self.g, self.g, d)
         e = None
         if self.r.track:
-            ex, eg, eh = self.e
-            e1 = _mul(abs(f2), ex) + 2.0 * abs(f1) + _FLOOR           # f′ read at x̃, and its own rounding
-            e2 = 2.0 * abs(f2) + _FLOOR
+            _, eg, eh = self.e
             gg, egg = _outer(self.g, self.g, d), _eouter(self.g, eg, self.g, eg, d)
-            e = (_mul(abs(f1), ex) + 2.0 * abs(f) + _FLOOR,
+            e = (ef,
                  _eprod(f1, e1, self.g, eg) + abs(g),
                  _eprod(f1, e1, self.h, eh) + _eprod(f2, e2, gg, egg) + abs(h))
         return _J(f, g, h, True, self.r, e)
 
-    def _bin(self, o, f, fx, fy, fxx, fxy, fyy, efx=None, efy=None, ef=None, exact2=False):
-        """f(self, o) from its partial derivatives at the point; efx, efy: bounds of fx, fy (default: carried by the
-        second partials, plus two roundings and the floor of an underflow); ef: the own rounding of f, floor included
-        (default two roundings and the floor); exact2: the second partials are exact constants."""
+    def _t(self):
+        """The value as a term of a derivative formula, with its bound (internal)."""
+        return _T(self.x, self.e[0])
+
+    def _bin(self, o, f, fx, fy, fxx, fxy, fyy):
+        """f(self, o) from its partial derivatives at the point: floats, or, when the run tracks bounds, terms of the
+        formula (``_T``) that carry theirs, the errors of the operands included; a constant of the formula (0 of
+        ∂²(x/y)/∂x²) is an exact structural zero (internal)."""
+        (f, ef), (fx, efx), (fy, efy), (fxx, exx), (fxy, exy), (fyy, eyy) = (_vb(t) for t in (f, fx, fy, fxx, fxy, fyy))
         g, h = self._zero()
         d = self.r.d
         if self.dep:
@@ -147,12 +318,8 @@ class _J:
             h = h + fxy * (_outer(self.g, o.g, d) + _outer(o.g, self.g, d))
         e = None
         if self.r.track:
-            (ax, ag, ah), (bx, bg, bh) = self.e, o.e
-            efx = _mul(abs(fxx), ax) + _mul(abs(fxy), bx) + 2.0 * abs(fx) + _FLOOR if efx is None else efx
-            efy = _mul(abs(fxy), ax) + _mul(abs(fyy), bx) + 2.0 * abs(fy) + _FLOOR if efy is None else efy
-            ex = _mul(abs(fx), ax) + _mul(abs(fy), bx) + (2.0 * abs(f) + _FLOOR if ef is None else ef)
-            exx, exy, eyy = (0.0, 0.0, 0.0) if exact2 else (2.0 * abs(fxx) + _FLOOR, 2.0 * abs(fxy) + _FLOOR,
-                                                             2.0 * abs(fyy) + _FLOOR)
+            (_, ag, ah), (_, bg, bh) = self.e, o.e
+            ex = ef
             eg, eh = self._zero()
             if self.dep:
                 eg = eg + _eprod(fx, efx, self.g, ag)
@@ -171,15 +338,15 @@ class _J:
 
     def __add__(self, o):
         o = self._lift(o)
-        f = self.x + o.x                                    # a sum is exact when it underflows: no floor
-        return self._bin(o, f, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, abs(f), True)
+        f = self._t() + o._t() if self.r.track else self.x + o.x      # exact when it underflows: no floor
+        return self._bin(o, f, 1.0, 1.0, 0.0, 0.0, 0.0)
 
     __radd__ = __add__
 
     def __sub__(self, o):
         o = self._lift(o)
-        f = self.x - o.x
-        return self._bin(o, f, 1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, abs(f), True)
+        f = self._t() - o._t() if self.r.track else self.x - o.x
+        return self._bin(o, f, 1.0, -1.0, 0.0, 0.0, 0.0)
 
     def __rsub__(self, o):
         return self._lift(o) - self
@@ -192,19 +359,25 @@ class _J:
 
     def __mul__(self, o):
         o = self._lift(o)
-        f = self.x * o.x
         if not self.r.track:
-            return self._bin(o, f, o.x, self.x, 0.0, 1.0, 0.0)
-        own = abs(f) + (_FLOOR if self.x != 0.0 and o.x != 0.0 else 0.0)     # a factor exactly 0: an exact 0
-        return self._bin(o, f, o.x, self.x, 0.0, 1.0, 0.0, o.e[0], self.e[0], own, True)
+            return self._bin(o, self.x * o.x, o.x, self.x, 0.0, 1.0, 0.0)
+        a, b = self._t(), o._t()
+        return self._bin(o, a * b, b, a, 0.0, 1.0, 0.0)      # a factor exactly 0: an exact 0
 
     __rmul__ = __mul__
+
+    def _formula(self, o, rule):
+        """f(self, o) by a two-argument rule of ``_rules``, on floats or, when tracking, on terms with bounds
+        (internal)."""
+        if self.r.track:
+            return self._bin(o, *rule(self._t(), o._t()))
+        return self._bin(o, *(float(t) for t in rule(self.x, o.x)))
 
     def __truediv__(self, o):
         o = self._lift(o)
         if o.x == 0.0:
             raise _Unsupported
-        return self._bin(o, *(float(t) for t in _rules.div(self.x, o.x)))
+        return self._formula(o, _rules.div)
 
     def __rtruediv__(self, o):
         return self._lift(o) / self
@@ -215,13 +388,21 @@ class _J:
                 return self ** o.x
             if self.x <= 0.0:
                 raise _Unsupported
-            return self._bin(o, *(float(t) for t in _rules.pow_qq(self.x, o.x)))
+            with np.errstate(all="ignore"):
+                return self._formula(o, _rules.pow_qq)
         p = float(np.asarray(o, dtype=float))
         if self.dep and self.x == 0.0 and p != math.floor(p):
             raise _Unsupported
         with np.errstate(all="ignore"):
-            f, f1, f2 = (float(t) for t in _rules.pow_number(self.x, p))
-        return self._un(f, f1, f2)
+            if not self.r.track:
+                return self._un(*(float(t) for t in _rules.pow_number(self.x, p)))
+            x, P = self._t(), _T(p)                     # the exponent is a number of the user: exact
+            if p == 0.0:
+                return self._un(1.0, 0.0, 0.0)
+            if p == 1.0:
+                return self._un(x, 1.0, 0.0)
+            # _rules.pow_number, term by term: p·x^(p−1), p(p−1)·x^(p−2)
+            return self._un(np.power(x, P), P * np.power(x, P - 1.0), P * (P - 1.0) * np.power(x, P - 2.0))
 
     def __rpow__(self, o):
         return self._lift(o) ** self
@@ -303,6 +484,8 @@ class _J:
             if (domain is not None and bool(domain(self.x))) or (nondiff is not None and self.dep and bool(nondiff(self.x))):
                 raise _Unsupported
             with np.errstate(all="ignore"):
+                if self.r.track:
+                    return self._un(*derivs(self._t()))     # the formula of _rules on terms with bounds
                 f, f1, f2 = (float(t) for t in derivs(self.x))
             return self._un(f, f1, f2)
         if len(inputs) != 2:
@@ -333,11 +516,13 @@ class _J:
         if ufunc is np.hypot:
             if a.x == 0.0 and b.x == 0.0:
                 raise _Unsupported
-            return a._bin(b, *(float(t) for t in _rules.hypot(a.x, b.x)))
+            with np.errstate(all="ignore"):
+                return a._formula(b, _rules.hypot)
         if ufunc is np.arctan2:
             if a.x == 0.0 and b.x <= 0.0:              # on the cut or at the origin: not followed here
                 raise _Unsupported
-            return a._bin(b, *(float(t) for t in _rules.atan2(a.x, b.x)))
+            with np.errstate(all="ignore"):
+                return a._formula(b, _rules.atan2)
         raise _Unsupported
 
 
