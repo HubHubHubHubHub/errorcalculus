@@ -243,10 +243,10 @@ def _decide(c, point):
         r = _decide(c.args[0], point)
         return None if r is None else not r
     if isinstance(c, sp.core.relational.Relational):
-        d = (c.lhs - c.rhs).subs(point, simultaneous=True)
-        if d.free_symbols:
+        members = [m.subs(point, simultaneous=True) for m in (c.lhs, c.rhs)]
+        if any(not _real_finite(m) for m in members):
             return None
-        s = _sign(d)
+        s = _sign(members[0] - members[1])
         return None if s is None else bool(_REL[type(c)](s))
     r = c.subs(point, simultaneous=True)
     if r is sp.true or r is True:
@@ -254,6 +254,14 @@ def _decide(c, point):
     if r is sp.false or r is False:
         return False
     return None
+
+
+def _real_finite(v):
+    """v is a number that SymPy establishes real and finite (internal)."""
+    try:
+        return not v.free_symbols and v.is_real is True and v.is_finite is True
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _holds(conditions, point):
@@ -264,6 +272,19 @@ def _holds(conditions, point):
         if not r:
             return False
     return True
+
+
+def _value(k, v):
+    """The exact value given to the symbol named k: a real finite number, or :class:`~errorcalculus.DomainError`
+    (internal)."""
+    if isinstance(v, sp.Basic):
+        if v.free_symbols:
+            raise InputError(f"the value of {k} has free symbols")
+        val = _exact(v)
+        if not _real_finite(val):
+            raise DomainError(f"the value {v} of {k} is not a real finite number")
+        return val
+    return _number(v)
 
 
 _SKIP = frozenset(("commutative", "complex", "hermitian", "antihermitian", "imaginary", "finite", "infinite", "real"))
@@ -288,8 +309,9 @@ def _check_assumptions(s, v):
 class Formula:
     """An expression of the formal layer and its conditions (immutable).
 
-    ``Formula(expr, conditions=())`` built by hand collects the conditions of the tree of ``expr`` as received, adds
-    ``conditions``, and makes the floats exact. ``expr``: a SymPy expression; ``conditions``: SymPy conditions, the
+    ``Formula(expr, conditions=())`` built by hand reads the tree of ``expr`` as received (a function outside the closed
+    list raises :class:`~errorcalculus.InputError`), collects its conditions, adds ``conditions``, and makes the floats
+    exact. ``expr``: a SymPy expression; ``conditions``: SymPy conditions, the
     declared domain together with the conditions collected on the expressions it comes from, before any
     simplification. The expression is meaningful where all the conditions hold. ``symbols``: the coordinates and
     parameters it may use."""
@@ -297,13 +319,19 @@ class Formula:
     __slots__ = ("_expr", "_conditions", "_symbols")
 
     def __init__(self, expr, conditions=(), symbols=None, *, _internal=False):
-        e = sp.sympify(expr)
+        try:
+            object.__getattribute__(self, "_expr")
+        except AttributeError:
+            pass
+        else:
+            raise AttributeError("a Formula is immutable")
+        if _internal:
+            e, own = sp.sympify(expr), ()
+        else:
+            e, own = _parts(expr, "a Formula")                 # strict: the closed list, exact numbers
         if _is_cond(e):
             raise InputError("a Formula is an expression, not a condition")
-        conds = [_condition(c, "conditions") for c in conditions]
-        if not _internal:
-            conds += [_exact(sp.sympify(c)) for c in _tree_conditions(e, strict=False)]
-            e = _exact(e)
+        conds = [_condition(c, "conditions") for c in conditions] + list(own)
         object.__setattr__(self, "_expr", e)
         object.__setattr__(self, "_conditions", _unique(conds))
         object.__setattr__(self, "_symbols", tuple(sorted(e.free_symbols, key=str)) if symbols is None
@@ -353,12 +381,7 @@ class Formula:
             raise InputError(f"a value is needed for {sorted(missing)}")
         point = {}
         for k, v in values.items():
-            if isinstance(v, sp.Basic):
-                if v.free_symbols:
-                    raise InputError(f"the value of {k} has free symbols")
-                val = _exact(v)
-            else:
-                val = _number(v)
+            val = _value(k, v)
             _check_assumptions(names[k], val)
             point[names[k]] = val
         return point
@@ -455,6 +478,8 @@ class LocalOperator:
             _check_free(c, allowed, "domain")
         self._domain = _unique(dom)
         self._coef_conditions = _unique(list(cc) + bc)
+        for c in self._coef_conditions:
+            _check_free(c, allowed, "a condition of a coefficient")
 
     @staticmethod
     def _matrix(diffusion, d, strict=True):
@@ -615,7 +640,11 @@ def equal(f, g, *, domain) -> bool | None:
         return True
     free = sorted(diff.free_symbols | {s for c in conds for s in c.free_symbols}, key=str)
     if not free:
-        return False if _sign(diff) in (1, -1) else None
+        try:
+            admissible = all(_decide(c, {}) is True for c in conds)
+        except Exception:  # noqa: BLE001
+            admissible = False
+        return False if admissible and _sign(diff) in (1, -1) else None
     tried = 0
     for values in itertools.product(_PROBES, repeat=len(free)):
         tried += 1
@@ -623,6 +652,8 @@ def equal(f, g, *, domain) -> bool | None:
             break
         point = dict(zip(free, values))
         try:
+            for sym, val in point.items():
+                _check_assumptions(sym, val)
             if not all(_decide(c, point) is True for c in conds):
                 continue
             if _sign(diff.subs(point, simultaneous=True)) in (1, -1):
@@ -886,35 +917,55 @@ def _interior(x, box):
     return out
 
 
-def _rel_shown(c):
-    """The condition c (free symbols with assumptions) is shown true by SymPy (internal)."""
-    if c is sp.true:
-        return True
-    if isinstance(c, sp.And):
-        return all(_rel_shown(a) for a in c.args)
-    if isinstance(c, sp.Or):
-        return any(_rel_shown(a) for a in c.args)
-    if isinstance(c, sp.core.relational.Relational):
-        d = sp.expand(c.lhs - c.rhs)
+_SIGN_OF = {sp.StrictGreaterThan: "is_positive", sp.GreaterThan: "is_nonnegative", sp.StrictLessThan: "is_negative",
+            sp.LessThan: "is_nonpositive", sp.Equality: "is_zero", sp.Unequality: "is_nonzero"}
+
+
+def _rel_shown(rel, d):
+    """The relation of type rel between d and 0 (d an expression of positive dummies) is shown true by SymPy, as it
+    is, after together and factor, or after expansion (internal)."""
+    for form in (lambda t: t, lambda t: sp.factor(sp.together(t)), sp.expand):
         try:
-            return bool({sp.StrictGreaterThan: d.is_positive, sp.GreaterThan: d.is_nonnegative,
-                         sp.StrictLessThan: d.is_negative, sp.LessThan: d.is_nonpositive, sp.Equality: d.is_zero,
-                         sp.Unequality: d.is_nonzero}[type(c)])
-        except Exception:  # noqa: BLE001
-            return False
+            if getattr(form(d), _SIGN_OF[rel]) is True:
+                return True
+        except Exception:  # noqa: BLE001 — SymPy cannot decide this form
+            continue
     return False
 
 
 def _shown_on_box(c, x, box):
-    """The condition c is shown true on the whole open box: as it is, after writing each coordinate with a finite lower
-    bound as lo + u, or with a finite upper bound as hi − u, u > 0 (internal)."""
+    """The condition c is shown true on the whole open box (internal): a conjunction member by member, a disjunction by
+    one of its members; a relation, and the conditions of the trees of its two members, by writing each coordinate as
+    (lo + hi·u)/(1 + u) (finite side), lo + u or hi − u (half-line), u > 0 — or, with the other variants, each
+    coordinate with a finite lower bound as lo + u, or with a finite upper bound as hi − u."""
+    if c is sp.true:
+        return True
+    if isinstance(c, sp.And):
+        return all(_shown_on_box(a, x, box) for a in c.args)
+    if isinstance(c, sp.Or):
+        return any(_shown_on_box(a, x, box) for a in c.args)
+    if not isinstance(c, sp.core.relational.Relational):
+        return False
+    for m in (c.lhs, c.rhs):
+        for cc in _tree_conditions(m, strict=False):
+            if not _shown_on_box(sp.sympify(cc), x, box):
+                return False
     u = [sp.Dummy(f"u{k}", positive=True) for k in range(len(x))]
-    variants = [{}]
+    inside = {}
+    for k, (s, (lo, hi)) in enumerate(zip(x, box)):
+        if lo.is_finite and hi.is_finite:
+            inside[s] = (lo + hi * u[k]) / (1 + u[k])
+        elif lo.is_finite:
+            inside[s] = lo + u[k]
+        elif hi.is_finite:
+            inside[s] = hi - u[k]
+    variants = [inside, {}]
     variants.append({s: lo + u[k] for k, (s, (lo, hi)) in enumerate(zip(x, box)) if lo.is_finite})
     variants.append({s: hi - u[k] for k, (s, (lo, hi)) in enumerate(zip(x, box)) if hi.is_finite})
+    d = c.lhs - c.rhs
     for v in variants:
         try:
-            if _rel_shown(c.subs(v, simultaneous=True) if v else c):
+            if _rel_shown(type(c), d.subs(v, simultaneous=True) if v else d):
                 return True
         except Exception:  # noqa: BLE001
             continue
@@ -939,7 +990,7 @@ class SymbolicStructure(LocalOperator):
         self._build(*args, **kwargs)
 
     def _build(self, coords, *, density, diffusion, drift, support, parameters=(), declared=(), domain=(),
-               assumptions=None, origin=None):
+               assumptions=None, origin=None, exempt=()):
         x = _symbols(coords, "coords")
         params = _symbols(parameters, "parameters")
         box = _support(support, len(x), params)
@@ -949,6 +1000,8 @@ class SymbolicStructure(LocalOperator):
         dom = declared + tuple(domain) + tuple(pc) + tuple(_interior(x, box)) + (p > 0,)
         LocalOperator.__init__(self, x, diffusion=diffusion, drift=drift, domain=dom, parameters=params, _lenient=True)
         self._p, self._box, self._declared = p, box, _unique(declared)
+        # carried by the numeric structure: the interior of the box, p > 0 and p ≠ 0 (for an image, p∘ψ > 0)
+        self._exempt = set(_unique(list(_interior(x, box)) + [p > 0, sp.Ne(p, 0)] + list(exempt)))
         self._assumptions = dict(assumptions or {})
         self._origin = origin
 
@@ -985,7 +1038,7 @@ class SymbolicStructure(LocalOperator):
             raise InputError(f"a value is needed for the parameters {sorted(missing)}")
         out = {}
         for k, v in parameter_values.items():
-            val = _exact(v) if isinstance(v, sp.Basic) else _number(v)
+            val = _value(k, v)
             _check_assumptions(names[k], val)
             out[names[k]] = val
         return out
@@ -994,14 +1047,17 @@ class SymbolicStructure(LocalOperator):
         """The structure of :mod:`errorcalculus.structures` with the parameters fixed first:
         :meth:`errorcalculus.structures.ErrorStructure.from_density` with p and C as NumPy functions (``from_drift``
         for a structure built from a drift, ``image`` of the numeric source for an image), which checks and normalises
-        them. A declared domain is carried only when it is shown true on the whole box (:class:`~errorcalculus.InputError`
-        otherwise: narrow the support instead)."""
+        them. The numeric structure carries only the interior of the box and the positivity of p: every other
+        condition (the declared domain, those of the coefficients, of the density, of the maps of an image) must be
+        shown true on the whole box, or :class:`~errorcalculus.InputError` (narrow the support instead)."""
         vals = self._values(parameter_values)
         box_v = [(lo.subs(vals), hi.subs(vals)) for lo, hi in self._box]
-        for c in self._declared:
+        for c in _unique(self._domain + self._coef_conditions):
+            if c in self._exempt:
+                continue
             if not _shown_on_box(c.subs(vals, simultaneous=True), self._coords, box_v):
-                raise InputError(f"the declared domain condition {c} is not shown on the whole support: the numeric "
-                                 "structure cannot carry it; narrow the support instead")
+                raise InputError(f"the condition {c} is not shown on the whole support: the numeric structure cannot "
+                                 "carry it; narrow the support instead")
         if self._origin is not None:
             kind = self._origin[0]
             if kind == "drift":
@@ -1091,7 +1147,8 @@ class SymbolicStructure(LocalOperator):
             A.update({k: "not established" for k in lemma})
         return SymbolicStructure(y, density=pY, diffusion=CY, drift=bY, support=box, parameters=self._params,
                                  domain=[c for c in dom if c is not sp.true], assumptions=A,
-                                 origin=("image", self, tuple(ph), tuple(ps)), _token=_FACTORY)
+                                 origin=("image", self, tuple(ph), tuple(ps)),
+                                 exempt=(sp.sympify(self._p > 0).subs(sub, simultaneous=True),), _token=_FACTORY)
 
     def _map(self, m, x, what):
         """(expressions, conditions) of the d entries of a map (internal)."""
@@ -1134,7 +1191,8 @@ def structure_from_drift(c, a, coord, *, support, parameters=(), domain=()) -> S
 
     Dimension 1 (Bouleau 2003, § V.1.3, lemma p. 72–73, with its conditions corrected): p ∝ exp(∫ 2a/c)/c, the integral
     computed by SymPy (:class:`~errorcalculus.InputError` when it cannot). The three conditions of the corrected lemma —
-    ∫(1 + x²) p < ∞, ∫ c p < ∞ (the energy of I) and ∫ a² p < ∞ — are given a status from SymPy's integrals ("checked",
+    ∫(1 + x²) p < ∞ (``normalizable``, the name of the numeric layer: the law, and I in L²), ∫ c p < ∞ (the energy of
+    I) and ∫ a² p < ∞ — are given a status from SymPy's integrals ("checked",
     "refuted", "not established"); :meth:`SymbolicStructure.to_numeric` gives
     :meth:`errorcalculus.structures.ErrorStructure.from_drift`, which evaluates them by quadrature and refuses the bias
     of I when one is not established.
@@ -1207,6 +1265,12 @@ def _from_drift_d(c, a, x, support, params, domain):
         if I.has(sp.Integral):
             raise InputError("SymPy cannot integrate the potential in closed form")
         V = V + I
+    reps = {}
+    for node in V.atoms(sp.log):                                # log g with g < 0 on the box: log(−g), same gradient
+        arg = node.args[0]
+        if not _shown_on_box(arg > 0, x, box) and _shown_on_box(-arg > 0, x, box):
+            reps[node] = sp.log(-arg)
+    V = V.xreplace(reps) if reps else V
     for k in range(d):
         if not _is_zero(sp.diff(V, x[k]) - g[k]):
             raise InputError("the potential found does not have the gradient c⁻¹(2a − div c)")
