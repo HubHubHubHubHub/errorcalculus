@@ -57,6 +57,7 @@ boundary part ({doc}`three-biases`).
 getting-started
 concepts
 comparison
+notebook-day1
 tutorial-limits
 four-biases
 choosing-gamma-and-a

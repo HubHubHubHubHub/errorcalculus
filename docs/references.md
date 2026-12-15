@@ -35,6 +35,12 @@
   scalings D₁ A D₂ is the Perron root of |A||A⁻¹|.
 - **Julier and Uhlmann 2004.** S. J. Julier, J. K. Uhlmann, "Unscented filtering and nonlinear estimation",
   *Proceedings of the IEEE* 92(3), 401–422, 2004, doi:10.1109/JPROC.2003.823141.
+- **Gauss 1821.** C. F. Gauss, *Theoria combinationis observationum erroribus minimis obnoxiae*, pars prior,
+  Göttingen, 1821, art. 18: the quadratic error of a function of quantities observed with independent errors.
+- **Bertrand 1889.** J. Bertrand, *Calcul des probabilités*, Gauthier-Villars, Paris, 1889: the problem of the chord
+  drawn at random in a circle.
+- **Jackson 1999.** J. D. Jackson, *Classical Electrodynamics*, 3rd edition, Wiley, New York, 1999, section 10.1:
+  scattering at long wavelengths by a small dielectric sphere, σ = (8π/3) k⁴ a⁶ |(ε − 1)/(ε + 2)|².
 - **GUM.** JCGM 100:2008, *Evaluation of measurement data — Guide to the expression of uncertainty in measurement*.
   5.1.2, note: the higher-order terms of the combined variance, with third derivatives.
 - **JCGM 101.** JCGM 101:2008, *Evaluation of measurement data — Supplement 1 to the "Guide to the expression of
