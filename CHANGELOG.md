@@ -22,10 +22,10 @@ draws is "not established" instead of "sampled" (G61). Every other status is tha
   method of layer 3 classed a reading or a computation declares its scope (a reading, or a computation whose nodes
   stay quiet; descriptions, results, germs and laws inherit it), the innermost one deciding: a reading asked by the
   user's code reports, wherever it runs (in a callback of an integral, a decorator, a `functools.partial`, a
-  property), and the package never removes a warning raised by the user's code nor changes the filters the user has
-  chosen. This holds within one state of the scope: removing `errorcalculus._scope` from `sys.modules` and
-  importing it again makes a second one, and objects of the two mixed in one computation can stay silent or report
-  an internal tie (`docs/GUARANTEES.md`).
+  property, a wrapper that forwards `__func__`, a task or a context copied there), and the package never removes a
+  warning raised by the user's code nor changes the filters the user has chosen. This holds within one state of the
+  scope: removing `errorcalculus._scope` from `sys.modules` and importing it again makes a second one, and objects of
+  the two mixed in one computation can stay silent or report an internal tie (`docs/GUARANTEES.md`).
 - `DegenerateFirstOrderWarning` (a `UserWarning`, at the root): `summary` at order 2 when the first-order standard
   deviation is below √(2/n)·|s·A_c|, a lower bound of the standard deviation of the second-order term it leaves out
   for Gaussian input errors (A_c the curvature part of the bias, n the number of error sources): a critical point,
@@ -58,6 +58,7 @@ draws is "not established" instead of "sampled" (G61). Every other status is tha
 - `structures`: the detail of the assumption `regular_ends` says "probably not regular (by the probes p·c ~
   K·dist^α with α ≥ 1, so ∫ dx/(p c) = ∞ near this end), treated here as regular" at an end of estimated exponent
   1 ≤ α < 1.5 where p c has no positive limit; the classing is unchanged (G58).
+- A notebook of day 1 (`docs/notebook-day1.md`), each printed value checked by a test.
 - The docstring of `wrap` and the guarantees state that the derivatives given (`gradient`, `hessian`) are trusted,
   never compared with `func`: `check` and `strict` concern the numerical derivatives only.
 - `structures` and `limits`: their warnings point at the line of the user's code that called the library, not at a
