@@ -183,7 +183,8 @@ The edge cases found by reviews are kept as tests: `tests/test_review_replays.py
   read from the methods running: a reading counts only when the user's code asks it (a reading the package makes for
   itself, as a germ reading the diffusion of a box, does not), and a method of layer 3 that the lists of readings and
   of integrals do not name falls back to reporting; the package is told by its modules as loaded, not by a name or a
-  file. A germ used directly (`perturb`, `sample`) reports; in dimension 1, the drift that a structure built from a
+  file (a module of the package removed, replaced or reloaded in `sys.modules` is taken for the user's, and reports;
+  code run with `exec` in the globals of a module of the package is taken for the package's). A germ used directly (`perturb`, `sample`) reports; in dimension 1, the drift that a structure built from a
   density computes inside for an array of more than 8 points (as `perturb` and `sample` do) is kept in a cache of 8
   such arrays, the oldest computed leaving first (a new reading does not renew it), and computing the same array
   again while it is there (also after a quiet integral filled it) does not report the tie again.
