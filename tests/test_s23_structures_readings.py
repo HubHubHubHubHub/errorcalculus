@@ -178,6 +178,16 @@ def test_bounded_terms_near_a_finite_end_are_silent(shift, ref):
     with pytest.warns(ec.StructureWarning, match="heavy tail at the end 0.0"):
         U.energy(lambda x: x**0.6, method="sampling", seed=1)
     _silent(lambda: S.energy(lambda x: -1 / (x + 0.1) + x**1.5, method="sampling", seed=1))   # C¹ up to 0, no f″(0)
+    _silent(lambda: U.energy(lambda x: -1 / (x + 0.001) + x**1.001, method="sampling", seed=1))  # f″ overflows near 0
+
+
+def test_bounded_terms_the_sample_has_not_reached_are_reported():
+    """−1/(x + 10⁻¹²) under the density 2x: the terms are bounded (by 5e47) but keep growing far below the nearest
+    draw; the energy, about 1.7e23, is far from the estimate (about 1.4e4): the warning says the terms keep growing."""
+    S = st.ErrorStructure.from_density(lambda x: 2 * x, lambda x: 1 + 0 * x, support=(0.0, 1.0))
+    with pytest.warns(ec.StructureWarning, match="keep growing between the nearest draw and the end"):
+        r = S.energy(lambda x: -1 / (x + 1e-12), method="sampling", seed=1)
+    assert r.value < 1e5
 
 
 @pytest.mark.parametrize("make", ["sqrt", "chord"])

@@ -316,6 +316,33 @@ def test_curvature_terms_are_summed_with_an_extended_exponent():
     assert (S.value, S.std, S.bias, S.corrected_value) == (0.0, 0.0, 0.0, 0.0)
 
 
+@pytest.mark.parametrize("bb", [False, True])
+def test_the_bound_is_decided_exactly(bb):
+    """Three cases at the edge of the floats: a cancellation of curvature terms that leaves a tiny one (x² − y² + z²,
+    terms 1e308, −1e308, 1e-200: A_c = 1e-200, Γ = 0); a standard deviation one ulp below the bound (x² · 2⁴⁰⁰ at
+    x = 0.5⁻ with n = 2: sd = (1 − 2⁻⁵³)·2⁴⁰⁰, bound 2⁴⁰⁰); a scale that makes s·A underflow (x² at 0, std 1e-100,
+    scale 1e-200). All reported; the values are those of 0.3.0."""
+    m = ec.Model(order=2, bias_breakdown=bb)
+    x, y = (m.input(0.0, std=1e154, bias=0.0) for _ in range(2))
+    z = m.input(0.0, std=1e-100, bias=0.0)
+    if bb:
+        with pytest.warns(ec.DegenerateFirstOrderWarning):
+            S = (x**2 - y**2 + z**2).summary()
+        assert (S.std, S.bias) == (0.0, 1e-200)
+    m2 = ec.Model(order=2, bias_breakdown=bb)
+    u = m2.input(math.nextafter(0.5, 0.0), std=1.0, bias=0.0)
+    m2.input(0.0, std=1.0, bias=0.0)                                     # a second source, unused: n = 2
+    q = u**2 * 2.0**400
+    with pytest.warns(ec.DegenerateFirstOrderWarning, match="n = 2 error sources"):
+        S2 = q.summary()
+    assert S2.std < 2.0**400 == S2.bias
+    m3 = ec.Model(order=2, bias_breakdown=bb)
+    w = m3.input(0.0, std=1e-100, bias=0.0)
+    with pytest.warns(ec.DegenerateFirstOrderWarning):
+        S3 = (w * w).summary(scale=1e-200)
+    assert (S3.std, S3.bias) == (0.0, 0.0)
+
+
 @pytest.mark.parametrize("extra, warns", [(0, True), (299, False)])
 def test_the_bound_counts_the_sources_of_the_model(extra, warns):
     """x² at 0.1 with std 1: √Γ = 0.2, A_c = 1. With n = 1 source the bound √2 exceeds 0.2: reported; with 299 more

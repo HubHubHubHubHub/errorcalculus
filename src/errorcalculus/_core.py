@@ -1064,8 +1064,8 @@ class Quantity:
             sd = _ext.xval((math.sqrt(m_), k_ // 2))
         if self._a is None:
             return ErrorSummary(self._v, s, 1, var, sd, None, None, ())
-        if s and (self._kappa is not None or (b and sd < 1.4142135623730951 * abs(b))):   # G57; the cheap test
-            _degenerate_first_order(self, s, sd)        # first without the breakdown (n ≥ 1); no value is changed
+        if s and (self._kappa is not None or (self._a and (not b or sd < 1.5 * abs(b)))):   # G57; the cheap test
+            _degenerate_first_order(self, s, sd)        # first (n ≥ 1; b = 0 by underflow); no value is changed
         names = self._m._grp_names
         return ErrorSummary(self._v, s, 2, var, sd, b, self._v + b,
                             tuple(names[g] for g in sorted(self._z)))
@@ -1531,8 +1531,9 @@ def _degenerate_first_order(q: Quantity, s: float, sd: float) -> None:
     second-order term ½ δᵀHδ
     has the variance ½ s² tr(M²), M = C^½ H C^½, and tr(M²) ≥ (tr M)²/n with tr M = 2 A_c (Cauchy–Schwarz on the n
     eigenvalues, whatever their signs): so 2 (s·A_c)²/n is a lower bound of the variance the first order leaves out.
-    Computed with an extended exponent and compared without squaring: no underflow, no overflow of the terms, of their
-    sum or of the scale (a bound beyond the range of the floats is still compared)."""
+    A_c is the correctly rounded sum of the terms (``math.fsum``, or a sum of integers when a partial sum overflows: a
+    cancellation of large terms keeps a small one), and the test n·sd² < 2·(s·A_c)² is decided exactly, on integers:
+    no underflow, no overflow, no rounding of a square or of √(2/n) near the threshold."""
     if q._kappa is not None:
         ks = list(q._kappa.values())
     elif any(i._a for i in q._m._inputs):
@@ -1541,25 +1542,27 @@ def _degenerate_first_order(q: Quantity, s: float, sd: float) -> None:
         ks = [q._a]
     if not ks or not all(_isfinite(k) for k in ks):
         return
-    top = max(abs(k) for k in ks)
-    if not top:
-        return
-    e = math.frexp(top)[1]
-    t = math.fsum(math.ldexp(k, -e) for k in ks)   # |k|/2^e < 1: exact but for terms below 2^(e−1074)
-    if not t:
+    try:
+        a = math.fsum(ks)
+    except OverflowError:
+        a = math.inf
+    pa = math.frexp(a) if _isfinite(a) else _ext.xsum([_ext.xf(k) for k in ks])
+    if not pa[0]:
         return
     n = len(q._m._src_names) or 1               # the sources of the model: a bound of the rank of M
-    ms, es = math.frexp(abs(s))
-    mt, et = math.frexp(abs(t))
-    lb = math.log2(math.sqrt(2.0 / n) * ms * mt) + es + et + e     # log₂ of √(2/n)·|s·A_c|
-    if not (sd == 0.0 or math.log2(sd) < lb):
-        return
-    try:
-        bound = repr(math.ldexp(math.sqrt(2.0 / n) * ms * mt, es + et + e))
-        if bound in ("0.0", "inf"):
-            raise OverflowError
-    except OverflowError:
-        bound = f"2^{lb:.4g}"
+    ps = math.frexp(abs(s))
+    ns_, es_ = _ext._int53(*ps)
+    na_, ea_ = _ext._int53(abs(pa[0]), pa[1])
+    right, er = 2 * (ns_ * na_) ** 2, 2 * (es_ + ea_)           # 2·(s·A_c)² = right·2^er
+    if sd:
+        nd_, ed_ = _ext._int53(sd, 0)
+        left, el = n * nd_ * nd_, 2 * ed_                        # n·sd² = left·2^el
+        lo = min(el, er)
+        if not (left << (el - lo)) < (right << (er - lo)):
+            return
+    p = _ext.xmul(_ext.xf(math.sqrt(2.0 / n)), ps, (abs(pa[0]), pa[1]))   # √(2/n)·|s·A_c|, for the text
+    bound = _ext.xval(p)
+    bound = repr(bound) if bound and _isfinite(bound) else f"about 2^{p[1] + math.log2(p[0]):.6g}"
     shift = f"; the corrected value moves by s·A = {s * q._a!r}"
     if q._v:
         shift += f", {abs(s * q._a / q._v):.3g} times |value|"

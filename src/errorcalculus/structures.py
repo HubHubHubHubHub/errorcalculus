@@ -777,12 +777,14 @@ def _tie_sides(m, f, x, what="a function") -> None:
                   "without the branch", TieWarning, stacklevel=4)
 
 
-def _d1(f, x, what="a function"):
-    """(f(x), f′(x)) by one first-order input of error 1 (internal)."""
+def _d1(f, x, what="a function", sides=True):
+    """(f(x), f′(x)) by one first-order input of error 1 (internal); ``sides=False``: no check of a tie (the probes of
+    an energy, which only read the terms)."""
     m = _jet_model(1)
     (q,) = m._from_factor(np.array([float(x)]), _ONE, _ZERO)
     F = f(q)
-    _tie_sides(m, f, x, what)
+    if sides:
+        _tie_sides(m, f, x, what)
     if isinstance(F, Quantity):
         if F._m is not m:
             raise InputError("the function returned a quantity of another model")
@@ -1264,8 +1266,8 @@ class ErrorStructure:
                 try:
                     with np.errstate(all="ignore"), warnings.catch_warnings():
                         warnings.simplefilter("ignore")
-                        f1 = np.array([_jet(_uncounted(cf), p, sides=False)[1] for p in pts])
-                        g1 = f1 if cg is None else np.array([_jet(_uncounted(cg), p, sides=False)[1] for p in pts])
+                        f1 = np.array([_d1(_uncounted(cf), p, sides=False)[1] for p in pts])   # f′ only
+                        g1 = f1 if cg is None else np.array([_d1(_uncounted(cg), p, sides=False)[1] for p in pts])
                         t = 0.5 * np.asarray(self._c(np.asarray(pts, dtype=float)), dtype=float) * f1 * g1
                 except Exception:  # noqa: BLE001 — not computable near the end: the tail is reported
                     return None
@@ -2299,16 +2301,20 @@ def _heavy_end(vals, z, ends):
     return None
 
 
-def _grows_toward(e, z, probe):
-    """Whether the terms keep growing toward the finite end e beyond the nearest draw (internal, G58): ``probe(pts)``
-    gives the terms at interior points (None when they cannot be computed). The points lie between the nearest draw
-    and e, at distances divided by 2¹⁶ at each step, as long as they differ from e. Bounded terms (f′ and c continuous
-    up to e, from inside) settle: no probe exceeds twice the first. A term in dist^(−β) grows by 2^(16β) at each step.
-    Fewer than two points, a term not computed or not finite: growing (the tail is reported)."""
+def _toward(e, z, probe):
+    """How the terms behave toward the finite end e beyond the nearest draw (internal, G58): "settle", "grow" or
+    "unknown". ``probe(pts)`` gives the terms at interior points by first derivatives only (None when they cannot be
+    computed). The points lie between the nearest draw and e, at distances divided by 2¹⁶ at each step, as long as
+    they differ from e. Terms that have reached their limit before the first point settle: no probe exceeds twice the
+    first. A term in dist^(−β) grows by 2^(16β) at each step; bounded terms still growing beyond the nearest draw
+    (−1/(x + 10⁻¹²) near 0) grow too, and are reported: the sample has not reached them, and the estimate may be far
+    from the energy. A heuristic, not a proof: a divergence below the resolution of the floats, or hidden under a much
+    larger bounded term at every point, is not seen. Fewer than two points, a term not computed or not finite:
+    "unknown" (the tail is reported)."""
     dist = np.abs(z - e)
     pos = dist[dist > 0.0]
     if pos.size == 0:
-        return True
+        return "unknown"
     side = 1.0 if float(np.median(z)) > e else -1.0
     h, pts = float(pos.min()), []
     while len(pts) < 64:
@@ -2318,21 +2324,21 @@ def _grows_toward(e, z, probe):
             break
         pts.append(p)
     if len(pts) < 2:
-        return True
+        return "unknown"
     t = probe(pts)
     if t is None:
-        return True
+        return "unknown"
     t = np.abs(np.asarray(t, dtype=float))
     if not np.all(np.isfinite(t)):
-        return True
-    return not bool(np.all(t <= 2.0 * t[0]))
+        return "unknown"
+    return "settle" if bool(np.all(t <= 2.0 * t[0])) else "grow"
 
 
 def _sampled_energy(derivs, coefs, Z, N, cf, cg, ends=None, probe=None):
     """½ Σ cₙ ∂ₙf ∂ₙg averaged over the draws Z (d, N) (internal): derivs(X) gives [∂f per coordinate] (+ ∂g).
     ``ends`` (dimension 1): the ends of the law, for the warning of a heavy tail at a finite end (G58); ``probe``: the
-    terms at interior points between the nearest draw and that end (see :func:`_grows_toward`): terms that settle there
-    are bounded, and nothing is said."""
+    terms at interior points between the nearest draw and that end (see :func:`_toward`): terms that settle there are
+    taken as bounded, and nothing is said."""
     d = Z.shape[0]
     vals = np.zeros(N)
     for n in range(d):
@@ -2347,16 +2353,19 @@ def _sampled_energy(derivs, coefs, Z, N, cf, cg, ends=None, probe=None):
     se = math.sqrt(max(_fsum((vals - m) ** 2) / (N - 1), 0.0) / N)
     message = "an estimate from draws, with its standard error: not a check"
     e = None if ends is None or d != 1 else _heavy_end(vals, Z[0], ends)
-    if e is not None and probe is not None and not _grows_toward(e, Z[0], probe):
-        e = None                                   # terms that settle toward the end: bounded, not a heavy tail
+    how = "unknown" if e is None or probe is None else _toward(e, Z[0], probe)
+    if how == "settle":
+        e = None                                   # terms that settle toward the end: taken as bounded
     if e is not None:
+        seen = ("the terms keep growing between the nearest draw and the end" if how == "grow" else
+                "the terms between the nearest draw and the end could not be computed")
         message += (f"; heavy tail at the end {e!r} of the law sampled: the standard error assumes a finite variance, "
                     "and the energy itself may be infinite")
         warnings.warn(f"energy by sampling: the terms seem to have a heavy tail at the end {e!r} of the law sampled "
-                      "(estimated tail exponent below 1.5, largest terms all near that end, and the terms keep growing "
-                      "between the nearest draw and the end); the standard error, which assumes a finite variance, is "
-                      "probably not reliable, and the energy may be infinite (the quadrature gives its status)",
-                      StructureWarning, stacklevel=3)
+                      f"(estimated tail exponent below 1.5, largest terms all near that end, and {seen}); the standard "
+                      "error, which assumes a finite variance, is probably not reliable, and the energy may be "
+                      "infinite or far from the estimate (the quadrature gives its status)", StructureWarning,
+                      stacklevel=3)
     return Integral(float(m), float(se), f"sampling, {N} draws", cf.n + (cg.n if cg else 0), "sampled", message)
 
 
