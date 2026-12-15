@@ -316,9 +316,14 @@ def vec():
         B2=_silently(lambda: st.ErrorStructure.from_density(_vec(_one2), _vec(_eye2), support=((0, 1), (0, 1)))))
 
 
+_DENSITY2 = lambda: st.ErrorStructure.from_density(_one2, _eye2, support=((0, 1), (0, 1))).density(at=(.25, .5))  # noqa
+
+
 _VECTORISED = {   # name: (the computation, its value in the previous version, or the same computation on functions
                  # without the warning, run here); the path of the fallback in brackets. Such a reference sees a
-                 # difference between the two paths, not an error of the arithmetic they share.
+                 # difference between the two paths, not an error of the arithmetic they share. A value normalised by
+                 # a quadrature in dimension 2 is not written: it is 1.0 under NumPy 2.4 and 1 + 1 or 2 ulp under
+                 # NumPy 2.2 on x86 (the order of its sums).
     "from_density_dim1 [_densities._evaluate]": (
         lambda v: st.ErrorStructure.from_density(_vec(_one), _one, support=(0.0, 1.0)).density(at=0.25), 1.0),
     "density_dim1 [_densities._evaluate]": (lambda v: v.S1.density(at=0.25), 1.0),
@@ -329,11 +334,11 @@ _VECTORISED = {   # name: (the computation, its value in the previous version, o
         lambda: st.ErrorStructure.from_density(_one, _one, support=(0.0, 1.0)).energy(lambda x: x, nodes=4)),
     "from_density_dim2_density [_eval_points]": (
         lambda v: st.ErrorStructure.from_density(_vec(_one2), _eye2, support=((0, 1), (0, 1))).density(at=(.25, .5)),
-        1.0),
+        _DENSITY2),
     "from_density_dim2_gamma [_eval_matrices]": (
         lambda v: st.ErrorStructure.from_density(_one2, _vec(_eye2), support=((0, 1), (0, 1))).density(at=(.25, .5)),
-        1.0),
-    "density_dim2 [_eval_points]": (lambda v: v.B2.density(at=(0.25, 0.5)), 1.0),
+        _DENSITY2),
+    "density_dim2 [_eval_points]": (lambda v: v.B2.density(at=(0.25, 0.5)), _DENSITY2),
     "log_density_dim2 [_eval_points]": (
         lambda v: v.B2.log_density(at=(0.25, 0.5)),
         lambda: st.ErrorStructure.from_density(_one2, _eye2, support=((0, 1), (0, 1))).log_density(at=(0.25, 0.5))),
