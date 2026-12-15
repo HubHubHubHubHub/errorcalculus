@@ -339,34 +339,106 @@ _REFS = {("_diagnostics", "HamzaReport", "s"), ("limits", "<module>", "half"), (
          ("structures", "_UserGamma", "self")}
 
 
+_RESOLVERS = ("getattr", "methodcaller", "attrgetter")
+
+
+def _text(node):
+    """The string a node spells with constants only (a literal, a sum or an f-string of literals), else None."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _text(node.left), _text(node.right)
+        return None if left is None or right is None else left + right
+    if isinstance(node, ast.JoinedStr):
+        parts = [_text(v) for v in node.values]
+        return None if None in parts else "".join(parts)
+    return None
+
+
 def test_the_package_never_takes_a_public_reading_as_a_value():
-    """`f = s.drift; f(at=x)` or `g(s.drift)` would run a public reading for the package itself: no such reference,
-    except data attributes of the same names."""
+    """`f = s.drift; f(at=x)`, `g(s.drift)`, `getattr(s, "dri" + "ft")`, `vars(type(s))["drift"]`, or a resolver kept
+    under another name would run a public reading for the package itself: none of them, except data attributes of the
+    same names. This is a check of the syntax: a name computed at run time is out of its reach (the package builds
+    none; its rule is to call a reading through `_scope.call`)."""
     used, bad = set(), []
     for name in ("structures", "limits", "operators", "_diagnostics", "_ties", "_densities", "_rounding"):
-        tree = _tree(name)
-        parents = {c: n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
-        for n in ast.walk(tree):
-            if isinstance(n, ast.Call) and ast.unparse(n.func).split(".")[-1] in ("getattr", "methodcaller",
-                                                                                   "attrgetter"):
-                if any(isinstance(a, ast.Constant) and a.value in READINGS for a in n.args):
-                    bad.append(f"{name}:{n.lineno} {ast.unparse(n)[:80]}")
-                continue
-            if not (isinstance(n, ast.Attribute) and n.attr in READINGS and isinstance(n.ctx, ast.Load)):
-                continue
-            p = parents.get(n)
-            if isinstance(p, ast.Call) and p.func is n:
-                continue
-            q = p
-            while q is not None and not isinstance(q, ast.ClassDef):
-                q = parents.get(q)
-            key = (name, q.name if q else "<module>", ast.unparse(n.value))
-            if key in _REFS:
-                used.add(key)
-            else:
-                bad.append(f"{name}:{n.lineno} {ast.unparse(p)[:80]}")
+        u, b = _value_refs(name, _tree(name))
+        used |= u
+        bad += b
     assert bad == []
     assert used == _REFS, "references listed without a use"
+
+
+_INJECTED = """
+class Probe:
+    def a(self, s):
+        lecture = s.drift
+        return lecture(at=0.5)
+    def b(self, s):
+        return type(s).drift
+    def c(self, s):
+        return super().drift
+    def d(self, s):
+        return getattr(s, "drift")(at=0.5)
+    def e(self, s):
+        return getattr(s, "dri" + "ft")(at=0.5)
+    def f(self, s):
+        return vars(type(s))["drift"](s, at=0.5)
+    def g(self, s):
+        resolve = getattr
+        return resolve(s, "drift")(at=0.5)
+    def h(self, s):
+        return operator.methodcaller("drift", at=0.5)(s)
+    def i(self, s):
+        return operator.attrgetter("drift")(s)(at=0.5)
+    def j(self, s):
+        return type(s).__dict__[f"drift"](s, at=0.5)
+"""
+
+
+def test_the_syntax_check_refuses_each_form():
+    """Each of ten ways to take a reading as a value is refused (one finding at least per method)."""
+    tree = ast.parse(_INJECTED)
+    used, bad = _value_refs("probe", tree)
+    found = {int(x.split(":")[1].split()[0]) for x in bad}
+    methods = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]
+    assert not used and all(any(m.lineno < ln <= m.end_lineno for ln in found) for m in methods)
+
+
+def _value_refs(name, tree):
+    """(the listed data references met, the findings) of the references to a reading as a value in ``tree``."""
+    used, bad = set(), []
+    parents = {c: n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
+    for n in ast.walk(tree):
+        where = f"{name}:{getattr(n, 'lineno', 0)} {ast.unparse(n)[:80]}" if hasattr(n, "lineno") else ""
+        if isinstance(n, ast.Name) and n.id in _RESOLVERS and isinstance(n.ctx, ast.Load):
+            p = parents.get(n)
+            if not (isinstance(p, ast.Call) and p.func is n):
+                bad.append(where)                                   # a resolver taken as a value
+            continue
+        if isinstance(n, ast.Call) and ast.unparse(n.func).split(".")[-1] in _RESOLVERS:
+            if any(_text(x) in READINGS for x in n.args):
+                bad.append(where)
+            continue
+        if isinstance(n, ast.Subscript) and _text(n.slice) in READINGS:
+            base = ast.unparse(n.value)
+            if base.startswith("vars(") or base.endswith("__dict__"):
+                bad.append(where)
+            continue
+        if not (isinstance(n, ast.Attribute) and n.attr in READINGS and isinstance(n.ctx, ast.Load)):
+            continue
+        p = parents.get(n)
+        if isinstance(p, ast.Call) and p.func is n:
+            continue
+        q = p
+        while q is not None and not isinstance(q, ast.ClassDef):
+            q = parents.get(q)
+        key = (name, q.name if q else "<module>", ast.unparse(n.value))
+        if key in _REFS:
+            used.add(key)
+        else:
+            bad.append(f"{name}:{n.lineno} {ast.unparse(p)[:80]}")
+    return used, bad
 
 
 def test_no_yield_or_await_inside_a_block():
@@ -617,9 +689,10 @@ CANDIDATES = {
     ("ProductStructure", "domain"): lambda: st.product(C.SP).domain(PROBE),
     ("ProductStructure", "check_generator"): lambda: st.product(C.SP).check_generator(PROBE, lambda x: PROBE(0 * x)),
     ("ImageStructure", "check_drift"): lambda: C.IP.check_drift(lambda y: PROBE(0 * y)),
-    ("ImageStructure", "energy"): lambda: C.IP.energy(PROBE),
-    ("ImageStructure", "domain"): lambda: C.IP.domain(PROBE),
-    ("ImageStructure", "check_generator"): lambda: C.IP.check_generator(PROBE, lambda y: PROBE(0 * y)),
+    ("ImageStructure", "energy"): lambda: C.IP.energy(PROBE, kinks=(2.25,), nodes=4),
+    ("ImageStructure", "domain"): lambda: C.IP.domain(PROBE, kinks=(2.25,), nodes=4),
+    ("ImageStructure", "check_generator"): lambda: C.IP.check_generator(PROBE, lambda y: PROBE(0 * y),
+                                                                       kinks=(2.25,), nodes=4),
     ("ImageStructure", "scaled"): lambda: C.IP.scaled(2.0),
     ("ImageStructure", "sample"): lambda: C.IP.sample(8, seed=1),
     ("_BoxDensityStructure", "check_drift"): lambda: C.BP.check_drift(lambda x, y: [PROBE(0 * x), 0 * y]),
@@ -627,7 +700,8 @@ CANDIDATES = {
     ("_BoxDensityStructure", "scaled"): lambda: C.BP.scaled(2.0),
     ("_BoxDensityStructure", "law"): lambda: C.BP.law,
     ("_BoxDensityStructure", "sample"): lambda: C.BP.sample(8, seed=1),
-    ("OrnsteinUhlenbeck", "semigroup"): lambda: C.OU.semigroup(PROBE, tau=0.5, at=0.0),
+    ("OrnsteinUhlenbeck", "semigroup"): lambda: st.ornstein_uhlenbeck(gamma=0.0).semigroup(PROBE, tau=0.5,
+                                                                                                    at=0.0),
     ("FormEvaluation", "norm"): lambda: C.form.norm(PROBE),
     ("FormEvaluation", "__init__"): lambda: st.FormEvaluation(
         st.Measure.atoms([0.0], [1.0]), lambda u, v, x: PROBE(u.grad(x) * v.grad(x)), core="C1 functions",
@@ -648,8 +722,8 @@ CANDIDATES = {
     ("limits", "finite_form"): lambda: lm.finite_form(PROBE, tau=0.5),
     ("limits", "ou_semigroup"): lambda: lm.ou_semigroup(PROBE, tau=0.5, at=0.0),
 }
-_DELEGATES = ("evaluates the functions of the user only inside another quiet entry of the package (the integral of "
-              "a source or of a factor, limits.ou_semigroup), whose own block keeps the silence")
+_DELEGATES = ("passes the functions of the user, unevaluated, to another quiet entry of the package (the same "
+              "method of its only factor), whose own block keeps the silence")
 REASONS = {
     **{k: _NONE for k in (("BiasOperator", "transport"), ("ErrorStructure", "bias_operator"),
                           ("ErrorStructure", "germ"), ("ErrorStructure", "points_function"),
@@ -661,9 +735,7 @@ REASONS = {
     **{k: _REFUSES for k in (("ImageStructure", "check_drift"), ("ProductStructure", "law"),
                              ("_BoxDensityStructure", "check_drift"), ("_BoxDensityStructure", "domain"),
                              ("_BoxDensityStructure", "law"), ("_BoxDensityStructure", "sample"))},
-    **{k: _DELEGATES for k in (("ImageStructure", "check_generator"), ("ImageStructure", "domain"),
-                               ("ImageStructure", "energy"), ("OrnsteinUhlenbeck", "semigroup"),
-                               ("ProductStructure", "check_drift"), ("ProductStructure", "check_generator"),
+    **{k: _DELEGATES for k in (("ProductStructure", "check_drift"), ("ProductStructure", "check_generator"),
                                ("ProductStructure", "domain"))},
 }
 EQUIVALENT = {k: (REASONS[k], f) for k, f in CANDIDATES.items() if k in REASONS}

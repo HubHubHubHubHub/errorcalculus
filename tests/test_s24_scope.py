@@ -313,17 +313,19 @@ def _vec(f):
 def vec():
     return types.SimpleNamespace(
         S1=_silently(lambda: st.ErrorStructure.from_density(_vec(_one), _vec(_one), support=(0.0, 1.0))),
-        S1ref=_silently(lambda: st.ErrorStructure.from_density(_one, _one, support=(0.0, 1.0))),
         B2=_silently(lambda: st.ErrorStructure.from_density(_vec(_one2), _vec(_eye2), support=((0, 1), (0, 1)))))
 
 
-_VECTORISED = {   # name: (the computation, its value in the previous version); the path of the fallback in brackets
+_VECTORISED = {   # name: (the computation, its value in the previous version, or the same computation on functions
+                 # without the warning, run here); the path of the fallback in brackets
     "from_density_dim1 [_densities._evaluate]": (
         lambda v: st.ErrorStructure.from_density(_vec(_one), _one, support=(0.0, 1.0)).density(at=0.25), 1.0),
     "density_dim1 [_densities._evaluate]": (lambda v: v.S1.density(at=0.25), 1.0),
     "log_density_dim1 [_densities._evaluate]": (lambda v: v.S1.log_density(at=0.25), 0.0),
     "diffusion_dim1 [_densities._evaluate]": (lambda v: v.S1.diffusion(at=0.25), np.array([[1.0]])),
-    "energy_dim1 [_densities._evaluate]": (lambda v: v.S1.energy(lambda x: x, nodes=4), None),
+    "energy_dim1 [_densities._evaluate]": (
+        lambda v: v.S1.energy(lambda x: x, nodes=4),
+        lambda: st.ErrorStructure.from_density(_one, _one, support=(0.0, 1.0)).energy(lambda x: x, nodes=4)),
     "from_density_dim2_density [_eval_points]": (
         lambda v: st.ErrorStructure.from_density(_vec(_one2), _eye2, support=((0, 1), (0, 1))).density(at=(.25, .5)),
         1.0),
@@ -331,17 +333,23 @@ _VECTORISED = {   # name: (the computation, its value in the previous version); 
         lambda v: st.ErrorStructure.from_density(_one2, _vec(_eye2), support=((0, 1), (0, 1))).density(at=(.25, .5)),
         1.0),
     "density_dim2 [_eval_points]": (lambda v: v.B2.density(at=(0.25, 0.5)), 1.0),
-    "log_density_dim2 [_eval_points]": (lambda v: v.B2.log_density(at=(0.25, 0.5)), None),
+    "log_density_dim2 [_eval_points]": (
+        lambda v: v.B2.log_density(at=(0.25, 0.5)),
+        lambda: st.ErrorStructure.from_density(_one2, _eye2, support=((0, 1), (0, 1))).log_density(at=(0.25, 0.5))),
     "diffusion_dim2 [_eval_matrices]": (lambda v: v.B2.diffusion(at=(0.25, 0.5)), np.eye(2)),
     "gamma_dim2 [_eval_matrices]": (lambda v: v.B2.gamma(lambda x, y: x, at=(0.25, 0.5)), 1.0),
     "hamza_report [_eval_points]": (
         lambda v: st.hamza_report(_vec(_one), _one, support=(-1, 1), grid=(-0.5, -0.25, 0.25, 0.5)).points, ()),
     "Measure.density in a form [_eval_points]": (
         lambda v: st.FormEvaluation(st.Measure.density(_vec(_one), (0, 1)), lambda u, w, x: u.grad(x) * w.grad(x),
-                                    **_FORM).energy(lambda x: x), None),
+                                    **_FORM).energy(lambda x: x),
+        lambda: st.FormEvaluation(st.Measure.density(_one, (0, 1)), lambda u, w, x: u.grad(x) * w.grad(x),
+                                  **_FORM).energy(lambda x: x)),
     "values of a form [_eval_points]": (
         lambda v: st.FormEvaluation(st.Measure.atoms([0.0, 0.5], [0.5, 0.5]), lambda u, w, x: u(x) * w(x),
-                                    **_FORM).energy(_vec(_one)), None),
+                                    **_FORM).energy(_vec(_one)),
+        lambda: st.FormEvaluation(st.Measure.atoms([0.0, 0.5], [0.5, 0.5]), lambda u, w, x: u(x) * w(x),
+                                  **_FORM).energy(_one)),
 }
 
 
@@ -351,10 +359,8 @@ def test_a_tie_warning_of_a_vectorised_branch_propagates_under_error(vec, name):
     run, ref = _VECTORISED[name]
     out, w = _ties(lambda: run(vec))
     assert len(w) >= 1
-    if name.startswith("energy_dim1"):
-        ref = _fields(_silently(lambda: vec.S1ref.energy(lambda x: x, nodes=4)))
-    elif ref is None:                          # a value that depends on the platform: the same computation, silently
-        ref = _silently(lambda: run(vec))
+    if callable(ref):                 # the same computation on functions without the warning, in this environment
+        ref = _strict(ref)
         ref = _fields(ref) if isinstance(ref, st.Integral) else ref
     assert (_fields(out) == ref) if isinstance(out, st.Integral) else (_key(out) == _key(ref))
     _raises(lambda: run(vec))
@@ -482,7 +488,7 @@ _READINGS = {   # name: (the reading, its value in the previous version)
     "operator coefficients": (lambda S, B: B.bias_operator().coefficients(at=(0.5, 0.25))[0], np.array([0.125, 0.25])),
     "operator apply": (lambda S, B: B.bias_operator().apply(lambda x, y: x, at=(0.5, 0.25)), 0.125),
     "operator gamma_via_bias": (lambda S, B: B.bias_operator().gamma_via_bias(lambda x, y: x, at=(0.5, 0.25)),
-                                0.12499999999999997),
+                                pytest.approx(0.125, abs=1e-15)),       # 1/8, up to the rounding of a difference
     "transported operator apply": (lambda S, B: _moved(B).apply(lambda u, v: u, at=(2.5, 0.25)), 0.125),
     "germ outside a method": (lambda S, B: S.germ(extend=True).perturb(0.5, 0.0, 0.1), 0.55),
     "point as an iterator": (lambda S, B: B.drift(at=iter([0.5, 0.25])), np.array([0.125, 0.25])),
@@ -493,7 +499,8 @@ _READINGS = {   # name: (the reading, its value in the previous version)
 def test_reviews_4_to_9_readings_report(S, B, name):
     run, ref = _READINGS[name]
     out, w = _ties(lambda: run(S, B))
-    assert len(w) >= 1 and _key(out) == _key(ref)
+    assert len(w) >= 1
+    assert (out == ref) if isinstance(ref, type(pytest.approx(0.0))) else (_key(out) == _key(ref))
     _raises(lambda: run(S, B))
 
 
@@ -774,6 +781,20 @@ def test_an_override_resolved_by_getattribute_is_called():
     same = ec.BiasOperator(drift=[4.0], diffusion=[[9.0]], dimension=1)
     for name in ("apply", "gamma", "gamma_via_bias"):
         assert _key(getattr(op, name)(lambda x: x, at=[0.0])) == _key(getattr(same, name)(lambda x: x, at=[0.0]))
+
+
+def test_a_reading_given_another_name_runs_its_own_computation_inside_the_package():
+    """A subclass that names `density` the log-density of the package: a product of it reads the log-density, as an
+    ordinary call of `density` does."""
+    class Renamed(st.ErrorStructure):
+        __slots__ = ()
+        density = st.ErrorStructure.log_density
+
+    s = st.uniform(-1.0, 1.0, gamma=1.0)
+    object.__setattr__(s, "__class__", Renamed)
+    direct = s.density(at=0.25)
+    assert _key(direct) == _key(st.uniform(-1.0, 1.0, gamma=1.0).log_density(at=0.25))           # log(1/2)
+    assert float(st.product(s).density(at=(0.25,))) == float(direct)                  # before the correction: 0.5
 
 
 def test_a_reading_in_a_printer_of_the_user_propagates_out_of_a_formula(S):

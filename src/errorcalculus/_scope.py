@@ -68,17 +68,19 @@ def entry(fn):
 
 def call(obj, name: str, *args, **kwargs):
     """The reading ``name`` of ``obj`` for a computation of the package. The attribute is resolved on ``obj`` once, as
-    an ordinary call would resolve it (instance attributes, descriptors, ``__getattribute__``). When it is the
-    package's own reading bound to ``obj``, its private twin ``_<name>_impl`` runs instead, inheriting the state of the
-    caller; otherwise (an override of the user, on the instance or in a subclass) the resolved attribute is called as
-    it is (it may report: noise, never a silence)."""
+    an ordinary call would resolve it (instance attributes, descriptors, ``__getattribute__``). When it is one of the
+    package's readings bound to ``obj``, the twin that this reading runs (``_<its own name>_impl``, resolved on
+    ``obj``, also under another name the user gave it) runs without its block, inheriting the state of the caller;
+    otherwise (an override of the user, on the instance or in a subclass) the resolved attribute is called as it is
+    (it may report: noise, never a silence)."""
     bound = getattr(obj, name)
+    fn = getattr(bound, "__func__", None)
     try:
-        ours = getattr(bound, "__self__", None) is obj and getattr(bound, "__func__", None) in _ENTRIES
+        ours = getattr(bound, "__self__", None) is obj and fn in _ENTRIES
     except TypeError:                                 # an unhashable attribute of a subclass: not ours
         ours = False
     if ours:
-        return getattr(obj, f"_{name}_impl")(*args, **kwargs)
+        return getattr(obj, f"_{fn.__name__}_impl")(*args, **kwargs)
     return bound(*args, **kwargs)
 
 

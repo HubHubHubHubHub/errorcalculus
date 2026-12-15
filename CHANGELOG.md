@@ -18,10 +18,13 @@ errors, statuses and classings are those of 0.3.0, bit for bit; only warnings, m
   which refuses the point of a corner of the function itself, a tie met in a reading at a point (`at`), not inside an
   integral, a check or a construction, is compared on its two sides: the warning is given where they differ (a
   coefficient Γ or a density, the map of an image) or where the check cannot follow the function (G55). Each public
-  method of layer 3 declares its scope (a reading, or a computation whose nodes stay quiet), the innermost one
-  deciding: a reading asked by the user's code reports, wherever it runs (in a callback of an integral, a decorator, a
-  `functools.partial`, a property), and the package never removes a warning raised by the user's code nor changes the
-  filters the user has chosen.
+  method of layer 3 classed a reading or a computation declares its scope (a reading, or a computation whose nodes
+  stay quiet; descriptions, results, germs and laws inherit it), the innermost one deciding: a reading asked by the
+  user's code reports, wherever it runs (in a callback of an integral, a decorator, a `functools.partial`, a
+  property), and the package never removes a warning raised by the user's code nor changes the filters the user has
+  chosen. This holds within one state of the scope: removing `errorcalculus._scope` from `sys.modules` and
+  importing it again makes a second one, and objects of the two mixed in one computation can stay silent or report
+  an internal tie (`docs/GUARANTEES.md`).
 - `DegenerateFirstOrderWarning` (a `UserWarning`, at the root): `summary` at order 2 when the first-order standard
   deviation is below √(2/n)·|s·A_c|, a lower bound of the standard deviation of the second-order term it leaves out
   for Gaussian input errors (A_c the curvature part of the bias, n the number of error sources): a critical point,
