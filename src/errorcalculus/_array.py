@@ -1136,14 +1136,16 @@ def apply_ufunc(ufunc, operands):
 
 
 def _real_values(v):
-    """The values of an operand as a real ndarray, or None when they are not real numbers (objects such as quantities
-    inside an object array, strings, complex): the comparison itself then decides, as in 0.3.0 (internal)."""
+    """The values of an operand as an ndarray of real numbers, or None when they are not real numbers (objects such as
+    quantities inside an object array, strings, complex): the comparison itself then decides, as in 0.3.0 (internal).
+    An object array of numbers stays an object array: its == is Python's, exact between an integer and a float (no
+    rounding of 2**53 + 1, no overflow of 2**10000)."""
     v = np.asarray(v)
     if v.dtype.kind in "biuf":
         return v
     if v.dtype.kind != "O" or not all(_is_number(e) for e in v.ravel().tolist()):
         return None
-    return v.astype(float)
+    return v
 
 
 def _tied_errors(o, pos, shape):
@@ -1171,7 +1173,7 @@ def warn_ties(a, b, av, bv) -> None:
     if av is None or bv is None:
         return                                       # not real numbers: the comparison itself decides (as in 0.3.0)
     with np.errstate(invalid="ignore"):
-        tie = np.asarray(av == bv)
+        tie = np.asarray(av == bv, dtype=bool)
     if not tie.any():
         return
     if tie.ndim == 0:                                # 0-d operands: one pair
@@ -1189,7 +1191,7 @@ def warn_ties(a, b, av, bv) -> None:
     Db[:, np.searchsorted(union, sb)] = Sb
     differ = np.any(Da != Db, axis=1) | (Aa != Ab)
     if np.any(differ):
-        v = np.broadcast_to(av, tie.shape)[pos][differ][0]
+        v = np.broadcast_to(av if isinstance(a, ours) else bv, tie.shape)[pos][differ][0]   # a float of the engine
         _tie(m, float(v), stacklevel=5)
 
 

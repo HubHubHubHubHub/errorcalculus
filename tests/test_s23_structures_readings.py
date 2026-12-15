@@ -113,6 +113,39 @@ def test_a_tie_that_the_check_cannot_follow_keeps_the_tie_warning():
     _silent(lambda: OU.gamma(lambda x: max(sinus(x), 0.0), at=0.5))          # no tie: silent
 
 
+@pytest.mark.parametrize("p", [1.5, 2.5])
+def test_a_plateau_joined_by_a_fractional_power_is_silent(p):
+    """0 for x ≤ 0, x^p beyond, at 0: C¹ for p = 1.5 (Γ silent), C² for p = 2.5 (Γ and the local bias silent); the
+    check follows x^p at 0 by its one-sided derivatives. A plateau joined with a slope still warns."""
+    OU = st.ornstein_uhlenbeck()
+    f = lambda x: 0.0 if x <= 0 else x**p                                   # noqa: E731
+    assert _silent(lambda: OU.gamma(f, at=0.0)) == 0.0
+    if p > 2:
+        assert _silent(lambda: OU.local_bias(f, at=0.0)) == 0.0
+    with pytest.warns(ec.TieWarning, match="differ there"):
+        OU.gamma(lambda x: 0.0 if x <= 0 else x**p + x, at=0.0)
+
+
+def test_the_local_bias_of_a_box_checks_its_ties():
+    """A structure of dimension 2 (density e^x on ]−1, 1[², Γ = I): the local bias of max(sin x, 0) through wrap at
+    (0, 0) is 0.5 or 0 by the order of the arguments (values of 0.3.0): TieWarning."""
+    sinus = ec.wrap(math.sin, gradient=lambda t: [math.cos(t)], hessian=lambda t: [[-math.sin(t)]])
+    S = st.ErrorStructure.from_density(lambda x, y: ec.exp(x), lambda x, y: [[1 + 0 * x, 0 * x], [0 * y, 1 + 0 * y]],
+                                       support=((-1, 1), (-1, 1)))
+    for f, ref in ((lambda x, y: max(sinus(x), 0), 0.5), (lambda x, y: max(0, sinus(x)), 0.0)):
+        with pytest.warns(ec.TieWarning, match="layer 3"):
+            assert S.local_bias(f, at=(0.0, 0.0)) == ref
+
+
+def test_the_check_of_the_sides_does_not_count_calls():
+    """A quadrature node at the joint of a plateau (0 is a node of the rule of 15 nodes under Ornstein–Uhlenbeck, and of
+    its check on 7): the check of the two sides is not counted; the count is that of a function without branch."""
+    OU = st.ornstein_uhlenbeck()
+    r = _silent(lambda: OU.energy(lambda x: 0.0 if x <= 0 else x**3, nodes=15))
+    smooth = _silent(lambda: OU.energy(lambda x: x**3, nodes=15))
+    assert r.evaluations == smooth.evaluations == 22
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # An energy by sampling with a heavy tail at a finite end (D22-2)
 # ---------------------------------------------------------------------------------------------------------------------
@@ -144,6 +177,24 @@ def test_bounded_terms_near_a_finite_end_are_silent(shift, ref):
     U = st.uniform(0.0, 1.0, gamma=1.0)
     with pytest.warns(ec.StructureWarning, match="heavy tail at the end 0.0"):
         U.energy(lambda x: x**0.6, method="sampling", seed=1)
+    _silent(lambda: S.energy(lambda x: -1 / (x + 0.1) + x**1.5, method="sampling", seed=1))   # C¹ up to 0, no f″(0)
+
+
+@pytest.mark.parametrize("make", ["sqrt", "chord"])
+def test_an_extension_at_the_end_does_not_hide_an_infinite_energy(make):
+    """√x under the uniform law (terms 1/(8x)) and Bertrand's chord, written with a branch that gives 0 at the end
+    itself: the terms still grow from inside; the warning stays, with the values of the plain function."""
+    if make == "sqrt":
+        S = st.uniform(0.0, 1.0, gamma=1.0)
+        plain, branch = (lambda x: ec.sqrt(x)), (lambda x: ec.sqrt(x) if x > 0 else 0.0)
+    else:
+        S = st.ErrorStructure.from_density(lambda x: 1 + 0 * x, lambda x: x, support=(0.0, 1.0))
+        plain, branch = (lambda r: 2 * np.sqrt(1 - r * r)), (lambda r: 2 * np.sqrt(1 - r * r) if r < 1 else 0.0)
+    with pytest.warns(ec.StructureWarning, match="heavy tail"):
+        a = S.energy(plain, method="sampling", seed=1)
+    with pytest.warns(ec.StructureWarning, match="heavy tail"):
+        b = S.energy(branch, method="sampling", seed=1)
+    assert (a.value, a.error, a.evaluations) == (b.value, b.error, b.evaluations)
 
 
 def test_the_end_of_an_image_is_named_in_the_law_sampled():

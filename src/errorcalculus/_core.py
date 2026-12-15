@@ -1531,25 +1531,41 @@ def _degenerate_first_order(q: Quantity, s: float, sd: float) -> None:
     second-order term ½ δᵀHδ
     has the variance ½ s² tr(M²), M = C^½ H C^½, and tr(M²) ≥ (tr M)²/n with tr M = 2 A_c (Cauchy–Schwarz on the n
     eigenvalues, whatever their signs): so 2 (s·A_c)²/n is a lower bound of the variance the first order leaves out.
-    Compared without squaring (no underflow); the curvature terms are scaled before their sum (no overflow)."""
+    Computed with an extended exponent and compared without squaring: no underflow, no overflow of the terms, of their
+    sum or of the scale (a bound beyond the range of the floats is still compared)."""
     if q._kappa is not None:
-        bc = _fsum_ext([s * k for k in q._kappa.values()])
+        ks = list(q._kappa.values())
     elif any(i._a for i in q._m._inputs):
         return
     else:
-        bc = s * q._a
-    if not bc or not _isfinite(bc):
+        ks = [q._a]
+    if not ks or not all(_isfinite(k) for k in ks):
+        return
+    top = max(abs(k) for k in ks)
+    if not top:
+        return
+    e = math.frexp(top)[1]
+    t = math.fsum(math.ldexp(k, -e) for k in ks)   # |k|/2^e < 1: exact but for terms below 2^(e−1074)
+    if not t:
         return
     n = len(q._m._src_names) or 1               # the sources of the model: a bound of the rank of M
-    bound = math.sqrt(2.0 / n) * abs(bc)
-    if not sd < bound:
+    ms, es = math.frexp(abs(s))
+    mt, et = math.frexp(abs(t))
+    lb = math.log2(math.sqrt(2.0 / n) * ms * mt) + es + et + e     # log₂ of √(2/n)·|s·A_c|
+    if not (sd == 0.0 or math.log2(sd) < lb):
         return
+    try:
+        bound = repr(math.ldexp(math.sqrt(2.0 / n) * ms * mt, es + et + e))
+        if bound in ("0.0", "inf"):
+            raise OverflowError
+    except OverflowError:
+        bound = f"2^{lb:.4g}"
     shift = f"; the corrected value moves by s·A = {s * q._a!r}"
     if q._v:
         shift += f", {abs(s * q._a / q._v):.3g} times |value|"
     warnings.warn(
         f"summary at scale {s!r}: the first-order standard deviation √(s·Γ) = {sd!r} is smaller than √(2/n)·|s·A_c| = "
-        f"{bound!r} (A_c the curvature part of the bias, n = {n} error sources of the model), a lower bound of the "
+        f"{bound} (A_c the curvature part of the bias, n = {n} error sources of the model), a lower bound of the "
         "standard "
         "deviation of the second-order term that the first order leaves out, for Gaussian input errors: a critical "
         "point, or an error that is not small against the curvature. The first order is then not a description of "

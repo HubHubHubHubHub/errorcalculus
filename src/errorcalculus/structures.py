@@ -764,12 +764,13 @@ def _tie_sides(m, f, x, what="a function") -> None:
     pt = tuple(float(t) for t in np.ravel(np.asarray(x, dtype=float)))
     where = repr(pt[0]) if len(pt) == 1 else repr(pt)
     try:
-        if _ties.check(_uncounted(f), pt, 1):
+        if _ties.check(_uncounted(f), pt, 1, powers=True):
             return
         why = ("the check of its two sides cannot follow the function (it does not run on the jets of the check), so "
                "the branch is not shown to be harmless")
-    except NonDifferentiableError:
-        why = "its two sides differ there (a corner)"
+    except NonDifferentiableError as e:
+        why = ("the check cannot follow the branch the floats take at the point itself"
+               if "cannot be followed" in str(e) else "its two sides differ there (a corner)")
     warnings.warn(f"layer 3: {what} decides a branch at a tie at {where} (a comparison of equal values, as max(x, c) "
                   f"at x = c), and {why}: the derivative used is that of the branch the floats select, so the result "
                   "at this point may depend on how the comparison is written; move the point, or write the function "
@@ -1243,11 +1244,11 @@ class ErrorStructure:
         ``seed``: sampling only. ``nodes`` and ``budget`` exclude each other.
 
         Sampling assumes a finite variance of the terms. An estimated heavy tail of the terms at a finite end of the
-        support, where the term itself is not finite (an infinite energy, as the length of a random chord near the
-        circle), gives a :class:`~errorcalculus.StructureWarning`; a heavy tail at an infinite end, or at two ends at
-        once, is not diagnosed (the terms of a polynomial under the normal law have one too): an infinite energy that
-        comes from there, as that of exp(x²/4) under the normal law, gives a finite estimate and a
-        standard error with no meaning, and only the quadrature reports it ("not established")."""
+        support, where they keep growing between the nearest draw and the end (an infinite energy, as the length of a
+        random chord near the circle), gives a :class:`~errorcalculus.StructureWarning`; a heavy tail at an infinite
+        end, or at two ends at once, is not diagnosed (the terms of a polynomial under the normal law have one too): an
+        infinite energy that comes from there, as that of exp(x²/4) under the normal law, gives a finite estimate and
+        a standard error with no meaning, and only the quadrature reports it ("not established")."""
         cf = _Calls(f)
         cg = None if g is None else _Calls(g, "g")
         half = budget is not None and g is not None and method != "sampling" and not isinstance(budget, bool) and \
@@ -1258,19 +1259,20 @@ class ErrorStructure:
                 raise InputError("kinks do not enter the sampled energy")
             z = self.sample(N, seed=seed)[0]
 
-            def end_term(e):
-                """½ c f′ g′ at the end e (calls not counted), or None (internal, G58)."""
+            def probe(pts):
+                """½ c f′ g′ at interior points ``pts`` (calls not counted, no warning), or None (internal, G58)."""
                 try:
-                    with np.errstate(all="ignore"):
-                        f1 = _jet(_uncounted(cf), e, sides=False)[1]
-                        g1 = f1 if cg is None else _jet(_uncounted(cg), e, sides=False)[1]
-                        t = 0.5 * float(np.asarray(self._c(np.array([float(e)])), dtype=float).ravel()[0]) * f1 * g1
-                except Exception:  # noqa: BLE001 — not computable at the end: the tail is reported
+                    with np.errstate(all="ignore"), warnings.catch_warnings():
+                        warnings.simplefilter("ignore")
+                        f1 = np.array([_jet(_uncounted(cf), p, sides=False)[1] for p in pts])
+                        g1 = f1 if cg is None else np.array([_jet(_uncounted(cg), p, sides=False)[1] for p in pts])
+                        t = 0.5 * np.asarray(self._c(np.asarray(pts, dtype=float)), dtype=float) * f1 * g1
+                except Exception:  # noqa: BLE001 — not computable near the end: the tail is reported
                     return None
-                return t if math.isfinite(t) else None
+                return t
 
             return _sampled_energy(lambda X, n: [_jets(cf, X[0])[1]] + ([] if cg is None else [_jets(cg, X[0])[1]]),
-                                   [self._c], z[None, :], N, cf, cg, (self._law.low, self._law.high), end_term)
+                                   [self._c], z[None, :], N, cf, cg, (self._law.low, self._law.high), probe)
         ks = self._kinks(kinks)
         xn, wn, xh, wh, method, bad = self._rules(nodes, ks)
         probes = 0 if self._null else 4 * len(ks) * (1 if cg is None else 2)   # the values on both sides of each kink
@@ -2268,7 +2270,7 @@ def _heavy_end(vals, z, ends):
 
     With N ≥ 400 draws and k = ⌊√N⌋, Hill's estimator α̂ of the tail exponent of |terms| on the k largest; a heavy
     tail is α̂ < 1.5 AND the k draws of the largest terms all lie in the decile of draws nearest to one finite end e
-    (the caller then asks whether the term at e itself is finite: bounded terms are not reported). A term in
+    (the caller then asks whether the terms keep growing toward e: bounded terms are not reported). A term in
     dist^(−β) near an end where the density behaves as dist^a (a > −1) has the tail exponent (a + 1)/β: an infinite
     energy for (a + 1)/β ≤ 1, an infinite variance for (a + 1)/β ≤ 2 (the chord of Bertrand: a = 0, β = 1, α̂ ≈ 1;
     an estimate, not a proof of either). The terms of a polynomial under a law with an infinite end also have a small
@@ -2297,12 +2299,40 @@ def _heavy_end(vals, z, ends):
     return None
 
 
-def _sampled_energy(derivs, coefs, Z, N, cf, cg, ends=None, end_term=None):
+def _grows_toward(e, z, probe):
+    """Whether the terms keep growing toward the finite end e beyond the nearest draw (internal, G58): ``probe(pts)``
+    gives the terms at interior points (None when they cannot be computed). The points lie between the nearest draw
+    and e, at distances divided by 2¹⁶ at each step, as long as they differ from e. Bounded terms (f′ and c continuous
+    up to e, from inside) settle: no probe exceeds twice the first. A term in dist^(−β) grows by 2^(16β) at each step.
+    Fewer than two points, a term not computed or not finite: growing (the tail is reported)."""
+    dist = np.abs(z - e)
+    pos = dist[dist > 0.0]
+    if pos.size == 0:
+        return True
+    side = 1.0 if float(np.median(z)) > e else -1.0
+    h, pts = float(pos.min()), []
+    while len(pts) < 64:
+        h /= 65536.0
+        p = e + side * h
+        if p == e or h == 0.0:
+            break
+        pts.append(p)
+    if len(pts) < 2:
+        return True
+    t = probe(pts)
+    if t is None:
+        return True
+    t = np.abs(np.asarray(t, dtype=float))
+    if not np.all(np.isfinite(t)):
+        return True
+    return not bool(np.all(t <= 2.0 * t[0]))
+
+
+def _sampled_energy(derivs, coefs, Z, N, cf, cg, ends=None, probe=None):
     """½ Σ cₙ ∂ₙf ∂ₙg averaged over the draws Z (d, N) (internal): derivs(X) gives [∂f per coordinate] (+ ∂g).
-    ``ends`` (dimension 1): the ends of the law, for the warning of a heavy tail at a finite end (G58); ``end_term(e)``:
-    the term ½ c f′ g′ at the end e itself, or None when it is not finite or not computable. A finite term at e means
-    bounded terms near e (f′ and c continuous up to e): the tail seen at the depth of the sample is then not heavy, and
-    nothing is said."""
+    ``ends`` (dimension 1): the ends of the law, for the warning of a heavy tail at a finite end (G58); ``probe``: the
+    terms at interior points between the nearest draw and that end (see :func:`_grows_toward`): terms that settle there
+    are bounded, and nothing is said."""
     d = Z.shape[0]
     vals = np.zeros(N)
     for n in range(d):
@@ -2317,15 +2347,16 @@ def _sampled_energy(derivs, coefs, Z, N, cf, cg, ends=None, end_term=None):
     se = math.sqrt(max(_fsum((vals - m) ** 2) / (N - 1), 0.0) / N)
     message = "an estimate from draws, with its standard error: not a check"
     e = None if ends is None or d != 1 else _heavy_end(vals, Z[0], ends)
-    if e is not None and end_term is not None and end_term(e) is not None:
-        e = None                                   # a finite term at the end: bounded terms there, not a heavy tail
+    if e is not None and probe is not None and not _grows_toward(e, Z[0], probe):
+        e = None                                   # terms that settle toward the end: bounded, not a heavy tail
     if e is not None:
         message += (f"; heavy tail at the end {e!r} of the law sampled: the standard error assumes a finite variance, "
                     "and the energy itself may be infinite")
         warnings.warn(f"energy by sampling: the terms seem to have a heavy tail at the end {e!r} of the law sampled "
-                      "(estimated tail exponent below 1.5, largest terms all near that end, the term at the end itself "
-                      "not finite); the standard error, which assumes a finite variance, is probably not reliable, and "
-                      "the energy may be infinite (the quadrature gives its status)", StructureWarning, stacklevel=3)
+                      "(estimated tail exponent below 1.5, largest terms all near that end, and the terms keep growing "
+                      "between the nearest draw and the end); the standard error, which assumes a finite variance, is "
+                      "probably not reliable, and the energy may be infinite (the quadrature gives its status)",
+                      StructureWarning, stacklevel=3)
     return Integral(float(m), float(se), f"sampling, {N} draws", cf.n + (cg.n if cg else 0), "sampled", message)
 
 
@@ -4404,6 +4435,7 @@ class _BoxDensityStructure(ErrorStructure):
         m = _jet_model(2)
         xs = m._from_factor(np.array(x, dtype=float), _factorize(C), a)
         F = _Calls(f)(*xs)
+        _tie_sides(m, f, x, "the function")
         if isinstance(F, Quantity):
             if F._m is not m:
                 raise InputError("the function returned a quantity of another model")

@@ -27,7 +27,7 @@ errors, statuses and classings are those of 0.3.0, bit for bit; only warnings, m
   `NumericalDerivativeError` with `strict=True`, from the evaluations already made (G56).
 - `np.ndim`, `np.shape` and `np.size` (with `axis=None` or an integer axis) on a `QuantityArray`.
 - `structures`: an energy by sampling in dimension 1 whose terms seem to have a heavy tail at a finite end of the
-  support, where the term itself is not finite (an infinite energy, such as the length of a random chord of the
+  support, where they keep growing toward the end (an infinite energy, such as the length of a random chord of the
   circle), gives a `StructureWarning`, and its `message` says so; its value, standard error and status are unchanged
   (G58). A heavy tail at an infinite end is not diagnosed (see the docstring of `energy`).
 

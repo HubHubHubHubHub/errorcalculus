@@ -124,6 +124,17 @@ def test_an_object_array_of_numbers_at_a_tie_warns():
         X[0] >= np.array([1.0, 0.0], dtype=object)
 
 
+def test_object_integers_are_compared_exactly_by_the_tie_check():
+    """Python integers in an object array are not rounded to floats: 2**53 + 1 is no tie with 2**53, and 2**10000
+    does not overflow (the comparisons of 0.3.0)."""
+    X = ec.Model(order=1).input_array([float(2**53), 1.0], std=1.0)
+    assert _silent(lambda: X < np.array([2**53 + 1, 2], dtype=object)).tolist() == [True, True]
+    assert _silent(lambda: X <= np.array([2**53 + 1, 2], dtype=object)).tolist() == [True, True]
+    assert _silent(lambda: X < np.array([2**10000, 3], dtype=object)).tolist() == [True, True]
+    with pytest.warns(ec.TieWarning):                                   # the second pair is a tie
+        assert (X < np.array([2**10000, 1], dtype=object)).tolist() == [True, False]
+
+
 def test_the_tie_text_states_its_hypotheses():
     _, x, y = _pair()
     with pytest.warns(ec.TieWarning, match="can have a bias of order ε") as rec:
@@ -284,13 +295,42 @@ def test_many_small_errors_are_silent_and_underflows_do_not_hide_a_critical_poin
     assert (S1.std, S1.bias) == (0.0, 1e-200)
 
 
-def test_curvature_terms_are_scaled_before_their_sum():
-    """Two terms z² + b, std(z) = 1e154 and bias(b) = −1e308: A = 0 and Γ = 0 at z = 0; at scale 1e-300 the curvature
-    part is 2e8 while the unscaled sum of the curvature terms overflows: reported."""
+def test_curvature_terms_are_summed_with_an_extended_exponent():
+    """z² + b terms with std(z) = 1e154 and bias(b) = −1e308: A = 0 and Γ = 0 at z = 0. At scale 1e-300 the curvature
+    part is 2e8 while the unscaled sum overflows; four terms of 5e307 at scale 1 make A_c = 2e308, beyond the floats,
+    with a bound √(2/4)·A_c ≈ 1.41e308 inside them: both reported. x² − y² at scale 2: the curvature terms ±1e308
+    cancel (A_c = 0): silent, and no refusal (the values of 0.3.0)."""
     m = ec.Model(order=2, bias_breakdown=True)
     q = sum(m.input(0.0, std=1e154, bias=0.0) ** 2 + m.input(0.0, std=0.0, bias=-1e308) for _ in range(2))
     with pytest.warns(ec.DegenerateFirstOrderWarning):
         q.summary(scale=1e-300)
+    mb = ec.Model(order=2, bias_breakdown=True)
+    qb = sum(mb.input(0.0, std=math.sqrt(5e307), bias=0.0) ** 2 + mb.input(0.0, std=0.0, bias=-5e307)
+             for _ in range(4))
+    assert (qb.gamma, qb.bias) == (0.0, 0.0)
+    with pytest.warns(ec.DegenerateFirstOrderWarning, match="= 1.414213562"):
+        qb.summary()
+    m2 = ec.Model(order=2, bias_breakdown=True)
+    x, y = (m2.input(0.0, std=1e154, bias=0.0) for _ in range(2))
+    S = _silent(lambda: (x**2 - y**2).summary(scale=2))
+    assert (S.value, S.std, S.bias, S.corrected_value) == (0.0, 0.0, 0.0, 0.0)
+
+
+@pytest.mark.parametrize("extra, warns", [(0, True), (299, False)])
+def test_the_bound_counts_the_sources_of_the_model(extra, warns):
+    """x² at 0.1 with std 1: √Γ = 0.2, A_c = 1. With n = 1 source the bound √2 exceeds 0.2: reported; with 299 more
+    sources in the model, √(2/300) ≈ 0.082 is below it: silent (the bound weakens with n)."""
+    m = ec.Model(order=2)
+    x = m.input(0.1, std=1.0, bias=0.0)
+    for _ in range(extra):
+        m.input(0.0, std=1.0, bias=0.0)
+    q = x * x
+    if warns:
+        with pytest.warns(ec.DegenerateFirstOrderWarning, match="n = 1 error sources"):
+            S = q.summary()
+    else:
+        S = _silent(lambda: q.summary())
+    assert (S.std, S.bias) == (math.sqrt(q.gamma), 1.0) and abs(S.std - 0.2) < 1e-15
 
 
 def test_constrained_optimum_is_silent():

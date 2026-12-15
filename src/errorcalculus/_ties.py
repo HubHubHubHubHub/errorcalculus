@@ -50,10 +50,10 @@ class _Unsupported(Exception):
 class _Run:
     """The state of one run (internal): the direction, the side, and whether a tie was met."""
 
-    __slots__ = ("v", "s", "tied", "d", "track")
+    __slots__ = ("v", "s", "tied", "d", "track", "powers")
 
-    def __init__(self, d, s, track=True):
-        self.d, self.s, self.tied, self.track = d, s, False, track
+    def __init__(self, d, s, track=True, powers=0):
+        self.d, self.s, self.tied, self.track, self.powers = d, s, False, track, powers
         self.v = np.array([1.0 + ((k + 1) * 0.6180339887498949) % 1.0 for k in range(d)]) if d > 1 else 1.0
 
 
@@ -423,8 +423,8 @@ class _J:
             with np.errstate(all="ignore"):
                 return self._formula(o, _rules.pow_qq)
         p = float(np.asarray(o, dtype=float))
-        if self.dep and self.x == 0.0 and p != math.floor(p):
-            raise _Unsupported
+        if self.dep and self.x == 0.0 and p != math.floor(p) and not (self.r.powers and p > self.r.powers):
+            raise _Unsupported           # (with ``powers``: x^p at 0 for p above the order, a one-sided jet)
         with np.errstate(all="ignore"):
             if not self.r.track:
                 return self._un(*(float(t) for t in _rules.pow_number(self.x, p)))
@@ -558,9 +558,9 @@ class _J:
         raise _Unsupported
 
 
-def _run(f, x, s, track=True):
+def _run(f, x, s, track=True, powers=0):
     d = len(x)
-    r = _Run(d, s, track)
+    r = _Run(d, s, track, powers)
     args = []
     for k in range(d):
         g = 1.0 if d == 1 else np.eye(d)[k].copy()
@@ -580,18 +580,21 @@ def _run(f, x, s, track=True):
     return out, r.tied
 
 
-def check(f, x, order) -> bool:
+def check(f, x, order, powers=False) -> bool:
     """Refuses the point x (a tuple of d floats) when f, run on jets, decides a branch there at a tie and the two sides
     do not agree up to ``order`` (1 or 2): :class:`~errorcalculus.NonDifferentiableError` (internal). Returns True when
-    f was followed on these jets (no tie, or two sides that agree), False when it could not be (no check made)."""
+    f was followed on these jets (no tie, or two sides that agree), False when it could not be (no check made).
+    ``powers`` (the check of a warning only, never of a refusal): x^p of a jet of value 0 for a non-integer p above
+    ``order`` is followed, by its one-sided derivatives (0 up to that order), as on a plateau joined by x^2.5."""
     if not callable(f):
         return False
+    pw = order if powers else 0
     try:
-        _, tied = _run(f, x, 1.0, track=False)          # the common path: no tie met, no bound computed
+        _, tied = _run(f, x, 1.0, track=False, powers=pw)   # the common path: no tie met, no bound computed
         if not tied:
             return True
-        plus, _ = _run(f, x, 1.0)
-        minus, _ = _run(f, x, -1.0)
+        plus, _ = _run(f, x, 1.0, powers=pw)
+        minus, _ = _run(f, x, -1.0, powers=pw)
     except _Undecided:
         raise NonDifferentiableError(f"the function is not shown differentiable at {_pt(x)}: a branch is decided there at "
                                      "a tie that its first two orders do not resolve") from None
@@ -640,7 +643,7 @@ def check(f, x, order) -> bool:
     if found is not None:
         refuse(found, "on the two sides of the interface (as x if x >= 0 else -x at 0)")
     try:
-        point, _ = _run(f, x, 0.0)
+        point, _ = _run(f, x, 0.0, powers=pw)
     except NonDifferentiableError:
         raise
     except Exception:  # noqa: BLE001 — the branch taken at the point is not followed on these jets
