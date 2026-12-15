@@ -1,4 +1,4 @@
-"""Version 0.3.1, layer 3 (G55): the scope of the TieWarning of a reading at a tie, written first (S24).
+"""Version 0.3.1, layer 3 (G55): the scope of the TieWarning of a reading at a tie, written first.
 
 The contract: the package never suppresses a diagnostic due to a public reading (density, log_density, diffusion,
 drift, flux, gamma, local_bias, bias, inputs of the structures; apply and gamma of their operators; coefficients, apply,
@@ -6,8 +6,8 @@ gamma and gamma_via_bias of BiasOperator), and keeps the filters of warnings cho
 gives a TieWarning under the filter "always" and raises it under "error", wherever it is called: at the level of the
 user, in a callback of an integral (also a callable without a Python frame), decorated by the user, in a thread or a
 task. The internal computations (integrals, checks, constructions) give none for the ties of their own nodes. No value
-changes: values, errors, statuses and counts are those of b558157 (written below, or compared with the same computation
-without the reading)."""
+changes: values, errors, statuses and counts are those of the previous version (written below, or compared with the
+same computation without the reading)."""
 
 import ast
 import asyncio
@@ -137,8 +137,8 @@ def _reports(T):
 
 
 def _energy_reports(U, f):
-    """U.energy(f, nodes=4), f reading at a tie at each call: one TieWarning per reading (6), the values of b558157;
-    raised under "error"."""
+    """U.energy(f, nodes=4), f reading at a tie at each call: one TieWarning per reading (6), the values of the
+    previous version; raised under "error"."""
     r, w = _ties(lambda: U.energy(f, nodes=4))
     assert len(w) == getattr(f, "n", 6) == 6 and _fields(r) == _ENERGY
     _raises(lambda: U.energy(f, nodes=4))
@@ -197,7 +197,7 @@ print(json.dumps([run("always"), run("error")]))
 
 
 def test_a_decorator_put_on_the_class_before_the_first_tie_keeps_the_reading():
-    """In a fresh interpreter, drift and energy wrapped by the same decorator before any tie (b558157: 0, silent)."""
+    """In a fresh interpreter, drift and energy wrapped by the same decorator before any tie (before: 0, silent)."""
     src = os.path.dirname(os.path.dirname(os.path.abspath(ec.__file__)))
     run = subprocess.run([sys.executable, "-B", "-c", _BEFORE, src], capture_output=True, text=True, timeout=120)
     assert run.returncode == 0, run.stderr[-2000:]
@@ -229,7 +229,7 @@ def _holder(S):
 
 def test_a_callback_without_a_frame_reports_as_the_lambda(S, U):
     """partial(getattr, h, "tied"): the scenario of the arbitration; energy refuses its array after the first call
-    (as in b558157), the reading made there reports as with the equivalent lambda (b558157: 0 against 1)."""
+    (as in the previous version), the reading made there reports as with the equivalent lambda (before: 0 against 1)."""
     h = _holder(S)
     callbacks = (functools.partial(getattr, h, "tied"), lambda x: getattr(h, "tied", x))
     counts = []
@@ -239,7 +239,7 @@ def test_a_callback_without_a_frame_reports_as_the_lambda(S, U):
             with pytest.raises(ec.InputError, match="must return a scalar"):
                 U.energy(cb, nodes=4)
         counts.append(sum(issubclass(w.category, ec.TieWarning) for w in rec))
-    assert counts == [1, 1]                                                         # b558157: [0, 1]
+    assert counts == [1, 1]                                                         # before: [0, 1]
     for cb in callbacks:
         _raises(lambda cb=cb: U.energy(cb, nodes=4))
 
@@ -251,7 +251,7 @@ def test_a_callback_without_a_frame_that_returns_a_number_reports_at_each_call(S
     for cb in callbacks:
         r, w = _ties(lambda cb=cb: U.energy(cb, nodes=4))
         out.append((len(w), _fields(r)))
-    assert out == [(6, (0.0, 0.0, "checked", 6))] * 2                                  # b558157: 0 for the partial
+    assert out == [(6, (0.0, 0.0, "checked", 6))] * 2                                  # before: 0 for the partial
     for cb in callbacks:
         _raises(lambda cb=cb: U.energy(cb, nodes=4))
 
@@ -280,13 +280,13 @@ def test_readings_in_the_probes_of_a_sampled_energy_report(S):
     reads = []
 
     def f(x):
-        if x < 1e-10:                                       # only the probes near the end 0 go there (b558157: 63)
+        if x < 1e-10:                                       # only the probes near the end 0 go there (before: 63)
             reads.append(float(S.drift(at=0.5)[0]))
         return x ** 0.5
 
     ref = _silently(lambda: V.energy(lambda x: x ** 0.5, method="sampling", budget=400, seed=1))
     r, w = _ties(lambda: V.energy(f, method="sampling", budget=400, seed=1))
-    assert len(reads) > 0 and len(w) == len(reads)                                         # b558157: 0 for 63
+    assert len(reads) > 0 and len(w) == len(reads)                                         # before: 0 for 63
     assert _fields(r) == _fields(ref) and (r.status, r.evaluations) == ("sampled", 400)
     assert (r.value, r.error) == pytest.approx((0.7919257647342169, 0.13961119254886165), rel=1e-12)
     _raises(lambda: V.energy(f, method="sampling", budget=400, seed=1))
@@ -310,7 +310,7 @@ def vec():
         B2=_silently(lambda: st.ErrorStructure.from_density(_vec(_one2), _vec(_eye2), support=((0, 1), (0, 1)))))
 
 
-_VECTORISED = {   # name: (the computation, its value in b558157); the path of the fallback in brackets
+_VECTORISED = {   # name: (the computation, its value in the previous version); the path of the fallback in brackets
     "from_density_dim1 [_densities._evaluate]": (
         lambda v: st.ErrorStructure.from_density(_vec(_one), _one, support=(0.0, 1.0)).density(at=0.25), 1.0),
     "density_dim1 [_densities._evaluate]": (lambda v: v.S1.density(at=0.25), 1.0),
@@ -340,7 +340,7 @@ _VECTORISED = {   # name: (the computation, its value in b558157); the path of t
 
 @pytest.mark.parametrize("name", list(_VECTORISED))
 def test_a_tie_warning_of_a_vectorised_branch_propagates_under_error(vec, name):
-    """b558157 swallows the exception (except Exception) and computes point by point: no exception."""
+    """The previous version swallows the exception (except Exception) and computes point by point: no exception."""
     run, ref = _VECTORISED[name]
     out, w = _ties(lambda: run(vec))
     assert len(w) >= 1
@@ -377,7 +377,7 @@ def test_a_reading_in_the_callback_of_a_quiet_method_reports_each_time(S, U, nam
     _raises(lambda: run(U, _Reads(S, f, once=once)))
 
 
-# --- 7. The modules of the package replaced, run in, reloaded (031k A1, A2, B1) ---------------------------------------
+# --- 7. The modules of the package replaced, run in, reloaded ---------------------------------------
 @pytest.fixture
 def restore_modules():
     """sys.modules, sys.meta_path and the globals of every module of the package, as before the test."""
@@ -399,22 +399,22 @@ def _emergence(germ):
     return lm.emergence(lambda x: x[0], germ, at=(0.5, 0.25), nodes=4, scales=_SCALES)
 
 
-def test_031k_a1_a_module_removed_then_imported_again_leaves_the_germ_quiet(B, restore_modules):
+def test_a1_a_module_removed_then_imported_again_leaves_the_germ_quiet(B, restore_modules):
     germ = B.germ(extend=True)
     ref, w = _ties(lambda: _emergence(germ))
     assert not w
     del sys.modules["errorcalculus.structures"]
     importlib.import_module("errorcalculus.structures")
     out, w = _ties(lambda: _emergence(germ))
-    assert len(w) == 0 and repr(out) == repr(ref)                                             # b558157: 52
+    assert len(w) == 0 and repr(out) == repr(ref)                                             # before: 52
     assert repr(_strict(lambda: _emergence(germ))) == repr(ref)
 
 
-def test_031k_a2_a_callback_run_in_the_globals_of_the_package_reports(S, U, restore_modules):
+def test_a2_a_callback_run_in_the_globals_of_the_package_reports(S, U, restore_modules):
     space = vars(st)
     space["_s24_S"] = S
     exec(compile("def _s24_inner(x):\n    return x + float(_s24_S.drift(at=0.5)[0]) * 0.0\n", "<user>", "exec"), space)
-    _energy_reports(U, space["_s24_inner"])                                                  # b558157: 0
+    _energy_reports(U, space["_s24_inner"])                                                  # before: 0
 
 
 class _EditedLimits(importlib.machinery.SourceFileLoader):
@@ -440,7 +440,7 @@ class _EditedFinder(importlib.abc.MetaPathFinder):
         return None
 
 
-def test_031k_b1_a_module_edited_and_reloaded_leaves_a_new_germ_quiet(S, B, restore_modules):
+def test_b1_a_module_edited_and_reloaded_leaves_a_new_germ_quiet(S, B, restore_modules):
     assert len(_ties(lambda: S.drift(at=0.5))[1]) == 1                                     # a first tie, before
     ref, w = _ties(lambda: _emergence(B.germ(extend=True)))
     assert not w
@@ -448,7 +448,7 @@ def test_031k_b1_a_module_edited_and_reloaded_leaves_a_new_germ_quiet(S, B, rest
     importlib.reload(lm)
     assert lm.emergence.__doc__.endswith("Edited.")
     out, w = _ties(lambda: _emergence(B.germ(extend=True)))
-    assert len(w) == 0 and repr(out) == repr(ref)                                             # b558157: 52
+    assert len(w) == 0 and repr(out) == repr(ref)                                             # before: 52
     assert repr(_strict(lambda: _emergence(B.germ(extend=True)))) == repr(ref)
 
 
@@ -462,7 +462,7 @@ def _moved(B):
     return B.bias_operator().transport(lambda x, y: (x + 2, y), inverse=lambda u, v: (u - 2, v))
 
 
-_READINGS = {   # name: (the reading, its value in b558157)
+_READINGS = {   # name: (the reading, its value in the previous version)
     "product drift": (lambda S, B: st.product(S, st.ornstein_uhlenbeck()).drift(at=(0.5, 0.25)),
                       np.array([0.5, -0.125])),
     "product local_bias": (lambda S, B: st.product(S, st.ornstein_uhlenbeck()).local_bias(lambda x, y: x,
@@ -500,7 +500,7 @@ def test_reviews_4_to_9_an_operator_read_in_an_integral_reports(B, U, name):
 def test_reviews_4_to_9_internal_computations_are_quiet(S, B, U):
     """A germ inside weak_limits, emergence, check_germ; an energy inside a reading at the same point; the checks of
     the sides of a box (_side_check); a form; the search of hamza_report; Measure.density on a germ: 0 TieWarning,
-    complete under "error", values of b558157."""
+    complete under "error", values of the previous version."""
     GB = B.germ(extend=True)
     law = lm.Law.discrete(np.array([0.5, 0.25])[:, None], weights=[1])
     sinus = ec.wrap(math.sin, gradient=lambda t: [math.cos(t)], hessian=lambda t: [[-math.sin(t)]])
@@ -544,7 +544,7 @@ _PKG = os.path.dirname(os.path.abspath(st.__file__))
 ])
 def test_reviews_4_to_9_a_reading_of_a_module_of_the_user_reports(S, U, monkeypatch, module, filename, registered):
     space = {"__name__": module, "S": S}
-    if registered:                                                       # a real module, in sys.modules (031k B2)
+    if registered:                                                       # a real module, in sys.modules
         mod = types.ModuleType(module)
         space = vars(mod)
         space["S"] = S
@@ -722,7 +722,7 @@ def test_a_public_method_of_a_subclass_that_calls_the_reading_reports_in_a_callb
 
 def test_an_image_calls_the_reading_its_source_overrides():
     """The package does not short-circuit an override: the image of a structure whose diffusion is overridden by the
-    user calls that override; the value is that of b558157."""
+    user calls that override; the value is that of the previous version."""
     calls = [0]
 
     class Over(st.ErrorStructure):
