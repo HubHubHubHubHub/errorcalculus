@@ -27,13 +27,14 @@ def _literal(comment):
 
 def _run_page():
     """Runs the blocks of the page in one namespace, one top-level statement at a time. Returns the printed numbers, in
-    the order of the page, as (source, value before printing, printed text, literal of the comment), the printed words
-    (a status), as (source, printed text, literal of the comment), and the number of refusals checked."""
+    the order of the page, as (source, value before printing, printed text, literal of the comment, whole comment), the
+    printed words (a status), as (source, printed text, literal of the comment), and the refusals checked, as (source,
+    comment, message of the exception)."""
     text = PAGE.read_text(encoding="utf-8")
-    ns, printed, words, refused = {}, [], [], 0
+    ns, printed, words, refused = {}, [], [], []
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        for block in re.findall(r"```python\n(.*?)```", text, re.S):
+        for block in _blocks():
             lines = block.splitlines()
             for node in ast.parse(block).body:
                 src = "\n".join(lines[node.lineno - 1:node.end_lineno])
@@ -41,9 +42,9 @@ def _run_page():
                 comment = first.partition("  #")[2].strip().lstrip("#").strip()
                 code = compile(ast.Module([node], []), str(PAGE.name), "exec")
                 if comment.startswith(REFUSALS):
-                    with pytest.raises(getattr(ec, comment.split(":")[0])):
+                    with pytest.raises(getattr(ec, comment.split(":")[0])) as exc:
                         exec(code, ns)
-                    refused += 1
+                    refused.append((src, comment, str(exc.value)))
                     continue
                 is_print = (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
                             and getattr(node.value.func, "id", None) == "print")
@@ -58,8 +59,12 @@ def _run_page():
                 if isinstance(value, str):
                     words.append((src, buf.getvalue().strip(), comment))
                 else:
-                    printed.append((src, float(value), buf.getvalue().strip(), _literal(comment)))
+                    printed.append((src, float(value), buf.getvalue().strip(), _literal(comment), comment))
     return printed, words, refused
+
+
+def _blocks():
+    return re.findall(r"```python\n(.*?)```", PAGE.read_text(encoding="utf-8"), re.S)
 
 
 @pytest.fixture(scope="module")
@@ -72,10 +77,49 @@ def test_the_page_is_in_the_table_of_contents():
     assert "\nnotebook-day1\n" in index
 
 
+def test_every_print_is_at_the_top_level_of_its_block():
+    """Only top-level prints are compared: a print inside a loop, a test or a function would escape the checks."""
+    for block in _blocks():
+        tree = ast.parse(block)
+        top = {id(node.value) for node in tree.body if isinstance(node, ast.Expr)}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "print":
+                assert id(node) in top, ("print below the top level", ast.unparse(node))
+
+
+def test_a_refusal_is_the_last_statement_of_its_block():
+    """Run as a notebook cell, a block stops at its first exception: a refusal must end its block, so that every block
+    runs as written up to it."""
+    for block in _blocks():
+        lines = block.splitlines()
+        body = ast.parse(block).body
+        for k, node in enumerate(body):
+            comment = lines[node.lineno - 1].partition("  #")[2].strip().lstrip("#").strip()
+            if comment.startswith(REFUSALS):
+                assert k == len(body) - 1, ("a refusal before the end of its block", lines[node.lineno - 1])
+
+
+# the reason written in the comment of a refusal, and what the message of the exception must then contain
+REASONS = {"finite energy is not established": ("not established", "finite_energy"),
+           "flux": ("refuted flux",),
+           "coordinate is not in the domain": ("coordinates_in_domain: refuted",)}
+
+
+def test_each_refusal_gives_the_reason_of_its_comment(page_run):
+    _, _, refused = page_run
+    assert len(refused) == 5
+    for src, comment, message in refused:
+        keys = [k for k in REASONS if k in comment]
+        assert keys, ("no known reason in the comment", src, comment)
+        for k in keys:
+            for fragment in REASONS[k]:
+                assert fragment in message, (src, comment, message)
+
+
 def test_every_printed_value_is_the_one_written(page_run):
     printed, words, refused = page_run
-    assert refused == 5
-    for src, value, out, lit in printed:
+    assert len(refused) == 5
+    for src, value, out, lit, _ in printed:
         assert NUMBER.match(out) and NUMBER.match(lit), (src, out, lit)
         assert math.isclose(float(out), float(lit), rel_tol=1e-12, abs_tol=0.0), (src, out, lit)
         assert float(out) == value
@@ -189,10 +233,48 @@ def test_every_printed_value_is_the_exact_value(page_run):
     printed, _, _ = page_run
     ex = _exact_values()
     assert len(printed) == len(ex)
-    for (src, value, out, lit), v in zip(printed, ex):
+    for (src, value, out, lit, _), v in zip(printed, ex):
         exact = float(v)
         assert math.isclose(value, exact, rel_tol=1e-12, abs_tol=0.0), (src, value, exact)
         assert math.isclose(float(lit), exact, rel_tol=1e-12, abs_tol=0.0), (src, lit, exact)
+
+
+def test_the_exact_forms_written_in_the_comments(page_run):
+    """The exact value that a comment writes after "=" is the oracle: each form below must appear in the comment of its
+    printed value (by its rank among the printed numbers), and equal the oracle there."""
+    sp = pytest.importorskip("sympy")
+    R, s21 = sp.Rational, sp.sqrt(21)
+    forms = {0: ("= 1/425", R(1, 425)), 1: ("= (8π/3)/425²", R(8, 3) * sp.pi / 425 ** 2),
+             2: ("= 67329/18062500", R(67329, 18062500)), 4: ("= 65025/67329", R(65025, 67329)),
+             12: ("= sin²(1/2)", sp.sin(R(1, 2)) ** 2), 13: ("= 32/105", R(32, 105)), 14: ("= 64/525", R(64, 525)),
+             15: ("= 1/4", R(1, 4)), 16: ("= −¼ cos(1/2)", -sp.cos(R(1, 2)) / 4),
+             17: ("= −20√21/441", -20 * s21 / 441), 18: ("= 3r/2", R(3, 2) * R(2, 5)),
+             19: ("= −352√21/2205", -352 * s21 / 2205), 21: ("= 15 (0.002/0.2)²", 15 * R(1, 100) ** 2),
+             22: ("= 36 (0.002/0.2)²", 36 * R(1, 100) ** 2), 23: ("= (0.2/2)·10⁻⁴", R(1, 10) / 10 ** 4),
+             24: ("= 18·10⁻⁴", R(18, 10 ** 4))}
+    printed, _, _ = page_run
+    ex = _exact_values()
+    for k, (text, form) in forms.items():
+        assert text in printed[k][4], (k, text, printed[k][4])
+        assert sp.simplify(form - ex[k]) == 0, (k, text)
+
+
+def test_the_statements_of_the_text():
+    """Statements the text must make, or must not make (they were wrong, misleading or ambiguous)."""
+    text = PAGE.read_text(encoding="utf-8")
+    for wrong in ("creates an infinite variance",          # the error at a fixed gauge is bounded: |Δℓ| ≤ 2
+                  "ε⁴ and beyond",                         # an asymmetric error gives a term in ε³
+                  "permittivity ε ", "permittivity ε,",    # ε is the gauge; the permittivity is ε_r
+                  "errors of quadratic errors", "a function of the domain"):
+        assert wrong not in text, wrong
+    for right in ("0 ≤ ℓ ≤ 2", "ε³", "ε_r", "non-absorbing", "2 + 1 − 2 = 1"):
+        assert right in text, right
+    # the formulas of the prose are those the oracles above are written with
+    for formula in ("α = a³(ε_r − 1)/(ε_r + 2)", "σ = (8π/3) k⁴ α²", "ℓ = 2 cos(θ/2)", "ℓ = 2√(1 − r²)",
+                    "Γ[ℓ] = sin²(θ/2), 4r³/(1 − r²) and 4r⁴/(1 − r²)", "Γ[Θ] = 1,\nΓ[R] = R and Γ[R] = R²",
+                    "(p c)′/(2p) = 3r/2", "A[σ] = ½ σ″(a) Γ[a] = 15 σ Γ[a]/a²", "Γ[a] = (a/100)²",
+                    "8r⁵/(1 − r²)", "½ ℓ″(θ) = −¼ cos(θ/2)"):
+        assert formula in text, formula
 
 
 # --- the two structures of the page --------------------------------------------------------------------------------------
