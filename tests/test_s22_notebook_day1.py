@@ -49,13 +49,17 @@ def _run_page():
                 is_print = (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
                             and getattr(node.value.func, "id", None) == "print")
                 if not is_print:
-                    exec(code, ns)
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        exec(code, ns)
+                    assert buf.getvalue() == "", ("output from a statement that is not a commented print", src)
                     continue
                 assert len(node.value.args) == 1, ("one value per print", src)
                 value = eval(compile(ast.Expression(node.value.args[0]), str(PAGE.name), "eval"), ns)
                 buf = io.StringIO()
                 with contextlib.redirect_stdout(buf):
                     exec(code, ns)
+                assert buf.getvalue().count("\n") == 1, ("one line per print", src)
                 if isinstance(value, str):
                     words.append((src, buf.getvalue().strip(), comment))
                 else:
@@ -99,21 +103,24 @@ def test_a_refusal_is_the_last_statement_of_its_block():
                 assert k == len(body) - 1, ("a refusal before the end of its block", lines[node.lineno - 1])
 
 
-# the reason written in the comment of a refusal, and what the message of the exception must then contain
-REASONS = {"finite energy is not established": ("not established", "finite_energy"),
-           "flux": ("refuted flux",),
-           "coordinate is not in the domain": ("coordinates_in_domain: refuted",)}
+# the approved comment of each refusal, whole, and what the message of the exception must then contain (with the values
+# the comment states: p c = 2 at r = 1 is p·c·f′ = 2 at 1.0; ±1/(2π) = ±0.159155 at ∓π)
+REASONS = {
+    "BoundaryError: its finite energy is not established": ("membership of f in the domain of the generator is not "
+                                                            "established", "finite_energy (finite_energy"),
+    "BoundaryError: the flux p c ℓ′ at ±π is not zero": ("refuted flux_low", "p·c·f′ = 0.159155 at -3.14159",
+                                                         "refuted", "p·c·f′ = -0.159155 at 3.14159"),
+    "BoundaryError: the flux p c = 2 at r = 1 is not zero": ("refuted flux_high", "p·c·f′ = 2 at 1.0"),
+    "BoundaryError: the coordinate is not in the domain": ("coordinates_in_domain: refuted",)}
 
 
 def test_each_refusal_gives_the_reason_of_its_comment(page_run):
     _, _, refused = page_run
     assert len(refused) == 5
     for src, comment, message in refused:
-        keys = [k for k in REASONS if k in comment]
-        assert keys, ("no known reason in the comment", src, comment)
-        for k in keys:
-            for fragment in REASONS[k]:
-                assert fragment in message, (src, comment, message)
+        assert comment in REASONS, ("a refusal whose comment is not an approved one", src, comment)
+        for fragment in REASONS[comment]:
+            assert fragment in message, (src, comment, fragment, message)
 
 
 def test_every_printed_value_is_the_one_written(page_run):
@@ -239,41 +246,61 @@ def test_every_printed_value_is_the_exact_value(page_run):
         assert math.isclose(float(lit), exact, rel_tol=1e-12, abs_tol=0.0), (src, lit, exact)
 
 
-def test_the_exact_forms_written_in_the_comments(page_run):
-    """The exact value that a comment writes after "=" is the oracle: each form below must appear in the comment of its
-    printed value (by its rank among the printed numbers), and equal the oracle there."""
+def test_the_comments_are_the_approved_ones_and_their_equalities_hold(page_run):
+    """The comment of every printed number is, whole, the printed number followed by an approved text; every member of
+    an equality written there ("= …") is given here by its value, and each must equal the oracle of that print."""
     sp = pytest.importorskip("sympy")
-    R, s21 = sp.Rational, sp.sqrt(21)
-    forms = {0: ("= 1/425", R(1, 425)), 1: ("= (8π/3)/425²", R(8, 3) * sp.pi / 425 ** 2),
-             2: ("= 67329/18062500", R(67329, 18062500)), 4: ("= 65025/67329", R(65025, 67329)),
-             12: ("= sin²(1/2)", sp.sin(R(1, 2)) ** 2), 13: ("= 32/105", R(32, 105)), 14: ("= 64/525", R(64, 525)),
-             15: ("= 1/4", R(1, 4)), 16: ("= −¼ cos(1/2)", -sp.cos(R(1, 2)) / 4),
-             17: ("= −20√21/441", -20 * s21 / 441), 18: ("= 3r/2", R(3, 2) * R(2, 5)),
-             19: ("= −352√21/2205", -352 * s21 / 2205), 21: ("= 15 (0.002/0.2)²", 15 * R(1, 100) ** 2),
-             22: ("= 36 (0.002/0.2)²", 36 * R(1, 100) ** 2), 23: ("= (0.2/2)·10⁻⁴", R(1, 10) / 10 ** 4),
-             24: ("= 18·10⁻⁴", R(18, 10 ** 4))}
+    R, s21, r = sp.Rational, sp.sqrt(21), sp.symbols("r", positive=True)
+    chord = 2 * sp.sqrt(1 - r ** 2)
+    half_l2 = (sp.diff(chord, r, 2) / 2 * r ** 2).subs(r, R(2, 5))          # ½ ℓ″(r) r² at r = 2/5
+    tails = {0: (" = 1/425", [R(1, 425)]), 1: (" = (8π/3)/425²", [R(8, 3) * sp.pi / 425 ** 2]),
+             2: (" = 67329/18062500", [R(67329, 18062500)]), 3: (", the relative standard error of σ", []),
+             4: (" = 65025/67329", [R(65025, 67329)]), 5: ("", []), 6: ("", []),
+             7: (", while the true value is √2", []), 8: ("", []), 9: ("", []),
+             10: (", the covariance created by u", []), 11: ("", []),
+             12: (" = sin²(1/2)", [sp.sin(R(1, 2)) ** 2]), 13: (" = 32/105", [R(32, 105)]),
+             14: (" = 64/525", [R(64, 525)]),
+             15: (" = ½ E[sin²(Θ/2)] = 1/4", [R(1, 2) * R(1, 2), R(1, 4)]),
+             16: (" = −¼ cos(1/2)", [-sp.cos(R(1, 2)) / 4]),
+             17: (" = ½ ℓ″(r) r² = −20√21/441", [half_l2, -20 * s21 / 441]),
+             18: (" = 3r/2, the drift", [R(3, 2) * R(2, 5)]), 19: (" = −352√21/2205", [-352 * s21 / 2205]),
+             20: (", the same value", []), 21: (" = 15 (0.002/0.2)²", [15 * R(1, 100) ** 2]),
+             22: (" = 36 (0.002/0.2)²", [36 * R(1, 100) ** 2]),
+             23: (" = (0.2/2)·10⁻⁴, the bias of the radius", [R(1, 10) / 10 ** 4]),
+             24: (" = 18·10⁻⁴: 6 A[a]/a + 15 Γ[a]/a²", [R(18, 10 ** 4), 6 * R(1, 10 ** 5) / R(1, 5) + 15 * R(1, 100) ** 2]),
+             25: (", the generator itself", [])}
     printed, _, _ = page_run
     ex = _exact_values()
-    for k, (text, form) in forms.items():
-        assert text in printed[k][4], (k, text, printed[k][4])
-        assert sp.simplify(form - ex[k]) == 0, (k, text)
+    assert sorted(tails) == list(range(len(printed)))
+    for k, (tail, values) in tails.items():
+        lit, comment = printed[k][3], printed[k][4]
+        assert comment == lit + tail, (k, comment, lit + tail)
+        for v in values:
+            assert sp.simplify(v - ex[k]) == 0, (k, tail, v)
 
 
 def test_the_statements_of_the_text():
-    """Statements the text must make, or must not make (they were wrong, misleading or ambiguous)."""
-    text = PAGE.read_text(encoding="utf-8")
-    for wrong in ("creates an infinite variance",          # the error at a fixed gauge is bounded: |Δℓ| ≤ 2
-                  "ε⁴ and beyond",                         # an asymmetric error gives a term in ε³
+    """Targeted guards on the prose, not a validation of it: statements the text must make, or must not make (they were
+    wrong, misleading or ambiguous), and the formulas of the prose, with their delimiters, which are those the oracles
+    above are written with."""
+    text = " ".join(PAGE.read_text(encoding="utf-8").split())        # line breaks of the source do not count
+    for wrong in ("infinite variance",                     # the error at a fixed gauge is bounded: |Δℓ| ≤ 2
+                  "ε⁴ and beyond",                         # an error with a third moment gives a term in ε³
+                  "when the error of an input is not symmetric",   # asymmetry allows a term in ε³, does not force it
                   "permittivity ε ", "permittivity ε,",    # ε is the gauge; the permittivity is ε_r
-                  "errors of quadratic errors", "a function of the domain"):
+                  "errors of quadratic errors", "a function of the domain", "mean quadratic error"):
         assert wrong not in text, wrong
-    for right in ("0 ≤ ℓ ≤ 2", "ε³", "ε_r", "non-absorbing", "2 + 1 − 2 = 1"):
+    for right in ("so, as long as the measurement gives a chord, the error on ℓ has a finite variance at a given gauge;",
+                  "law of total variance and Fatou's lemma", "third moments", "non-absorbing", "mean squared error",
+                  "= 2 + 1 − 2 = 1."):
         assert right in text, right
-    # the formulas of the prose are those the oracles above are written with
-    for formula in ("α = a³(ε_r − 1)/(ε_r + 2)", "σ = (8π/3) k⁴ α²", "ℓ = 2 cos(θ/2)", "ℓ = 2√(1 − r²)",
-                    "Γ[ℓ] = sin²(θ/2), 4r³/(1 − r²) and 4r⁴/(1 − r²)", "Γ[Θ] = 1,\nΓ[R] = R and Γ[R] = R²",
-                    "(p c)′/(2p) = 3r/2", "A[σ] = ½ σ″(a) Γ[a] = 15 σ Γ[a]/a²", "Γ[a] = (a/100)²",
-                    "8r⁵/(1 − r²)", "½ ℓ″(θ) = −¼ cos(θ/2)"):
+    for formula in ("polarizability α = a³(ε_r − 1)/(ε_r + 2), a volume", "cross-section σ = (8π/3) k⁴ α², an area",
+                    "length ℓ = 2 cos(θ/2), longer", "chord: ℓ = 2√(1 − r²), longer",
+                    "Γ[ℓ] = sin²(θ/2), 4r³/(1 − r²) and 4r⁴/(1 − r²), here",
+                    "Γ[Θ] = 1, Γ[R] = R and Γ[R] = R². ", "drift is (p c)′/(2p) = 3r/2, not 0",
+                    "gives A[σ] = ½ σ″(a) Γ[a] = 15 σ Γ[a]/a²:", "Γ[a] = (a/100)². ",
+                    "Γ[ℓ] p = 8r⁵/(1 − r²) is not", "expression ½ ℓ″(θ) = −¼ cos(θ/2), the bias",
+                    "E[sin²(Θ/2)] = 1/2, and infinite"):
         assert formula in text, formula
 
 

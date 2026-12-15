@@ -147,12 +147,13 @@ from: Γ[ℓ] becomes a random variable, and its mean, twice the energy ℰ[ℓ]
 E[sin²(Θ/2)] = 1/2, and infinite in methods 2 and 3: near r = 1, 4r³/(1 − r²) (density 1) and 4r⁴/(1 − r²) · 2r
 (density 2r) are not integrable. At each fixed true value, the leading coefficient of the quadratic error is given by
 Gauss's formula, yet its mean over the drawing is infinite: the singularity of ℓ′ at r = 1 makes the first-order
-coefficient infinite in the mean. This is not an infinite variance of the error itself: a chord has a length
-0 ≤ ℓ ≤ 2, so, as long as the measurement gives a chord, the error on ℓ has a finite variance at a given gauge; what
-grows without bound is this variance divided by ε², as ε → 0 (by Fatou's lemma, from the local model at each r). The
-conductance 1/R of a resistance measured with a Gaussian error, in the same course, is a harsher case: there the error
-is not even integrable. An error structure carries the law together with Γ, and computes the energy by quadrature,
-checked with half the nodes:
+coefficient infinite in the mean. The variance of the error itself is not infinite: a chord has a length 0 ≤ ℓ ≤ 2,
+so, as long as the measurement gives a chord, the error on ℓ has a finite variance at a given gauge; what grows without
+bound is this variance, over the drawing and the measurement, divided by ε², as ε → 0. This holds as soon as, at each
+fixed r, the conditional variance of the error on ℓ, divided by ε², tends to Γ[ℓ](r), which is what the local model of
+Gauss says (by the law of total variance and Fatou's lemma). The conductance 1/R of a resistance measured with a
+Gaussian error, in the same course, is a harsher case: there the error is not even integrable. An error structure
+carries the law together with Γ, and computes the energy by quadrature, checked with half the nodes:
 
 ```python
 from errorcalculus import structures as st
@@ -271,10 +272,11 @@ of the structure on σ directly, after checking that σ is in its domain; it agr
 
 ## What this page does not do
 
-- The orders are 1 and 2: Γ and A are the leading coefficients. At a finite gauge, the error of σ has further terms,
-  in ε³ when the error of an input is not symmetric, then in ε⁴ and higher, which the calculus does not compute; the
-  variance and the mean quadratic error, too, differ by the square of the bias, a term in ε⁴ ({doc}`comparison`
-  compares the calculus with Monte Carlo and with the second-order Taylor expansion).
+- The orders are 1 and 2: Γ and A are the leading coefficients. At a finite gauge, the mean and the variance of the
+  error of σ have further terms, which the calculus does not compute: possibly in ε³, when the third moments of the
+  input errors are not zero, then in ε⁴ and higher; the variance and the mean squared error, too, differ by the square
+  of the bias, a term in ε⁴ ({doc}`comparison` compares the calculus with Monte Carlo and with the second-order Taylor
+  expansion).
 - The cross-section is the closed form for a sphere small compared with the wavelength (Rayleigh scattering), and
   only its radius and its permittivity are in error.
 - The gauge ε is never inside Γ or A: ε² multiplies both, and ε the standard error, when an error of a given size is
