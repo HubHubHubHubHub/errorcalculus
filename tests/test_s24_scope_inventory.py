@@ -211,6 +211,14 @@ def test_the_public_surface_is_the_manifest():
     assert functions == set(FUNCTIONS)
 
 
+def test_a_public_method_added_without_a_class_is_found(monkeypatch):
+    """A new public method, inherited by every structure, is found by the discovery and is missing from the manifest."""
+    monkeypatch.setattr(st.ErrorStructure, "tied_reading", lambda self, *, at: self.drift(at=at), raising=False)
+    classes, _ = discover()
+    assert all("tied_reading" in classes[c] and "tied_reading" not in MANIFEST[c]
+               for c in ("ErrorStructure", "OrnsteinUhlenbeck", "ProductStructure", "ImageStructure"))
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # 2. Syntax
 # ---------------------------------------------------------------------------------------------------------------------
