@@ -182,9 +182,10 @@ The edge cases found by reviews are kept as tests: `tests/test_review_replays.py
   compared on its two sides at the first order, not at the second, and not at an end of the support. Its scope is
   read from the methods running: a reading counts only when the user's code asks it (a reading the package makes for
   itself, as a germ reading the diffusion of a box, does not), and a method of layer 3 that the lists of readings and
-  of integrals do not name falls back to reporting. A germ used directly (`perturb`, `sample`) reports; beyond 8
-  points, the drift of a structure built from a density is read from a cache filled at the first such call, and a
-  later reading at the same points (also after a quiet integral) does not report the tie again.
+  of integrals do not name falls back to reporting; the package is told by the files of its code. A germ used
+  directly (`perturb`, `sample`) reports; the drift of a structure built from a density, read at an array of more
+  than 8 points, is kept in a cache of the last 8 such arrays, and reading the same array again while it is there
+  (with `perturb`, `sample` or `drift`, also after a quiet integral filled it) does not report the tie again.
 - **Performance** is measured, not guaranteed: the cost of an elementary operation grows linearly with the number of
   error sources it carries. In the certified mode, `linalg` works on integers of many digits: from milliseconds for
   small matrices to seconds or minutes near its budget, about n³ (1 + (L/1000)²) + (n² C + K) (1 + L/1000) ≤ 2·10⁸

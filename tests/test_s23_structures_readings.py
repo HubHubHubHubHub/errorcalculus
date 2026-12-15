@@ -223,6 +223,31 @@ def test_the_package_reading_for_itself_is_not_a_reading_of_the_user():
     assert isinstance(readings, frozenset) and isinstance(quiet, frozenset) and not readings & quiet
 
 
+@pytest.mark.parametrize("module", ["application", "errorcalculus_user", "errorcalculus.plugin"])
+def test_a_reading_of_the_user_counts_whatever_the_name_of_its_module(module):
+    """The package is told by the files of its code, not by the names of modules: a function of the user, even in a
+    module named errorcalculus…, that reads the drift at a corner of Γ inside an integral reports it."""
+    S = _silent(lambda: st.ErrorStructure.from_density(lambda x: 1 + 0 * x, lambda x: max(x, 0.5), support=(0.0, 1.0)))
+    space = {"__name__": module, "S": S}
+    exec("def inner(x):\n    return x + float(S.drift(at=0.5)[0]) * 0.0\n", space)
+    r, n = _ties(lambda: st.uniform(-1.0, 1.0, gamma=1.0).energy(space["inner"], nodes=4))
+    assert n > 0 and r.status == "checked"
+
+
+def test_the_scope_is_not_published_half_built(monkeypatch):
+    """An interruption while the scope is built leaves it unpublished; the next tie builds it whole."""
+    from errorcalculus import limits as lm
+    monkeypatch.setattr(st, "_SCOPE", None)
+    monkeypatch.setattr(lm, "ou_semigroup", None)                      # the last entry fails: nothing is published
+    with pytest.raises(AttributeError):
+        st._scope_codes()
+    assert st._SCOPE is None
+    monkeypatch.undo()
+    monkeypatch.setattr(st, "_SCOPE", None)
+    readings, quiet = st._scope_codes()
+    assert st._SCOPE == (readings, quiet) and isinstance(quiet, frozenset) and not readings & quiet
+
+
 def test_a_point_beyond_the_floats_is_refused_as_in_030():
     with pytest.raises(ec.InputError, match="beyond the floats"):
         st.uniform(-1.0, 1.0, gamma=1.0).drift(at=10**400)

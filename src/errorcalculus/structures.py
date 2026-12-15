@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import math
 import numbers
+import os
 import sys
 import warnings
 from dataclasses import dataclass, replace as _dc_replace
@@ -755,6 +756,7 @@ def _uncounted(f):
 
 
 _SCOPE = None          # (codes of the readings, codes of the quiet methods), published whole by _scope_codes
+_PACKAGE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "")   # the files of the package itself
 
 
 def _quiet_scope() -> bool:
@@ -773,7 +775,7 @@ def _quiet_scope() -> bool:
             return True
         if fr.f_code in readings:
             caller = fr.f_back
-            if caller is None or not str(caller.f_globals.get("__name__", "")).startswith("errorcalculus"):
+            if caller is None or not caller.f_code.co_filename.startswith(_PACKAGE_DIR):
                 return False                                  # a reading asked by the user's code
         fr = fr.f_back
     return False
