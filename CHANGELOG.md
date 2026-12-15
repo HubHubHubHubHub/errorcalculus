@@ -3,6 +3,35 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## Unreleased
+
+Warnings and readings found by the review of 0.3.0. No numerical result changes: values, sharps, biases, standard
+errors, statuses and classings are those of 0.3.0, bit for bit; only warnings, messages and labels are added.
+
+### Added
+
+- `TieWarning` (a `UserWarning`, at the root of the package): an ordering comparison (`<`, `<=`, `>`, `>=`, hence
+  `max`, `min`, `sorted`) of two operands of equal value whose errors differ. The branch it selects keeps the error
+  of one operand, which is not the error of the result at a tie (`max(x, y)` at x = y has a bias of order ε). The
+  comparison itself is unchanged. Not given inside layer 3, which checks the two sides of an interface itself (G55).
+- `DegenerateFirstOrderWarning` (a `UserWarning`, at the root): `summary` at order 2 when the first-order variance s·Γ
+  is below the second-order variance 2 (s·A)² of the curvature that it leaves out (a critical point, or an error that
+  is not small against the curvature) (G57).
+- `wrap` without the gradient, with `check` or `strict`: a corner of the function within the step (`max(x, y)` at
+  x = y, `abs` at 0) gives a `NumericalDerivativeWarning`, or a `NumericalDerivativeError` with `strict=True`, from
+  the evaluations already made (G56).
+- `np.ndim`, `np.shape` and `np.size` (with `axis=None` or an integer axis) on a `QuantityArray`.
+- `structures`: an energy by sampling in dimension 1 whose terms have a heavy tail at a finite end of the support
+  (an infinite energy, such as the length of a random chord of the circle) gives a `StructureWarning`, and its
+  `message` says so; its value, standard error and status are unchanged (G58).
+
+### Changed
+
+- `structures`: the detail of the assumption `regular_ends` says "not regular (∫ dx/(p c) = ∞ near this end),
+  treated here as regular" at an end of exponent 1 ≤ α < 1.5; the classing is unchanged (G58).
+- The docstring of `wrap` and the guarantees state that the derivatives given (`gradient`, `hessian`) are trusted,
+  never compared with `func`: `check` and `strict` concern the numerical derivatives only.
+
 ## 0.3.0 — 2026-12-11
 
 Layer 3, the error structures, and an optional formal layer. The numerical results of layers 1 and 2 are unchanged,
