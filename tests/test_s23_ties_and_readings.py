@@ -336,6 +336,19 @@ def test_the_bound_is_decided_exactly(bb):
     with pytest.warns(ec.DegenerateFirstOrderWarning, match="n = 2 error sources"):
         S2 = q.summary()
     assert S2.std < 2.0**400 == S2.bias
+    for v in (0.5, math.nextafter(0.5, math.inf)):                       # at the bound and one ulp above: silent
+        mv = ec.Model(order=2, bias_breakdown=bb)
+        uv = mv.input(v, std=1.0, bias=0.0)
+        mv.input(0.0, std=1.0, bias=0.0)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", ec.DegenerateFirstOrderWarning)
+            Sv = (uv**2 * 2.0**400).summary()
+        assert Sv.std >= 2.0**400 == Sv.bias
+    mt = ec.Model(order=2, bias_breakdown=bb)                            # s·A subnormal, not zero
+    t = mt.input(1.0, std=1.0, bias=0.0)
+    with pytest.warns(ec.DegenerateFirstOrderWarning):
+        St = (math.ulp(0.0) * t**2).summary(scale=1.49)
+    assert (St.std, St.bias) == (2 * math.ulp(0.0), math.ulp(0.0))
     m3 = ec.Model(order=2, bias_breakdown=bb)
     w = m3.input(0.0, std=1e-100, bias=0.0)
     with pytest.warns(ec.DegenerateFirstOrderWarning):

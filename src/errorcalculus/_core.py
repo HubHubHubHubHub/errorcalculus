@@ -1064,8 +1064,8 @@ class Quantity:
             sd = _ext.xval((math.sqrt(m_), k_ // 2))
         if self._a is None:
             return ErrorSummary(self._v, s, 1, var, sd, None, None, ())
-        if s and (self._kappa is not None or (self._a and (not b or sd < 1.5 * abs(b)))):   # G57; the cheap test
-            _degenerate_first_order(self, s, sd)        # first (n ≥ 1; b = 0 by underflow); no value is changed
+        if s and (self._kappa is not None or (self._a and (not _ext.normal(b) or sd < 1.5 * abs(b)))):   # G57
+            _degenerate_first_order(self, s, sd)        # the cheap test first (n ≥ 1; b = 0 or subnormal: no margin)
         names = self._m._grp_names
         return ErrorSummary(self._v, s, 2, var, sd, b, self._v + b,
                             tuple(names[g] for g in sorted(self._z)))

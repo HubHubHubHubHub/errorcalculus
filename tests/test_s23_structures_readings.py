@@ -202,6 +202,17 @@ def test_bounded_terms_the_sample_has_not_reached_are_reported():
     assert r.value < 1e5
 
 
+def test_probes_that_cannot_be_computed_are_not_called_growth():
+    """x^0.001 under the uniform law: the draws are computed, the derivative at the probes near 0 is not (the step does
+    not fit): the warning says so, and does not claim that the terms keep growing. Values of 0.3.0."""
+    S = st.uniform(0.0, 1.0, gamma=1.0)
+    with pytest.warns(ec.StructureWarning, match="could not be computed") as rec:
+        r = S.energy(lambda x: x ** 0.001, method="sampling", seed=1)
+    assert not any("keep growing" in str(w.message) for w in rec)
+    assert r.value == pytest.approx(0.014235344821730497, rel=1e-12)
+    assert r.error == pytest.approx(0.007081171412162538, rel=1e-12)
+
+
 @pytest.mark.parametrize("make", ["sqrt", "chord"])
 def test_an_extension_at_the_end_does_not_hide_an_infinite_energy(make):
     """√x under the uniform law (terms 1/(8x)) and Bertrand's chord, written with a branch that gives 0 at the end
