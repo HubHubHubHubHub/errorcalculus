@@ -279,6 +279,8 @@ which it holds; nothing is simplified unless asked.
 .. autoexception:: errorcalculus.SymbolicTraceError
 
 .. autoclass:: errorcalculus.NumericalDerivativeWarning
+.. autoclass:: errorcalculus.TieWarning
+.. autoclass:: errorcalculus.DegenerateFirstOrderWarning
 .. autoclass:: errorcalculus.LimitWarning
 .. autoclass:: errorcalculus.StructureWarning
 ```

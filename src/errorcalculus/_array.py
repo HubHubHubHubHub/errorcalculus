@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 import numbers
 import operator
+import warnings
 
 import numpy as np
 
@@ -25,6 +26,7 @@ from ._core import (
     _is_number,
     _isfinite,
     _new,
+    _tie_message,
     contributions,
 )
 from .errors import (
@@ -34,6 +36,7 @@ from .errors import (
     ModelMismatchError,
     NonDifferentiableError,
     NonFiniteError,
+    TieWarning,
     UncertifiedError,
     UnsupportedOperationError,
 )
@@ -1127,9 +1130,32 @@ def apply_ufunc(ufunc, operands):
         a, b = operands
         av = a.values if isinstance(a, QuantityArray) else (a._v if isinstance(a, Quantity) else np.asarray(a))
         bv = b.values if isinstance(b, QuantityArray) else (b._v if isinstance(b, Quantity) else np.asarray(b))
+        warn_ties(a, b, av, bv)
         return _CMP[ufunc](av, bv)
     raise UnsupportedOperationError(f"the NumPy function {ufunc.__name__} is not supported on quantities with "
                                     "errors")
+
+
+def warn_ties(a, b, av, bv) -> None:
+    """TieWarning when an ordering comparison of arrays meets a tie (G55): an element pair of equal values that are not
+    equal in the sense of == (their difference carries an error). The exact rule runs only when values are equal."""
+    av, bv = np.asarray(av), np.asarray(bv)
+    if av.dtype.kind not in "biuf" or bv.dtype.kind not in "biuf":
+        return                                       # not numbers: the comparison itself decides (as in 0.3.0)
+    with np.errstate(invalid="ignore"):
+        tie = np.asarray(av == bv)
+    if not tie.any():
+        return
+    m = a._m if isinstance(a, (Quantity, QuantityArray)) else b._m
+    if m._quiet_ties:
+        return
+    try:
+        eq = np.asarray(_equal(np.equal, a, b))
+    except (ModelMismatchError, UnsupportedOperationError, InputError, TypeError, ValueError):
+        return                                       # the comparison itself decides (as in 0.3.0)
+    if np.any(tie & ~eq):
+        v = np.broadcast_to(np.asarray(av, dtype=float), tie.shape)[tie & ~eq].ravel()[0]
+        warnings.warn(_tie_message(float(v)), TieWarning, stacklevel=4)
 
 
 def _equal(ufunc, a, b):
@@ -1401,8 +1427,25 @@ def _linalg(name):
     return impl
 
 
+def _np_ndim(a):
+    return a.ndim
+
+
+def _np_shape(a):
+    return a.shape
+
+
+def _np_size(a, axis=None):
+    """The number of elements, or the length along one axis (an integer); no value is read."""
+    if axis is None:
+        return a.size
+    if isinstance(axis, bool) or not isinstance(axis, numbers.Integral):
+        raise UnsupportedOperationError("np.size on quantities supports only axis=None or an integer axis")
+    return a.shape[axis]
+
+
 _HANDLED = {
     np.sum: _np_sum, np.mean: _np_mean, np.dot: _np_dot, np.stack: _np_stack, np.concatenate: _np_concatenate,
-    np.reshape: _np_reshape, np.transpose: _np_transpose,
+    np.reshape: _np_reshape, np.transpose: _np_transpose, np.ndim: _np_ndim, np.shape: _np_shape, np.size: _np_size,
     np.linalg.solve: _linalg("solve"), np.linalg.inv: _linalg("inv"), np.linalg.det: _linalg("det"),
 }

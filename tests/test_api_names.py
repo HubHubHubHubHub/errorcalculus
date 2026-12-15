@@ -21,19 +21,20 @@ EXCEPTIONS = ["ErrorCalculusError", "ModelError", "ModelMismatchError", "Duplica
               "NonDifferentiableError", "NonFiniteError", "UncertifiedError", "UnsupportedOperationError",
               "NotTrackedError",
               "NumericalDerivativeError", "TransportError", "ComparisonError", "UnsupportedDistributionError",
-              "NumericalDerivativeWarning"]
+              "NumericalDerivativeWarning", "TieWarning", "DegenerateFirstOrderWarning"]
+WARNINGS = 3                                            # the last three names of EXCEPTIONS
 LIMITS_EXCEPTIONS = ["GermError", "LimitWarning"]      # layer 2, at the root too
 STRUCTURES_EXCEPTIONS = ["StructureError", "BoundaryError", "SymbolicTraceError", "StructureWarning"]   # layer 3
 LAYER_EXCEPTIONS = LIMITS_EXCEPTIONS + STRUCTURES_EXCEPTIONS
 
 
 def test_names():
-    assert len(FUNCTIONS) == 23 and len(EXCEPTIONS) == 21
+    assert len(FUNCTIONS) == 23 and len(EXCEPTIONS) == 23
     assert len(CLASSES) == 7
     for n in CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS:
         assert hasattr(ec, n), n
         assert getattr(calc, n) is getattr(ec, n)
-    assert len(CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS) + 1 == 61  # + __version__
+    assert len(CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS) + 1 == 63  # + __version__
     for n in EXCEPTIONS + LAYER_EXCEPTIONS:
         assert getattr(errs, n) is getattr(ec, n)
     assert set(errs.__all__) == set(EXCEPTIONS + LAYER_EXCEPTIONS)
@@ -62,8 +63,10 @@ def test_hierarchy():
     assert issubclass(ec.UnsupportedDistributionError, ec.ComparisonError)
     assert issubclass(ec.NumericalDerivativeWarning, UserWarning)
     assert issubclass(ec.UncertifiedError, ec.NonFiniteError)
-    for n in EXCEPTIONS[:-1]:
+    for n in EXCEPTIONS[:-WARNINGS]:
         assert issubclass(getattr(ec, n), ec.ErrorCalculusError)
+    for n in EXCEPTIONS[-WARNINGS:]:
+        assert issubclass(getattr(ec, n), UserWarning) and not issubclass(getattr(ec, n), ec.ErrorCalculusError)
     assert issubclass(ec.GermError, ec.ErrorCalculusError) and issubclass(ec.GermError, ValueError)
     assert issubclass(ec.LimitWarning, UserWarning)
     assert issubclass(ec.BoundaryError, ec.StructureError) and issubclass(ec.StructureError, ValueError)

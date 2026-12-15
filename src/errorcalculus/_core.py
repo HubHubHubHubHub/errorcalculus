@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import math
 import numbers
+import warnings
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal, Mapping
@@ -28,6 +29,7 @@ import numpy as np
 from . import _ext, _rules
 from .errors import (
     CovarianceError,
+    DegenerateFirstOrderWarning,
     DomainError,
     DuplicateNameError,
     FirstOrderError,
@@ -38,6 +40,7 @@ from .errors import (
     NonDifferentiableError,
     NonFiniteError,
     NotTrackedError,
+    TieWarning,
     UncertifiedError,
     UnsupportedOperationError,
 )
@@ -233,6 +236,9 @@ class Model:
     # contractions that feed A. Only internal models of sensitivities and compare set it (never with bias_breakdown).
     _pair = None
     _cert = False
+    # Internal models of layer 3 set it: their user functions are run on jets at the point, and layer 3 checks the
+    # ties itself (the two sides of an interface, structures._no_tie), so the TieWarning of G55 is not given there.
+    _quiet_ties = False
 
     def __init__(self, *, order: Literal[1, 2], require_bias: bool = False, bias_breakdown: bool = False,
                  name: str | None = None, certified: bool = False) -> None:
@@ -917,6 +923,14 @@ def _pow_number(x: Quantity, p: float) -> Quantity:
     return _unary(x, f, f1, f2)
 
 
+def _tie_message(v) -> str:
+    """The text of TieWarning (G55)."""
+    return (f"comparison at a tie: the two operands have the same value ({v!r}) but different errors; the branch that "
+            "the comparison selects (max, min, sorted, an if) keeps the error of one operand only, which is not the "
+            "error of the result: at a tie, max(x, y) has a bias of order ε, not ε² (E max(X, Y) − x = ε/√π for two "
+            "independent errors of standard deviation ε). Compare away from the tie, or treat it explicitly")
+
+
 def _unsupported(what: str):
     def method(self, *args, **kwargs):
         raise UnsupportedOperationError(f"{what} is not supported on quantities with errors: it is not "
@@ -1038,6 +1052,8 @@ class Quantity:
             sd = _ext.xval((math.sqrt(m_), k_ // 2))
         if self._a is None:
             return ErrorSummary(self._v, s, 1, var, sd, None, None, ())
+        if s and (self._kappa is not None or (b and var < 2.0 * b * b)):   # G57; the cheap test first without the
+            _degenerate_first_order(self, s, var)                          # breakdown (no value is changed)
         names = self._m._grp_names
         return ErrorSummary(self._v, s, 2, var, sd, b, self._v + b,
                             tuple(names[g] for g in sorted(self._z)))
@@ -1221,18 +1237,27 @@ class Quantity:
         return not r
 
     def _cmp_value(self, o, op):
+        # The comparison reads the nominal values. At a tie (equal values, errors that differ in the sense of ==),
+        # the branch it selects is not the error of the result: TieWarning (G55). The test of the errors runs only
+        # at equal values.
         if isinstance(o, Quantity):
             if o._m is not self._m:
                 raise ModelMismatchError("these quantities belong to two different models")
+            if self._v == o._v and (self._s != o._s or self._a != o._a) and not self._m._quiet_ties:
+                warnings.warn(_tie_message(self._v), TieWarning, stacklevel=3)
             return op(self._v, o._v)
         if _is_number(o):
-            return op(self._v, float(o))
+            c = float(o)
+            if self._v == c and not _is_exact(self) and not self._m._quiet_ties:
+                warnings.warn(_tie_message(self._v), TieWarning, stacklevel=3)
+            return op(self._v, c)
         if _is_arraylike(o):
-            from ._array import QuantityArray
+            from ._array import QuantityArray, warn_ties
 
             other = o.values if isinstance(o, QuantityArray) else o
             if isinstance(o, QuantityArray) and o._m is not self._m:
                 raise ModelMismatchError("these quantities belong to two different models")
+            warn_ties(self, o, self._v, other)
             return op(self._v, other)
         return NotImplemented
 
@@ -1484,6 +1509,31 @@ def _fsum_ext(v: list) -> float:
         return math.fsum(v)
     except OverflowError:
         return _ext.xval(_ext.xsum([_ext.xf(c) for c in v]))
+
+
+def _degenerate_first_order(q: Quantity, s: float, var: float) -> None:
+    """DegenerateFirstOrderWarning (G57) when the first-order variance s·Γ is below the second-order variance 2(s·A_c)²
+    that it leaves out, A_c the curvature part of the bias: the sum of the curvature terms with the bias breakdown;
+    without it, the whole bias A when no input of the model carries a declared bias; otherwise A_c is not known and
+    nothing is said (a declared bias moves the value without spreading it)."""
+    if q._kappa is not None:
+        ac = _fsum_ext(list(q._kappa.values()))
+    elif any(i._a for i in q._m._inputs):
+        return
+    else:
+        ac = q._a
+    bc = s * ac
+    if not bc or not _isfinite(bc) or not var < 2.0 * bc * bc:
+        return
+    shift = f"; the corrected value moves by s·A = {s * q._a!r}"
+    if q._v:
+        shift += f", {abs(s * q._a / q._v):.3g} times |value|"
+    warnings.warn(
+        f"summary at scale {s!r}: the first-order standard deviation √(s·Γ) = {math.sqrt(var)!r} is smaller than the "
+        f"second-order spread √2·|s·A| = {math.sqrt(2.0) * abs(bc)!r} that it leaves out (A the curvature part of the "
+        "bias): a critical point, or an error that is not small against the curvature. The first order is then not "
+        f"a description of the error{shift}. Compare with errorcalculus.compare_methods", DegenerateFirstOrderWarning,
+        stacklevel=3)
 
 
 def _bias_breakdown(m: Model, beta: dict, kappa: dict, by: str) -> dict:

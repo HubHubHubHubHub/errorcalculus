@@ -734,9 +734,17 @@ class _Calls:
         return self.f(*x)
 
 
+def _jet_model(order: int) -> Model:
+    """A model of the engine for the jets of a user's function at a point (internal). Layer 3 checks the ties of these
+    functions itself (``_no_tie``, the two sides of an interface): the TieWarning of layer 1 is not given there."""
+    m = Model(order=order)
+    m._quiet_ties = True
+    return m
+
+
 def _d1(f, x):
     """(f(x), f′(x)) by one first-order input of error 1 (internal)."""
-    m = Model(order=1)
+    m = _jet_model(1)
     (q,) = m._from_factor(np.array([float(x)]), _ONE, _ZERO)
     F = f(q)
     if isinstance(F, Quantity):
@@ -754,7 +762,7 @@ def _d1(f, x):
 
 def _jet(f, x):
     """(f(x), f′(x), ½f″(x)) by one second-order input of error 1 and bias 0 (internal)."""
-    m = Model(order=2)
+    m = _jet_model(2)
     (q,) = m._from_factor(np.array([float(x)]), _ONE, _ZERO)
     F = f(q)
     if isinstance(F, Quantity):
@@ -1204,7 +1212,7 @@ class ErrorStructure:
                 raise InputError("kinks do not enter the sampled energy")
             z = self.sample(N, seed=seed)[0]
             return _sampled_energy(lambda X, n: [_jets(cf, X[0])[1]] + ([] if cg is None else [_jets(cg, X[0])[1]]),
-                                   [self._c], z[None, :], N, cf, cg)
+                                   [self._c], z[None, :], N, cf, cg, (self._law.low, self._law.high))
         ks = self._kinks(kinks)
         xn, wn, xh, wh, method, bad = self._rules(nodes, ks)
         probes = 0 if self._null else 4 * len(ks) * (1 if cg is None else 2)   # the values on both sides of each kink
@@ -1990,7 +1998,10 @@ class ErrorStructure:
         p > 0 and c ≥ 0 are checked at the nodes of the rule (not a proof; a node where the density underflows is
         dropped). A finite end e is classed by the exponent α of p c ~ K·dist^α, estimated at 2⁻²⁰ and 2⁻⁴⁰ of the
         width: α ≥ 1.5, not regular; otherwise treated as regular (then the flux condition is checked, which refutes
-        no function of the domain). ``closable`` is declared (Hamza's criterion needs p and c continuous, which a
+        no function of the domain). For 1 ≤ α < 1.5, ∫ dx/(p c) = ∞ near e: the end is not regular in Feller's sense,
+        and the label of ``regular_ends`` says so; the flux condition imposed there holds for every function of the
+        domain, so the classing changes no result.
+        ``closable`` is declared (Hamza's criterion needs p and c continuous, which a
         callable does not show); ``coordinates_in_domain`` is the status of :meth:`domain` for I.
 
         **Dimension d ≥ 2** (``support`` a sequence of d pairs, a bounded box in this version): ``density`` and
@@ -2193,8 +2204,41 @@ def _energy_args(method, budget, seed, nodes):
     return "quadrature", nodes, None
 
 
-def _sampled_energy(derivs, coefs, Z, N, cf, cg):
-    """½ Σ cₙ ∂ₙf ∂ₙg averaged over the draws Z (d, N) (internal): derivs(X) gives [∂f per coordinate] (+ ∂g)."""
+def _heavy_end(vals, z, ends):
+    """The finite end at which the terms of a sampled energy have a heavy tail (G58), or None (internal).
+
+    With N ≥ 400 draws and k = ⌊√N⌋, Hill's estimator α̂ of the tail exponent of |terms| on the k largest; a heavy
+    tail is α̂ < 1.5 (an infinite energy gives α̂ ≈ 1 ± 1/√k) AND the k draws of the largest terms all lie in the decile
+    of draws nearest to one finite end e. A term in dist^(−β) near an end where the law has a finite positive density
+    has a tail exponent 1/β: infinite energy for β ≥ 1. The terms of a polynomial under a law with an infinite end
+    also have a small α̂ at this depth, but they come from that infinite end: they are not reported (nor is an
+    infinite energy coming from an infinite end: a written limit)."""
+    N = vals.size
+    if N < 400:
+        return None
+    k = math.isqrt(N)
+    a = np.abs(vals)
+    idx = np.argpartition(a, N - k - 1)
+    base = float(a[idx[N - k - 1]])                # the (k+1)-th largest
+    big = idx[N - k:]                              # the k largest
+    if not base > 0.0 or not np.all(np.isfinite(a[big])):
+        return None
+    mean_log = float(np.mean(np.log(a[big] / base)))
+    if not mean_log > 1.0 / 1.5:                  # α̂ = 1/mean_log ≥ 1.5 (α̂ = ∞ when the terms are equal)
+        return None
+    for e in ends:
+        if not math.isfinite(e):
+            continue
+        dist = np.abs(z - e)
+        cut = float(np.partition(dist, N // 10)[N // 10])
+        if np.all(dist[big] <= cut):
+            return e
+    return None
+
+
+def _sampled_energy(derivs, coefs, Z, N, cf, cg, ends=None):
+    """½ Σ cₙ ∂ₙf ∂ₙg averaged over the draws Z (d, N) (internal): derivs(X) gives [∂f per coordinate] (+ ∂g).
+    ``ends`` (dimension 1): the ends of the law, for the warning of a heavy tail at a finite end (G58)."""
     d = Z.shape[0]
     vals = np.zeros(N)
     for n in range(d):
@@ -2207,8 +2251,16 @@ def _sampled_energy(derivs, coefs, Z, N, cf, cg):
         return Integral(float(m), None, "sampling, 1 draw", cf.n + (cg.n if cg else 0), "sampled",
                         "an estimate from one draw: no standard error (give a budget of at least 2 draws)")
     se = math.sqrt(max(_fsum((vals - m) ** 2) / (N - 1), 0.0) / N)
-    return Integral(float(m), float(se), f"sampling, {N} draws", cf.n + (cg.n if cg else 0), "sampled",
-                    "an estimate from draws, with its standard error: not a check")
+    message = "an estimate from draws, with its standard error: not a check"
+    e = None if ends is None or d != 1 else _heavy_end(vals, Z[0], ends)
+    if e is not None:
+        message += (f"; heavy tail at the end {e!r}: the standard error assumes a finite variance, and the energy "
+                    "itself may be infinite")
+        warnings.warn(f"energy by sampling: the terms have a heavy tail at the end {e!r} (tail exponent below 1.5, "
+                      "largest terms all near that end); the standard error assumes a finite variance and does not "
+                      "hold, and the energy may be infinite (the quadrature gives its status)", StructureWarning,
+                      stacklevel=3)
+    return Integral(float(m), float(se), f"sampling, {N} draws", cf.n + (cg.n if cg else 0), "sampled", message)
 
 
 class _Section:
@@ -2689,8 +2741,9 @@ def _outer_nodes(xn, xh):
 def _classify_ends(law, coef):
     """(regular, limits of p c, details) at the two ends (internal): an infinite end is not regular; a finite end e
     is classed by the exponent α of p c ~ K·dist^α, estimated at 2⁻²⁰ and 2⁻⁴⁰ of the width (α ≥ 1.5: not regular;
-    otherwise treated as regular). The limit of p c is its value at e when p and c are finite there, 0 when α ≥ 0.1
-    and p c decreases towards e, unknown (None) otherwise."""
+    otherwise treated as regular; for 1 ≤ α < 1.5 the label says that ∫ dx/(p c) = ∞ near e, where the flux condition
+    imposed holds for every function of the domain). The limit of p c is its value at e when p and c are finite
+    there, 0 when α ≥ 0.1 and p c decreases towards e, unknown (None) otherwise."""
     regular, pcs, details = [], [], []
     width = law.high - law.low
     for e, sgn in ((law.low, 1.0), (law.high, -1.0)):
@@ -2727,8 +2780,14 @@ def _classify_ends(law, coef):
             pc = 0.0
         regular.append(reg)
         pcs.append(pc)
-        details.append(f"{e!r}: α ≈ {alpha:.3g}, " + ("not regular" if not reg else "treated as regular")
-                       + ("" if pc is None else f", p·c → {pc:.6g}"))
+        if not reg:
+            label = "not regular"
+        elif alpha >= 1.0 - 1e-6:   # ∫ dx/(p c) = ∞ near e: the class is unchanged, the label says so (G58)
+            label = ("not regular (∫ dx/(p c) = ∞ near this end), treated here as regular: the flux condition "
+                     "p·c·f′ → 0 is imposed, which every function of the domain satisfies at such an end")
+        else:
+            label = "treated as regular"
+        details.append(f"{e!r}: α ≈ {alpha:.3g}, " + label + ("" if pc is None else f", p·c → {pc:.6g}"))
     return tuple(regular), tuple(pcs), "; ".join(details)
 
 
@@ -3019,7 +3078,7 @@ def _float_map(phi, x, d, what):
 
 def _jacobian(phi, x, d, what="the map"):
     """The Jacobian matrix of φ at x by a first-order model of the engine (internal)."""
-    m = Model(order=1)
+    m = _jet_model(1)
     xs = m._from_factor(np.array(x, dtype=float), np.eye(d), None)
     ids = m._grp_sources[0]
     try:
@@ -4040,7 +4099,7 @@ def _val_grad(F, m, ids, name):
 def _grad(f, x, name="f"):
     """(f(x), ∇f(x)) by a first-order model of the engine (internal)."""
     d = len(x)
-    m = Model(order=1)
+    m = _jet_model(1)
     xs = m._from_factor(np.array(x, dtype=float), np.eye(d), None)
     return _val_grad(f(*xs), m, m._grp_sources[0], name)
 
@@ -4192,7 +4251,7 @@ class _BoxDensityStructure(ErrorStructure):
     def _avec(self, x):
         """a_j = ½ Σᵢ (∂ᵢ c_ij + c_ij ∂ᵢ log p), times the weight (internal)."""
         d = self.dim
-        m = Model(order=1)
+        m = _jet_model(1)
         xs = m._from_factor(np.array(x, dtype=float), np.eye(d), None)
         ids = m._grp_sources[0]
         _, gl = self._lq_grad(xs, m, ids)
@@ -4262,7 +4321,7 @@ class _BoxDensityStructure(ErrorStructure):
         if not np.any(C):
             _, g = _grad(_Calls(f), x)
             return _finite(float(a @ g), "the bias expression", x)
-        m = Model(order=2)
+        m = _jet_model(2)
         xs = m._from_factor(np.array(x, dtype=float), _factorize(C), a)
         F = _Calls(f)(*xs)
         if isinstance(F, Quantity):
