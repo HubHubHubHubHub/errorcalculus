@@ -178,18 +178,22 @@ def _report(what: str, D1: np.ndarray, D2: np.ndarray, floor: float, rtol: float
 
 def _corner(J1: np.ndarray, J2: np.ndarray, scale: float, strict: bool) -> None:
     """A corner (G56): the jump of the one-sided differences, right minus left, does not shrink when the step is
-    halved. For a C² function it is f''·h + O(h³) (halved with the step), for rounding noise O(ε|f|/h) (far below
-    1e-3 of the scale); at a corner it tends to the jump of the derivative. Alarm when |J(h/2)| > 0.75·|J(h)| and
-    |J(h/2)| > 1e-3·max(max|G|, |f|/x), for some output and coordinate. Only evaluations already made are used."""
+    halved. For a C² function it is (f(x+h) − 2f(x) + f(x−h))/h = f''·h + o(h) (O(h³) for C⁴ and symmetric steps),
+    halved with the step once the step resolves the curvature; for rounding noise O(ε|f|/h) (far below 1e-3 of the
+    scale); at a corner it tends to the jump of the derivative. A smooth bend much sharper than the step (√(x² + δ²),
+    δ ≪ h) looks like a corner at these steps and is reported too: the evaluations cannot tell them apart. Alarm when
+    |J(h/2)| > 0.75·|J(h)| and |J(h/2)| > 1e-3·max(max|G|, |f|/x), for some output and coordinate (one scale for all
+    outputs: a corner small against that scale is not seen). Only evaluations already made are used."""
     a1, a2 = np.abs(J1), np.abs(J2)
     hit = (a2 > 0.75 * a1) & (a2 > 1e-3 * scale)
     if not np.any(hit):
         return
     jump = float(np.max(np.abs(J2[hit])))
-    msg = (f"numerical gradient: the function has a corner at this point (the one-sided derivatives differ by about "
-           f"{jump:.3g}, a jump that does not shrink with the step): it is not differentiable there, and the central "
-           "difference is the mean of the two slopes, not a derivative. The error calculus does not apply at a "
-           "corner; give the gradient of the branch that applies, or move away from the corner")
+    msg = (f"numerical gradient: the one-sided derivatives differ by about {jump:.3g}, a jump that does not shrink "
+           "when the step is halved: within the step the function has a corner (max at a tie, abs at 0) or bends on "
+           "a scale smaller than the step, and the central difference is the mean of the two slopes at this step, "
+           "which need not be the derivative at the point. At a corner the error calculus does not apply; give the "
+           "gradient (of the branch that applies), a step below the scale of the bend, or move away from the corner")
     if strict:
         raise NumericalDerivativeError(msg)
     warnings.warn(msg, NumericalDerivativeWarning, stacklevel=3)
@@ -206,8 +210,9 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
     or an array of n steps) replaces both. Each numerical derivative is recomputed with half the step: if the
     relative gap (max norm) exceeds ``gradient_rtol`` / ``hessian_rtol``, a :class:`NumericalDerivativeWarning` is
     issued (``check=True``), or a :class:`NumericalDerivativeError` raised (``strict=True``). The same evaluations
-    detect a corner of ``func`` within the step (``max``, ``abs`` at a tie): the one-sided differences then differ by a
-    jump that does not shrink with the step, and the same warning (or error) is given; the values are unchanged.
+    detect a corner of ``func`` within the step (``max``, ``abs`` at a tie), or a bend sharper than the step can
+    resolve: the one-sided differences then differ by a jump that does not shrink with the step, and the same warning
+    (or error) is given; the values are unchanged.
 
     The derivatives given (``gradient``, ``hessian``) are trusted: they are never compared with ``func``; ``check``
     and ``strict`` concern the numerical derivatives only.

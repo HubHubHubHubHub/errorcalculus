@@ -78,6 +78,7 @@ from .errors import (
     NonFiniteError,
     StructureError,
     StructureWarning,
+    TieWarning,
     TransportError,
     UncertifiedError,
 )
@@ -555,12 +556,12 @@ class _DensityCoef(_UserGamma):
 
     def _a1(self, t):
         # first derivatives only (a first-order input): f″ of a density singular at an end overflows long before f′
-        c0, c1 = _d1(_Calls(self.gamma, "gamma"), t)
+        c0, c1 = _d1(_Calls(self.gamma, "gamma"), t, "the coefficient Γ")
         try:
             if self.is_log:
-                l1 = _d1(_Calls(self.q, "density"), t)[1]
+                l1 = _d1(_Calls(self.q, "density"), t, "the density")[1]
             else:
-                q0, q1 = _d1(_Calls(self.q, "density"), t)
+                q0, q1 = _d1(_Calls(self.q, "density"), t, "the density")
                 if not q0 > 0.0:
                     raise NonFiniteError(f"the density is {q0!r} at {t!r}, inside the support: its logarithmic "
                                          "derivative is not defined (if it underflows, give log p with log=True)")
@@ -736,17 +737,51 @@ class _Calls:
 
 def _jet_model(order: int) -> Model:
     """A model of the engine for the jets of a user's function at a point (internal). Layer 3 checks the ties of these
-    functions itself (``_no_tie``, the two sides of an interface): the TieWarning of layer 1 is not given there."""
+    functions itself (``_no_tie``, the two sides of an interface): the TieWarning of layer 1 is not given there; the
+    model records that a tie was met, for :func:`_tie_sides`."""
     m = Model(order=order)
     m._quiet_ties = True
     return m
 
 
-def _d1(f, x):
+def _uncounted(f):
+    """The user's function under its wrappers, without the count of calls (internal)."""
+    if isinstance(f, _Calls):
+        return _uncounted(f.f)
+    if isinstance(f, _Section):
+        return _Section(_uncounted(f.f), f.pts, f.n)
+    return f
+
+
+def _tie_sides(m, f, x, what="a function") -> None:
+    """After a run of the user's function f on the jets of the model m at the point x: when the engine met a tie there
+    (a comparison of equal values whose errors differ), the two sides of the interface are compared at the first order
+    (:mod:`._ties`, as ``_no_tie``). The TieWarning of G55 is given when they differ (a corner at the point), and when
+    the check cannot follow f on its jets (a function of ``math``, a ``wrap``…): only a check that was made keeps it
+    silent (internal). Nothing is computed when no tie was met, and the values are unchanged."""
+    if not m._tie_met:
+        return
+    pt = tuple(float(t) for t in np.ravel(np.asarray(x, dtype=float)))
+    where = repr(pt[0]) if len(pt) == 1 else repr(pt)
+    try:
+        if _ties.check(_uncounted(f), pt, 1):
+            return
+        why = ("the check of its two sides cannot follow the function (it does not run on the jets of the check), so "
+               "the branch is not shown to be harmless")
+    except NonDifferentiableError:
+        why = "its two sides differ there (a corner)"
+    warnings.warn(f"layer 3: {what} decides a branch at a tie at {where} (a comparison of equal values, as max(x, c) "
+                  f"at x = c), and {why}: the derivative used is that of the branch the floats select, so the result "
+                  "at this point may depend on how the comparison is written; move the point, or write the function "
+                  "without the branch", TieWarning, stacklevel=4)
+
+
+def _d1(f, x, what="a function"):
     """(f(x), f′(x)) by one first-order input of error 1 (internal)."""
     m = _jet_model(1)
     (q,) = m._from_factor(np.array([float(x)]), _ONE, _ZERO)
     F = f(q)
+    _tie_sides(m, f, x, what)
     if isinstance(F, Quantity):
         if F._m is not m:
             raise InputError("the function returned a quantity of another model")
@@ -760,11 +795,14 @@ def _d1(f, x):
     return out
 
 
-def _jet(f, x):
-    """(f(x), f′(x), ½f″(x)) by one second-order input of error 1 and bias 0 (internal)."""
+def _jet(f, x, sides=True):
+    """(f(x), f′(x), ½f″(x)) by one second-order input of error 1 and bias 0 (internal). ``sides=False`` at an end of
+    the support, where the side outside does not count (no TieWarning there)."""
     m = _jet_model(2)
     (q,) = m._from_factor(np.array([float(x)]), _ONE, _ZERO)
     F = f(q)
+    if sides:
+        _tie_sides(m, f, x, "the function")
     if isinstance(F, Quantity):
         if F._m is not m:
             raise InputError("the function returned a quantity of another model (computed from quantities outside "
@@ -1201,7 +1239,15 @@ class ErrorStructure:
         ``method``: "auto" (= "quadrature") or "sampling" (the mean of ½ c f′ g′ over exact draws of the law, its
         ``error`` the standard error, its status "sampled": an estimate, not a check). ``budget``: the largest number
         of calls of f and g together (quadrature: the rule and its check, one call of f per node and one of g when g is
-        given, and the calls that look for a jump between nodes) or the number of draws (sampling, default 10 000); ``seed``: sampling only. ``nodes`` and ``budget`` exclude each other."""
+        given, and the calls that look for a jump between nodes) or the number of draws (sampling, default 10 000);
+        ``seed``: sampling only. ``nodes`` and ``budget`` exclude each other.
+
+        Sampling assumes a finite variance of the terms. An estimated heavy tail of the terms at a finite end of the
+        support, where the term itself is not finite (an infinite energy, as the length of a random chord near the
+        circle), gives a :class:`~errorcalculus.StructureWarning`; a heavy tail at an infinite end, or at two ends at
+        once, is not diagnosed (the terms of a polynomial under the normal law have one too): an infinite energy that
+        comes from there, as that of exp(x²/4) under the normal law, gives a finite estimate and a
+        standard error with no meaning, and only the quadrature reports it ("not established")."""
         cf = _Calls(f)
         cg = None if g is None else _Calls(g, "g")
         half = budget is not None and g is not None and method != "sampling" and not isinstance(budget, bool) and \
@@ -1211,8 +1257,20 @@ class ErrorStructure:
             if tuple(kinks):
                 raise InputError("kinks do not enter the sampled energy")
             z = self.sample(N, seed=seed)[0]
+
+            def end_term(e):
+                """½ c f′ g′ at the end e (calls not counted), or None (internal, G58)."""
+                try:
+                    with np.errstate(all="ignore"):
+                        f1 = _jet(_uncounted(cf), e, sides=False)[1]
+                        g1 = f1 if cg is None else _jet(_uncounted(cg), e, sides=False)[1]
+                        t = 0.5 * float(np.asarray(self._c(np.array([float(e)])), dtype=float).ravel()[0]) * f1 * g1
+                except Exception:  # noqa: BLE001 — not computable at the end: the tail is reported
+                    return None
+                return t if math.isfinite(t) else None
+
             return _sampled_energy(lambda X, n: [_jets(cf, X[0])[1]] + ([] if cg is None else [_jets(cg, X[0])[1]]),
-                                   [self._c], z[None, :], N, cf, cg, (self._law.low, self._law.high))
+                                   [self._c], z[None, :], N, cf, cg, (self._law.low, self._law.high), end_term)
         ks = self._kinks(kinks)
         xn, wn, xh, wh, method, bad = self._rules(nodes, ks)
         probes = 0 if self._null else 4 * len(ks) * (1 if cg is None else 2)   # the values on both sides of each kink
@@ -1263,7 +1321,7 @@ class ErrorStructure:
             return "not regular", 0.0, 0.0, why
         pc = None if self._pc_ends[k] is None else self._w * self._pc_ends[k]
         try:
-            _, d1, _ = _jet(f, e)
+            _, d1, _ = _jet(f, e, sides=False)
         except _UNDEFINED:
             d1 = None
         if d1 is not None and pc is not None:
@@ -1998,9 +2056,10 @@ class ErrorStructure:
         p > 0 and c ≥ 0 are checked at the nodes of the rule (not a proof; a node where the density underflows is
         dropped). A finite end e is classed by the exponent α of p c ~ K·dist^α, estimated at 2⁻²⁰ and 2⁻⁴⁰ of the
         width: α ≥ 1.5, not regular; otherwise treated as regular (then the flux condition is checked, which refutes
-        no function of the domain). For 1 ≤ α < 1.5, ∫ dx/(p c) = ∞ near e: the end is not regular in Feller's sense,
-        and the label of ``regular_ends`` says so; the flux condition imposed there holds for every function of the
-        domain, so the classing changes no result.
+        no function of the domain). For 1 ≤ α < 1.5 (estimated), and p c without a positive limit at e, ∫ dx/(p c) = ∞
+        near e if p c ~ K·dist^α holds: the end is then not regular in Feller's sense, and the label of
+        ``regular_ends`` says "probably not regular"; the flux condition imposed there holds for every function of the
+        domain of the generator, so the classing changes no result.
         ``closable`` is declared (Hamza's criterion needs p and c continuous, which a
         callable does not show); ``coordinates_in_domain`` is the status of :meth:`domain` for I.
 
@@ -2208,11 +2267,13 @@ def _heavy_end(vals, z, ends):
     """The finite end at which the terms of a sampled energy have a heavy tail (G58), or None (internal).
 
     With N ≥ 400 draws and k = ⌊√N⌋, Hill's estimator α̂ of the tail exponent of |terms| on the k largest; a heavy
-    tail is α̂ < 1.5 (an infinite energy gives α̂ ≈ 1 ± 1/√k) AND the k draws of the largest terms all lie in the decile
-    of draws nearest to one finite end e. A term in dist^(−β) near an end where the law has a finite positive density
-    has a tail exponent 1/β: infinite energy for β ≥ 1. The terms of a polynomial under a law with an infinite end
-    also have a small α̂ at this depth, but they come from that infinite end: they are not reported (nor is an
-    infinite energy coming from an infinite end: a written limit)."""
+    tail is α̂ < 1.5 AND the k draws of the largest terms all lie in the decile of draws nearest to one finite end e
+    (the caller then asks whether the term at e itself is finite: bounded terms are not reported). A term in
+    dist^(−β) near an end where the density behaves as dist^a (a > −1) has the tail exponent (a + 1)/β: an infinite
+    energy for (a + 1)/β ≤ 1, an infinite variance for (a + 1)/β ≤ 2 (the chord of Bertrand: a = 0, β = 1, α̂ ≈ 1;
+    an estimate, not a proof of either). The terms of a polynomial under a law with an infinite end also have a small
+    α̂ at this depth, but they come from that infinite end: they are not reported (nor is an infinite energy coming
+    from an infinite end, nor from two finite ends at once: written limits)."""
     N = vals.size
     if N < 400:
         return None
@@ -2236,9 +2297,12 @@ def _heavy_end(vals, z, ends):
     return None
 
 
-def _sampled_energy(derivs, coefs, Z, N, cf, cg, ends=None):
+def _sampled_energy(derivs, coefs, Z, N, cf, cg, ends=None, end_term=None):
     """½ Σ cₙ ∂ₙf ∂ₙg averaged over the draws Z (d, N) (internal): derivs(X) gives [∂f per coordinate] (+ ∂g).
-    ``ends`` (dimension 1): the ends of the law, for the warning of a heavy tail at a finite end (G58)."""
+    ``ends`` (dimension 1): the ends of the law, for the warning of a heavy tail at a finite end (G58); ``end_term(e)``:
+    the term ½ c f′ g′ at the end e itself, or None when it is not finite or not computable. A finite term at e means
+    bounded terms near e (f′ and c continuous up to e): the tail seen at the depth of the sample is then not heavy, and
+    nothing is said."""
     d = Z.shape[0]
     vals = np.zeros(N)
     for n in range(d):
@@ -2253,13 +2317,15 @@ def _sampled_energy(derivs, coefs, Z, N, cf, cg, ends=None):
     se = math.sqrt(max(_fsum((vals - m) ** 2) / (N - 1), 0.0) / N)
     message = "an estimate from draws, with its standard error: not a check"
     e = None if ends is None or d != 1 else _heavy_end(vals, Z[0], ends)
+    if e is not None and end_term is not None and end_term(e) is not None:
+        e = None                                   # a finite term at the end: bounded terms there, not a heavy tail
     if e is not None:
-        message += (f"; heavy tail at the end {e!r}: the standard error assumes a finite variance, and the energy "
-                    "itself may be infinite")
-        warnings.warn(f"energy by sampling: the terms have a heavy tail at the end {e!r} (tail exponent below 1.5, "
-                      "largest terms all near that end); the standard error assumes a finite variance and does not "
-                      "hold, and the energy may be infinite (the quadrature gives its status)", StructureWarning,
-                      stacklevel=3)
+        message += (f"; heavy tail at the end {e!r} of the law sampled: the standard error assumes a finite variance, "
+                    "and the energy itself may be infinite")
+        warnings.warn(f"energy by sampling: the terms seem to have a heavy tail at the end {e!r} of the law sampled "
+                      "(estimated tail exponent below 1.5, largest terms all near that end, the term at the end itself "
+                      "not finite); the standard error, which assumes a finite variance, is probably not reliable, and "
+                      "the energy may be infinite (the quadrature gives its status)", StructureWarning, stacklevel=3)
     return Integral(float(m), float(se), f"sampling, {N} draws", cf.n + (cg.n if cg else 0), "sampled", message)
 
 
@@ -2741,8 +2807,9 @@ def _outer_nodes(xn, xh):
 def _classify_ends(law, coef):
     """(regular, limits of p c, details) at the two ends (internal): an infinite end is not regular; a finite end e
     is classed by the exponent α of p c ~ K·dist^α, estimated at 2⁻²⁰ and 2⁻⁴⁰ of the width (α ≥ 1.5: not regular;
-    otherwise treated as regular; for 1 ≤ α < 1.5 the label says that ∫ dx/(p c) = ∞ near e, where the flux condition
-    imposed holds for every function of the domain). The limit of p c is its value at e when p and c are finite
+    otherwise treated as regular; for 1 ≤ α < 1.5, unless p c has a positive limit at e, the label says "probably not
+    regular": ∫ dx/(p c) = ∞ near e if the estimate holds, and the flux condition imposed holds for every function of
+    the domain of the generator). The limit of p c is its value at e when p and c are finite
     there, 0 when α ≥ 0.1 and p c decreases towards e, unknown (None) otherwise."""
     regular, pcs, details = [], [], []
     width = law.high - law.low
@@ -2782,9 +2849,12 @@ def _classify_ends(law, coef):
         pcs.append(pc)
         if not reg:
             label = "not regular"
-        elif alpha >= 1.0 - 1e-6:   # ∫ dx/(p c) = ∞ near e: the class is unchanged, the label says so (G58)
-            label = ("not regular (∫ dx/(p c) = ∞ near this end), treated here as regular: the flux condition "
-                     "p·c·f′ → 0 is imposed, which every function of the domain satisfies at such an end")
+        elif alpha >= 1.0 - 1e-6 and not (pc is not None and pc > 0.0):
+            # by the probes ∫ dx/(p c) = ∞ near e (unless p c has a positive limit there): the class is unchanged, the
+            # label says so, as an estimate (G58)
+            label = ("probably not regular (by the probes p·c ~ K·dist^α with α ≥ 1, so ∫ dx/(p c) = ∞ near this "
+                     "end), treated here as regular: the flux condition p·c·f′ → 0 is imposed, which every function of "
+                     "the domain of the generator satisfies at such an end")
         else:
             label = "treated as regular"
         details.append(f"{e!r}: α ≈ {alpha:.3g}, " + label + ("" if pc is None else f", p·c → {pc:.6g}"))
@@ -3085,6 +3155,9 @@ def _jacobian(phi, x, d, what="the map"):
         Y = _as_tuple(phi(*xs), d, what)
     except _UNDEFINED as exc:
         raise TransportError(f"{what} is not differentiable at {tuple(x)!r}: {exc}") from exc
+    if m._tie_met:                                  # the sides of each output, as a function of d numbers
+        for i in range(d):
+            _tie_sides(m, lambda *t, i=i: _as_tuple(phi(*t), d, what)[i], x, what)
     J = np.zeros((d, d))
     for i, q in enumerate(Y):
         if isinstance(q, Quantity):
@@ -4101,7 +4174,9 @@ def _grad(f, x, name="f"):
     d = len(x)
     m = _jet_model(1)
     xs = m._from_factor(np.array(x, dtype=float), np.eye(d), None)
-    return _val_grad(f(*xs), m, m._grp_sources[0], name)
+    F = f(*xs)
+    _tie_sides(m, f, x, "the function" if name == "f" else name)
+    return _val_grad(F, m, m._grp_sources[0], name)
 
 
 def _schur_cut(M, i, others):
@@ -4266,6 +4341,11 @@ class _BoxDensityStructure(ErrorStructure):
             for j in range(d):
                 cij, gij = _val_grad(row[j], m, ids, "gamma")
                 a[j] += 0.5 * (gij[i] + cij * gl[i])
+        if m._tie_met:                              # the density and each entry of Γ, as functions of d numbers
+            _tie_sides(m, self._q, x, "the density")
+            for i in range(d):
+                for j in range(d):
+                    _tie_sides(m, lambda *t, i=i, j=j: _seq(_seq(self._gam(*t))[i])[j], x, "the coefficient Γ")
         if not np.all(np.isfinite(a)):
             raise NonFiniteError(f"the drift is not finite at {x!r}")
         return self._wt * a

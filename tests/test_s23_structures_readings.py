@@ -3,6 +3,7 @@ whose terms have a heavy tail at a finite end (an infinite energy). No value cha
 version 0.3.0 (statuses and the classification of the ends exactly; the estimates by sampling to 1e-12 relative, since
 their last bits depend on the version of NumPy)."""
 
+import math
 import warnings
 
 import numpy as np
@@ -38,15 +39,16 @@ def test_end_with_alpha_one_is_labelled_not_regular_and_classed_as_in_030():
     assert a.status == "checked"
     assert S._regular == (True, True)                                   # unchanged: the flux condition stays imposed
     low, high = a.detail.split("; ")
-    assert low.startswith("0.0: α ≈ 1, not regular (∫ dx/(p c) = ∞ near this end), treated here as regular")
-    assert "every function of the domain satisfies" in low
+    assert low.startswith("0.0: α ≈ 1, probably not regular (by the probes p·c ~ K·dist^α with α ≥ 1, so "
+                          "∫ dx/(p c) = ∞ near this end), treated here as regular")
+    assert "every function of the domain of the generator satisfies" in low
     assert high == "1.0: α ≈ -6.88e-08, treated as regular, p·c → 1"     # α < 1: the label of 0.3.0
 
 
 @pytest.mark.parametrize("n, regular, label", [
     (1.5, (True, True), "α ≈ 0.5, treated as regular, p·c → 0"),
-    (2.0, (True, True), "α ≈ 1, not regular (∫ dx/(p c) = ∞ near this end), treated here as regular"),
-    (2.25, (True, True), "α ≈ 1.25, not regular (∫ dx/(p c) = ∞ near this end), treated here as regular"),
+    (2.0, (True, True), "α ≈ 1, probably not regular (by the probes"),
+    (2.25, (True, True), "α ≈ 1.25, probably not regular (by the probes"),
     (2.5, (False, False), "α ≈ 1.5, not regular, p·c → 0"),
 ])
 def test_polar_end_labels(n, regular, label):
@@ -54,6 +56,19 @@ def test_polar_end_labels(n, regular, label):
                                        support=(0.0, 2.0))
     assert S._regular == regular
     assert S.assumptions["regular_ends"].detail.startswith("0.0: " + label)
+
+
+@pytest.mark.parametrize("gamma, label", [
+    (lambda x: (x + 1e-14) ** 1.25, "0.0: α ≈ 1.25, treated as regular, p·c → 3.16228e-18"),
+    (lambda x: x**0.9999995, "0.0: α ≈ 1, probably not regular (by the probes"),
+])
+def test_ends_with_a_positive_limit_or_a_convergent_integral_are_not_said_divergent(gamma, label):
+    """c = (x + 1e-14)^1.25: the probes give α ≈ 1.25, but p c has a positive limit at 0, so ∫ dx/(p c) < ∞: the label
+    of 0.3.0. c = x^0.9999995: ∫ dx/(p c) = 1/(1 − α) ≈ 2·10⁶ is finite; the probes give α ≈ 1 within their tolerance,
+    so the label says "probably", never a divergence as a fact. The classing is that of 0.3.0."""
+    S = st.ErrorStructure.from_density(lambda x: 1 + 0 * x, gamma, support=(0.0, 1.0))
+    assert S._regular == (True, True)
+    assert S.assumptions["regular_ends"].detail.split("; ")[0].startswith(label)
 
 
 def test_layer3_checks_its_ties_itself_without_the_tie_warning():
@@ -67,6 +82,35 @@ def test_layer3_checks_its_ties_itself_without_the_tie_warning():
     OU = st.ornstein_uhlenbeck()
     assert _silent(lambda: OU.gamma(plateau, at=1.0)) == 0.0
     assert _silent(lambda: OU.local_bias(plateau, at=1.0)) == 0.0
+    # the same plateau as a coefficient (Γ = 1 + plateau, density 1 on ]0, 2[): its two sides agree, no warning
+    S = st.ErrorStructure.from_density(lambda x: 1 + 0 * x, lambda x: 1 + plateau(x), support=(0.0, 2.0))
+    assert _silent(lambda: float(S.drift(at=1.0)[0])) == 0.0
+
+
+@pytest.mark.parametrize("gamma, ref", [(lambda x: max(x, 0.5), 0.5), (lambda x: max(0.5, x), 0.0)])
+def test_a_coefficient_with_a_corner_at_the_point_warns_with_the_values_of_030(gamma, ref):
+    """The coefficients of layer 3 (here Γ = max(x, 1/2), density 1 on ]0, 1[) are not refused at a tie, as the function
+    f is: the drift a = ½ c′ reads the branch the floats select (½ or 0 depending only on how max is written). At a
+    corner whose two sides differ, the TieWarning of layer 1 is given (G55); the values are those of 0.3.0."""
+    with pytest.warns(ec.TieWarning, match="the coefficient Γ decides a branch at a tie at 0.5"):
+        S = st.ErrorStructure.from_density(lambda x: 1 + 0 * x, gamma, support=(0.0, 1.0))   # a node of a rule at 0.5
+    with pytest.warns(ec.TieWarning, match="layer 3"):
+        assert float(S.drift(at=0.5)[0]) == ref
+    with pytest.warns(ec.TieWarning, match="layer 3"):
+        assert S.local_bias(lambda x: x, at=0.5) == ref
+    assert _silent(lambda: float(S.drift(at=0.25)[0])) == 0.0              # away from the corner: silent
+
+
+def test_a_tie_that_the_check_cannot_follow_keeps_the_tie_warning():
+    """max(sin x, 0) at 0 through wrap(math.sin): the check of the two sides cannot run math.sin on its jets, so it
+    cannot show the branch harmless; the engine met a tie: TieWarning (values of 0.3.0)."""
+    sinus = ec.wrap(math.sin, gradient=lambda t: [math.cos(t)], hessian=lambda t: [[-math.sin(t)]])
+    OU = st.ornstein_uhlenbeck()
+    with pytest.warns(ec.TieWarning, match="cannot follow"):
+        assert OU.gamma(lambda x: max(sinus(x), 0.0), at=0.0) == 1.0
+    with pytest.warns(ec.TieWarning, match="cannot follow"):
+        assert OU.local_bias(lambda x: min(sinus(x), 0.0), at=0.0) == 0.0
+    _silent(lambda: OU.gamma(lambda x: max(sinus(x), 0.0), at=0.5))          # no tie: silent
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -85,7 +129,28 @@ def test_infinite_energy_by_sampling_warns_and_keeps_the_values_of_030(method, s
     assert (r.value, r.error) == pytest.approx(ref, rel=1e-12)
     assert (r.status, r.method, r.evaluations) == ("sampled", "sampling, 10000 draws", 10000)
     assert r.message.startswith("an estimate from draws, with its standard error: not a check; "
-                                "heavy tail at the end 1.0")
+                                "heavy tail at the end 1.0 of the law sampled")
+
+
+@pytest.mark.parametrize("shift, ref", [(0.1, 15.768878414011168), (0.01, 1394.2276374326746)])
+def test_bounded_terms_near_a_finite_end_are_silent(shift, ref):
+    """Density 2x on ]0, 1[, Γ = 1, f = −1/(x + δ): the terms 1/(2(x + δ)⁴) are bounded (finite energy and variance),
+    though the largest come from near 0 with a small estimated exponent: the term at the end is finite, nothing is
+    said. The square root at 0 (an infinite variance of the terms, finite energy) is reported."""
+    S = st.ErrorStructure.from_density(lambda x: 2 * x, lambda x: 1 + 0 * x, support=(0.0, 1.0))
+    r = _silent(lambda: S.energy(lambda x: -1 / (x + shift), method="sampling", seed=1))
+    assert r.value == pytest.approx(ref, rel=1e-12) and r.status == "sampled"
+    assert r.evaluations == 10000                                        # the term at the end is not counted
+    U = st.uniform(0.0, 1.0, gamma=1.0)
+    with pytest.warns(ec.StructureWarning, match="heavy tail at the end 0.0"):
+        U.energy(lambda x: x**0.6, method="sampling", seed=1)
+
+
+def test_the_end_of_an_image_is_named_in_the_law_sampled():
+    """The energy of an image is computed in its source: the end named is that of the law sampled."""
+    T = st.uniform(0.0, 1.0, gamma=1.0).image(lambda x: x + 10, inverse=lambda y: y - 10)
+    with pytest.warns(ec.StructureWarning, match="end 1.0 of the law sampled"):
+        T.energy(lambda y: ec.sqrt(11 - y), method="sampling", seed=1)
 
 
 def test_quadrature_and_finite_energies_by_sampling_are_silent():
@@ -103,3 +168,14 @@ def test_quadrature_and_finite_energies_by_sampling_are_silent():
         assert (r.value, r.error) == pytest.approx(ref, rel=1e-12) and r.status == "sampled"
     _silent(lambda: OU.energy(lambda x: x**4, method="sampling", seed=3))
     _silent(lambda: S.energy(chord, method="sampling", budget=399, seed=0))    # too few draws: no diagnostic
+
+
+def test_an_infinite_energy_from_an_infinite_end_is_a_written_limit():
+    """½ E[(x/2)² exp(x²/2)] = ∞ under the normal law, from its infinite ends: the sampling gives a finite estimate with
+    no warning (a written limit, GUARANTEES "What is not guaranteed"); the quadrature says "not established"."""
+    OU = st.ornstein_uhlenbeck()
+    f = lambda x: ec.exp(x * x / 4)  # noqa: E731
+    r = _silent(lambda: OU.energy(f, method="sampling", seed=0))
+    assert r.status == "sampled" and 1.0 < r.value < 4.0 and "heavy tail" not in r.message
+    assert OU.energy(f).status == "not established"
+    assert "exp(x²/4)" in st.ErrorStructure.energy.__doc__

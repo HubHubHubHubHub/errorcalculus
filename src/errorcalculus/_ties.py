@@ -580,15 +580,16 @@ def _run(f, x, s, track=True):
     return out, r.tied
 
 
-def check(f, x, order) -> None:
+def check(f, x, order) -> bool:
     """Refuses the point x (a tuple of d floats) when f, run on jets, decides a branch there at a tie and the two sides
-    do not agree up to ``order`` (1 or 2): :class:`~errorcalculus.NonDifferentiableError` (internal)."""
+    do not agree up to ``order`` (1 or 2): :class:`~errorcalculus.NonDifferentiableError` (internal). Returns True when
+    f was followed on these jets (no tie, or two sides that agree), False when it could not be (no check made)."""
     if not callable(f):
-        return
+        return False
     try:
         _, tied = _run(f, x, 1.0, track=False)          # the common path: no tie met, no bound computed
         if not tied:
-            return
+            return True
         plus, _ = _run(f, x, 1.0)
         minus, _ = _run(f, x, -1.0)
     except _Undecided:
@@ -597,7 +598,7 @@ def check(f, x, order) -> None:
     except NonDifferentiableError:
         raise
     except Exception:  # noqa: BLE001 — not written for these jets, or an operation not followed: no check here
-        return
+        return False
     attrs = [("x", 0, "value"), ("g", 1, "first derivative")] + ([("h", 2, "second derivative")] if order >= 2 else [])
 
     def differs(runs):
@@ -650,6 +651,7 @@ def check(f, x, order) -> None:
     found = differs((plus, minus, point))
     if found is not None:
         refuse(found, "at the point and beside it (a branch reserved to the point, as x if x != 0 else 0.0)")
+    return True
 
 
 def _pt(x):

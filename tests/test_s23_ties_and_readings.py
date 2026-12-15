@@ -104,6 +104,33 @@ def test_comparisons_without_a_tie_or_with_equal_errors_are_silent():
         _silent(lambda: x < m2.input(1.0, std=1.0))
 
 
+def test_the_tie_check_never_refuses_a_comparison_of_030():
+    """The errors are read at the tied pairs only, without arithmetic: no certified rule, no overflow of another
+    pair."""
+    m = ec.Model(order=1, certified=True)
+    X = m.input_array([float(2**53), 1.0], std=0.0)
+    assert _silent(lambda: X < np.array([2**53 + 1, 2], dtype=np.int64)).tolist() == [False, True]
+    Y = m.input_array([1.0, 2.0], std=0.0)
+    assert _silent(lambda: Y <= [1.0, np.inf]).tolist() == [True, True]
+    Z = ec.Model(order=1).input_array([1.0, 1e308], std=0.0)          # exact constants; the other pair overflows
+    assert _silent(lambda: Z <= np.array([1.0, -1e308])).tolist() == [True, False]
+
+
+def test_an_object_array_of_numbers_at_a_tie_warns():
+    X = ec.Model(order=1).input_array([1.0, 2.0], std=1.0)
+    with pytest.warns(ec.TieWarning):
+        assert (X <= np.array([1.0, 3.0], dtype=object)).tolist() == [True, True]
+    with pytest.warns(ec.TieWarning):
+        X[0] >= np.array([1.0, 0.0], dtype=object)
+
+
+def test_the_tie_text_states_its_hypotheses():
+    _, x, y = _pair()
+    with pytest.warns(ec.TieWarning, match="can have a bias of order ε") as rec:
+        max(x, y)
+    assert "independent centred Gaussian errors" in str(rec[0].message)
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # G56: a corner of a wrapped function without its gradient
 # ---------------------------------------------------------------------------------------------------------------------
@@ -150,6 +177,18 @@ def test_smooth_wrapped_functions_are_silent(func, at, order):
     _silent(lambda: ec.wrap(func)(*xs))
 
 
+def test_a_bend_sharper_than_the_step_is_reported_as_such():
+    """√(t² + δ²) with δ = 1e-12, far below the step (≈ 6e-6): at the steps it looks like abs at 0; the text says it
+    may be a corner or a bend the step does not resolve (the evaluations cannot tell them apart)."""
+    t = ec.Model(order=1).input(0.0, std=0.1)
+    with pytest.warns(ec.NumericalDerivativeWarning, match="bends on a scale smaller than the step") as rec:
+        W = ec.wrap(lambda a: math.sqrt(a * a + 1e-24))(t)
+    assert "not differentiable there" not in str(rec[0].message)
+    assert W.gamma == 0.0
+    W2 = _silent(lambda: ec.wrap(lambda a: math.sqrt(a * a + 1e-24), step=1e-14)(t))   # a step that resolves it
+    assert W2.gamma == 0.0
+
+
 def test_supplied_gradient_is_not_checked():
     m = ec.Model(order=1)
     t = m.input(1.0, std=0.1, name="t")
@@ -169,7 +208,7 @@ def test_supplied_gradient_is_not_checked():
 def test_summary_at_a_critical_point_warns_and_keeps_the_values_of_030(func, at, std, ref):
     m = ec.Model(order=2)
     q = func(m.input(at, std=std, bias=0.0, name="x"))
-    with pytest.warns(ec.DegenerateFirstOrderWarning, match="second-order spread"):
+    with pytest.warns(ec.DegenerateFirstOrderWarning, match="a lower bound of the standard deviation"):
         S = q.summary()
     assert (S.value, S.std, S.bias, S.corrected_value) == ref
     assert (q.gamma, q.bias) == (ref[1], ref[2])
@@ -226,6 +265,32 @@ def test_summary_silent_cases():
     # a saddle, xy at (0, 0): Γ = 0 and A = 0 (a written limit)
     mc = ec.Model(order=2)
     _silent(lambda: (mc.input(0.0, std=1.0, bias=0.0) * mc.input(0.0, std=1.0, bias=0.0)).summary())
+
+
+@pytest.mark.parametrize("bb", [False, True])
+def test_many_small_errors_are_silent_and_underflows_do_not_hide_a_critical_point(bb):
+    """Σ xᵢ² over 300 inputs of value 1 and std 0.1: Γ = 12, A = 3; the second-order term omitted has the variance 0.06
+    (Gaussian errors): silent (n = 300 sources in the bound). x² at 0 with std 1e-100: Γ = 0, A = 1e-200, whose square
+    underflows: the critical point is still reported (no square is formed)."""
+    m = ec.Model(order=2, bias_breakdown=bb)
+    X = m.input_array(np.ones(300), std=0.1, bias=0.0)
+    q = np.sum(X * X)
+    S = _silent(lambda: q.summary())
+    assert (S.variance, S.bias) == (12.000000000000002, 3.000000000000001)
+    m1 = ec.Model(order=2, bias_breakdown=bb)
+    x = m1.input(0.0, std=1e-100, bias=0.0)
+    with pytest.warns(ec.DegenerateFirstOrderWarning):
+        S1 = (x * x).summary()
+    assert (S1.std, S1.bias) == (0.0, 1e-200)
+
+
+def test_curvature_terms_are_scaled_before_their_sum():
+    """Two terms z² + b, std(z) = 1e154 and bias(b) = −1e308: A = 0 and Γ = 0 at z = 0; at scale 1e-300 the curvature
+    part is 2e8 while the unscaled sum of the curvature terms overflows: reported."""
+    m = ec.Model(order=2, bias_breakdown=True)
+    q = sum(m.input(0.0, std=1e154, bias=0.0) ** 2 + m.input(0.0, std=0.0, bias=-1e308) for _ in range(2))
+    with pytest.warns(ec.DegenerateFirstOrderWarning):
+        q.summary(scale=1e-300)
 
 
 def test_constrained_optimum_is_silent():

@@ -3,32 +3,39 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
-## Unreleased
+## 0.3.1 — 2026-12-15
 
 Warnings and readings found by the review of 0.3.0. No numerical result changes: values, sharps, biases, standard
-errors, statuses and classings are those of 0.3.0, bit for bit; only warnings, messages and labels are added.
+errors, statuses and classings are those of 0.3.0, bit for bit; only warnings, messages and labels are added, and
+`wrap(..., strict=True)` now refuses a corner within the step.
 
 ### Added
 
 - `TieWarning` (a `UserWarning`, at the root of the package): an ordering comparison (`<`, `<=`, `>`, `>=`, hence
   `max`, `min`, `sorted`) of two operands of equal value whose errors differ. The branch it selects keeps the error
-  of one operand, which is not the error of the result at a tie (`max(x, y)` at x = y has a bias of order ε). The
-  comparison itself is unchanged. Not given inside layer 3, which checks the two sides of an interface itself (G55).
-- `DegenerateFirstOrderWarning` (a `UserWarning`, at the root): `summary` at order 2 when the first-order variance s·Γ
-  is below the second-order variance 2 (s·A)² of the curvature that it leaves out (a critical point, or an error that
-  is not small against the curvature) (G57).
+  of one operand, which need not be the error of the result at a tie (`max(x, y)` at x = y can have a bias of order
+  ε). The comparison itself is unchanged, and the check, made at the tied pairs only, never refuses it. In layer 3,
+  which refuses the point of a corner of the function itself, a tie is compared on its two sides: the warning is
+  given where they differ (a coefficient Γ or a density, the map of an image, a node of a rule) or where the check
+  cannot follow the function (G55).
+- `DegenerateFirstOrderWarning` (a `UserWarning`, at the root): `summary` at order 2 when the first-order standard
+  deviation is below √(2/n)·|s·A_c|, a lower bound of the standard deviation of the second-order term it leaves out
+  for Gaussian input errors (A_c the curvature part of the bias, n the number of error sources): a critical point,
+  or an error that is not small against the curvature (G57).
 - `wrap` without the gradient, with `check` or `strict`: a corner of the function within the step (`max(x, y)` at
-  x = y, `abs` at 0) gives a `NumericalDerivativeWarning`, or a `NumericalDerivativeError` with `strict=True`, from
-  the evaluations already made (G56).
+  x = y, `abs` at 0), or a bend sharper than the step, gives a `NumericalDerivativeWarning`, or a
+  `NumericalDerivativeError` with `strict=True`, from the evaluations already made (G56).
 - `np.ndim`, `np.shape` and `np.size` (with `axis=None` or an integer axis) on a `QuantityArray`.
-- `structures`: an energy by sampling in dimension 1 whose terms have a heavy tail at a finite end of the support
-  (an infinite energy, such as the length of a random chord of the circle) gives a `StructureWarning`, and its
-  `message` says so; its value, standard error and status are unchanged (G58).
+- `structures`: an energy by sampling in dimension 1 whose terms seem to have a heavy tail at a finite end of the
+  support, where the term itself is not finite (an infinite energy, such as the length of a random chord of the
+  circle), gives a `StructureWarning`, and its `message` says so; its value, standard error and status are unchanged
+  (G58). A heavy tail at an infinite end is not diagnosed (see the docstring of `energy`).
 
 ### Changed
 
-- `structures`: the detail of the assumption `regular_ends` says "not regular (∫ dx/(p c) = ∞ near this end),
-  treated here as regular" at an end of exponent 1 ≤ α < 1.5; the classing is unchanged (G58).
+- `structures`: the detail of the assumption `regular_ends` says "probably not regular (by the probes p·c ~
+  K·dist^α with α ≥ 1, so ∫ dx/(p c) = ∞ near this end), treated here as regular" at an end of estimated exponent
+  1 ≤ α < 1.5 where p c has no positive limit; the classing is unchanged (G58).
 - The docstring of `wrap` and the guarantees state that the derivatives given (`gradient`, `hessian`) are trusted,
   never compared with `func`: `check` and `strict` concern the numerical derivatives only.
 
