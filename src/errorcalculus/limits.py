@@ -409,13 +409,18 @@ class Law:
         """The rule of the law for a computation of the package: :meth:`nodes` as it resolves when a subclass or the
         instance redefines it (its result is unchanged; it may warn), otherwise the rule without the check of a
         coarse rule, which a computation that takes a rule of its own choice does not report (internal)."""
-        if self._native():
+        bound = self.nodes                                # resolved once: a property is read once per rule taken
+        if self._is_native(bound):
             return self._nodes(n)
-        return self.nodes(n)
+        return bound(n)
 
     def _native(self) -> bool:
         """Whether :meth:`nodes` resolves to the method of this class bound to this very law (internal)."""
-        bound = self.nodes
+        return self._is_native(self.nodes)
+
+    def _is_native(self, bound) -> bool:
+        """Whether ``bound``, the resolved :meth:`nodes`, is the method of this class bound to this very law
+        (internal)."""
         return type(bound) is types.MethodType and bound.__func__ is Law.nodes and bound.__self__ is self
 
     def _coarse(self, n, resolved=False):
@@ -3709,18 +3714,20 @@ def _finite_form_impl(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto"
         # points, where the increments of the coupling do not reach (G60)
         blind = not np.any(u) and all(float(np.max(b)) > float(np.min(b)) for b in base.values())
         # the exact lower bound ℰ_τ[f] ≥ (1 − e^{−τ/2}) Var f / τ (each Hermite chaos q ≥ 1 contributes
-        # (1 − e^{−qτ/2}) c_q²/τ), Var f on the same rule, with its rounding (G60); g given: no bound
+        # (1 − e^{−qτ/2}) c_q²/τ), Var f on the same rule, with its rounding (G60); g given: no bound. Everything is
+        # kept at the scale of f scaled to 1 (bound, rounding, and the value divided by s²): no square overflows,
+        # whatever the amplitude of f; a function constant at the nodes has no bound
         low = None
         if plan.W is not None and g is None:
             ph = base["phi"]
             s = float(np.max(np.abs(ph))) if ph.size else 0.0
-            if 0.0 < s < math.inf:                        # scaled to 1: no square overflows (a constant: Var f = 0)
+            if 0.0 < s < math.inf and float(np.max(ph)) > float(np.min(ph)):
                 q = ph / s
                 m_ = float(np.sum(plan.W * q))
-                var = float(np.sum(plan.W * (q - m_) ** 2)) * s * s
+                var = float(np.sum(plan.W * (q - m_) ** 2))
                 c = -math.expm1(-0.5 * t) / t
                 if math.isfinite(var) and math.isfinite(c) and var > 0.0:
-                    low = (c * var, c * 8.0 * _U * float(np.sum(plan.W * q * q)) * s * s)
+                    low = (c * var, c * 8.0 * _U * float(np.sum(plan.W * q * q)), s)
         return v, mean_(rac["en"]) / t, mean_(rac["en1"]) / t, lost, se, blind, low
 
     def rounding(v, rnd1, lost):
@@ -3759,10 +3766,13 @@ def _finite_form_impl(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto"
                         f"{who} not constant on them: the function changes between the nodes, where the increments of "
                         f"the coupling (σ√(1 − e^(−τ)) = {reach:.3g}) do not reach it (a jump, or a layer thinner "
                         "than the nodes), and the value 0 is not established; use method='sampling'")
-        elif low is not None and not lost and low[0] - val > _FINITE_CHECK * low[0] + 4.0 * (rnd + low[1]):
+        elif low is not None and not lost and low[0] - val / low[2] / low[2] > (
+                _FINITE_CHECK * low[0] + 4.0 * (rnd / low[2] / low[2] + low[1])):
             reach = float(np.max(np.atleast_1d(np.asarray(std, dtype=float)))) * math.sqrt(-math.expm1(-t))
+            bound = low[0] * low[2] * low[2]
+            shown = f"{bound:.6g}" if math.isfinite(bound) else f"{low[0] * low[2]:.6g} × {low[2]:.6g}"
             msgs.append(f"finite_form: the value {val:.6g} is below the exact lower bound (1 − e^(−τ/2)) Var f / τ = "
-                        f"{low[0]:.6g} (Var f on the same nodes): the quadrature does not resolve the changes of f at "
+                        f"{shown} (Var f on the same nodes): the quadrature does not resolve the changes of f at "
                         f"the scale of the increments of the coupling (σ√(1 − e^(−τ)) = {reach:.3g}); use "
                         "method='sampling'")
         if n < _MIN_CHECKED_NODES:
