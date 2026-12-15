@@ -3,7 +3,7 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
-## 0.3.1 — 2026-12-15
+## 0.3.1 — 2026-12-16
 
 Warnings and readings found by the review of 0.3.0. No numerical result changes: values, sharps, biases, standard
 errors and classings are those of 0.3.0, bit for bit; warnings, messages and labels are added, `wrap(...,
