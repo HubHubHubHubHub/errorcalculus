@@ -131,9 +131,6 @@ def test_readings_report_a_tie_through_products_images_operators_and_germs(gamma
     assert _ties(lambda: P.drift(at=(0.5, 0.25)))[1] > 0
     assert _ties(lambda: P.local_bias(lambda x, y: x, at=(0.5, 0.25)))[1] > 0
     assert _ties(lambda: S.germ(extend=True).perturb(0.5, 0.0, 0.1))[1] > 0
-    phi = (lambda x: 2 + x + max(x, 0.0)) if gamma(0.0) == 0.5 else (lambda x: 2 + x + max(0.0, x))
-    image = st.ornstein_uhlenbeck().image(phi, inverse=lambda y: (y - 2) / 2 if y > 2 else y - 2)
-    assert _ties(lambda: image.diffusion(at=2.0))[1] > 0
     B = st.ErrorStructure.from_density(lambda x, y: 1 + 0 * x + 0 * y,
                                        lambda x, y: [[x * (1 - x) * gamma(x), 0 * x], [0 * y, y * (1 - y)]],
                                        support=((0, 1), (0, 1)), assume=("reflecting_closure", "coordinates_in_domain"))
@@ -145,6 +142,48 @@ def test_readings_report_a_tie_through_products_images_operators_and_germs(gamma
     U = st.uniform(-1.0, 1.0, gamma=1.0)
     h = lambda t: t ** 5 + (0.00016 if t > 0 else 0.0)                                     # noqa: E731
     assert _ties(lambda: U.gamma(lambda x: x + U.energy(h, nodes=12).value, at=0.0)) == (1.0, 0)
+
+
+@pytest.mark.parametrize("phi, diffusion", [(lambda x: 2 + x + max(x, 0.0), 4.0), (lambda x: 2 + x + max(0.0, x), 1.0)])
+def test_a_translated_image_reports_the_corner_of_its_map(phi, diffusion):
+    image = st.ornstein_uhlenbeck().image(phi, inverse=lambda y: (y - 2) / 2 if y > 2 else y - 2)
+    d, n = _ties(lambda: image.diffusion(at=2.0))
+    assert n > 0 and float(np.ravel(d)[0]) == diffusion
+
+
+def test_checks_searches_and_forms_do_not_report_the_ties_of_their_nodes():
+    """A smooth function written with a branch (sin through wrap, compared with 0) under the checks of a box (bias at a
+    regular point: the checks of the side x = 0 meet the tie), an evaluation of a form (also inside a reading), and the
+    search of hamza_report: silent, the values and the counts of evaluations of 0.3.0. A reading of the operator of a
+    box inside an integral still reports the corner of Γ at the point it reads."""
+    sinus = ec.wrap(math.sin, gradient=lambda t: [math.cos(t)], hessian=lambda t: [[-math.sin(t)]])
+    box = st.ErrorStructure.from_density(
+        lambda x, y: 1 + 0 * x + 0 * y, lambda x, y: [[x * (1 - x), 0 * x], [0 * y, y * (1 - y)]],
+        support=((0, 1), (0, 1)), assume=("reflecting_closure", "coordinates_in_domain"))
+    fbox = lambda x, y: max(sinus(x), 0.0) + 0 * y                                         # noqa: E731
+    lb = _ties(lambda: box.local_bias(fbox, at=(0.25, 0.25)))
+    assert lb[1] == 0 and _ties(lambda: box.bias(fbox, at=(0.25, 0.25), assume_in_domain=True)) == lb
+
+    def smooth(x):
+        s = sinus(x)
+        return s if s >= 0 else s
+
+    form = st.FormEvaluation(st.Measure.atoms([0.0], [1.0]), lambda u, v, x: u.grad(x) * v.grad(x),
+                             core="C1 functions", quadrature=4)
+    r, n = _ties(lambda: form.energy(smooth))
+    assert n == 0 and (r.value, r.evaluations) == (0.5, 4)
+    assert _ties(lambda: st.ornstein_uhlenbeck().gamma(lambda x: x + form.energy(smooth).value, at=0.25))[1] == 0
+    assert _ties(lambda: form.along(lambda k: lambda x: smooth(x) / k, ns=(1, 2)))[1] == 0
+    rep, n = _ties(lambda: st.hamza_report(lambda x: 1 + 0 * x, lambda x: 1 + max(x, -x), support=(-1, 1),
+                                           grid=(-0.5, -0.25, 0.25, 0.5)))
+    assert n == 0 and rep.points == ()
+    B = st.ErrorStructure.from_density(lambda x, y: 1 + 0 * x + 0 * y,
+                                       lambda x, y: [[x * (1 - x) * max(x, 0.5), 0 * x], [0 * y, y * (1 - y)]],
+                                       support=((0, 1), (0, 1)), assume=("reflecting_closure", "coordinates_in_domain"))
+    op = B.bias_operator()
+    U = st.uniform(-1.0, 1.0, gamma=1.0)
+    inner = lambda t: t + float(np.ravel(op.coefficients(at=(0.5, 0.25))[0])[0])          # noqa: E731
+    assert _ties(lambda: U.energy(inner, nodes=4))[1] > 0
 
 
 def test_a_point_beyond_the_floats_is_refused_as_in_030():

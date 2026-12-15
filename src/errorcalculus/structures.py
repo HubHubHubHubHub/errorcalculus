@@ -754,7 +754,7 @@ def _uncounted(f):
     return f
 
 
-_READING_CODES, _QUIET_CODES = set(), set()      # filled at the end of the module
+_READING_CODES, _QUIET_CODES = set(), set()      # filled by _scope_codes at the first tie met
 
 
 def _quiet_scope() -> bool:
@@ -763,6 +763,8 @@ def _quiet_scope() -> bool:
     themselves (True), rather than a reading at a point (gamma, local_bias, drift… ``at=``), also when that reading
     runs inside one (False). Outside both (a germ, an operator used later), False. Read from the running frames, only
     when a tie was met (internal; no wrapper, so the warnings keep their stack levels)."""
+    if not _QUIET_CODES:
+        _scope_codes()
     fr = sys._getframe(2)
     while fr is not None:
         if fr.f_code in _QUIET_CODES:
@@ -5003,19 +5005,29 @@ def _box_coordinates(S, declared):
                       "it: assume=('coordinates_in_domain',) declares it")
 
 
-# The scope of TieWarning in layer 3 (G55; no value changes): the code objects of the integrals, checks and
-# constructions (quiet), and of the readings at a point (they report), on each class that defines them.
-_READINGS = ("density", "log_density", "diffusion", "drift", "flux", "gamma", "local_bias", "bias", "inputs", "apply")
-_QUIET_METHODS = ("__init__", "energy", "domain", "check_generator", "check_drift", "semigroup", "scaled", "image",
-                  "germ", "points_function", "bias_operator", "sample", "from_density", "from_drift")
-for _cls in (ErrorStructure, OrnsteinUhlenbeck, ProductStructure, ImageStructure, _BoxDensityStructure,
-             _StructureOperator):
-    for _names, _codes in ((_READINGS, _READING_CODES), (_QUIET_METHODS, _QUIET_CODES)):
-        for _name in _names:
-            _m = _cls.__dict__.get(_name)
-            _m = _m.__func__ if isinstance(_m, (classmethod, staticmethod)) else _m
-            if hasattr(_m, "__code__"):
-                _codes.add(_m.__code__)
-for _name in ("product", "ornstein_uhlenbeck", "uniform", "jacobi", "multiplicative", "lognormal"):
-    _QUIET_CODES.add(globals()[_name].__code__)
-del _cls, _names, _codes, _name, _m
+def _scope_codes() -> None:
+    """The scope of TieWarning in layer 3 (G55; no value changes): the code objects of the integrals, checks,
+    searches and constructions (quiet), and of the readings at a point (they report), here and in the modules that
+    run layer 3 (operators, diagnostics, limits). Built at the first tie met (internal)."""
+    from . import _diagnostics as dg
+    from . import limits as lm
+    from . import operators as op
+    readings = ("density", "log_density", "diffusion", "drift", "flux", "gamma", "local_bias", "bias", "inputs",
+                "apply", "coefficients", "gamma_via_bias")
+    quiet = ("__init__", "energy", "domain", "check_generator", "check_drift", "semigroup", "scaled", "image", "germ",
+             "points_function", "bias_operator", "sample", "from_density", "from_drift", "_side_check", "norm",
+             "along", "atoms", "law", "transport")
+    layer3 = (ErrorStructure, OrnsteinUhlenbeck, ProductStructure, ImageStructure, _BoxDensityStructure,
+              _StructureOperator, op.BiasOperator)
+    for classes, names, codes in ((layer3, readings, _READING_CODES),
+                                  (layer3 + (dg.FormEvaluation, dg.Measure), quiet, _QUIET_CODES)):
+        for cls in classes:
+            for name in names:
+                m = cls.__dict__.get(name)
+                m = m.__func__ if isinstance(m, (classmethod, staticmethod)) else m
+                m = m.fget if isinstance(m, property) else m
+                if hasattr(m, "__code__"):
+                    codes.add(m.__code__)
+    for f in (product, ornstein_uhlenbeck, uniform, jacobi, multiplicative, lognormal, dg.hamza_report,
+              lm.weak_limits, lm.emergence, lm.check_germ, lm.finite_form, lm.ou_semigroup):
+        _QUIET_CODES.add(f.__code__)
