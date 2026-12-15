@@ -1294,8 +1294,8 @@ class ErrorStructure:
         a standard error with no meaning, and only the quadrature reports it ("not established"). A jump of f (or g)
         between two neighbouring draws, where the derivatives at the draws see nothing (the energy of a function with
         a jump is infinite), is looked for as the quadrature looks for it between its nodes, with calls of f that are
-        not counted: it gives a :class:`~errorcalculus.StructureWarning`, and the ``message`` says so; the value,
-        error and status are unchanged."""
+        not counted: it gives a :class:`~errorcalculus.StructureWarning`, the status "not established", and the
+        ``message`` says so; the value and the error are unchanged (no value replaces the estimate)."""
         with _scope.quiet():
             return self._energy_impl(f, g, kinks=kinks, nodes=nodes, method=method, budget=budget, seed=seed)
 
@@ -1685,7 +1685,8 @@ class ErrorStructure:
         """The energy by sampling ``I``, with a warning when f (or g) changes between two neighbouring draws more than
         its derivatives at the draws allow (G61): the search of :meth:`_unexplained` on the sorted draws, with the jets
         already computed there; its calls of f (halvings, only where an interval is a candidate) are not counted, as
-        those of the probe of a heavy tail (G58). The value, error and status are unchanged (internal)."""
+        those of the probe of a heavy tail (G58). A change found makes the status "not established"; the value and
+        the error are unchanged (internal)."""
         for c_, nm in ((cf, "f"),) + (((cg, "g"),) if cg is not None else ()):
             try:
                 found = self._unexplained(_uncounted(c_), z, jets[nm])
@@ -1701,9 +1702,9 @@ class ErrorStructure:
                     f"there allow{near}: a jump of {nm}, which the derivatives at the draws do not see (the energy of "
                     f"a function with a jump is infinite: it is not in the domain of the form), or a layer thinner "
                     "than the draws")
-            _scope.warn(f"energy by sampling: {text}; the estimate {I.value:.6g} does not account for it (the "
-                        "quadrature gives its status)", StructureWarning)
-            return Integral(I.value, I.error, I.method, I.evaluations, I.status, f"{I.message}; {text}")
+            _scope.warn(f"energy by sampling: {text}; the estimate {I.value:.6g} does not account for it, and its "
+                        "status is \"not established\"", StructureWarning)
+            return Integral(I.value, I.error, I.method, I.evaluations, "not established", f"{I.message}; {text}")
         return I
 
     @staticmethod

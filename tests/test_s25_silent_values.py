@@ -59,6 +59,25 @@ def test_a_rule_that_resolves_the_density_is_silent(n):
     assert float(w @ np.cos(x[0])) == pytest.approx(i1(1) / i0(1), rel=1e-9)
 
 
+def test_a_normal_law_given_by_its_density_with_four_intervals_is_warned():
+    """nodes(4) of the normal density keeps one node: E x⁴ = 0 instead of 3."""
+    L = lm.Law.from_density(lambda t: np.exp(-t * t / 2), support=(-math.inf, math.inf))
+    (x, w), ws = _record(lambda: L.nodes(4))
+    assert w.size == 1 and float(w @ x[0] ** 4) == 0.0          # unchanged
+    assert _of(ws, ec.LimitWarning, "too coarse")
+
+
+def test_a_narrow_density_with_sixty_four_intervals_is_warned():
+    """A normal density of standard deviation 0.1 on [−1, 1]: E x²/σ² ≈ 0.24 with 64 intervals, 1 with 512."""
+    L = lm.Law.from_density(lambda t: np.exp(-t * t / (2 * 0.1 ** 2)), support=(-1.0, 1.0))
+    (x, w), ws = _record(lambda: L.nodes(64))
+    assert float(w @ x[0] ** 2) / 0.01 < 0.5 and _of(ws, ec.LimitWarning, "too coarse")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        x, w = L.nodes(512)
+    assert float(w @ x[0] ** 2) / 0.01 == pytest.approx(1.0, rel=1e-6)
+
+
 def test_the_warning_of_a_coarse_rule_says_how_much_mass_it_misses():
     (x, w), ws = _record(lambda: _von_mises().nodes(4))
     (m,) = _of(ws, ec.LimitWarning, "too coarse")
@@ -127,6 +146,34 @@ def test_increments_lost_in_the_rounding_keep_their_own_warning_only(tau, mean):
     assert not _of(ws, ec.LimitWarning, "not constant")
 
 
+def test_a_steep_step_below_the_exact_lower_bound_is_warned():
+    """ℰ_τ[f] ≥ (1 − e^{−τ/2}) Var f / τ (each Hermite chaos q ≥ 1 contributes (1 − e^{−qτ/2}) c_q²/τ): tanh(x/10⁻³)
+    at τ = 10⁻⁴ gave about 7.7e-71 (Var f ≈ 1, so the bound is about 0.5), with no warning."""
+    r, ws = _record(lambda: lm.finite_form(lambda x: np.tanh(np.asarray(x) / 1e-3), tau=1e-4, full_output=True))
+    assert r.value < 1e-60                               # unchanged
+    (m,) = _of(ws, ec.LimitWarning, "lower bound")
+    assert "sampling" in str(m.message) and m.filename == __file__
+
+
+@pytest.mark.parametrize("tau", [1e-4, 1e-2, 1.0])
+@pytest.mark.parametrize("f", [lambda x: x, lambda x: x * x, np.abs, lambda x: np.maximum(x, 0.0), np.exp,
+                               lambda x: np.tanh(5 * np.asarray(x)), lambda x: 0 * x + 2.0],
+                         ids=["x", "x2", "abs", "relu", "exp", "tanh5x", "constant"])
+def test_the_new_warnings_of_finite_form_are_silent_on_the_witnesses(f, tau):
+    _, ws = _record(lambda: lm.finite_form(f, tau=tau))
+    assert not _of(ws, ec.LimitWarning, "lower bound") and not _of(ws, ec.LimitWarning, "not constant")
+
+
+def test_the_lower_bound_is_also_seen_on_the_indicator():
+    """At ε = 0.03 the value 7.6e-7 is below the bound (about 0.125); at ε = 0.1 and 0.3 the values (0.54, 0.42, exact
+    about 1.6 and 0.53) are wrong but above it: the check with half the nodes warns them, not the bound."""
+    _, ws = _record(lambda: lm.finite_form(_indicator, tau=_tau(0.03)))
+    assert _of(ws, ec.LimitWarning, "lower bound")
+    for eps in (0.1, 0.3):
+        _, ws = _record(lambda: lm.finite_form(_indicator, tau=_tau(eps)))
+        assert _of(ws, ec.LimitWarning, "differ by") and not _of(ws, ec.LimitWarning, "lower bound")
+
+
 def test_a_jump_of_g_alone_is_warned():
     _, ws = _record(lambda: lm.finite_form(lambda x: x, _indicator, tau=_tau(0.01)))
     assert _of(ws, ec.LimitWarning, "not constant")
@@ -138,10 +185,18 @@ def test_a_jump_of_g_alone_is_warned():
 def test_a_jump_between_two_draws_is_warned_and_nothing_else_changes():
     OU = st.ornstein_uhlenbeck()
     r, ws = _record(lambda: OU.energy(_indicator, method="sampling"))
-    assert (r.value, r.error, r.status, r.evaluations) == (0.0, 0.0, "sampled", 10000)
+    assert (r.value, r.error, r.evaluations) == (0.0, 0.0, 10000)      # unchanged
+    assert r.status == "not established"                               # was "sampled"
     (m,) = _of(ws, ec.StructureWarning, "jump")
     assert m.filename == __file__
     assert "jump" in r.message
+
+
+def test_a_steep_layer_between_two_draws_is_warned():
+    """tanh(x/10⁻⁶): Γ is 10¹² sech⁴ near 0 and the energy is about 2.66e5, but no draw falls in the layer."""
+    OU = st.ornstein_uhlenbeck()
+    r, ws = _record(lambda: OU.energy(lambda x: ec.tanh(x / 1e-6), method="sampling"))
+    assert r.status == "not established" and _of(ws, ec.StructureWarning, "between the draws")
 
 
 def test_a_jump_seen_through_an_image_is_warned():

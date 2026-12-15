@@ -3607,9 +3607,11 @@ def finite_form(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto", node
     not checked): a ``LimitWarning`` when the two differ by more than 1e-6 relatively, beyond the rounding. Gauss
     quadrature assumes a smooth f: on ``abs`` it is wrong by about 1 to 2.3 % with 80 nodes (−1 % at τ = 2, −2.2 % at τ = 0.03,
     +2.3 % at τ = 0.003), and the check does not always see it (at τ = 0.001, 20, 40 and 80 nodes agree on a
-    value 1.4 % too large). A jump between the nodes that the increments of the coupling do not reach can make every
-    difference vanish at the points of the rule (1{x > 0} at τ = 10⁻⁴: 0 instead of 15.9, both rules agreeing): a
-    ``LimitWarning`` says so when f (and g) is not constant on them. Use ``method="sampling"``
+    value 1.4 % too large). A jump or a steep layer between the nodes that the increments of the coupling do not
+    reach is seen in two cases: the value is below the exact lower bound ℰ_τ[f] ≥ (1 − e^{−τ/2}) Var f / τ, Var f on
+    the same nodes (tanh(x/10⁻³) at τ = 10⁻⁴: 7.7·10⁻⁷¹, the bound being about 0.5), or every difference vanishes at
+    the points of the rule while f (and g) is not constant on them (1{x > 0} at τ = 10⁻⁴: 0 instead of 15.9, both
+    rules agreeing); a ``LimitWarning`` says so. Use ``method="sampling"``
     (``n_samples`` draws of (X, Z), ``seed``) for a function with a corner. ``"auto"``: the quadrature, when it has at
     most 10⁵ points and at least 4 nodes per coordinate (up to dimension 4 by default); the sampling otherwise, with a
     ``LimitWarning`` that gives its standard error. A ``LimitWarning`` also when the increments of the coupling are
@@ -3679,7 +3681,17 @@ def _finite_form_impl(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto"
         # every difference vanishes at the points while f (and g) is not constant on them: f changes between the
         # points, where the increments of the coupling do not reach (G60)
         blind = not np.any(u) and all(float(np.max(b)) > float(np.min(b)) for b in base.values())
-        return v, mean_(rac["en"]) / t, mean_(rac["en1"]) / t, lost, se, blind
+        # the exact lower bound ℰ_τ[f] ≥ (1 − e^{−τ/2}) Var f / τ (each Hermite chaos q ≥ 1 contributes
+        # (1 − e^{−qτ/2}) c_q²/τ), Var f on the same rule, with its rounding (G60); g given: no bound
+        low = None
+        if plan.W is not None and g is None:
+            ph = base["phi"]
+            m_ = _sum_or_inf(plan.W * ph)
+            var = _sum_or_inf(plan.W * (ph - m_) ** 2)
+            c = -math.expm1(-0.5 * t) / t
+            if math.isfinite(var) and math.isfinite(c):
+                low = (c * var, c * 8.0 * _U * _sum_or_inf(plan.W * ph * ph))
+        return v, mean_(rac["en"]) / t, mean_(rac["en1"]) / t, lost, se, blind, low
 
     def rounding(v, rnd1, lost):
         if lost:
@@ -3705,7 +3717,7 @@ def _finite_form_impl(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto"
         if size > _MAX_NODES:
             raise InputError(f"{size} points in the tensor product (at most {_MAX_NODES}): use fewer nodes, or "
                              "method='sampling'")
-        val, rnd, rnd1, lost, _, blind = energy(plan_of(n))
+        val, rnd, rnd1, lost, _, blind, low = energy(plan_of(n))
         about = f"quadrature: Gauss–Hermite, {n} nodes per coordinate of X and of Z ({size} points)"
         msg = rounding(val, rnd1, lost)
         if msg:
@@ -3717,12 +3729,18 @@ def _finite_form_impl(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto"
                         f"{who} not constant on them: the function changes between the nodes, where the increments of "
                         f"the coupling (σ√(1 − e^(−τ)) = {reach:.3g}) do not reach it (a jump, or a layer thinner "
                         "than the nodes), and the value 0 is not established; use method='sampling'")
+        elif low is not None and not lost and low[0] - val > _FINITE_CHECK * low[0] + 4.0 * (rnd + low[1]):
+            reach = float(np.max(np.atleast_1d(np.asarray(std, dtype=float)))) * math.sqrt(-math.expm1(-t))
+            msgs.append(f"finite_form: the value {val:.6g} is below the exact lower bound (1 − e^(−τ/2)) Var f / τ = "
+                        f"{low[0]:.6g} (Var f on the same nodes): the quadrature does not resolve the changes of f at "
+                        f"the scale of the increments of the coupling (σ√(1 − e^(−τ)) = {reach:.3g}); use "
+                        "method='sampling'")
         if n < _MIN_CHECKED_NODES:
             msgs.append(f"finite_form: {n} nodes per coordinate, not checked (the check with half the nodes needs at "
                         f"least {_MIN_CHECKED_NODES}); the value may be wrong by much: use more nodes, or "
                         "method='sampling'")
         else:
-            half, rnd_h, _, _, _, _ = energy(plan_of(n // 2))
+            half, rnd_h, _, _, _, _, _ = energy(plan_of(n // 2))
             gap = abs(half - val)
             quad_error = float(gap)
             if gap > _FINITE_CHECK * max(abs(val), abs(half)) + 4.0 * (rnd + rnd_h):
@@ -3736,7 +3754,7 @@ def _finite_form_impl(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto"
         U = int(n_samples)
         Y = law.sample(U, rng=np.random.default_rng(s_y))
         Z = Law.normal(dim=dim).sample(U, rng=np.random.default_rng(s_z))
-        val, rnd, rnd1, lost, se, _ = energy(_WeakPlan(Y, Z=Z, mode="plain"))
+        val, rnd, rnd1, lost, se, _, _ = energy(_WeakPlan(Y, Z=Z, mode="plain"))
         about = f"sampling: {U} draws of (X, Z), plain means"
         if why_sampled:
             msgs.append(f"finite_form: sampling instead of the quadrature ({why_sampled}): the value has a standard "

@@ -6,8 +6,9 @@ signatures, and says so below.
 ## 0.3.1 — 2026-12-15
 
 Warnings and readings found by the review of 0.3.0. No numerical result changes: values, sharps, biases, standard
-errors, statuses and classings are those of 0.3.0, bit for bit; only warnings, messages and labels are added, and
-`wrap(..., strict=True)` now refuses a corner within the step.
+errors and classings are those of 0.3.0, bit for bit; warnings, messages and labels are added, `wrap(...,
+strict=True)` now refuses a corner within the step, and an energy by sampling of a function with a jump between two
+draws is "not established" instead of "sampled" (G61). Every other status is that of 0.3.0.
 
 ### Added
 
@@ -42,13 +43,15 @@ errors, statuses and classings are those of 0.3.0, bit for bit; only warnings, m
   at 0, and E cos comes out as 1.000 instead of 0.446). When the mass it finds before renormalisation differs from
   that of the checked rule by more than 1e-10 relatively, a `LimitWarning` says so. The nodes and weights are
   unchanged; the docstring gives their number (from about n/2 to n + 1) (G59).
-- `limits.finite_form` by quadrature: when every product of differences of the coupling vanishes at the points of the
-  rule while the function is not constant on them (a jump between the nodes that the increments do not reach, as
-  1{x > 0} at τ = 10⁻⁴, where the two rules agree on 0 and the exact value is 15.9), a `LimitWarning` says that the
-  value 0 is not established and advises `method="sampling"` (G60).
+- `limits.finite_form` by quadrature: a `LimitWarning` that advises `method="sampling"` when the value is below
+  the exact lower bound ℰ_τ[f] ≥ (1 − e^{−τ/2}) Var f / τ, Var f on the same nodes (tanh(x/10⁻³) at τ = 10⁻⁴ gave
+  7.7·10⁻⁷¹, the bound being about 0.5), or when every product of differences of the coupling vanishes at the points
+  of the rule while the function is not constant on them (1{x > 0} at τ = 10⁻⁴, where the two rules agree on 0 and
+  the exact value is 15.9). The values are unchanged (G60).
 - `structures`: an energy by sampling in dimension 1 of a function with a jump (Γ[f] = 0 at every draw: the energy
-  is infinite) gives a `StructureWarning`, found by the search of the quadrature between neighbouring draws, and its
-  `message` says so; its value, standard error, status and count of calls are unchanged (G61).
+  is infinite), or with a layer thinner than the draws (tanh(x/10⁻⁶): 0 instead of 2.66·10⁵), gives a
+  `StructureWarning` and the status "not established", found by the search of the quadrature between neighbouring
+  draws, and its `message` says so; its value, standard error and count of calls are unchanged (G61).
 
 ### Changed
 
