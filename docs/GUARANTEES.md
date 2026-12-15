@@ -178,16 +178,17 @@ The edge cases found by reviews are kept as tests: `tests/test_review_replays.py
   the depth of the sample, and its end is that of the law sampled (the source of an image). Its probes between the
   nearest draw and the end are a heuristic: a divergence below the resolution of the floats, or hidden at every
   representable point under a bounded term larger by many orders (√(1 − x + 10⁻⁶) + 10⁻¹⁰ √(1 − x) at the end 1), is
-  taken for settled terms and not reported. In layer 3, a tie is
-  compared on its two sides at the first order, not at the second, and not at an end of the support. Its scope is
-  read from the methods running: a reading counts only when the user's code asks it (a reading the package makes for
-  itself, as a germ reading the diffusion of a box, does not), and a method of layer 3 that the lists of readings and
-  of integrals do not name falls back to reporting; the package is told by its modules as loaded, not by a name or a
-  file (a module of the package removed, replaced or reloaded in `sys.modules` is taken for the user's, and reports;
-  code run with `exec` in the globals of a module of the package is taken for the package's). A germ used directly (`perturb`, `sample`) reports; in dimension 1, the drift that a structure built from a
-  density computes inside for an array of more than 8 points (as `perturb` and `sample` do) is kept in a cache of 8
-  such arrays, the oldest computed leaving first (a new reading does not renew it), and computing the same array
-  again while it is there (also after a quiet integral filled it) does not report the tie again.
+  taken for settled terms and not reported. In layer 3, a tie is compared on its two sides at the first order, not at
+  the second, and not at an end of the support. Its scope is read from the methods running: a reading counts only
+  when the user's code asks it (a reading the package makes for itself, as a germ reading the diffusion of a box, does
+  not), and a method of layer 3 that the lists of readings and of integrals do not name falls back to reporting. The
+  package is told by its modules as loaded, not by a name or a file: a module of the package removed from
+  `sys.modules`, replaced there, or reloaded from a changed source is taken for the user's, and reports; code run with
+  `exec` in the globals of a module of the package is taken for the package's. A germ used directly (`perturb`,
+  `sample`) reports; in dimension 1, the drift that a structure built from a density computes inside for an array of
+  more than 8 points (as `perturb` and `sample` do) is kept in a cache of 8 such arrays, the oldest computed leaving
+  first (a new reading does not renew it), and computing the same array again while it is there (also after a quiet
+  integral filled it) does not report the tie again.
 - **Performance** is measured, not guaranteed: the cost of an elementary operation grows linearly with the number of
   error sources it carries. In the certified mode, `linalg` works on integers of many digits: from milliseconds for
   small matrices to seconds or minutes near its budget, about n³ (1 + (L/1000)²) + (n² C + K) (1 + L/1000) ≤ 2·10⁸
