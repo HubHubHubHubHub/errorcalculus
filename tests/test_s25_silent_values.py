@@ -192,6 +192,54 @@ def test_a_jump_between_two_draws_is_warned_and_nothing_else_changes():
     assert "jump" in r.message
 
 
+@pytest.mark.parametrize("budget,seed", [(10, 0), (100, 3), (10000, 0)])
+@pytest.mark.parametrize("f", [np.abs, lambda x: np.sqrt(x * x + 1e-6), lambda x: (x + np.abs(x)) / 2],
+                         ids=["abs", "smoothed abs", "relu"])
+def test_a_corner_is_not_a_jump(f, budget, seed):
+    """|x| has the energy 1/2 under Ornstein–Uhlenbeck; the slopes at two draws allow its change between them."""
+    r, ws = _record(lambda: st.ornstein_uhlenbeck().energy(f, method="sampling", budget=budget, seed=seed))
+    assert r.status == "sampled" and not _of(ws, ec.StructureWarning, "between the draws")
+
+
+def test_an_error_of_f_during_the_search_is_said():
+    def f(x):
+        if getattr(x, "value", x) == 0.3:
+            raise ValueError("undefined at the cut")
+        return 1.0 if x > 0.3 else 0.0
+
+    r, ws = _record(lambda: st.ornstein_uhlenbeck().energy(f, method="sampling", budget=100, seed=3))
+    assert (r.value, r.status) == (0.0, "sampled")
+    assert _of(ws, ec.StructureWarning, "stopped on an error") and "ValueError" in r.message
+
+
+def test_the_message_does_not_say_infinite_where_the_coefficient_vanishes():
+    S = st.ErrorStructure.from_density(lambda x: 1 + 0 * x, lambda x: x * x, support=(-1.0, 1.0))
+    r, ws = _record(lambda: S.energy(lambda x: 1.0 if x > 0 else 0.0, method="sampling", budget=100, seed=3))
+    (m,) = _of(ws, ec.StructureWarning, "between the draws")
+    assert "where p c does not vanish" in str(m.message) and r.status == "not established"
+
+
+def test_a_redefined_rule_is_still_used_by_the_package():
+    """A subclass that refines the rule: the computations of the package take it, as in 0.3.0."""
+    class Refined(lm.Law):
+        def nodes(self, n):
+            return super().nodes(4 * n)
+
+    L = Refined.normal()
+    F = st.FormEvaluation(st.Measure.law(L), lambda u, v, x: u.grad(x) * v.grad(x), core="C1", quadrature=8)
+    r = F.energy(ec.sin)
+    assert r.status == "checked" and r.value == pytest.approx((1 + math.exp(-2)) / 4, rel=1e-12)
+
+
+def test_the_law_of_an_image_checks_the_rule_of_its_source():
+    S = st.ErrorStructure.from_density(lambda t: ec.exp(ec.cos(t)), lambda t: 1 + 0 * t, support=(-math.pi, math.pi))
+    image = S.image(lambda x: 2 * x + 1, inverse=lambda y: (y - 1) / 2)
+    (x, w), ws = _record(lambda: image.law.nodes(4))
+    assert _of(ws, ec.LimitWarning, "too coarse")
+    _, ws = _record(lambda: image.law.nodes(512))
+    assert not _of(ws, ec.LimitWarning, "too coarse")
+
+
 def test_a_steep_layer_between_two_draws_is_warned():
     """tanh(x/10⁻⁶): Γ is 10¹² sech⁴ near 0 and the energy is about 2.66e5, but no draw falls in the layer."""
     OU = st.ornstein_uhlenbeck()

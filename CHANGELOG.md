@@ -42,14 +42,14 @@ draws is "not established" instead of "sampled" (G61). Every other status is tha
   can be too coarse for the density (on [−π, π] with the density e^{cos t}, `nodes(4)` puts a weight of 1 − 2·10⁻¹³
   at 0, and E cos comes out as 1.000 instead of 0.446). When the mass it finds before renormalisation differs from
   that of the checked rule by more than 1e-10 relatively, a `LimitWarning` says so. The nodes and weights are
-  unchanged; the docstring gives their number (from about n/2 to n + 1) (G59).
+  unchanged; the docstring gives their number (at most n + 1 on each piece of the support) (G59).
 - `limits.finite_form` by quadrature: a `LimitWarning` that advises `method="sampling"` when the value is below
   the exact lower bound ℰ_τ[f] ≥ (1 − e^{−τ/2}) Var f / τ, Var f on the same nodes (tanh(x/10⁻³) at τ = 10⁻⁴ gave
   7.7·10⁻⁷¹, the bound being about 0.5), or when every product of differences of the coupling vanishes at the points
   of the rule while the function is not constant on them (1{x > 0} at τ = 10⁻⁴, where the two rules agree on 0 and
   the exact value is 15.9). The values are unchanged (G60).
-- `structures`: an energy by sampling in dimension 1 of a function with a jump (Γ[f] = 0 at every draw: the energy
-  is infinite), or with a layer thinner than the draws (tanh(x/10⁻⁶): 0 instead of 2.66·10⁵), gives a
+- `structures`: an energy by sampling in dimension 1 of a function with a jump between two draws (Γ[f] = 0 at
+  every draw; where p c does not vanish, the energy is infinite), or with a layer thinner than the draws (tanh(x/10⁻⁶): 0 instead of 2.66·10⁵), gives a
   `StructureWarning` and the status "not established", found by the search of the quadrature between neighbouring
   draws, and its `message` says so; its value, standard error and count of calls are unchanged (G61).
 

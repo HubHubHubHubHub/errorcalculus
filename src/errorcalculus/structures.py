@@ -1292,10 +1292,12 @@ class ErrorStructure:
         end, or at two ends at once, is not diagnosed (the terms of a polynomial under the normal law have one too): an
         infinite energy that comes from there, as that of exp(x²/4) under the normal law, gives a finite estimate and
         a standard error with no meaning, and only the quadrature reports it ("not established"). A jump of f (or g)
-        between two neighbouring draws, where the derivatives at the draws see nothing (the energy of a function with
-        a jump is infinite), is looked for as the quadrature looks for it between its nodes, with calls of f that are
-        not counted: it gives a :class:`~errorcalculus.StructureWarning`, the status "not established", and the
-        ``message`` says so; the value and the error are unchanged (no value replaces the estimate)."""
+        between two neighbouring draws, where the derivatives at the draws see nothing (where p c does not vanish, the
+        energy of a function with a jump is infinite), or a layer thinner than the draws, is looked for as the
+        quadrature looks for it between its nodes (a change that the slopes of f at the two draws allow, as at a
+        corner, is not one), with calls of f that are not counted: it gives a :class:`~errorcalculus.StructureWarning`,
+        the status "not established", and the ``message`` says so; the value and the error are unchanged (no value
+        replaces the estimate). An error of f during this search gives a warning, the status unchanged."""
         with _scope.quiet():
             return self._energy_impl(f, g, kinks=kinks, nodes=nodes, method=method, budget=budget, seed=seed)
 
@@ -1587,7 +1589,7 @@ class ErrorStructure:
                     u, fu, hu = m, fm, hm
         return None
 
-    def _unexplained(self, f, X, jet, skip=(), limit=None):
+    def _unexplained(self, f, X, jet, skip=(), limit=None, slopes=False):
         """A change of f between two neighbouring nodes that its derivatives at the nodes do not account for — a jump
         of f, or a layer thinner than the rule — as (u, v, change, x) or None (internal). On [u, v] of width w, the gap
         f(v) − f(u) − w(f′(u) + f′(v))/2 of the trapezoid is, for a smooth f, w³|f‴|/12 ≈ w²|f″(v) − f″(u)|/12, and the
@@ -1603,7 +1605,11 @@ class ErrorStructure:
         keeps the candidate). A heuristic: a jump can still hide where both gaps stay within these margins. x: the point found by up to 60
         halvings towards the larger half gap (None when ``limit``, the largest count of calls of f, stops the search before a
         candidate is decided: then the candidate is reported, undecided). Intervals that contain a point of ``skip``
-        (declared kinks, whose jumps of f are measured there) are not searched."""
+        (declared kinks, whose jumps of f are measured there) are not searched. With ``slopes`` (the search between
+        draws), an interval is a candidate only if its gap also exceeds twice its width times the larger of |f′| at its
+        ends: a corner of f (|x|, a smoothed |x|) changes f no more than its slopes allow, and its energy is finite;
+        a jump or a layer thinner than the interval does; the final check of the corrected trapezoid is not made (a
+        layer with a draw in it ends resolved by the halvings, while the draws miss its energy)."""
         f0, d1, h2 = (np.asarray(t, dtype=float) for t in jet)
         order = np.argsort(X)
         X, f0, d1, h2 = X[order], f0[order], d1[order], h2[order]
@@ -1638,6 +1644,8 @@ class ErrorStructure:
                 pick, t = gapc, gc                                # the corrected trapezoid: more than half its correction
             else:
                 continue
+            if slopes and not t > 2.0 * w * max(abs(du), abs(dv)):
+                continue                                  # a corner: the slopes at the ends account for the change
             if limit is not None and f.n >= limit:
                 return u, v, fv - fu, None
             m = 0.5 * (u + v)
@@ -1666,7 +1674,7 @@ class ErrorStructure:
                     v, fv, dv, hv = m, fm, dm, hm
                 else:
                     u, fu, du, hu = m, fm, dm, hm
-            if pick is gapc:
+            if pick is gapc and not slopes:
                 # a jump keeps its gap down to the last halving; a smooth f, however coarse its nodes, ends resolved:
                 # the last gap is compared with the rounding of the last interval (the smooth part of the first gap
                 # does not set the threshold), and with the smallest jump looked for
@@ -1689,19 +1697,22 @@ class ErrorStructure:
         the error are unchanged (internal)."""
         for c_, nm in ((cf, "f"),) + (((cg, "g"),) if cg is not None else ()):
             try:
-                found = self._unexplained(_uncounted(c_), z, jets[nm])
+                found = self._unexplained(_uncounted(c_), z, jets[nm], slopes=True)
             except Warning:
                 raise                                       # a warning the user's filters turn into an error
-            except Exception:  # noqa: BLE001 — the search cannot run where f fails: nothing is said
-                found = None
+            except Exception as e:  # noqa: BLE001 — the search stops where f fails: said, the status kept
+                text = (f"the search for a change of {nm} between the draws that its derivatives there do not allow "
+                        f"stopped on an error of {nm} ({type(e).__name__}: {e}); a jump there is not excluded")
+                _scope.warn(f"energy by sampling: {text}", StructureWarning)
+                return Integral(I.value, I.error, I.method, I.evaluations, I.status, f"{I.message}; {text}")
             if found is None:
                 continue
             u, v, change, x = found
             near = "" if x is None else f" (near x ≈ {x:.17g})"
             text = (f"{nm} changes by {change:.6g} between the draws {u:.6g} and {v:.6g} more than its derivatives "
-                    f"there allow{near}: a jump of {nm}, which the derivatives at the draws do not see (the energy of "
-                    f"a function with a jump is infinite: it is not in the domain of the form), or a layer thinner "
-                    "than the draws")
+                    f"there allow{near}: a jump of {nm}, which the derivatives at the draws do not see (where p c does "
+                    f"not vanish, a function with a jump has an infinite energy), or a layer thinner than the "
+                    "draws")
             _scope.warn(f"energy by sampling: {text}; the estimate {I.value:.6g} does not account for it, and its "
                         "status is \"not established\"", StructureWarning)
             return Integral(I.value, I.error, I.method, I.evaluations, "not established", f"{I.message}; {text}")
@@ -3663,8 +3674,15 @@ class _ImageLaw:
         self.low, self.high = S._box[0]
 
     def rule(self, n):
-        X, W = self.S._src.law._nodes(n)
+        X, W = self.S._src.law._package_nodes(n)
         return _map_array(self.S._phi, X, 1)[0], W
+
+    @property
+    def mass_source(self):
+        """The density law of the source whose rule this one maps, for the check of a coarse rule of
+        :meth:`~errorcalculus.limits.Law.nodes` (None when the source has no density) (internal)."""
+        src = self.S._src.law
+        return src._coords[0][1][0] if src._kind == "density" else None
 
     def sample(self, rng, size):
         return _map_array(self.S._phi, self.S._src.law.sample(size, rng=rng), 1)[0]

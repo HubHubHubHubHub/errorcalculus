@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import math
 import numbers
+import types
 import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
@@ -384,11 +385,12 @@ class Law:
     def nodes(self, n: int) -> tuple[np.ndarray, np.ndarray]:
         """Nodes (dim, m) and weights (m,), of sum 1: the Gauss rule of n nodes per coordinate (Hermite, Legendre,
         Laguerre), tensor product over the coordinates; a discrete law returns its own points (n is ignored); a law
-        with a density (:meth:`from_density`), its double exponential rule of n intervals (from about n/2 to n + 1
-        nodes: the nodes where the density vanishes in floating point are dropped), renormalised to a sum of 1.
+        with a density (:meth:`from_density`), its double exponential rule of n intervals on each piece of its support
+        (one piece, or two when the support is split at ``location``; the nodes of negligible weight are dropped, so
+        that a piece keeps at most n + 1 of them, often about n/2), renormalised to a sum of 1.
 
-        A law with a density checks, when it is built, a rule of ``k`` intervals (64 to 1024, the number its
-        normalisation needed). A rule of fewer intervals can be too coarse for the density: the mass it finds before
+        A law with a density has a reference rule of ``k`` intervals (64 to 1024: the number its normalisation
+        needed when it was checked at construction; the first one tried when the normalisation is declared). A rule of fewer intervals can be too coarse for the density: the mass it finds before
         renormalisation is then not that of the checked rule, and the expectations taken with it can be wrong by much
         more (on [−π, π] with the density e^{cos t}, ``nodes(4)`` puts a weight of 1 − 2·10⁻¹³ at 0). When the two
         masses differ by more than 1e-10 relatively, a :class:`~errorcalculus.LimitWarning` says so; the nodes and
@@ -396,21 +398,30 @@ class Law:
         x, w = self._nodes(n)
         if self._kind == "density":
             law = self._coords[0][1][0]
-            k, ref = int(n), int(getattr(law, "default_nodes", 0))
+            law = getattr(law, "mass_source", law)        # the law of an image: the rule of its source
+            k, ref = int(n), int(getattr(law, "default_nodes", 0) if law is not None else 0)
             if k < ref:
                 mass, checked = law.rule(k, mass=True)[2], law.rule(ref, mass=True)[2]
                 gap = abs(mass - checked) / checked
                 if not gap <= _COARSE_RULE:
                     _scope.warn(f"Law.nodes: the double exponential rule of {k} intervals ({w.size} nodes) is too "
                                 f"coarse for this density: its mass before renormalisation differs by {gap:.2g} "
-                                f"relatively from that of the rule of {ref} intervals checked when the law was built, "
+                                f"relatively from that of its reference rule of {ref} intervals, "
                                 "and the expectations taken with it may be wrong by more than that gap; use nodes("
                                 f"{ref}) or more", LimitWarning)
         return x, w
 
+    def _package_nodes(self, n: int) -> tuple[np.ndarray, np.ndarray]:
+        """The rule of the law for a computation of the package: :meth:`nodes` as it resolves when a subclass or the
+        instance redefines it (its result is unchanged; it may warn), otherwise the rule without the check of a
+        coarse rule, which a computation that takes a rule of its own choice does not report (internal)."""
+        bound = self.nodes
+        if type(bound) is types.MethodType and bound.__func__ is Law.nodes:
+            return self._nodes(n)
+        return bound(n)
+
     def _nodes(self, n: int) -> tuple[np.ndarray, np.ndarray]:
-        """The rule of :meth:`nodes`, without the check of a coarse rule of a law with a density: the computations of
-        the package compare two sizes of rule themselves (internal)."""
+        """The rule of :meth:`nodes`, without the check of a coarse rule of a law with a density (internal)."""
         if self._kind == "sampler":
             raise InputError("a law given by a sampler has no quadrature rule")
         if self._kind == "discrete":
@@ -1863,7 +1874,7 @@ def _emergence(func, germ, *, at, scales, method, nodes, n_samples, seed, varian
         if chosen == "quadrature":
             if not noise.has_quadrature:
                 raise InputError("this noise is given by a sampler: it has no quadrature rule (method='sampling')")
-            Z, W = noise._nodes(n if n is not None else 1)
+            Z, W = noise._package_nodes(n if n is not None else 1)
             if noise.is_discrete:
                 notes.append(f"quadrature: the noise is discrete, its {W.size} points (exact)")
             else:
@@ -2075,7 +2086,7 @@ def _emergence(func, germ, *, at, scales, method, nodes, n_samples, seed, varian
     elif not sampled and noise is not None and not noise.is_discrete:
         n2 = n // 2
         if n2 < n:
-            Z2, W2 = noise._nodes(n2)
+            Z2, W2 = noise._package_nodes(n2)
             half = one_scale(float(s[0]), Z2, W2)
             quad_gap_b = abs(half.bias - raw[0].bias)
             quad_gap_g = abs(half.second - raw[0].second)
@@ -2503,7 +2514,7 @@ def _check_germ_impl(germ, *, at=None, scales=None, n_samples=200_000, nodes=Non
         size = noise._weights.size if noise._kind == "discrete" else (
             2 ** noise.dim if noise._kind == "signs" else n ** noise.dim)
         if size <= _MAX_NODES:
-            Z, W = noise._nodes(n if n is not None else 1)
+            Z, W = noise._package_nodes(n if n is not None else 1)
             method = "quadrature"
             notes.append(f"quadrature of the noise: {W.size} nodes")
     if method is None and not black_box and noise is None:
@@ -3203,11 +3214,11 @@ def _weak_limits(phi, chi, germ, *, law, weight, scales, method, nodes, n_sample
 
     def quadrature_plan(nn):
         nx, nz = nn
-        Yn, Wy = law._nodes(nx)
+        Yn, Wy = law._package_nodes(nx)
         if noise is None:
             pl = _WeakPlan(Yn, W=Wy, mode="quadrature")
         else:
-            Zn, Wz = noise._nodes(nz)
+            Zn, Wz = noise._package_nodes(nz)
             my, mz = Wy.size, Wz.size
             pl = _WeakPlan(np.repeat(Yn, mz, axis=1), Z=np.tile(Zn, (1, my)), W=np.repeat(Wy, mz) * np.tile(Wz, my),
                            mode="quadrature")
@@ -3253,7 +3264,7 @@ def _weak_limits(phi, chi, germ, *, law, weight, scales, method, nodes, n_sample
             Z = noise.sample(U, rng=np.random.default_rng(s_z))
             _check_declared(noise, Z, "pairs" if mode == "pairs" else "none")
         if mode == "inner":
-            inner = noise._nodes(n_in)
+            inner = noise._package_nodes(n_in)
         n_chunks = -(-U // _CHUNK)
         plan = _WeakPlan(Y, Z=Z, mode=mode, inner=inner, seeds=s_bb.spawn(n_chunks) if black_box else None)
         notes.append({"pairs": f"sampling: {U} draws of X, each with an antithetic pair (z, −z) of the noise, the same "
@@ -3705,7 +3716,7 @@ def _finite_form_impl(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto"
         return None
 
     def plan_of(k):
-        Yn, Wy = law._nodes(k)
+        Yn, Wy = law._package_nodes(k)
         Zn, Wz = Law.normal(dim=dim).nodes(k)
         my, mz = Wy.size, Wz.size
         return _WeakPlan(np.repeat(Yn, mz, axis=1), Z=np.tile(Zn, (1, my)), W=np.repeat(Wy, mz) * np.tile(Wz, my),
