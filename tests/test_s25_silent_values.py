@@ -304,7 +304,7 @@ def test_the_law_of_an_image_checks_the_rule_of_its_source():
 def test_a_steep_layer_between_two_draws_is_warned():
     """tanh(x/10⁻⁶): Γ is 10¹² sech⁴ near 0 and the energy is about 2.66e5, but no draw falls in the layer."""
     OU = st.ornstein_uhlenbeck()
-    r, ws = _record(lambda: OU.energy(lambda x: ec.tanh(x / 1e-6), method="sampling"))
+    r, ws = _record(lambda: OU.energy(lambda x: ec.tanh(x / 1e-6), method="sampling", seed=0))
     assert r.status == "not established" and _of(ws, ec.StructureWarning, "between the draws")
 
 

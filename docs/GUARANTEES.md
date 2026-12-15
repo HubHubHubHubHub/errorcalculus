@@ -221,7 +221,9 @@ The edge cases found by reviews are kept as tests: `tests/test_review_replays.py
   quadrature, a heuristic: a jump smaller than 10⁻⁶ of the range of f at the draws, or than twice the gap between two
   draws times the slope of f there (x + 10⁻⁷·1{x > 0.3}), or a plateau between two draws (1{0.1 < x < 0.10001}), is
   not reported; a layer thinner than the gaps of few draws (tanh(20x) with 10 draws) is, rightly: the estimate is
-  then wrong. It is made in dimension 1 only (not for products), and not on Γ ≡ 0. "Not established" does not say
+  then wrong. When a draw falls inside the layer, the slope there accounts for the change and nothing is reported:
+  the estimate then rests on that draw, and its standard error is of the order of the value (tanh(x/10⁻⁶) with
+  10 000 draws: 12 seeds in 300, standard error equal to the value). It is made in dimension 1 only (not for products), and not on Γ ≡ 0. "Not established" does not say
   that the energy is infinite: where p c vanishes at the jump, it can be finite (c = x², a jump at 0).
 - **Performance** is measured, not guaranteed: the cost of an elementary operation grows linearly with the number of
   error sources it carries. In the certified mode, `linalg` works on integers of many digits: from milliseconds for
