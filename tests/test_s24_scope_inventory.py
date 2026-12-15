@@ -352,14 +352,24 @@ def _text(node):
     if isinstance(node, ast.JoinedStr):
         parts = [_text(v) for v in node.values]
         return None if None in parts else "".join(parts)
+    if isinstance(node, ast.FormattedValue) and node.conversion == -1 and node.format_spec is None:
+        return _text(node.value)
     return None
+
+
+def _table(node):
+    """Whether a node reads a table of attributes (`vars(...)`, `x.__dict__`)."""
+    s = ast.unparse(node)
+    return s.startswith("vars(") or s.endswith("__dict__")
 
 
 def test_the_package_never_takes_a_public_reading_as_a_value():
     """`f = s.drift; f(at=x)`, `g(s.drift)`, `getattr(s, "dri" + "ft")`, `vars(type(s))["drift"]`, or a resolver kept
     under another name would run a public reading for the package itself: none of them, except data attributes of the
-    same names. This is a check of the syntax: a name computed at run time is out of its reach (the package builds
-    none; its rule is to call a reading through `_scope.call`)."""
+    same names. This is a check of a list of forms of the syntax (attributes, the three resolvers under any name,
+    names spelled with constants, tables of attributes indexed or searched), not a proof: a name computed at run time
+    (`"".join(...)`, a variable) is out of its reach; the package builds none, its rule being to call a reading through
+    `_scope.call`."""
     used, bad = set(), []
     for name in ("structures", "limits", "operators", "_diagnostics", "_ties", "_densities", "_rounding"):
         u, b = _value_refs(name, _tree(name))
@@ -393,11 +403,24 @@ class Probe:
         return operator.attrgetter("drift")(s)(at=0.5)
     def j(self, s):
         return type(s).__dict__[f"drift"](s, at=0.5)
+    def k(self, s):
+        resolve = operator.attrgetter
+        return resolve("drift")(s)(at=0.5)
+    def l(self, s):
+        resolve = builtins.getattr
+        return resolve(s, "drift")(at=0.5)
+    def m(self, s):
+        from operator import methodcaller as read
+        return read("drift", at=0.5)(s)
+    def n(self, s):
+        return getattr(s, f"{'dri'}ft")(at=0.5)
+    def o(self, s):
+        return vars(type(s)).get("drift")(s, at=0.5)
 """
 
 
 def test_the_syntax_check_refuses_each_form():
-    """Each of ten ways to take a reading as a value is refused (one finding at least per method)."""
+    """Each of fifteen ways to take a reading as a value is refused (one finding at least per method)."""
     tree = ast.parse(_INJECTED)
     used, bad = _value_refs("probe", tree)
     found = {int(x.split(":")[1].split()[0]) for x in bad}
@@ -411,18 +434,25 @@ def _value_refs(name, tree):
     parents = {c: n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
     for n in ast.walk(tree):
         where = f"{name}:{getattr(n, 'lineno', 0)} {ast.unparse(n)[:80]}" if hasattr(n, "lineno") else ""
-        if isinstance(n, ast.Name) and n.id in _RESOLVERS and isinstance(n.ctx, ast.Load):
+        if isinstance(n, ast.ImportFrom) and any(a.name in _RESOLVERS and a.asname for a in n.names):
+            bad.append(where)                                       # a resolver imported under another name
+            continue
+        if (isinstance(n, ast.Name) and n.id in _RESOLVERS or isinstance(n, ast.Attribute) and n.attr in _RESOLVERS) \
+                and isinstance(n.ctx, ast.Load):
             p = parents.get(n)
             if not (isinstance(p, ast.Call) and p.func is n):
                 bad.append(where)                                   # a resolver taken as a value
+            continue
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get" \
+                and _table(n.func.value) and any(_text(x) in READINGS for x in n.args):
+            bad.append(where)                                       # a table of attributes searched by name
             continue
         if isinstance(n, ast.Call) and ast.unparse(n.func).split(".")[-1] in _RESOLVERS:
             if any(_text(x) in READINGS for x in n.args):
                 bad.append(where)
             continue
         if isinstance(n, ast.Subscript) and _text(n.slice) in READINGS:
-            base = ast.unparse(n.value)
-            if base.startswith("vars(") or base.endswith("__dict__"):
+            if _table(n.value):
                 bad.append(where)
             continue
         if not (isinstance(n, ast.Attribute) and n.attr in READINGS and isinstance(n.ctx, ast.Load)):
@@ -567,6 +597,12 @@ class _Cases:
     def _IP(self):
         return self.OU.image(lambda x: PROBE(2 + x), inverse=lambda y: PROBE(y - 2))
 
+    def _MP(self):         # a measure whose density carries the probe
+        return st.Measure.density(lambda x: PROBE(1 + 0 * x), (0.0, 1.0))
+
+    def _LP(self):         # a law of limits whose density carries the probe
+        return lm.Law.from_density(lambda x: PROBE((1 + x) ** -2), support=(0.0, math.inf))
+
 
 C = _Cases()
 _SC = [0.01, 0.0025, 0.000625]
@@ -704,16 +740,15 @@ CANDIDATES = {
                                                                                                     at=0.0),
     ("FormEvaluation", "norm"): lambda: C.form.norm(PROBE),
     ("FormEvaluation", "__init__"): lambda: st.FormEvaluation(
-        st.Measure.atoms([0.0], [1.0]), lambda u, v, x: PROBE(u.grad(x) * v.grad(x)), core="C1 functions",
-        quadrature=4),
-    ("Measure", "atoms"): lambda: st.Measure.atoms([0.0], [1.0]),
-    ("Measure", "law"): lambda: st.Measure.law(C.OU.law),
+        C.MP, lambda u, v, x: PROBE(u.grad(x) * v.grad(x)), core="C1 functions", quadrature=4),
+    ("Measure", "atoms"): lambda: st.Measure.atoms((PROBE(x) for x in (0.0, 0.5)), [0.5, 0.5]),
+    ("Measure", "law"): lambda: st.Measure.law(C.IP.law),
     ("BiasOperator", "transport"): lambda: C.op.transport(lambda x, y: PROBE((x + 2, y)),
                                                           inverse=lambda u, v: PROBE((u - 2, v))),
-    ("structures", "product"): lambda: st.product(C.SP, C.OU),
+    ("structures", "product"): lambda: st.product(C.SP, C.OU, weights=(PROBE(w) for w in (1.0, 2.0))),
     ("structures", "jacobi"): lambda: st.jacobi(2.0, 3.0),
     ("structures", "lognormal"): lambda: st.lognormal(s0=1.0, sigma=0.2, r=0.01, t=1.0),
-    ("structures", "multiplicative"): lambda: st.multiplicative("exponential", alpha=1.0),
+    ("structures", "multiplicative"): lambda: st.multiplicative(C.LP, alpha=1.0),
     ("structures", "ornstein_uhlenbeck"): lambda: st.ornstein_uhlenbeck(gamma=2.0),
     ("structures", "uniform"): lambda: st.uniform(-1.0, 1.0, gamma=2.0),
     ("_diagnostics", "hamza_report"): lambda: st.hamza_report(lambda x: PROBE(1 + 0 * x),
@@ -724,14 +759,16 @@ CANDIDATES = {
 }
 _DELEGATES = ("passes the functions of the user, unevaluated, to another quiet entry of the package (the same "
               "method of its only factor), whose own block keeps the silence")
+_INSIDE = ("evaluates the functions of the user only inside another quiet entry of the package (the integrals that "
+           "describe the law), whose own block keeps the silence")
 REASONS = {
     **{k: _NONE for k in (("BiasOperator", "transport"), ("ErrorStructure", "bias_operator"),
                           ("ErrorStructure", "germ"), ("ErrorStructure", "points_function"),
-                          ("ErrorStructure", "scaled"), ("FormEvaluation", "__init__"), ("ImageStructure", "scaled"),
-                          ("Measure", "atoms"), ("Measure", "law"), ("ProductStructure", "scaled"),
-                          ("_BoxDensityStructure", "scaled"), ("structures", "jacobi"), ("structures", "lognormal"),
-                          ("structures", "multiplicative"), ("structures", "ornstein_uhlenbeck"),
-                          ("structures", "product"), ("structures", "uniform"))},
+                          ("ErrorStructure", "scaled"), ("ImageStructure", "scaled"),
+                          ("ProductStructure", "scaled"), ("_BoxDensityStructure", "scaled"),
+                          ("structures", "jacobi"), ("structures", "lognormal"),
+                          ("structures", "ornstein_uhlenbeck"), ("structures", "uniform"))},
+    ("Measure", "law"): _INSIDE,
     **{k: _REFUSES for k in (("ImageStructure", "check_drift"), ("ProductStructure", "law"),
                              ("_BoxDensityStructure", "check_drift"), ("_BoxDensityStructure", "domain"),
                              ("_BoxDensityStructure", "law"), ("_BoxDensityStructure", "sample"))},

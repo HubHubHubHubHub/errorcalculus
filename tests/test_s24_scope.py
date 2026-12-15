@@ -317,7 +317,8 @@ def vec():
 
 
 _VECTORISED = {   # name: (the computation, its value in the previous version, or the same computation on functions
-                 # without the warning, run here); the path of the fallback in brackets
+                 # without the warning, run here); the path of the fallback in brackets. Such a reference sees a
+                 # difference between the two paths, not an error of the arithmetic they share.
     "from_density_dim1 [_densities._evaluate]": (
         lambda v: st.ErrorStructure.from_density(_vec(_one), _one, support=(0.0, 1.0)).density(at=0.25), 1.0),
     "density_dim1 [_densities._evaluate]": (lambda v: v.S1.density(at=0.25), 1.0),
@@ -795,6 +796,48 @@ def test_a_reading_given_another_name_runs_its_own_computation_inside_the_packag
     direct = s.density(at=0.25)
     assert _key(direct) == _key(st.uniform(-1.0, 1.0, gamma=1.0).log_density(at=0.25))           # log(1/2)
     assert float(st.product(s).density(at=(0.25,))) == float(direct)                  # before the correction: 0.5
+
+
+def test_the_name_of_a_reading_does_not_choose_its_computation():
+    """The metadata `__name__` of a reading can be changed without changing what it runs: the package runs the reading
+    itself, not a computation chosen by its name."""
+    fn = st.ErrorStructure.density
+    saved = fn.__name__
+    try:
+        fn.__name__ = "log_density"
+        s = st.uniform(-1.0, 1.0, gamma=1.0)
+        assert float(st.product(s).density(at=(0.25,))) == float(s.density(at=0.25)) == 0.5
+    finally:
+        fn.__name__ = saved
+
+
+def test_a_reading_called_by_the_package_keeps_the_defaults_of_its_entry():
+    """A subclass that redefines only the private computation with other defaults: the image passes through the public
+    reading of its source, with the defaults that reading gives (as an ordinary call), not those of the computation."""
+    class PrivateDefaults(st.OrnsteinUhlenbeck):
+        __slots__ = ()
+
+        def _bias_impl(self, f, *, at, kinks=(), assume_in_domain=True):
+            return 99.0 if assume_in_domain else 17.0
+
+    source = st.ornstein_uhlenbeck()
+    object.__setattr__(source, "__class__", PrivateDefaults)
+    image = source.image(abs, branches=(lambda y: y, lambda y: -y), support=(0, math.inf))
+    assert source.bias(abs, at=0.25) == 17.0
+    assert image.bias(lambda y: y, at=0.25) == 17.0                                 # before the correction: 99
+
+
+def test_the_mark_of_a_call_does_not_outlive_it(S):
+    """A reading called by the package that refuses its arguments before its block: the mark is taken back, and the
+    next block sets its own state."""
+    from errorcalculus import _scope
+    with pytest.raises(TypeError):
+        _scope.call(S, "drift", wrong=1)
+    assert _scope._PASS.get() is False
+    with _scope.quiet():
+        assert _scope.is_quiet()
+        with _scope.reading():
+            assert not _scope.is_quiet()
 
 
 def test_a_reading_in_a_printer_of_the_user_propagates_out_of_a_formula(S):

@@ -180,13 +180,14 @@ The edge cases found by reviews are kept as tests: `tests/test_review_replays.py
   representable point under a bounded term larger by many orders (√(1 − x + 10⁻⁶) + 10⁻¹⁰ √(1 − x) at the end 1), is
   taken for settled terms and not reported. In layer 3, a tie is compared on its two sides at the first order, not at
   the second, and not at an end of the support. Its scope is a state of the running context (a `contextvars.ContextVar`), set by each public
-  method of layer 3 for its own duration: a reading sets it to report; an integral, a check, a search or a
+  method of layer 3 classed a reading or a computation, for its own duration (descriptions, results, germs
+  and laws inherit it): a reading sets it to report; an integral, a check, a search or a
   construction sets it to quiet; the innermost method decides. A reading the package makes for itself (as a germ
   reading the diffusion of a box) runs inside the method that asked it and does not report on its own; a reading
   that the user overrides (in a subclass, on the instance, or through `__getattribute__`) is called as it resolves,
   and may report. A new thread starts reporting (a free-threaded build of Python 3.14 may let it inherit the state of
   the thread that starts it; not tested); an `asyncio` task, or code run with `contextvars.copy_context`, inherits the
-  state where it was created, until it calls a public method. Removing `errorcalculus._scope` from `sys.modules` and
+  state where it was created, until it calls such a method. Removing `errorcalculus._scope` from `sys.modules` and
   importing it again creates a second state, which the modules already loaded do not read: objects of the two
   generations mixed in one computation can then keep a reading of the user silent (an operator of one generation
   inside an integral of the other) or report ties met by an internal computation. The location of the warning is the
