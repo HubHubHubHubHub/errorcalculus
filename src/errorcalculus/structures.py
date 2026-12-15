@@ -1652,6 +1652,8 @@ class ErrorStructure:
             try:
                 fm, dm, hm = _jet(f, m)
             except _UNDEFINED:
+                if slopes:
+                    raise                                 # the search between draws says it stopped on an error
                 return u, v, fv - fu, m
             hm = float(hm)
             if max(pick(fu, du, hu, fm, dm, hm, m - u), pick(fm, dm, hm, fv, dv, hv, v - m)) < 0.5 * t:
@@ -1667,6 +1669,8 @@ class ErrorStructure:
                 try:
                     fm, dm, hm = _jet(f, m)
                 except _UNDEFINED:
+                    if slopes:
+                        raise
                     undefined = True
                     break
                 hm = float(hm)
@@ -3677,12 +3681,10 @@ class _ImageLaw:
         X, W = self.S._src.law._package_nodes(n)
         return _map_array(self.S._phi, X, 1)[0], W
 
-    @property
-    def mass_source(self):
-        """The density law of the source whose rule this one maps, for the check of a coarse rule of
-        :meth:`~errorcalculus.limits.Law.nodes` (None when the source has no density) (internal)."""
-        src = self.S._src.law
-        return src._coords[0][1][0] if src._kind == "density" else None
+    def coarse(self, n):
+        """The check of a coarse rule of :meth:`~errorcalculus.limits.Law.nodes` for the rule this one maps: that of
+        the source as its ``nodes`` resolves (None when it is redefined, or has no density) (internal)."""
+        return self.S._src.law._coarse(n, resolved=True)
 
     def sample(self, rng, size):
         return _map_array(self.S._phi, self.S._src.law.sample(size, rng=rng), 1)[0]

@@ -150,7 +150,7 @@ def test_a_steep_step_below_the_exact_lower_bound_is_warned():
     """ℰ_τ[f] ≥ (1 − e^{−τ/2}) Var f / τ (each Hermite chaos q ≥ 1 contributes (1 − e^{−qτ/2}) c_q²/τ): tanh(x/10⁻³)
     at τ = 10⁻⁴ gave about 7.7e-71 (Var f ≈ 1, so the bound is about 0.5), with no warning."""
     r, ws = _record(lambda: lm.finite_form(lambda x: np.tanh(np.asarray(x) / 1e-3), tau=1e-4, full_output=True))
-    assert r.value < 1e-60                               # unchanged
+    assert r.value == pytest.approx(7.72278929972768e-71, rel=1e-9)               # unchanged (not set to 0)
     (m,) = _of(ws, ec.LimitWarning, "lower bound")
     assert "sampling" in str(m.message) and m.filename == __file__
 
@@ -201,15 +201,76 @@ def test_a_corner_is_not_a_jump(f, budget, seed):
     assert r.status == "sampled" and not _of(ws, ec.StructureWarning, "between the draws")
 
 
-def test_an_error_of_f_during_the_search_is_said():
+@pytest.mark.parametrize("err", [ValueError, ec.DomainError, ec.NonFiniteError, ec.NonDifferentiableError])
+def test_an_error_of_f_during_the_search_is_said(err):
     def f(x):
         if getattr(x, "value", x) == 0.3:
-            raise ValueError("undefined at the cut")
+            raise err("undefined at the cut")
         return 1.0 if x > 0.3 else 0.0
 
     r, ws = _record(lambda: st.ornstein_uhlenbeck().energy(f, method="sampling", budget=100, seed=3))
-    assert (r.value, r.status) == (0.0, "sampled")
-    assert _of(ws, ec.StructureWarning, "stopped on an error") and "ValueError" in r.message
+    assert (r.value, r.error, r.evaluations, r.status) == (0.0, 0.0, 100, "sampled")
+    assert _of(ws, ec.StructureWarning, "stopped on an error") and err.__name__ in r.message
+
+
+def test_a_layer_with_a_draw_in_it_is_still_warned():
+    """tanh(50(x − 0.3)) with 10 draws: one draw falls in the layer; the energy is about 12.7, the estimate 0.0089."""
+    r, ws = _record(lambda: st.ornstein_uhlenbeck().energy(lambda x: ec.tanh(50 * (x - 0.3)), method="sampling",
+                                                           budget=10, seed=0))
+    assert r.status == "not established" and _of(ws, ec.StructureWarning, "between the draws")
+    assert r.value == pytest.approx(0.008856950199237344, rel=1e-9)            # unchanged
+
+
+@pytest.mark.parametrize("c", [1e160, 1e200])
+def test_the_lower_bound_does_not_overflow_on_a_large_constant(c):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert lm.finite_form(lambda x: np.full_like(np.asarray(x, dtype=float), c), tau=1e-4) == 0.0
+
+
+def test_a_rule_delegated_to_another_law_is_the_one_used():
+    """A property ``nodes`` that returns the bound rule of another law (variance 4): the package takes that rule."""
+    target = lm.Law.normal(std=2.0)
+
+    class Delegate(lm.Law):
+        @property
+        def nodes(self):
+            return target.nodes
+
+    F = st.FormEvaluation(st.Measure.law(Delegate.normal()), lambda u, v, x: u.grad(x) * v.grad(x), core="C1",
+                          quadrature=8)
+    assert F.energy(lambda x: x * x).value == pytest.approx(8.0, rel=1e-12)
+
+
+def test_the_law_of_an_image_of_an_image_is_checked():
+    S = st.ErrorStructure.from_density(lambda t: ec.exp(ec.cos(t)), lambda t: 1 + 0 * t, support=(-math.pi, math.pi))
+    J = S.image(lambda x: 2 * x + 1, inverse=lambda y: (y - 1) / 2).image(lambda y: (y - 1) / 2,
+                                                                          inverse=lambda x: 2 * x + 1)
+    _, ws = _record(lambda: J.law.nodes(4))
+    assert _of(ws, ec.LimitWarning, "too coarse")
+
+
+def test_the_image_of_a_refined_source_is_not_warned():
+    """The source redefines its rule (128 n intervals): the image receives that rule, right, and is not warned."""
+    class Refined(lm.Law):
+        def nodes(self, n):
+            return super().nodes(128 * n)
+
+    law = Refined.from_density(lambda t: np.exp(np.cos(t)), support=(-math.pi, math.pi))
+
+    class Source(st.ErrorStructure):
+        __slots__ = ()
+
+        @property
+        def law(self):
+            return law
+
+    S = st.ErrorStructure.from_density(lambda t: ec.exp(ec.cos(t)), lambda t: 1 + 0 * t, support=(-math.pi, math.pi))
+    object.__setattr__(S, "__class__", Source)
+    image = S.image(lambda x: 2 * x + 1, inverse=lambda y: (y - 1) / 2)
+    (x, w), ws = _record(lambda: image.law.nodes(4))
+    assert float(w @ np.cos((x[0] - 1) / 2)) == pytest.approx(0.44638996589653457, rel=1e-12)
+    assert not _of(ws, ec.LimitWarning, "too coarse")
 
 
 def test_the_message_does_not_say_infinite_where_the_coefficient_vanishes():

@@ -396,29 +396,45 @@ class Law:
         masses differ by more than 1e-10 relatively, a :class:`~errorcalculus.LimitWarning` says so; the nodes and
         weights are those of the rule asked."""
         x, w = self._nodes(n)
-        if self._kind == "density":
-            law = self._coords[0][1][0]
-            law = getattr(law, "mass_source", law)        # the law of an image: the rule of its source
-            k, ref = int(n), int(getattr(law, "default_nodes", 0) if law is not None else 0)
-            if k < ref:
-                mass, checked = law.rule(k, mass=True)[2], law.rule(ref, mass=True)[2]
-                gap = abs(mass - checked) / checked
-                if not gap <= _COARSE_RULE:
-                    _scope.warn(f"Law.nodes: the double exponential rule of {k} intervals ({w.size} nodes) is too "
-                                f"coarse for this density: its mass before renormalisation differs by {gap:.2g} "
-                                f"relatively from that of its reference rule of {ref} intervals, "
-                                "and the expectations taken with it may be wrong by more than that gap; use nodes("
-                                f"{ref}) or more", LimitWarning)
+        chk = self._coarse(n)
+        if chk is not None and not chk[0] <= _COARSE_RULE:
+            gap, k, ref = chk
+            _scope.warn(f"Law.nodes: the double exponential rule of {k} intervals ({w.size} nodes) is too coarse for "
+                        f"this density: its mass before renormalisation differs by {gap:.2g} relatively from that of "
+                        f"its reference rule of {ref} intervals, and the expectations taken with it may be wrong by "
+                        f"more than that gap; use nodes({ref}) or more", LimitWarning)
         return x, w
 
     def _package_nodes(self, n: int) -> tuple[np.ndarray, np.ndarray]:
         """The rule of the law for a computation of the package: :meth:`nodes` as it resolves when a subclass or the
         instance redefines it (its result is unchanged; it may warn), otherwise the rule without the check of a
         coarse rule, which a computation that takes a rule of its own choice does not report (internal)."""
-        bound = self.nodes
-        if type(bound) is types.MethodType and bound.__func__ is Law.nodes:
+        if self._native():
             return self._nodes(n)
-        return bound(n)
+        return self.nodes(n)
+
+    def _native(self) -> bool:
+        """Whether :meth:`nodes` resolves to the method of this class bound to this very law (internal)."""
+        bound = self.nodes
+        return type(bound) is types.MethodType and bound.__func__ is Law.nodes and bound.__self__ is self
+
+    def _coarse(self, n, resolved=False):
+        """(gap, k, ref) of the check of a coarse rule for the rule of n intervals of a law with a density, None when
+        there is nothing to check (n ≥ ref, no density). With ``resolved`` (the source of an image), None also when
+        :meth:`nodes` is redefined: the rule it gives is not the native one (internal)."""
+        if resolved and not self._native():
+            return None
+        if self._kind != "density":
+            return None
+        law = self._coords[0][1][0]
+        up = getattr(law, "coarse", None)
+        if up is not None:                                # the law of an image: the rule of its source
+            return up(n)
+        k, ref = int(n), int(getattr(law, "default_nodes", 0))
+        if not k < ref:
+            return None
+        mass, checked = law.rule(k, mass=True)[2], law.rule(ref, mass=True)[2]
+        return abs(mass - checked) / checked, k, ref
 
     def _nodes(self, n: int) -> tuple[np.ndarray, np.ndarray]:
         """The rule of :meth:`nodes`, without the check of a coarse rule of a law with a density (internal)."""
@@ -3697,11 +3713,14 @@ def _finite_form_impl(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto"
         low = None
         if plan.W is not None and g is None:
             ph = base["phi"]
-            m_ = _sum_or_inf(plan.W * ph)
-            var = _sum_or_inf(plan.W * (ph - m_) ** 2)
-            c = -math.expm1(-0.5 * t) / t
-            if math.isfinite(var) and math.isfinite(c):
-                low = (c * var, c * 8.0 * _U * _sum_or_inf(plan.W * ph * ph))
+            s = float(np.max(np.abs(ph))) if ph.size else 0.0
+            if 0.0 < s < math.inf:                        # scaled to 1: no square overflows (a constant: Var f = 0)
+                q = ph / s
+                m_ = float(np.sum(plan.W * q))
+                var = float(np.sum(plan.W * (q - m_) ** 2)) * s * s
+                c = -math.expm1(-0.5 * t) / t
+                if math.isfinite(var) and math.isfinite(c) and var > 0.0:
+                    low = (c * var, c * 8.0 * _U * float(np.sum(plan.W * q * q)) * s * s)
         return v, mean_(rac["en"]) / t, mean_(rac["en1"]) / t, lost, se, blind, low
 
     def rounding(v, rnd1, lost):
