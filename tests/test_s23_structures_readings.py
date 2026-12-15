@@ -186,6 +186,43 @@ def test_checks_searches_and_forms_do_not_report_the_ties_of_their_nodes():
     assert _ties(lambda: U.energy(inner, nodes=4))[1] > 0
 
 
+def test_the_package_reading_for_itself_is_not_a_reading_of_the_user():
+    """The germ of a box reads its diffusion and drift through the public methods, and the law of an image reads its
+    log-density: these are calls of the package itself, so inside weak_limits, emergence, check_germ and the
+    construction of a law they stay quiet, like the rest of these computations; Measure.density is a construction. A
+    germ used directly, and an operator read by the user's function inside an integral, still report. The scope is
+    published whole (frozen sets), never half built."""
+    from errorcalculus import limits as lm
+    B = st.ErrorStructure.from_density(
+        lambda x, y: 1 + 0 * x + 0 * y, lambda x, y: [[x * (1 - x) * max(x, 0.5), 0 * x], [0 * y, y * (1 - y)]],
+        support=((0, 1), (0, 1)), assume=("reflecting_closure", "coordinates_in_domain"))
+    GB = B.germ(extend=True)
+    scales = [0.01, 0.0025, 0.000625]
+    law = lm.Law.discrete(np.array([0.5, 0.25])[:, None], weights=[1])
+    assert _ties(lambda: lm.weak_limits(lambda x: x[0], lambda x: x[0], GB, law=law, nodes=4, scales=scales))[1] == 0
+    assert _ties(lambda: lm.emergence(lambda x: x[0], GB, at=(0.5, 0.25), nodes=4, scales=scales))[1] == 0
+    assert _ties(lambda: lm.check_germ(GB, at=(0.5, 0.25), nodes=4, scales=scales))[1] == 0
+    S = _silent(lambda: st.ErrorStructure.from_density(lambda x: 1 + 0 * x, lambda x: max(x, 0.5), support=(0.0, 1.0)))
+    G = S.germ(extend=True)
+    assert _ties(lambda: st.Measure.density(lambda t: 1 + 0 * t, (-1, 1), path=lambda t: G.perturb(0.5 + 0 * t, 0 * t,
+                                                                                                      0.1)))[1] == 0
+    assert _ties(lambda: G.perturb(0.5, 0.0, 0.1))[1] > 0
+    sinus = ec.wrap(math.sin, gradient=lambda t: [math.cos(t)], hessian=lambda t: [[-math.sin(t)]])
+
+    def identity(x):
+        return x if sinus(x) >= 0 else x
+
+    image = st.ErrorStructure.from_density(lambda x: 1 + 0 * x, lambda x: 1 + 0 * x, support=(-1, 1)).image(
+        identity, inverse=lambda x: x)
+    assert _ties(lambda: image.law)[1] == 0
+    op = ec.BiasOperator(drift=[0.0], diffusion=[[1.0]], dimension=1)
+    U = st.uniform(-1.0, 1.0, gamma=1.0)
+    inner = lambda x: x + float(G.perturb(0.5, 0.0, 0.1))                                  # noqa: E731
+    assert _ties(lambda: U.energy(lambda x: x + op.apply(inner, at=0.25), nodes=4))[1] > 0
+    readings, quiet = st._SCOPE
+    assert isinstance(readings, frozenset) and isinstance(quiet, frozenset) and not readings & quiet
+
+
 def test_a_point_beyond_the_floats_is_refused_as_in_030():
     with pytest.raises(ec.InputError, match="beyond the floats"):
         st.uniform(-1.0, 1.0, gamma=1.0).drift(at=10**400)

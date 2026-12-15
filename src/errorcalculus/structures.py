@@ -754,23 +754,27 @@ def _uncounted(f):
     return f
 
 
-_READING_CODES, _QUIET_CODES = set(), set()      # filled by _scope_codes at the first tie met
+_SCOPE = None          # (codes of the readings, codes of the quiet methods), published whole by _scope_codes
 
 
 def _quiet_scope() -> bool:
-    """Whether the innermost method of layer 3 that is running is an integral, a check or a construction (energy,
-    domain, the constructors…), whose rules and searches evaluate the functions at nodes and look for corners and jumps
-    themselves (True), rather than a reading at a point (gamma, local_bias, drift… ``at=``), also when that reading
-    runs inside one (False). Outside both (a germ, an operator used later), False. Read from the running frames, only
-    when a tie was met (internal; no wrapper, so the warnings keep their stack levels)."""
-    if not _QUIET_CODES:
-        _scope_codes()
+    """Whether the innermost method of layer 3 that is running is an integral, a check, a search or a construction
+    (energy, domain, the constructors…), whose rules and searches evaluate the functions at nodes and look for corners
+    and jumps themselves (True), rather than a reading at a point (gamma, local_bias, drift… ``at=``) asked by the user,
+    also when the user asks it inside one (False). A reading called by the package itself (a germ reading the
+    diffusion of a box, a check reading a density) is not one asked by the user: the search goes on above it. Outside
+    all of them (a germ, an operator used directly), False. Read from the running frames, only when a tie was met
+    (internal; no wrapper, so the warnings keep their stack levels)."""
+    scope = _SCOPE if _SCOPE is not None else _scope_codes()
+    readings, quiet = scope
     fr = sys._getframe(2)
     while fr is not None:
-        if fr.f_code in _QUIET_CODES:
+        if fr.f_code in quiet:
             return True
-        if fr.f_code in _READING_CODES:
-            return False
+        if fr.f_code in readings:
+            caller = fr.f_back
+            if caller is None or not str(caller.f_globals.get("__name__", "")).startswith("errorcalculus"):
+                return False                                  # a reading asked by the user's code
         fr = fr.f_back
     return False
 
@@ -5005,10 +5009,12 @@ def _box_coordinates(S, declared):
                       "it: assume=('coordinates_in_domain',) declares it")
 
 
-def _scope_codes() -> None:
+def _scope_codes() -> tuple:
     """The scope of TieWarning in layer 3 (G55; no value changes): the code objects of the integrals, checks,
     searches and constructions (quiet), and of the readings at a point (they report), here and in the modules that
-    run layer 3 (operators, diagnostics, limits). Built at the first tie met (internal)."""
+    run layer 3 (operators, diagnostics, limits). Built at the first tie met, then published whole (internal)."""
+    global _SCOPE
+    reading_codes, quiet_codes = set(), set()
     from . import _diagnostics as dg
     from . import limits as lm
     from . import operators as op
@@ -5019,8 +5025,8 @@ def _scope_codes() -> None:
              "along", "atoms", "law", "transport")
     layer3 = (ErrorStructure, OrnsteinUhlenbeck, ProductStructure, ImageStructure, _BoxDensityStructure,
               _StructureOperator, op.BiasOperator)
-    for classes, names, codes in ((layer3, readings, _READING_CODES),
-                                  (layer3 + (dg.FormEvaluation, dg.Measure), quiet, _QUIET_CODES)):
+    for classes, names, codes in ((layer3, readings, reading_codes),
+                                  (layer3 + (dg.FormEvaluation, dg.Measure), quiet, quiet_codes)):
         for cls in classes:
             for name in names:
                 m = cls.__dict__.get(name)
@@ -5029,5 +5035,7 @@ def _scope_codes() -> None:
                 if hasattr(m, "__code__"):
                     codes.add(m.__code__)
     for f in (product, ornstein_uhlenbeck, uniform, jacobi, multiplicative, lognormal, dg.hamza_report,
-              lm.weak_limits, lm.emergence, lm.check_germ, lm.finite_form, lm.ou_semigroup):
-        _QUIET_CODES.add(f.__code__)
+              dg.Measure.density, lm.weak_limits, lm.emergence, lm.check_germ, lm.finite_form, lm.ou_semigroup):
+        quiet_codes.add(getattr(f, "__func__", f).__code__)
+    _SCOPE = (frozenset(reading_codes), frozenset(quiet_codes))        # published whole, after success
+    return _SCOPE
