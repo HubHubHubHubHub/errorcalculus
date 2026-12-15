@@ -113,6 +113,45 @@ def test_the_searches_of_an_integral_do_not_report_ties():
     assert r.status != "checked"
 
 
+def _ties(fn):
+    """(result, number of TieWarning) of fn (other warnings ignored)."""
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        out = fn()
+    return out, sum(issubclass(w.category, ec.TieWarning) for w in rec)
+
+
+@pytest.mark.parametrize("gamma", [lambda x: max(x, 0.5), lambda x: max(0.5, x)])
+def test_readings_report_a_tie_through_products_images_operators_and_germs(gamma):
+    """A corner of Γ at the point read is reported wherever the reading goes: a factor of a product, the preimage of a
+    translated image, the operator of a box (its inherited coefficients, after a transport too), a germ. An integral
+    run inside a reading, and the checks of bias, do not report the ties of their own nodes. Values of 0.3.0."""
+    S = _silent(lambda: st.ErrorStructure.from_density(lambda x: 1 + 0 * x, gamma, support=(0.0, 1.0)))
+    P = st.product(S, st.ornstein_uhlenbeck())
+    assert _ties(lambda: P.drift(at=(0.5, 0.25)))[1] > 0
+    assert _ties(lambda: P.local_bias(lambda x, y: x, at=(0.5, 0.25)))[1] > 0
+    assert _ties(lambda: S.germ(extend=True).perturb(0.5, 0.0, 0.1))[1] > 0
+    phi = (lambda x: 2 + x + max(x, 0.0)) if gamma(0.0) == 0.5 else (lambda x: 2 + x + max(0.0, x))
+    image = st.ornstein_uhlenbeck().image(phi, inverse=lambda y: (y - 2) / 2 if y > 2 else y - 2)
+    assert _ties(lambda: image.diffusion(at=2.0))[1] > 0
+    B = st.ErrorStructure.from_density(lambda x, y: 1 + 0 * x + 0 * y,
+                                       lambda x, y: [[x * (1 - x) * gamma(x), 0 * x], [0 * y, y * (1 - y)]],
+                                       support=((0, 1), (0, 1)), assume=("reflecting_closure", "coordinates_in_domain"))
+    op = B.bias_operator()
+    assert _ties(lambda: op.coefficients(at=(0.5, 0.25)))[1] > 0
+    moved = op.transport(lambda x, y: (x + 2, y), inverse=lambda u, v: (u - 2, v))
+    assert _ties(lambda: moved.apply(lambda u, v: u, at=(2.5, 0.25)))[1] > 0
+    assert _ties(lambda: B.drift(at=iter([0.5, 0.25])))[1] > 0
+    U = st.uniform(-1.0, 1.0, gamma=1.0)
+    h = lambda t: t ** 5 + (0.00016 if t > 0 else 0.0)                                     # noqa: E731
+    assert _ties(lambda: U.gamma(lambda x: x + U.energy(h, nodes=12).value, at=0.0)) == (1.0, 0)
+
+
+def test_a_point_beyond_the_floats_is_refused_as_in_030():
+    with pytest.raises(ec.InputError, match="beyond the floats"):
+        st.uniform(-1.0, 1.0, gamma=1.0).drift(at=10**400)
+
+
 def test_a_tie_that_the_check_cannot_follow_keeps_the_tie_warning():
     """max(sin x, 0) at 0 through wrap(math.sin): the check of the two sides cannot run math.sin on its jets, so it
     cannot show the branch harmless; the engine met a tie: TieWarning (values of 0.3.0)."""

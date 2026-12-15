@@ -43,10 +43,9 @@ The ``evaluations`` of a report count the calls of the user's functions (a vecto
 
 from __future__ import annotations
 
-import contextvars
-import functools
 import math
 import numbers
+import sys
 import warnings
 from dataclasses import dataclass, replace as _dc_replace
 from fractions import Fraction
@@ -755,43 +754,35 @@ def _uncounted(f):
     return f
 
 
-_AT = contextvars.ContextVar("errorcalculus_structures_at", default=None)
+_READING_CODES, _QUIET_CODES = set(), set()      # filled at the end of the module
 
 
-def _point(at):
-    """The point ``at`` of a pointwise reading as a tuple of floats, or None (internal)."""
-    try:
-        return tuple(float(t) for t in np.ravel(np.asarray(at, dtype=float)))
-    except (TypeError, ValueError):
-        return None
-
-
-def _pointwise(meth):
-    """Marks a reading at the user's point ``at`` (gamma, local_bias, drift…): only there does layer 3 report a tie
-    met by its engine (:func:`_tie_sides`); the evaluations of its rules, searches and checks at other points, which
-    look for corners and jumps themselves, do not (internal)."""
-    @functools.wraps(meth)
-    def reading(self, *args, **kwargs):
-        token = _AT.set(_point(kwargs["at"]) if "at" in kwargs else None)
-        try:
-            return meth(self, *args, **kwargs)
-        finally:
-            _AT.reset(token)
-    return reading
+def _quiet_scope() -> bool:
+    """Whether the innermost method of layer 3 that is running is an integral, a check or a construction (energy,
+    domain, the constructors…), whose rules and searches evaluate the functions at nodes and look for corners and jumps
+    themselves (True), rather than a reading at a point (gamma, local_bias, drift… ``at=``), also when that reading
+    runs inside one (False). Outside both (a germ, an operator used later), False. Read from the running frames, only
+    when a tie was met (internal; no wrapper, so the warnings keep their stack levels)."""
+    fr = sys._getframe(2)
+    while fr is not None:
+        if fr.f_code in _QUIET_CODES:
+            return True
+        if fr.f_code in _READING_CODES:
+            return False
+        fr = fr.f_back
+    return False
 
 
 def _tie_sides(m, f, x, what="a function") -> None:
-    """After a run of the user's function f on the jets of the model m at the point x of a pointwise reading (the
-    ``at`` of gamma, local_bias, drift…): when the engine met a tie there (a comparison of equal values whose errors
-    differ), the two sides of the interface are compared at the first order (:mod:`._ties`, as ``_no_tie``). The
-    TieWarning of G55 is given when they differ (a corner at the point), and when the check cannot follow f on its jets
-    (a function of ``math``, a ``wrap``…): only a check that was made keeps it silent (internal). Nothing is computed
-    when no tie was met or away from the point of the reading, and the values are unchanged."""
-    if not m._tie_met:
+    """After a run of the user's function f on the jets of the model m at the point x: when the engine met a tie there
+    (a comparison of equal values whose errors differ), the two sides of the interface are compared at the first order
+    (:mod:`._ties`, as ``_no_tie``). The TieWarning of G55 is given when they differ (a corner at the point), and when
+    the check cannot follow f on its jets (a function of ``math``, a ``wrap``…): only a check that was made keeps it
+    silent (internal). Nothing is computed when no tie was met or inside an integral, a check or a construction
+    (:func:`_quiet_scope`), and the values are unchanged."""
+    if not m._tie_met or _quiet_scope():
         return
     pt = tuple(float(t) for t in np.ravel(np.asarray(x, dtype=float)))
-    if _AT.get() != pt:
-        return                       # an evaluation of a rule, a search or a check: not the point read by the user
     where = repr(pt[0]) if len(pt) == 1 else repr(pt)
     try:
         if _ties.check(_uncounted(f), pt, 1, powers=True):
@@ -5012,12 +5003,19 @@ def _box_coordinates(S, declared):
                       "it: assume=('coordinates_in_domain',) declares it")
 
 
-# The readings at a point ``at``, where a tie met by the engine is reported (G55): marked once, on each class that
-# defines them (the values are unchanged; only the scope of TieWarning is set).
+# The scope of TieWarning in layer 3 (G55; no value changes): the code objects of the integrals, checks and
+# constructions (quiet), and of the readings at a point (they report), on each class that defines them.
+_READINGS = ("density", "log_density", "diffusion", "drift", "flux", "gamma", "local_bias", "bias", "inputs", "apply")
+_QUIET_METHODS = ("__init__", "energy", "domain", "check_generator", "check_drift", "semigroup", "scaled", "image",
+                  "germ", "points_function", "bias_operator", "sample", "from_density", "from_drift")
 for _cls in (ErrorStructure, OrnsteinUhlenbeck, ProductStructure, ImageStructure, _BoxDensityStructure,
              _StructureOperator):
-    for _name in ("density", "log_density", "diffusion", "drift", "flux", "gamma", "local_bias", "bias", "inputs",
-                  "semigroup", "apply"):
-        if _name in _cls.__dict__:
-            setattr(_cls, _name, _pointwise(_cls.__dict__[_name]))
-del _cls, _name
+    for _names, _codes in ((_READINGS, _READING_CODES), (_QUIET_METHODS, _QUIET_CODES)):
+        for _name in _names:
+            _m = _cls.__dict__.get(_name)
+            _m = _m.__func__ if isinstance(_m, (classmethod, staticmethod)) else _m
+            if hasattr(_m, "__code__"):
+                _codes.add(_m.__code__)
+for _name in ("product", "ornstein_uhlenbeck", "uniform", "jacobi", "multiplicative", "lognormal"):
+    _QUIET_CODES.add(globals()[_name].__code__)
+del _cls, _names, _codes, _name, _m
