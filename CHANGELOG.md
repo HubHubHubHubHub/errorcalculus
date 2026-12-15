@@ -37,6 +37,18 @@ errors, statuses and classings are those of 0.3.0, bit for bit; only warnings, m
   support, where they keep growing toward the end (an infinite energy, such as the length of a random chord of the
   circle), gives a `StructureWarning`, and its `message` says so; its value, standard error and status are unchanged
   (G58). A heavy tail at an infinite end is not diagnosed (see the docstring of `energy`).
+- `limits.Law.nodes(n)` of a law with a density: a rule of fewer intervals than the one checked when the law was built
+  can be too coarse for the density (on [−π, π] with the density e^{cos t}, `nodes(4)` puts a weight of 1 − 2·10⁻¹³
+  at 0, and E cos comes out as 1.000 instead of 0.446). When the mass it finds before renormalisation differs from
+  that of the checked rule by more than 1e-10 relatively, a `LimitWarning` says so. The nodes and weights are
+  unchanged; the docstring gives their number (from about n/2 to n + 1) (G59).
+- `limits.finite_form` by quadrature: when every product of differences of the coupling vanishes at the points of the
+  rule while the function is not constant on them (a jump between the nodes that the increments do not reach, as
+  1{x > 0} at τ = 10⁻⁴, where the two rules agree on 0 and the exact value is 15.9), a `LimitWarning` says that the
+  value 0 is not established and advises `method="sampling"` (G60).
+- `structures`: an energy by sampling in dimension 1 of a function with a jump (Γ[f] = 0 at every draw: the energy
+  is infinite) gives a `StructureWarning`, found by the search of the quadrature between neighbouring draws, and its
+  `message` says so; its value, standard error, status and count of calls are unchanged (G61).
 
 ### Changed
 

@@ -842,7 +842,7 @@ class Measure:
                         rules.append((x[None, :], w))
                         bad = bad or why
                     else:
-                        rules.append(L.nodes(n))
+                        rules.append(L._nodes(n))
             else:
                 t, w = np.polynomial.legendre.leggauss(n)
                 rules = [(np.concatenate([0.5 * (a + b) + 0.5 * (b - a) * t for a, b in zip(c, c[1:])])[None, :],

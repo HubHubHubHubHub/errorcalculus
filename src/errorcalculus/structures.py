@@ -1291,7 +1291,11 @@ class ErrorStructure:
         random chord near the circle), gives a :class:`~errorcalculus.StructureWarning`; a heavy tail at an infinite
         end, or at two ends at once, is not diagnosed (the terms of a polynomial under the normal law have one too): an
         infinite energy that comes from there, as that of exp(x²/4) under the normal law, gives a finite estimate and
-        a standard error with no meaning, and only the quadrature reports it ("not established")."""
+        a standard error with no meaning, and only the quadrature reports it ("not established"). A jump of f (or g)
+        between two neighbouring draws, where the derivatives at the draws see nothing (the energy of a function with
+        a jump is infinite), is looked for as the quadrature looks for it between its nodes, with calls of f that are
+        not counted: it gives a :class:`~errorcalculus.StructureWarning`, and the ``message`` says so; the value,
+        error and status are unchanged."""
         with _scope.quiet():
             return self._energy_impl(f, g, kinks=kinks, nodes=nodes, method=method, budget=budget, seed=seed)
 
@@ -1320,8 +1324,18 @@ class ErrorStructure:
                     return None
                 return t
 
-            return _sampled_energy(lambda X, n: [_jets(cf, X[0])[1]] + ([] if cg is None else [_jets(cg, X[0])[1]]),
-                                   [self._c], z[None, :], N, cf, cg, (self._law.low, self._law.high), probe)
+            jets = {}
+
+            def derivs(X, n):
+                jets["f"] = _jets(cf, X[0])
+                if cg is not None:
+                    jets["g"] = _jets(cg, X[0])
+                return [jets["f"][1]] + ([] if cg is None else [jets["g"][1]])
+
+            I = _sampled_energy(derivs, [self._c], z[None, :], N, cf, cg, (self._law.low, self._law.high), probe)
+            if self._null:                                # Γ ≡ 0 by construction: every f of L² has energy 0
+                return I
+            return self._sampled_jump(I, z, jets, cf, cg)
         ks = self._kinks(kinks)
         xn, wn, xh, wh, method, bad = self._rules(nodes, ks)
         probes = 0 if self._null else 4 * len(ks) * (1 if cg is None else 2)   # the values on both sides of each kink
@@ -1666,6 +1680,31 @@ class ErrorStructure:
                     continue
             return float(X[i]), float(X[i + 1]), float(f0[i + 1] - f0[i]), 0.5 * (u + v)
         return None
+
+    def _sampled_jump(self, I, z, jets, cf, cg):
+        """The energy by sampling ``I``, with a warning when f (or g) changes between two neighbouring draws more than
+        its derivatives at the draws allow (G61): the search of :meth:`_unexplained` on the sorted draws, with the jets
+        already computed there; its calls of f (halvings, only where an interval is a candidate) are not counted, as
+        those of the probe of a heavy tail (G58). The value, error and status are unchanged (internal)."""
+        for c_, nm in ((cf, "f"),) + (((cg, "g"),) if cg is not None else ()):
+            try:
+                found = self._unexplained(_uncounted(c_), z, jets[nm])
+            except Warning:
+                raise                                       # a warning the user's filters turn into an error
+            except Exception:  # noqa: BLE001 — the search cannot run where f fails: nothing is said
+                found = None
+            if found is None:
+                continue
+            u, v, change, x = found
+            near = "" if x is None else f" (near x ≈ {x:.17g})"
+            text = (f"{nm} changes by {change:.6g} between the draws {u:.6g} and {v:.6g} more than its derivatives "
+                    f"there allow{near}: a jump of {nm}, which the derivatives at the draws do not see (the energy of "
+                    f"a function with a jump is infinite: it is not in the domain of the form), or a layer thinner "
+                    "than the draws")
+            _scope.warn(f"energy by sampling: {text}; the estimate {I.value:.6g} does not account for it (the "
+                        "quadrature gives its status)", StructureWarning)
+            return Integral(I.value, I.error, I.method, I.evaluations, I.status, f"{I.message}; {text}")
+        return I
 
     @staticmethod
     def _unexplained_detail(found):
@@ -3623,7 +3662,7 @@ class _ImageLaw:
         self.low, self.high = S._box[0]
 
     def rule(self, n):
-        X, W = self.S._src.law.nodes(n)
+        X, W = self.S._src.law._nodes(n)
         return _map_array(self.S._phi, X, 1)[0], W
 
     def sample(self, rng, size):

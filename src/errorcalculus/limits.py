@@ -75,6 +75,7 @@ _MIN_CHECKED_NODES = 4          # the check with half the nodes needs at least 2
 _ORDER_MARGIN = 0.1             # an observed order below that of the expansion by more than this is warned
 _LOST_FLOOR = 2.0 ** -26        # increments below this fraction of the largest of their coordinate: not checked for loss
 _FLAG_TOL = 1e-12               # tolerance of the computed properties of a discrete law
+_COARSE_RULE = 1e-10            # relative gap of mass beyond which Law.nodes of a density law warns (as its normalisation)
 _GEOMETRIC_TOL = 1e-9           # relative tolerance on the ratio of geometric scales
 _SECOND_SEQUENCE = 0.618        # factor of the second sequence of scales (germs without a declared expansion)
 _RELIABLE = 2.0 ** -20          # relative size of an error indicator above which a "constant" sequence is suspect
@@ -383,7 +384,33 @@ class Law:
     def nodes(self, n: int) -> tuple[np.ndarray, np.ndarray]:
         """Nodes (dim, m) and weights (m,), of sum 1: the Gauss rule of n nodes per coordinate (Hermite, Legendre,
         Laguerre), tensor product over the coordinates; a discrete law returns its own points (n is ignored); a law
-        with a density (:meth:`from_density`), its double exponential rule of about n intervals."""
+        with a density (:meth:`from_density`), its double exponential rule of n intervals (from about n/2 to n + 1
+        nodes: the nodes where the density vanishes in floating point are dropped), renormalised to a sum of 1.
+
+        A law with a density checks, when it is built, a rule of ``k`` intervals (64 to 1024, the number its
+        normalisation needed). A rule of fewer intervals can be too coarse for the density: the mass it finds before
+        renormalisation is then not that of the checked rule, and the expectations taken with it can be wrong by much
+        more (on [−π, π] with the density e^{cos t}, ``nodes(4)`` puts a weight of 1 − 2·10⁻¹³ at 0). When the two
+        masses differ by more than 1e-10 relatively, a :class:`~errorcalculus.LimitWarning` says so; the nodes and
+        weights are those of the rule asked."""
+        x, w = self._nodes(n)
+        if self._kind == "density":
+            law = self._coords[0][1][0]
+            k, ref = int(n), int(getattr(law, "default_nodes", 0))
+            if k < ref:
+                mass, checked = law.rule(k, mass=True)[2], law.rule(ref, mass=True)[2]
+                gap = abs(mass - checked) / checked
+                if not gap <= _COARSE_RULE:
+                    _scope.warn(f"Law.nodes: the double exponential rule of {k} intervals ({w.size} nodes) is too "
+                                f"coarse for this density: its mass before renormalisation differs by {gap:.2g} "
+                                f"relatively from that of the rule of {ref} intervals checked when the law was built, "
+                                "and the expectations taken with it may be wrong by more than that gap; use nodes("
+                                f"{ref}) or more", LimitWarning)
+        return x, w
+
+    def _nodes(self, n: int) -> tuple[np.ndarray, np.ndarray]:
+        """The rule of :meth:`nodes`, without the check of a coarse rule of a law with a density: the computations of
+        the package compare two sizes of rule themselves (internal)."""
         if self._kind == "sampler":
             raise InputError("a law given by a sampler has no quadrature rule")
         if self._kind == "discrete":
@@ -1836,7 +1863,7 @@ def _emergence(func, germ, *, at, scales, method, nodes, n_samples, seed, varian
         if chosen == "quadrature":
             if not noise.has_quadrature:
                 raise InputError("this noise is given by a sampler: it has no quadrature rule (method='sampling')")
-            Z, W = noise.nodes(n if n is not None else 1)
+            Z, W = noise._nodes(n if n is not None else 1)
             if noise.is_discrete:
                 notes.append(f"quadrature: the noise is discrete, its {W.size} points (exact)")
             else:
@@ -2048,7 +2075,7 @@ def _emergence(func, germ, *, at, scales, method, nodes, n_samples, seed, varian
     elif not sampled and noise is not None and not noise.is_discrete:
         n2 = n // 2
         if n2 < n:
-            Z2, W2 = noise.nodes(n2)
+            Z2, W2 = noise._nodes(n2)
             half = one_scale(float(s[0]), Z2, W2)
             quad_gap_b = abs(half.bias - raw[0].bias)
             quad_gap_g = abs(half.second - raw[0].second)
@@ -2476,7 +2503,7 @@ def _check_germ_impl(germ, *, at=None, scales=None, n_samples=200_000, nodes=Non
         size = noise._weights.size if noise._kind == "discrete" else (
             2 ** noise.dim if noise._kind == "signs" else n ** noise.dim)
         if size <= _MAX_NODES:
-            Z, W = noise.nodes(n if n is not None else 1)
+            Z, W = noise._nodes(n if n is not None else 1)
             method = "quadrature"
             notes.append(f"quadrature of the noise: {W.size} nodes")
     if method is None and not black_box and noise is None:
@@ -3176,11 +3203,11 @@ def _weak_limits(phi, chi, germ, *, law, weight, scales, method, nodes, n_sample
 
     def quadrature_plan(nn):
         nx, nz = nn
-        Yn, Wy = law.nodes(nx)
+        Yn, Wy = law._nodes(nx)
         if noise is None:
             pl = _WeakPlan(Yn, W=Wy, mode="quadrature")
         else:
-            Zn, Wz = noise.nodes(nz)
+            Zn, Wz = noise._nodes(nz)
             my, mz = Wy.size, Wz.size
             pl = _WeakPlan(np.repeat(Yn, mz, axis=1), Z=np.tile(Zn, (1, my)), W=np.repeat(Wy, mz) * np.tile(Wz, my),
                            mode="quadrature")
@@ -3226,7 +3253,7 @@ def _weak_limits(phi, chi, germ, *, law, weight, scales, method, nodes, n_sample
             Z = noise.sample(U, rng=np.random.default_rng(s_z))
             _check_declared(noise, Z, "pairs" if mode == "pairs" else "none")
         if mode == "inner":
-            inner = noise.nodes(n_in)
+            inner = noise._nodes(n_in)
         n_chunks = -(-U // _CHUNK)
         plan = _WeakPlan(Y, Z=Z, mode=mode, inner=inner, seeds=s_bb.spawn(n_chunks) if black_box else None)
         notes.append({"pairs": f"sampling: {U} draws of X, each with an antithetic pair (z, −z) of the noise, the same "
@@ -3580,7 +3607,9 @@ def finite_form(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto", node
     not checked): a ``LimitWarning`` when the two differ by more than 1e-6 relatively, beyond the rounding. Gauss
     quadrature assumes a smooth f: on ``abs`` it is wrong by about 1 to 2.3 % with 80 nodes (−1 % at τ = 2, −2.2 % at τ = 0.03,
     +2.3 % at τ = 0.003), and the check does not always see it (at τ = 0.001, 20, 40 and 80 nodes agree on a
-    value 1.4 % too large); use ``method="sampling"``
+    value 1.4 % too large). A jump between the nodes that the increments of the coupling do not reach can make every
+    difference vanish at the points of the rule (1{x > 0} at τ = 10⁻⁴: 0 instead of 15.9, both rules agreeing): a
+    ``LimitWarning`` says so when f (and g) is not constant on them. Use ``method="sampling"``
     (``n_samples`` draws of (X, Z), ``seed``) for a function with a corner. ``"auto"``: the quadrature, when it has at
     most 10⁵ points and at least 4 nodes per coordinate (up to dimension 4 by default); the sampling otherwise, with a
     ``LimitWarning`` that gives its standard error. A ``LimitWarning`` also when the increments of the coupling are
@@ -3647,7 +3676,10 @@ def _finite_form_impl(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto"
         if not math.isfinite(v):
             raise NonFiniteError("the finite form overflows: rescale f or g")
         se = None if plan.W is not None else _stderr(u / t, 1)
-        return v, mean_(rac["en"]) / t, mean_(rac["en1"]) / t, lost, se
+        # every difference vanishes at the points while f (and g) is not constant on them: f changes between the
+        # points, where the increments of the coupling do not reach (G60)
+        blind = not np.any(u) and all(float(np.max(b)) > float(np.min(b)) for b in base.values())
+        return v, mean_(rac["en"]) / t, mean_(rac["en1"]) / t, lost, se, blind
 
     def rounding(v, rnd1, lost):
         if lost:
@@ -3661,7 +3693,7 @@ def _finite_form_impl(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto"
         return None
 
     def plan_of(k):
-        Yn, Wy = law.nodes(k)
+        Yn, Wy = law._nodes(k)
         Zn, Wz = Law.normal(dim=dim).nodes(k)
         my, mz = Wy.size, Wz.size
         return _WeakPlan(np.repeat(Yn, mz, axis=1), Z=np.tile(Zn, (1, my)), W=np.repeat(Wy, mz) * np.tile(Wz, my),
@@ -3673,17 +3705,24 @@ def _finite_form_impl(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto"
         if size > _MAX_NODES:
             raise InputError(f"{size} points in the tensor product (at most {_MAX_NODES}): use fewer nodes, or "
                              "method='sampling'")
-        val, rnd, rnd1, lost, _ = energy(plan_of(n))
+        val, rnd, rnd1, lost, _, blind = energy(plan_of(n))
         about = f"quadrature: Gauss–Hermite, {n} nodes per coordinate of X and of Z ({size} points)"
         msg = rounding(val, rnd1, lost)
         if msg:
             msgs.append(msg)
+        if blind and not lost:                           # increments lost in x + increment: that warning says it
+            who, diff = ("f is", "(f(X̃) − f(X))²") if g is None else ("f and g are", "(f(X̃) − f(X))(g(X̃) − g(X))")
+            reach = float(np.max(np.atleast_1d(np.asarray(std, dtype=float)))) * math.sqrt(-math.expm1(-t))
+            msgs.append(f"finite_form: every product {diff} vanishes at the {size} points of the quadrature, but "
+                        f"{who} not constant on them: the function changes between the nodes, where the increments of "
+                        f"the coupling (σ√(1 − e^(−τ)) = {reach:.3g}) do not reach it (a jump, or a layer thinner "
+                        "than the nodes), and the value 0 is not established; use method='sampling'")
         if n < _MIN_CHECKED_NODES:
             msgs.append(f"finite_form: {n} nodes per coordinate, not checked (the check with half the nodes needs at "
                         f"least {_MIN_CHECKED_NODES}); the value may be wrong by much: use more nodes, or "
                         "method='sampling'")
         else:
-            half, rnd_h, _, _, _ = energy(plan_of(n // 2))
+            half, rnd_h, _, _, _, _ = energy(plan_of(n // 2))
             gap = abs(half - val)
             quad_error = float(gap)
             if gap > _FINITE_CHECK * max(abs(val), abs(half)) + 4.0 * (rnd + rnd_h):
@@ -3697,7 +3736,7 @@ def _finite_form_impl(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto"
         U = int(n_samples)
         Y = law.sample(U, rng=np.random.default_rng(s_y))
         Z = Law.normal(dim=dim).sample(U, rng=np.random.default_rng(s_z))
-        val, rnd, rnd1, lost, se = energy(_WeakPlan(Y, Z=Z, mode="plain"))
+        val, rnd, rnd1, lost, se, _ = energy(_WeakPlan(Y, Z=Z, mode="plain"))
         about = f"sampling: {U} draws of (X, Z), plain means"
         if why_sampled:
             msgs.append(f"finite_form: sampling instead of the quadrature ({why_sampled}): the value has a standard "

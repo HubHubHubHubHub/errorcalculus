@@ -2,7 +2,7 @@
 
 A guarantee is a property of the code that a named test file checks, against an oracle that does not use the code
 under test wherever that is possible (symbolic derivatives with sympy, extended precision with mpmath, closed forms,
-other libraries). The register below is the contract of version 0.2.1, extended by the layers since (G55–G58: the
+other libraries). The register below is the contract of version 0.2.1, extended by the layers since (G55–G61: the
 warnings of 0.3.1): a change that weakens a guarantee changes this
 page and the changelog in the same pull request.
 
@@ -104,6 +104,9 @@ consistency. The statuses `"checked"`, `"not established"`, `"declared"` and `"b
 | G53 | I | Named refusals on constructed cases: a Dirac law with Γ ≠ 0, laws with atoms, Γ negative, `uniform` without `gamma`, a support empty or infinite where a box is needed, kinks outside the support or unsorted; no public name gives a verdict of closability. Finite evaluations of a callable do not decide its positivity, its continuity or the shape of its support: what is not recognised is "not established" or declared, with no promise of exhaustive detection | constructed cases | exact | `tests/test_g53_structure_refusals.py` |
 | G54 | I | Layers 1 and 2 are unchanged bit for bit by layer 3 (fingerprints of 0.2.1 replayed on two processors, AVX-512 and AVX2); `import errorcalculus` imports neither sympy nor `errorcalculus.symbolic` | stored fingerprints | bit for bit | `tests/test_g52_symbolic.py` (import); fingerprints outside the suite |
 | G58 | I | Readings of 0.3.1, no value changed: the detail of `regular_ends` says "probably not regular (by the probes p·c ~ K·dist^α with α ≥ 1, so ∫ dx/(p c) = ∞ near this end), treated here as regular" for an estimated exponent 1 ≤ α < 1.5 when p c has no positive limit at the end (the classing is that of 0.3.0, the flux condition imposed there holds for every function of the domain of the generator); an energy by sampling in dimension 1 with N ≥ 400 draws whose terms seem to have a heavy tail at a finite end (Hill's estimator on the √N largest below 1.5, those draws all in the decile nearest to that end, and terms, read by first derivatives at points between the nearest draw and that end, that keep growing there or cannot be computed) gives a `StructureWarning` and says so in its `message` (the end of the law sampled: for an image, of its source); silent on terms that settle between the nearest draw and the end, on tails that come from an infinite end or from two ends at once, below 400 draws; bounded terms that keep growing below the nearest draw (the sample has not reached them) are reported | the energy of Bertrand's chord (infinite) under two parametrisations and two seeds; bounded terms near an end (−1/(x + δ), δ = 0.1, 0.01, and −1/(x + 0.1) + x^1.5, under the density 2x; −1/(x + 0.001) + x^1.001 under the uniform law, whose f″ overflows near 0); −1/(x + 10⁻¹²) (reported); √x (finite energy, infinite variance: reported); √x and the chord written with a branch that gives 0 at the end (still reported); Ornstein–Uhlenbeck with x², x³, x⁴, sin; the polar ends of exponents 0.5, 1, 1.25, 1.5; an end with a positive limit of p c, and an exponent just below 1 | exact (statuses, classing); 1e-12 (estimates) | `tests/test_s23_structures_readings.py` |
+| G59 | I | `limits.Law.nodes(n)` of a law with a density, n below the number of intervals k checked when the law was built: a `LimitWarning` when the masses of the rules of n and of k intervals, before renormalisation, differ by more than 1e-10 relatively; the nodes and weights are unchanged; silent for n ≥ k, for the laws of the Gauss rules and for the rules that the package takes itself (it compares two sizes of rule) | the density e^{cos t} on [−π, π] (k = 512): n = 2, 4, 16, 64 warned, 128 to 1024 silent, E cos against I₁(1)/I₀(1); the normal, uniform and bidimensional normal laws; `weak_limits` and an image with a density law | exact (nodes, weights); 1e-9 (E cos) | `tests/test_s25_silent_values.py` |
+| G60 | I | `limits.finite_form` by quadrature: a `LimitWarning` when every product of the differences of the coupling vanishes at the points of the rule while f (and g, when given) is not constant on them, unless the warning of increments lost in x + increment is given (it explains the zero); the value is unchanged | 1{x > 0} at τ = −2 log cos ε, ε = 0.01 (warned), 0.03, 0.1, 0.3 (warned before by the check with half the nodes, unchanged); x, sin, abs, a constant, (x, 1), (x² − 1, x) silent; g alone with a jump | exact (values of 0.3.0) | `tests/test_s25_silent_values.py` |
+| G61 | I | An energy by sampling in dimension 1 (and of an image of dimension 1, through its source): the search of the quadrature for a change of f between neighbouring nodes that its derivatives do not account for (the one that makes `energy` and `domain` say "not established" at a jump) runs on the sorted draws, with the jets already computed there; a change found gives a `StructureWarning` and a sentence of the `message`; its calls of f are not counted; the value, standard error, status and count of calls are unchanged | 1{x > 0} under Ornstein–Uhlenbeck (and through the image 2x + 1); x, x², sin, e^{x/2}, atan silent | exact (values of 0.3.0) | `tests/test_s25_silent_values.py` |
 
 The edge cases found by reviews are kept as tests: `tests/test_review_replays.py`, `tests/test_structures_review*.py`,
 `tests/test_structures_thresholds*.py`, `tests/test_s19_audit*.py`, `tests/test_s20_*.py`.
@@ -164,7 +167,7 @@ The edge cases found by reviews are kept as tests: `tests/test_review_replays.py
   function (an offset of 10⁶, another output in larger units) is not seen, since one scale serves all outputs.
   The derivatives given (`gradient`, `hessian`) are trusted: they are never compared with `func`; `check` and
   `strict` concern the numerical derivatives only.
-- **Warnings of 0.3.1** (G55–G58) are diagnostics, not proofs. The tie warning reads the nominal values: two values
+- **Warnings of 0.3.1** (G55–G61) are diagnostics, not proofs. The tie warning reads the nominal values: two values
   that differ by a rounding are not a tie for it; its figure ε/√π holds for two independent centred Gaussian errors
   (two errors ±ε of Rademacher give ε/2, and differences of bias alone give a shift of the order of the bias). The
   warning of `summary` uses a lower bound valid for Gaussian input errors (the variance of a quadratic term depends on
@@ -196,7 +199,13 @@ The edge cases found by reviews are kept as tests: `tests/test_review_replays.py
   `sample`) reports; in dimension 1, the drift that a structure built from a density computes inside for an array of
   more than 8 points (as `perturb` and `sample` do) is kept in a cache of 8 such arrays, the oldest computed leaving
   first (a new reading does not renew it), and computing the same array again while it is there (also after a quiet
-  integral filled it) does not report the tie again.
+  integral filled it) does not report the tie again. The warning of a coarse rule of `Law.nodes` (G59) compares
+  masses: an expectation can be wrong by more than the gap of mass (100 to 200 times on the second moment of the
+  normal law at 64 intervals), and the rules of k intervals or more are not checked beyond the check of the law
+  itself. The warning of `finite_form` (G60) sees only the case where every product vanishes: a non-zero value that
+  both rules give wrongly (as `abs` above) is not seen. The search of an energy by sampling (G61) is that of the
+  quadrature, a heuristic: a jump smaller than 10⁻⁶ of the range of f at the draws, or hidden under the margins of the
+  search, is not reported; it is made in dimension 1 only (not for products), and not on Γ ≡ 0.
 - **Performance** is measured, not guaranteed: the cost of an elementary operation grows linearly with the number of
   error sources it carries. In the certified mode, `linalg` works on integers of many digits: from milliseconds for
   small matrices to seconds or minutes near its budget, about n³ (1 + (L/1000)²) + (n² C + K) (1 + L/1000) ≤ 2·10⁸

@@ -1,0 +1,166 @@
+"""Version 0.3.1: three results that were wrong without saying so are now warned (G59–G61). No value changes: the
+nodes, weights, values, standard errors, statuses and counts of calls below are those of version 0.3.0, bit for bit;
+only a warning and a message are added, and a computation that is right stays silent.
+
+- ``Law.nodes(n)`` of a law with a density: a rule too coarse for the density (G59);
+- ``limits.finite_form`` by quadrature: every difference of the coupling vanishes at the points of the rule while the
+  function is not constant on them (G60);
+- ``ErrorStructure.energy(f, method="sampling")`` in dimension 1: a jump of f between two neighbouring draws (G61)."""
+
+import math
+import warnings
+
+import numpy as np
+import pytest
+from scipy.special import i0, i1
+
+import errorcalculus as ec
+import errorcalculus.limits as lm
+import errorcalculus.structures as st
+
+
+def _record(fn):
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        out = fn()
+    return out, [a for a in w]
+
+
+def _of(ws, cls, text):
+    return [a for a in ws if issubclass(a.category, cls) and text in str(a.message)]
+
+
+def _indicator(x):
+    return np.where(np.asarray(x) > 0, 1.0, 0.0)
+
+
+def _von_mises():
+    return lm.Law.from_density(lambda t: np.exp(np.cos(t)), support=(-math.pi, math.pi))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# G59: Law.nodes of a law with a density
+# ---------------------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("n", [2, 4, 16, 64])
+def test_a_rule_too_coarse_for_the_density_is_warned(n):
+    L = _von_mises()
+    (x, w), ws = _record(lambda: L.nodes(n))
+    assert _of(ws, ec.LimitWarning, "too coarse"), [str(a.message) for a in ws]
+    x0, w0 = L._coords[0][1][0].rule(n)                  # the nodes and weights themselves are unchanged
+    assert np.array_equal(x[0], x0) and np.array_equal(w, w0)
+
+
+@pytest.mark.parametrize("n", [128, 256, 512, 1024])
+def test_a_rule_that_resolves_the_density_is_silent(n):
+    L = _von_mises()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        x, w = L.nodes(n)
+    assert float(w @ np.cos(x[0])) == pytest.approx(i1(1) / i0(1), rel=1e-9)
+
+
+def test_the_warning_of_a_coarse_rule_says_how_much_mass_it_misses():
+    (x, w), ws = _record(lambda: _von_mises().nodes(4))
+    (m,) = _of(ws, ec.LimitWarning, "too coarse")
+    text = str(m.message)
+    assert "4 intervals" in text and "512" in text
+    assert m.filename == __file__                         # the line of the user
+
+
+def test_the_warning_of_a_coarse_rule_is_an_error_under_the_filter_error():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ec.LimitWarning)
+        with pytest.raises(ec.LimitWarning, match="too coarse"):
+            _von_mises().nodes(4)
+
+
+def test_other_laws_and_the_internal_rules_are_silent():
+    """The laws of the Gauss rules, and the computations of the package that take rules of a density law (they compare
+    two sizes of rule themselves), give no warning of a coarse rule."""
+    for law in (lm.Law.normal(), lm.Law.uniform(), lm.Law.normal(dim=2)):
+        _, ws = _record(lambda: law.nodes(4))
+        assert not _of(ws, ec.LimitWarning, "too coarse")
+    dens = lm.Law.from_density(lambda t: np.exp(-t * t / 2), support=(-math.inf, math.inf))
+    g = lm.additive(std=1.0)
+    _, ws = _record(lambda: lm.weak_limits(lambda x: x, lambda x: x, g, law=dens, nodes=8))
+    assert not _of(ws, ec.LimitWarning, "too coarse")
+    S = st.ErrorStructure.from_density(lambda t: np.exp(np.cos(t)), lambda t: 1.0 + 0.0 * t,
+                                       support=(-math.pi, math.pi))
+    I_ = S.image(lambda x: 2 * x + 1, inverse=lambda y: (y - 1) / 2)
+    _, ws = _record(lambda: I_.energy(lambda y: y, nodes=8))
+    assert not _of(ws, ec.LimitWarning, "too coarse")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# G60: finite_form by quadrature
+# ---------------------------------------------------------------------------------------------------------------------
+def _tau(eps):
+    return -2 * math.log(math.cos(eps))
+
+
+def test_a_jump_between_the_nodes_of_finite_form_is_warned():
+    r, ws = _record(lambda: lm.finite_form(_indicator, tau=_tau(0.01), full_output=True))
+    assert r.value == 0.0 and r.method == "quadrature"   # unchanged (the exact value is 15.915)
+    (m,) = _of(ws, ec.LimitWarning, "not constant")
+    assert "sampling" in str(m.message) and m.filename == __file__
+    assert any("not constant" in n for n in r.notes)
+
+
+def test_the_other_values_of_the_indicator_keep_their_warning_only():
+    for eps in (0.03, 0.1, 0.3):
+        _, ws = _record(lambda: lm.finite_form(_indicator, tau=_tau(eps)))
+        assert _of(ws, ec.LimitWarning, "differ by") and not _of(ws, ec.LimitWarning, "not constant")
+
+
+def test_finite_form_of_smooth_or_constant_functions_is_silent():
+    for f, g in ((lambda x: x, None), (np.sin, None), (np.abs, None), (lambda x: 0 * x + 3.0, None),
+                 (lambda x: x, lambda x: 0 * x + 1.0), (lambda x: x * x - 1, lambda x: x)):
+        _, ws = _record(lambda: lm.finite_form(f, g, tau=_tau(0.01)))
+        assert not _of(ws, ec.LimitWarning, "not constant")
+
+
+@pytest.mark.parametrize("tau, mean", [(1e-40, 0.0), (1e-24, 1e6)])
+def test_increments_lost_in_the_rounding_keep_their_own_warning_only(tau, mean):
+    """f = x: the increments of the coupling are lost in x + increment; that warning explains the zero."""
+    _, ws = _record(lambda: lm.finite_form(lambda x: x, tau=tau, mean=mean))
+    assert _of(ws, ec.LimitWarning, "lost") or _of(ws, ec.LimitWarning, "round")
+    assert not _of(ws, ec.LimitWarning, "not constant")
+
+
+def test_a_jump_of_g_alone_is_warned():
+    _, ws = _record(lambda: lm.finite_form(lambda x: x, _indicator, tau=_tau(0.01)))
+    assert _of(ws, ec.LimitWarning, "not constant")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# G61: energy by sampling in dimension 1
+# ---------------------------------------------------------------------------------------------------------------------
+def test_a_jump_between_two_draws_is_warned_and_nothing_else_changes():
+    OU = st.ornstein_uhlenbeck()
+    r, ws = _record(lambda: OU.energy(_indicator, method="sampling"))
+    assert (r.value, r.error, r.status, r.evaluations) == (0.0, 0.0, "sampled", 10000)
+    (m,) = _of(ws, ec.StructureWarning, "jump")
+    assert m.filename == __file__
+    assert "jump" in r.message
+
+
+def test_a_jump_seen_through_an_image_is_warned():
+    OU = st.ornstein_uhlenbeck()
+    I_ = OU.image(lambda x: 2 * x + 1, inverse=lambda y: (y - 1) / 2)
+    r, ws = _record(lambda: I_.energy(lambda y: np.where(np.asarray(y) > 1, 1.0, 0.0), method="sampling"))
+    assert r.value == 0.0 and _of(ws, ec.StructureWarning, "jump")
+
+
+def test_the_jump_warning_is_an_error_under_the_filter_error():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ec.StructureWarning)
+        with pytest.raises(ec.StructureWarning, match="jump"):
+            st.ornstein_uhlenbeck().energy(_indicator, method="sampling")
+
+
+@pytest.mark.parametrize("f", [lambda x: x, lambda x: x * x, ec.sin, lambda x: ec.exp(x / 2), ec.atan])
+def test_smooth_functions_by_sampling_are_silent_and_unchanged(f):
+    OU = st.ornstein_uhlenbeck()
+    r, ws = _record(lambda: OU.energy(f, method="sampling", seed=3))
+    assert not _of(ws, ec.StructureWarning, "jump")
+    assert r.evaluations == 10000 and r.status == "sampled"
