@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import _scope
 from . import _rules
 from ._rounding import _UFUNC
 from .errors import DomainError, InputError, NonDifferentiableError, StructureError
@@ -116,6 +117,8 @@ def _a_prime(density, gamma, x):
         p, p1, _ = jet(density, x)
         c, c1, _ = jet(gamma, x)
         return float(np.sign(p1 * c + p * c1))
+    except Warning:
+        raise
     except Exception:  # noqa: BLE001 — not differentiable by the engine: located from the values
         return None
 
@@ -232,6 +235,8 @@ def _value_at(density, gamma, x):
     """a(x), None when it is not finite or not defined (internal)."""
     try:
         v = float(_a_values(density, gamma, np.array([x]))[0])
+    except Warning:
+        raise
     except Exception:  # noqa: BLE001 — a declared singular point
         return None
     return v if math.isfinite(v) else None
@@ -270,6 +275,11 @@ def hamza_report(density, gamma, *, support, grid=None, singular_points=()) -> H
     below 1 at every distance), and a slope that drifts, or is within 1e-3 of 1 without being 1 to the rounding, is
     "indeterminate". The exponent is that of the distances read (given in the report): another regime may hold closer to
     the point."""
+    with _scope.quiet():
+        return _hamza_report_impl(density, gamma, support=support, grid=grid, singular_points=singular_points)
+
+
+def _hamza_report_impl(density, gamma, *, support, grid=None, singular_points=()) -> HamzaReport:
     st = _s()
     for fn, nm in ((density, "density"), (gamma, "gamma")):
         if not callable(fn):
@@ -606,6 +616,8 @@ class _Function:
                                          "a tie of a quantity that depends on the point (as x if x >= 0 else -x at 0), and "
                                          "a branch cannot be differentiated across its interface; write it with np.abs or "
                                          "np.maximum, or move the point") from None
+        except Warning:
+            raise
         except Exception:  # noqa: BLE001 — not written for dual numbers
             return None
         return r if r.v.shape == (N,) and r.g.shape == (d, N) else None
@@ -619,6 +631,8 @@ class _Function:
         try:                                                          # the first order does not tell √(x²) from √(x⁴)
             _s()._grad(self.f, x, "the function")
         except DomainError:
+            raise
+        except Warning:
             raise
         except Exception:  # noqa: BLE001 — the engine cannot run this function (maximum…): our message
             pass
@@ -711,6 +725,11 @@ class Measure:
         """Σ wₖ δ at ``points`` (numbers, or sequences of d numbers). ``remainder``: the mass of the atoms left out of an
         infinite sum, or a bound of it, declared; it is reported, not integrated (the values are those of the part
         kept)."""
+        with _scope.quiet():
+            return cls._atoms_impl(points, weights, remainder=remainder)
+
+    @classmethod
+    def _atoms_impl(cls, points, weights, *, remainder=0.0) -> Measure:
         st = _s()
         ps, ws = st._seq(points), st._seq(weights)
         if ps is None or ws is None or not ps or len(ps) != len(ws):
@@ -738,6 +757,11 @@ class Measure:
         argument per pair, arrays included (a path that returns an array returns the shape (d, N); a tuple may mix arrays
         and numbers). ``breaks``: the ends of the panels of the rule (one increasing sequence from
         low to high, or one per pair)."""
+        with _scope.quiet():
+            return cls._density_impl(density, support, weight=weight, breaks=breaks, path=path)
+
+    @classmethod
+    def _density_impl(cls, density, support, *, weight=1.0, breaks=None, path=None) -> Measure:
         st = _s()
         if not callable(density) or (path is not None and not callable(path)):
             raise InputError("density and path must be callables")
@@ -781,6 +805,11 @@ class Measure:
     def law(cls, law, *, weight=1.0) -> Measure:
         """``weight`` times a law with a quadrature rule: a :class:`errorcalculus.limits.Law`, or the law of a structure of
         dimension 1 or of a product."""
+        with _scope.quiet():
+            return cls._law_impl(law, weight=weight)
+
+    @classmethod
+    def _law_impl(cls, law, *, weight=1.0) -> Measure:
         from . import limits as _lim
         st = _s()
         w = st._number(weight, "weight")
@@ -813,7 +842,7 @@ class Measure:
                         rules.append((x[None, :], w))
                         bad = bad or why
                     else:
-                        rules.append(L.nodes(n))
+                        rules.append(L._package_nodes(n))
             else:
                 t, w = np.polynomial.legendre.leggauss(n)
                 rules = [(np.concatenate([0.5 * (a + b) + 0.5 * (b - a) * t for a, b in zip(c, c[1:])])[None, :],
@@ -933,6 +962,10 @@ class FormEvaluation:
     __slots__ = ("_law", "_form", "_core", "_n", "_name", "_rules", "_bad")
 
     def __init__(self, law, form, *, core, quadrature, name=None):
+        with _scope.quiet():
+            return self._init_impl(law, form, core=core, quadrature=quadrature, name=name)
+
+    def _init_impl(self, law, form, *, core, quadrature, name=None):
         if not isinstance(law, Measure):
             raise InputError("law must be a Measure (Measure.law for a law of the library)")
         if not callable(form):
@@ -1014,10 +1047,18 @@ class FormEvaluation:
 
     def norm(self, u):
         """‖u‖ in L²(P), as an :class:`~errorcalculus.structures.Integral`."""
+        with _scope.quiet():
+            return self._norm_impl(u)
+
+    def _norm_impl(self, u):
         return self._norm(self._function(u))
 
     def energy(self, u, v=None):
         """ℰ(u, v) = ½ E[Γ[u, v]] (ℰ[u] with v omitted), as an :class:`~errorcalculus.structures.Integral`."""
+        with _scope.quiet():
+            return self._energy_impl(u, v)
+
+    def _energy_impl(self, u, v=None):
         f = self._function(u)
         return self._energy(f, f if v is None or v is u else self._function(v, "v"))
 
@@ -1027,6 +1068,10 @@ class FormEvaluation:
         terms alone say nothing of a Cauchy sequence: for the maximum M_N of N uniform variables with Γ[f] = ‖∇f‖²,
         ℰ[M_N − M_{N+1}] = 1/(N + 1) → 0 while ℰ[M_N − M_{2N}] = ½ for every N. ``bound``: an analytic bound of
         ℰ[uₙ − u_m], called as bound(n, m) and reported beside the values. The table draws no conclusion."""
+        with _scope.quiet():
+            return self._along_impl(sequence, ns=ns, pairs=pairs, bound=bound)
+
+    def _along_impl(self, sequence, *, ns, pairs="far", bound=None) -> WitnessTable:
         st = _s()
         if not callable(sequence) or (bound is not None and not callable(bound)):
             raise InputError("sequence and bound must be callables")

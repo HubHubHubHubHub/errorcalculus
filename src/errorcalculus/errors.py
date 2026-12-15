@@ -33,6 +33,8 @@ __all__ = [
     "BoundaryError",
     "SymbolicTraceError",
     "NumericalDerivativeWarning",
+    "TieWarning",
+    "DegenerateFirstOrderWarning",
     "LimitWarning",
     "StructureWarning",
 ]
@@ -132,7 +134,22 @@ class GermError(ErrorCalculusError, ValueError):
 
 
 class NumericalDerivativeWarning(UserWarning):
-    """A numerical derivative failed its step-halving check (``check=True``)."""
+    """A numerical derivative failed its step-halving check (``check=True``), or the derivatives on the right and on the
+    left of a point differ by a jump that does not shrink with the step (a corner of the function, or a bend sharper
+    than the step can resolve)."""
+
+
+class TieWarning(UserWarning):
+    """An ordering comparison (``<``, ``<=``, ``>``, ``>=``, hence ``max``, ``min``, ``sorted``) of two operands of
+    equal value whose errors differ: the branch it selects keeps the error of one operand, which need not be the error
+    of the result at a tie. The comparison itself is unchanged (it compares the nominal values)."""
+
+
+class DegenerateFirstOrderWarning(UserWarning):
+    """``summary``: the first-order standard deviation ``√(s·Γ)`` is smaller than ``√(2/n)·|s·A_c|`` (A_c the curvature
+    part of the bias, n the number of error sources), a lower bound of the standard deviation of the second-order term
+    that the first order leaves out, for Gaussian input errors: a critical point, or an error that is not small against
+    the curvature. The values are unchanged."""
 
 
 class LimitWarning(UserWarning):

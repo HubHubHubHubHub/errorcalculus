@@ -3,6 +3,74 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## 0.3.1 — 2026-12-15
+
+Warnings and readings found by the review of 0.3.0. No numerical result changes: values, sharps, biases, standard
+errors and classings are those of 0.3.0, bit for bit; warnings, messages and labels are added, `wrap(...,
+strict=True)` now refuses a corner within the step, and an energy by sampling of a function with a jump between two
+draws is "not established" instead of "sampled" (G61). Every other status is that of 0.3.0.
+
+### Added
+
+- `TieWarning` (a `UserWarning`, at the root of the package): an ordering comparison (`<`, `<=`, `>`, `>=`, hence
+  `max`, `min`, `sorted`) of two operands of equal value whose errors differ. The branch it selects keeps the error
+  of one operand, which need not be the error of the result at a tie (`max(x, y)` at x = y can have a bias of order
+  ε). The comparison itself is unchanged, and the check, made at the tied pairs only, never refuses it. In layer 3,
+  which refuses the point of a corner of the function itself, a tie met in a reading at a point (`at`), not inside an
+  integral, a check or a construction, is compared on its two sides: the warning is given where they differ (a
+  coefficient Γ or a density, the map of an image) or where the check cannot follow the function (G55). Each public
+  method of layer 3 classed a reading or a computation declares its scope (a reading, or a computation whose nodes
+  stay quiet; descriptions, results, germs and laws inherit it), the innermost one deciding: a reading asked by the
+  user's code reports, wherever it runs (in a callback of an integral, a decorator, a `functools.partial`, a
+  property), and the package never removes a warning raised by the user's code nor changes the filters the user has
+  chosen. This holds within one state of the scope: removing `errorcalculus._scope` from `sys.modules` and
+  importing it again makes a second one, and objects of the two mixed in one computation can stay silent or report
+  an internal tie (`docs/GUARANTEES.md`).
+- `DegenerateFirstOrderWarning` (a `UserWarning`, at the root): `summary` at order 2 when the first-order standard
+  deviation is below √(2/n)·|s·A_c|, a lower bound of the standard deviation of the second-order term it leaves out
+  for Gaussian input errors (A_c the curvature part of the bias, n the number of error sources): a critical point,
+  or an error that is not small against the curvature (G57).
+- `wrap` without the gradient, with `check` or `strict`: a corner of the function within the step (`max(x, y)` at
+  x = y, `abs` at 0), or a bend sharper than the step, gives a `NumericalDerivativeWarning`, or a
+  `NumericalDerivativeError` with `strict=True`, from the evaluations already made (G56).
+- `np.ndim`, `np.shape` and `np.size` (with `axis=None` or an integer axis) on a `QuantityArray`.
+- `structures`: an energy by sampling in dimension 1 whose terms seem to have a heavy tail at a finite end of the
+  support, where they keep growing toward the end (an infinite energy, such as the length of a random chord of the
+  circle), gives a `StructureWarning`, and its `message` says so; its value, standard error and status are unchanged
+  (G58). A heavy tail at an infinite end is not diagnosed (see the docstring of `energy`).
+- `limits.Law.nodes(n)` of a law with a density: a rule of fewer intervals than the one checked when the law was built
+  can be too coarse for the density (on [−π, π] with the density e^{cos t}, `nodes(4)` puts a weight of 1 − 2·10⁻¹³
+  at 0, and E cos comes out as 1.000 instead of 0.446). When the mass it finds before renormalisation differs from
+  that of the checked rule by more than 1e-10 relatively, a `LimitWarning` says so. The nodes and weights are
+  unchanged; the docstring gives their number (at most n + 1 on each piece of the support) (G59).
+- `limits.finite_form` by quadrature: a `LimitWarning` that advises `method="sampling"` when the value is below
+  the exact lower bound ℰ_τ[f] ≥ (1 − e^{−τ/2}) Var f / τ, Var f on the same nodes (tanh(x/10⁻³) at τ = 10⁻⁴ gave
+  7.7·10⁻⁷¹, the bound being about 0.5), or when every product of differences of the coupling vanishes at the points
+  of the rule while the function is not constant on them (1{x > 0} at τ = 10⁻⁴, where the two rules agree on 0 and
+  the exact value is 15.9). The values are unchanged (G60).
+- `structures`: an energy by sampling in dimension 1 of a function with a jump between two draws (Γ[f] = 0 at
+  every draw; where p c does not vanish, the energy is infinite), or with a layer thinner than the draws (tanh(x/10⁻⁶): 0 instead of 2.66·10⁵), gives a
+  `StructureWarning` and the status "not established", found by the search of the quadrature between neighbouring
+  draws, and its `message` says so; its value, standard error and count of calls are unchanged (G61).
+
+### Changed
+
+- `structures`: the detail of the assumption `regular_ends` says "probably not regular (by the probes p·c ~
+  K·dist^α with α ≥ 1, so ∫ dx/(p c) = ∞ near this end), treated here as regular" at an end of estimated exponent
+  1 ≤ α < 1.5 where p c has no positive limit; the classing is unchanged (G58).
+- The docstring of `wrap` and the guarantees state that the derivatives given (`gradient`, `hessian`) are trusted,
+  never compared with `func`: `check` and `strict` concern the numerical derivatives only.
+- `structures` and `limits`: their warnings point at the line of the user's code that called the library, not at a
+  line inside it.
+
+### Fixed
+
+- A warning turned into an exception by a filter (`-W error`, `warnings.simplefilter("error")`) now propagates out of
+  layer 3 and of `symbolic`: the fallbacks that evaluate a function point by point after a vectorised attempt, or
+  print a condition for a message, no longer catch it.
+- The probes of `energy` (also with `method="sampling"`) no longer silence the warnings raised by the user's function
+  under them; only the floating-point warnings of NumPy are muted there.
+
 ## 0.3.0 — 2026-12-11
 
 Layer 3, the error structures, and an optional formal layer. The numerical results of layers 1 and 2 are unchanged,

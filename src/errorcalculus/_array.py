@@ -25,6 +25,7 @@ from ._core import (
     _is_number,
     _isfinite,
     _new,
+    _tie,
     contributions,
 )
 from .errors import (
@@ -109,7 +110,8 @@ class QuantityArray:
     Attributes ``values``, ``gamma``, ``std`` and ``bias`` are read-only ``ndarray`` (``bias`` raises
     :class:`FirstOrderError` at order 1). Arithmetic, the elementary functions, ``@``, ``sum``, ``mean`` and the
     NumPy functions ``np.sum, np.mean, np.dot, np.matmul, np.stack, np.concatenate, np.reshape, np.transpose,
-    np.linalg.solve, np.linalg.inv, np.linalg.det`` are supported; any other NumPy function raises
+    np.ndim, np.shape, np.size, np.linalg.solve, np.linalg.inv, np.linalg.det`` are supported; any other NumPy
+    function raises
     :class:`UnsupportedOperationError` (never a silent conversion to float).
     """
 
@@ -1127,9 +1129,70 @@ def apply_ufunc(ufunc, operands):
         a, b = operands
         av = a.values if isinstance(a, QuantityArray) else (a._v if isinstance(a, Quantity) else np.asarray(a))
         bv = b.values if isinstance(b, QuantityArray) else (b._v if isinstance(b, Quantity) else np.asarray(b))
+        warn_ties(a, b, av, bv)
         return _CMP[ufunc](av, bv)
     raise UnsupportedOperationError(f"the NumPy function {ufunc.__name__} is not supported on quantities with "
                                     "errors")
+
+
+def _real_values(v):
+    """The values of an operand as an ndarray of real numbers, or None when they are not real numbers (objects such as
+    quantities inside an object array, strings, complex): the comparison itself then decides, as in 0.3.0 (internal).
+    An object array of numbers stays an object array: its == is Python's, exact between an integer and a float (no
+    rounding of 2**53 + 1, no overflow of 2**10000)."""
+    v = np.asarray(v)
+    if v.dtype.kind in "biuf":
+        return v
+    if v.dtype.kind != "O" or not all(_is_number(e) for e in v.ravel().tolist()):
+        return None
+    return v
+
+
+def _tied_errors(o, pos, shape):
+    """The errors of the operand o at the tied positions ``pos`` (index arrays in the broadcast shape): (sharps (n, k),
+    biases (n,), source ids (k,)), read without any arithmetic (no conversion, no certified rule) (internal)."""
+    n = len(pos[0])
+    if isinstance(o, QuantityArray):
+        sh = o._v.shape
+        idx = tuple(np.zeros_like(p) if s == 1 else p for s, p in zip(sh, pos[len(shape) - len(sh):]))
+        S = np.broadcast_to(o._S[idx], (n, len(o._sup)))
+        A = np.zeros(n) if o._A is None else np.broadcast_to(o._A[idx], (n,))
+        return S, A, o._sup
+    if isinstance(o, Quantity):
+        sup = np.array(sorted(o._s), dtype=np.intp)
+        S = np.broadcast_to(np.array([o._s[k] for k in sup.tolist()], dtype=float), (n, len(sup)))
+        return S, np.full(n, o._a or 0.0), sup
+    return np.zeros((n, 0)), np.zeros(n), _EMPTY_IDX              # numbers: exact
+
+
+def warn_ties(a, b, av, bv) -> None:
+    """TieWarning when an ordering comparison of arrays meets a tie (G55): an element pair of equal values whose errors
+    differ (the rule of ==: the sharps or the biases differ). The errors are read only at the tied pairs, without any
+    arithmetic: the comparison is never refused or changed by this check."""
+    av, bv = _real_values(av), _real_values(bv)
+    if av is None or bv is None:
+        return                                       # not real numbers: the comparison itself decides (as in 0.3.0)
+    with np.errstate(invalid="ignore"):
+        tie = np.asarray(av == bv, dtype=bool)
+    if not tie.any():
+        return
+    if tie.ndim == 0:                                # 0-d operands: one pair
+        tie = tie.reshape(1)
+    ours = (Quantity, QuantityArray)
+    if isinstance(a, ours) and isinstance(b, ours) and a._m is not b._m:
+        return                                       # two models: the comparison itself decides (as in 0.3.0)
+    m = a._m if isinstance(a, ours) else b._m
+    pos = np.nonzero(tie)
+    Sa, Aa, sa = _tied_errors(a, pos, tie.shape)
+    Sb, Ab, sb = _tied_errors(b, pos, tie.shape)
+    union = np.union1d(sa, sb)
+    Da, Db = np.zeros((len(Aa), len(union))), np.zeros((len(Ab), len(union)))
+    Da[:, np.searchsorted(union, sa)] = Sa
+    Db[:, np.searchsorted(union, sb)] = Sb
+    differ = np.any(Da != Db, axis=1) | (Aa != Ab)
+    if np.any(differ):
+        v = np.broadcast_to(av if isinstance(a, ours) else bv, tie.shape)[pos][differ][0]   # a float of the engine
+        _tie(m, float(v), stacklevel=5)
 
 
 def _equal(ufunc, a, b):
@@ -1401,8 +1464,25 @@ def _linalg(name):
     return impl
 
 
+def _np_ndim(a):
+    return a.ndim
+
+
+def _np_shape(a):
+    return a.shape
+
+
+def _np_size(a, axis=None):
+    """The number of elements, or the length along one axis (an integer); no value is read."""
+    if axis is None:
+        return a.size
+    if isinstance(axis, bool) or not isinstance(axis, numbers.Integral):
+        raise UnsupportedOperationError("np.size on quantities supports only axis=None or an integer axis")
+    return a.shape[axis]
+
+
 _HANDLED = {
     np.sum: _np_sum, np.mean: _np_mean, np.dot: _np_dot, np.stack: _np_stack, np.concatenate: _np_concatenate,
-    np.reshape: _np_reshape, np.transpose: _np_transpose,
+    np.reshape: _np_reshape, np.transpose: _np_transpose, np.ndim: _np_ndim, np.shape: _np_shape, np.size: _np_size,
     np.linalg.solve: _linalg("solve"), np.linalg.inv: _linalg("inv"), np.linalg.det: _linalg("det"),
 }

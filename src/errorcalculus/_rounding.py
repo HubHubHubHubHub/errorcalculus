@@ -372,6 +372,8 @@ def trace(f, xs, n):
         if xs[0].c.unsure or not all(math.isfinite(t.v) and math.isfinite(t.e) for t in out):
             return None
         return out
+    except Warning:
+        raise
     except Exception:  # noqa: BLE001 — any failure of the user's code on a traced number: not traceable
         return None
 
@@ -567,6 +569,8 @@ def trace_values(f, X):
             r = _Values(np.full(N, c), np.full(N, _const_error(c)))
         if r.v.shape != (N,):
             return None
+    except Warning:
+        raise
     except Exception:  # noqa: BLE001 — not written for arrays of traced values
         return None
     ok = np.isfinite(r.v) & np.isfinite(r.e)

@@ -138,6 +138,8 @@ def _evaluate(fn, X):
     try:
         with np.errstate(all="ignore"):
             v = np.asarray(fn(X), dtype=float)
+    except Warning:
+        raise
     except Exception:   # noqa: BLE001 — a scalar function: called point by point below
         v = None
     if v is None or v.shape != X.shape:
