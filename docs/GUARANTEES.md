@@ -188,7 +188,14 @@ The edge cases found by reviews are kept as tests: `tests/test_review_replays.py
   construction sets it to quiet; the innermost method decides. A reading the package makes for itself (as a germ
   reading the diffusion of a box) runs inside the method that asked it and does not report on its own; a reading
   that the user overrides (in a subclass, on the instance, or through `__getattribute__`) is called as it resolves,
-  and may report. A new thread starts reporting (a free-threaded build of Python 3.14 may let it inherit the state of
+  and may report; so is an object that only looks like a method of the package (a wrapper forwarding `__func__`),
+  whose own code runs first. Between the package's call of one of its readings and the first statement of that
+  reading, only the interpreter runs: a profiler or tracer (`sys.setprofile`, `sys.settrace`), a debugger stopped
+  there, or a finaliser run by the garbage collector at that moment, that itself calls a reading of the package, gives
+  that reading the state of the computation (it may stay silent) and lets the package's reading report. On Python
+  3.11, a finaliser that sets a context variable while the collector interrupts the setting of another can crash the
+  interpreter (a defect of CPython, reproduced without the package); the scope sets context variables, as `decimal`
+  and `asyncio` do. A new thread starts reporting (a free-threaded build of Python 3.14 may let it inherit the state of
   the thread that starts it; not tested); an `asyncio` task, or code run with `contextvars.copy_context`, inherits the
   state where it was created, until it calls such a method. Removing `errorcalculus._scope` from `sys.modules` and
   importing it again creates a second state, which the modules already loaded do not read: objects of the two

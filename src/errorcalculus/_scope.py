@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextvars
 import os
 import sys
+import types
 import warnings
 
 REPORT = False
@@ -75,13 +76,15 @@ def entry(fn):
 def call(obj, name: str, *args, **kwargs):
     """The reading ``name`` of ``obj`` for a computation of the package. The attribute is resolved on ``obj`` and
     called as an ordinary call would (instance attributes, descriptors, ``__getattribute__``, the arguments and their
-    defaults). When it is one of the package's readings, its block keeps the state of the caller (the first block it
-    opens takes the mark set here); otherwise (an override of the user) it runs as it is, and may report: noise, never
-    a silence."""
+    defaults). When it is a bound method of one of the package's readings, its block keeps the state of the caller:
+    the reading opens its block as its first statement and takes the mark set here, before any code of the user can
+    run. Otherwise (an override of the user, or an object that only looks like a method, as a wrapper forwarding
+    ``__func__``, whose own code would run before the block and could take the mark) it runs as it is, and may report:
+    noise, never a silence."""
     bound = getattr(obj, name)
     try:
-        ours = getattr(bound, "__func__", None) in _ENTRIES
-    except TypeError:                                 # an unhashable attribute of a subclass: not ours
+        ours = type(bound) is types.MethodType and bound.__func__ in _ENTRIES
+    except TypeError:                                 # an unhashable callable bound by the user: not ours
         ours = False
     if not ours:
         return bound(*args, **kwargs)
