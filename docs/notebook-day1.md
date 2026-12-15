@@ -2,9 +2,10 @@
 
 This page follows the first day of a course on the error calculus, in the order of the course: the formula of Gauss
 for small independent errors, an exercise in which a rule of thumb makes the identity amplify errors, and Bertrand's
-chords with three models of error. A textbook problem runs through it: the light scattered by a small particle whose
-size is uncertain. The last section takes it to the second order, where the bias of the error appears, and shows that
-the bias of an input is a modelling choice that an error structure can make for you.
+chords: three laws, three models of error, and a quadratic error whose mean over the drawing is infinite in two of
+them. A textbook problem runs through it: the light scattered by a small particle whose size is uncertain. The last
+section takes it to the second order, where the bias of the error appears, and shows that the bias of an input is a
+modelling choice that an error structure can make for you.
 
 Every block below runs as written, in order, in one session. Every printed value is the one written in its comment, to
 twelve significant digits (the last digits of a floating-point result may differ from one machine to another), and
@@ -102,16 +103,22 @@ structure, variances and covariances. This is what the library propagates.
 
 ## 3. Bertrand's chords
 
-A chord of the unit circle is drawn "at random", and one asks for its length ℓ ([Bertrand 1889](references.md)). Three
-constructions give three laws, and here three models of error:
+An equilateral triangle is inscribed in the unit circle, and a chord of the circle is drawn "at random": what is the
+probability that it is longer than a side of the triangle, √3 ([Bertrand 1889](references.md))? "At random" does not
+fix a law on the chords, and three natural constructions give three answers:
 
-1. a point P uniform on the circle, at the signed angle θ from the radius opposite a fixed point A:
-   ℓ = 2 cos(θ/2), with Γ[Θ] = 1;
-2. the midpoint M of the chord uniform on a radius, at the distance r from the centre: ℓ = 2√(1 − r²), with
-   Γ[R] = R;
-3. the midpoint M uniform in the disc: the same ℓ, with Γ[R] = R².
+1. a point A is fixed on the circle, and a point P is drawn uniformly on it, at the signed angle θ ∈ [−π, π) between
+   the radius opposite A and the radius OP: the chord AP has the length ℓ = 2 cos(θ/2), longer than √3 when
+   |θ| < π/3, with probability 1/3;
+2. a radius is fixed, and r is drawn uniformly on [0, 1]; the point M of the radius at the distance r from the centre
+   is the midpoint of the chord: ℓ = 2√(1 − r²), longer than √3 when r < 1/2, with probability 1/2;
+3. a point M is drawn uniformly in the disc, and the chord is the segment perpendicular to OM with midpoint M: the same
+   ℓ, as a function of the distance r = OM, whose density is 2r on [0, 1]; the probability is ∫₀^½ 2r dr = 1/4.
 
-Gauss's formula gives Γ[ℓ] = sin²(θ/2), 4r³/(1 − r²) and 4r⁴/(1 − r²), here at θ = 1 and r = 0.4:
+Each construction is then given its own model of measurement error, of quadratic error ε² on the angle (method 1),
+ε² r (method 2) and ε² r² (method 3) on the distance, at a true value θ or r held fixed; without the gauge, Γ[Θ] = 1,
+Γ[R] = R and Γ[R] = R². Gauss's formula gives Γ[ℓ] = sin²(θ/2), 4r³/(1 − r²) and 4r⁴/(1 − r²), here at θ = 1 and
+r = 0.4:
 
 ```python
 m = ec.Model(order=1)
@@ -123,10 +130,54 @@ r3 = m.input(0.4, variance=0.16, name="r3")          # method 3, Γ[R] = R²
 print((2 * ec.sqrt(1 - r3**2)).gamma)                # 0.12190476190476195 = 64/525
 ```
 
-The factor 1/(1 − r²) makes the linearised error explode when the midpoint of the chord approaches the circle.
+There is no contradiction in the three answers 1/3, 1/2 and 1/4: they belong to three laws on the chords, and "a chord
+at random" is incomplete until the drawing is specified. Here the three constructions have been given three models of
+precision as well: the quadratic error on ℓ needs the error model, as the probability needs the law. In methods 2 and
+3, the factor 1/(1 − r²) makes the linearised error explode when the midpoint of the chord approaches the circle, where
+ℓ′(r) is singular.
 
-**Second order: two models of the bias for one law.** At second order the bias of ℓ needs the bias of R. A first
-choice is to declare it zero:
+**The angle and the distance drawn at random.** Give back to θ and r the laws they were drawn from: Γ[ℓ] becomes a
+random variable, and its mean, twice the energy ℰ[ℓ] of ℓ, is finite in method 1, E[sin²(Θ/2)] = 1/2, and infinite in
+methods 2 and 3: near r = 1, 4r³/(1 − r²) (density 1) and 4r⁴/(1 − r²) · 2r (density 2r) are not integrable. At each
+fixed true value the error is described by Gauss's formula, yet its mean over the drawing is infinite: a singularity
+creates an infinite variance, as for the conductance 1/R of a resistance measured with a Gaussian error. An error
+structure carries the law together with Γ, and computes the energy by quadrature, checked with half the nodes:
+
+```python
+from errorcalculus import structures as st
+
+S1 = st.uniform(-math.pi, math.pi, gamma=1.0)                              # method 1: uniform angle, Γ[Θ] = 1
+S2 = st.ErrorStructure.from_density(lambda x: 1 + 0 * x, lambda x: x, support=(0.0, 1.0))  # density 1, Γ[R] = R
+S3 = st.ErrorStructure.from_density(lambda x: 2 * x, lambda x: x**2, support=(0.0, 1.0))   # density 2r, Γ[R] = R²
+chord1 = lambda t: 2 * np.cos(t / 2)
+chord = lambda x: 2 * np.sqrt(1 - x**2)
+print(S1.energy(chord1).value)                   # 0.25000000000000067 = ½ E[sin²(Θ/2)] = 1/4
+print(S1.energy(chord1).status)                  # checked
+print(S2.energy(chord).status)                   # not established
+print(S3.energy(chord).status)                   # not established
+```
+
+For methods 2 and 3 the library gives no energy: the quadrature and its check disagree, and the status says that the
+value is not established. A numerical check cannot prove that an integral diverges; it only refuses to conclude, and
+the number it carries (`.value`) is not an energy. At second order, the value of the generator, `bias`, requires ℓ to
+be in the domain of the generator, a finite energy first; in method 2 this is not established, and `bias` refuses:
+
+```python
+S2.bias(chord, at=0.4)                           # BoundaryError: its finite energy is not established
+```
+
+Method 1 has a finite energy, and still `bias` refuses: on the interval [−π, π], ℓ carries the flux p c ℓ′, equal to
+1/(2π) at −π and to −1/(2π) at π, which is not zero. (On the circle, this is the corner of ℓ at P = A, where ℓ′ jumps
+from −1 to 1.) `local_bias` gives the interior expression ½ ℓ″(θ) = −¼ cos(θ/2), the bias of the error at a fixed
+true angle:
+
+```python
+S1.bias(chord1, at=1.0)                          # BoundaryError: the flux p c ℓ′ at ±π is not zero
+print(S1.local_bias(chord1, at=1.0))             # -0.2193956404725932 = −¼ cos(1/2)
+```
+
+**Second order, method 3: two models of the bias for one law.** At second order the bias of ℓ needs the bias of R. A
+first choice is to declare it zero:
 
 ```python
 m2 = ec.Model(order=2)
@@ -135,26 +186,22 @@ print((2 * ec.sqrt(1 - r**2)).bias)                      # -0.2078265621295166 =
 ```
 
 In method 3, M is uniform in the disc: its distance R to the centre has the density 2r on [0, 1]. The error structure
-with this law and Γ[R] = R² is symmetric, and its generator is then fixed by the law: its drift is
+`S3`, with this law and Γ[R] = R², is symmetric, and its generator is then fixed by the law: its drift is
 (p c)′/(2p) = 3r/2, not 0 ({doc}`choosing-gamma-and-a`). The structure gives the interior expression of the bias,
 `local_bias`; `bias`, the value of the generator, also checks that the function is in its domain:
 
 ```python
-from errorcalculus import structures as st
-
-B = st.ErrorStructure.from_density(lambda x: 2 * x, lambda x: x**2, support=(0.0, 1.0))
-chord = lambda x: 2 * np.sqrt(1 - x**2)
-print(B.local_bias(lambda x: x, at=0.4))           # 0.6000000000000001 = 3r/2, the drift
-print(B.local_bias(chord, at=0.4))                 # -0.7315494986958982 = −352√21/2205
-B.bias(chord, at=0.4)                              # BoundaryError: its finite energy is not established
-B.bias(lambda x: x, at=0.4)                        # BoundaryError: the flux p c = 2 at r = 1 is not zero
-B.inputs(m2, at=0.4)                               # BoundaryError: the coordinate is not in the domain
+print(S3.local_bias(lambda x: x, at=0.4))          # 0.6000000000000001 = 3r/2, the drift
+print(S3.local_bias(chord, at=0.4))                # -0.7315494986958982 = −352√21/2205
+S3.bias(chord, at=0.4)                             # BoundaryError: its finite energy is not established
+S3.bias(lambda x: x, at=0.4)                       # BoundaryError: the flux p c = 2 at r = 1 is not zero
+S3.inputs(m2, at=0.4)                              # BoundaryError: the coordinate is not in the domain
 ```
 
 The interior expression of the bias of ℓ is the second-order rule with the drift as the bias of the input:
 
 ```python
-r_s = m2.input(0.4, variance=0.16, bias=B.local_bias(lambda x: x, at=0.4), name="r_s")
+r_s = m2.input(0.4, variance=0.16, bias=S3.local_bias(lambda x: x, at=0.4), name="r_s")
 print((2 * ec.sqrt(1 - r_s**2)).bias)              # -0.7315494986958984, the same value
 ```
 
