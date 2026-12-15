@@ -91,14 +91,26 @@ def test_layer3_checks_its_ties_itself_without_the_tie_warning():
 def test_a_coefficient_with_a_corner_at_the_point_warns_with_the_values_of_030(gamma, ref):
     """The coefficients of layer 3 (here Γ = max(x, 1/2), density 1 on ]0, 1[) are not refused at a tie, as the function
     f is: the drift a = ½ c′ reads the branch the floats select (½ or 0 depending only on how max is written). At a
-    corner whose two sides differ, the TieWarning of layer 1 is given (G55); the values are those of 0.3.0."""
+    corner whose two sides differ, the TieWarning of layer 1 is given at the point read (G55); not at a node of a rule
+    that falls there during the construction (the rules and searches look for corners themselves). The values are
+    those of 0.3.0."""
+    S = _silent(lambda: st.ErrorStructure.from_density(lambda x: 1 + 0 * x, gamma, support=(0.0, 1.0)))
     with pytest.warns(ec.TieWarning, match="the coefficient Γ decides a branch at a tie at 0.5"):
-        S = st.ErrorStructure.from_density(lambda x: 1 + 0 * x, gamma, support=(0.0, 1.0))   # a node of a rule at 0.5
-    with pytest.warns(ec.TieWarning, match="layer 3"):
         assert float(S.drift(at=0.5)[0]) == ref
     with pytest.warns(ec.TieWarning, match="layer 3"):
         assert S.local_bias(lambda x: x, at=0.5) == ref
     assert _silent(lambda: float(S.drift(at=0.25)[0])) == 0.0              # away from the corner: silent
+
+
+def test_the_searches_of_an_integral_do_not_report_ties():
+    """The search for a jump of f between the nodes of a rule halves towards the jump and evaluates f there (here at 0,
+    where x > 0 decides): it reports the jump itself (the energy is refused or not established), not a tie. Values of
+    0.3.0."""
+    S = st.uniform(-1.0, 1.0, gamma=1.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ec.TieWarning)
+        r = S.energy(lambda x: x ** 5 + (0.00016 if x > 0 else 0.0), nodes=12)
+    assert r.status != "checked"
 
 
 def test_a_tie_that_the_check_cannot_follow_keeps_the_tie_warning():

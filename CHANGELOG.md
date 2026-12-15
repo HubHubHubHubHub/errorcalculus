@@ -15,9 +15,9 @@ errors, statuses and classings are those of 0.3.0, bit for bit; only warnings, m
   `max`, `min`, `sorted`) of two operands of equal value whose errors differ. The branch it selects keeps the error
   of one operand, which need not be the error of the result at a tie (`max(x, y)` at x = y can have a bias of order
   ε). The comparison itself is unchanged, and the check, made at the tied pairs only, never refuses it. In layer 3,
-  which refuses the point of a corner of the function itself, a tie is compared on its two sides: the warning is
-  given where they differ (a coefficient Γ or a density, the map of an image, a node of a rule) or where the check
-  cannot follow the function (G55).
+  which refuses the point of a corner of the function itself, a tie met at the point of a reading (`at`) is compared
+  on its two sides: the warning is given where they differ (a coefficient Γ or a density, the map of an image) or
+  where the check cannot follow the function (G55).
 - `DegenerateFirstOrderWarning` (a `UserWarning`, at the root): `summary` at order 2 when the first-order standard
   deviation is below √(2/n)·|s·A_c|, a lower bound of the standard deviation of the second-order term it leaves out
   for Gaussian input errors (A_c the curvature part of the bias, n the number of error sources): a critical point,

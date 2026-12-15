@@ -43,6 +43,8 @@ The ``evaluations`` of a report count the calls of the user's functions (a vecto
 
 from __future__ import annotations
 
+import contextvars
+import functools
 import math
 import numbers
 import warnings
@@ -753,15 +755,43 @@ def _uncounted(f):
     return f
 
 
+_AT = contextvars.ContextVar("errorcalculus_structures_at", default=None)
+
+
+def _point(at):
+    """The point ``at`` of a pointwise reading as a tuple of floats, or None (internal)."""
+    try:
+        return tuple(float(t) for t in np.ravel(np.asarray(at, dtype=float)))
+    except (TypeError, ValueError):
+        return None
+
+
+def _pointwise(meth):
+    """Marks a reading at the user's point ``at`` (gamma, local_bias, drift…): only there does layer 3 report a tie
+    met by its engine (:func:`_tie_sides`); the evaluations of its rules, searches and checks at other points, which
+    look for corners and jumps themselves, do not (internal)."""
+    @functools.wraps(meth)
+    def reading(self, *args, **kwargs):
+        token = _AT.set(_point(kwargs["at"]) if "at" in kwargs else None)
+        try:
+            return meth(self, *args, **kwargs)
+        finally:
+            _AT.reset(token)
+    return reading
+
+
 def _tie_sides(m, f, x, what="a function") -> None:
-    """After a run of the user's function f on the jets of the model m at the point x: when the engine met a tie there
-    (a comparison of equal values whose errors differ), the two sides of the interface are compared at the first order
-    (:mod:`._ties`, as ``_no_tie``). The TieWarning of G55 is given when they differ (a corner at the point), and when
-    the check cannot follow f on its jets (a function of ``math``, a ``wrap``…): only a check that was made keeps it
-    silent (internal). Nothing is computed when no tie was met, and the values are unchanged."""
+    """After a run of the user's function f on the jets of the model m at the point x of a pointwise reading (the
+    ``at`` of gamma, local_bias, drift…): when the engine met a tie there (a comparison of equal values whose errors
+    differ), the two sides of the interface are compared at the first order (:mod:`._ties`, as ``_no_tie``). The
+    TieWarning of G55 is given when they differ (a corner at the point), and when the check cannot follow f on its jets
+    (a function of ``math``, a ``wrap``…): only a check that was made keeps it silent (internal). Nothing is computed
+    when no tie was met or away from the point of the reading, and the values are unchanged."""
     if not m._tie_met:
         return
     pt = tuple(float(t) for t in np.ravel(np.asarray(x, dtype=float)))
+    if _AT.get() != pt:
+        return                       # an evaluation of a rule, a search or a check: not the point read by the user
     where = repr(pt[0]) if len(pt) == 1 else repr(pt)
     try:
         if _ties.check(_uncounted(f), pt, 1, powers=True):
@@ -4980,3 +5010,14 @@ def _box_coordinates(S, declared):
     return Assumption("coordinates_in_domain", "not established", src, None,
                       "the conormal flux of the coordinates vanishes at the nodes of the sides, which does not decide "
                       "it: assume=('coordinates_in_domain',) declares it")
+
+
+# The readings at a point ``at``, where a tie met by the engine is reported (G55): marked once, on each class that
+# defines them (the values are unchanged; only the scope of TieWarning is set).
+for _cls in (ErrorStructure, OrnsteinUhlenbeck, ProductStructure, ImageStructure, _BoxDensityStructure,
+             _StructureOperator):
+    for _name in ("density", "log_density", "diffusion", "drift", "flux", "gamma", "local_bias", "bias", "inputs",
+                  "semigroup", "apply"):
+        if _name in _cls.__dict__:
+            setattr(_cls, _name, _pointwise(_cls.__dict__[_name]))
+del _cls, _name
