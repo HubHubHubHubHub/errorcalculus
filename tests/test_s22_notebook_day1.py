@@ -296,11 +296,11 @@ def test_the_statements_of_the_text():
         assert right in text, right
     for formula in ("polarizability α = a³(ε_r − 1)/(ε_r + 2), a volume", "cross-section σ = (8π/3) k⁴ α², an area",
                     "length ℓ = 2 cos(θ/2), longer", "chord: ℓ = 2√(1 − r²), longer",
-                    "Γ[ℓ] = sin²(θ/2), 4r³/(1 − r²) and 4r⁴/(1 − r²), here",
-                    "Γ[Θ] = 1, Γ[R] = R and Γ[R] = R². ", "drift is (p c)′/(2p) = 3r/2, not 0",
-                    "gives A[σ] = ½ σ″(a) Γ[a] = 15 σ Γ[a]/a²:", "Γ[a] = (a/100)². ",
-                    "Γ[ℓ] p = 8r⁵/(1 − r²) is not", "expression ½ ℓ″(θ) = −¼ cos(θ/2), the bias",
-                    "E[sin²(Θ/2)] = 1/2, and infinite"):
+                    "Gauss's formula gives Γ[ℓ] = sin²(θ/2), 4r³/(1 − r²) and 4r⁴/(1 − r²), here",
+                    "without the gauge, Γ[Θ] = 1, Γ[R] = R and Γ[R] = R². ", "drift is (p c)′/(2p) = 3r/2, not 0",
+                    "rule gives A[σ] = ½ σ″(a) Γ[a] = 15 σ Γ[a]/a²:", "to the radius, Γ[a] = (a/100)². ",
+                    "energy: Γ[ℓ] p = 8r⁵/(1 − r²) is not", "expression ½ ℓ″(θ) = −¼ cos(θ/2), the bias",
+                    "finite in method 1, E[sin²(Θ/2)] = 1/2, and infinite", "a chord has a length 0 ≤ ℓ ≤ 2, so"):
         assert formula in text, formula
 
 
