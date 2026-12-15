@@ -4,6 +4,8 @@ version 0.3.0 (statuses and the classification of the ends exactly; the estimate
 their last bits depend on the version of NumPy)."""
 
 import math
+import os
+import sys
 import warnings
 
 import numpy as np
@@ -223,15 +225,34 @@ def test_the_package_reading_for_itself_is_not_a_reading_of_the_user():
     assert isinstance(readings, frozenset) and isinstance(quiet, frozenset) and not readings & quiet
 
 
-@pytest.mark.parametrize("module", ["application", "errorcalculus_user", "errorcalculus.plugin"])
-def test_a_reading_of_the_user_counts_whatever_the_name_of_its_module(module):
-    """The package is told by the files of its code, not by the names of modules: a function of the user, even in a
-    module named errorcalculus…, that reads the drift at a corner of Γ inside an integral reports it."""
+_PKG = os.path.dirname(os.path.abspath(st.__file__))
+
+
+@pytest.mark.parametrize("module, filename", [
+    ("application", "<string>"),
+    ("errorcalculus_user", os.path.join(_PKG + "_user", "mine.py")),
+    ("errorcalculus.plugin", os.path.join(_PKG, "plugin.py")),
+    ("application", os.path.join(_PKG, "extensions", "mine.py")),
+    ("errorcalculus.structures", os.path.join(_PKG, "structures.py")),      # the name, the file, not the module
+])
+def test_a_reading_of_the_user_counts_whatever_its_module_or_file(module, filename):
+    """The package is told by its modules as loaded, not by a name or a file: a function of the user, even in a module
+    named errorcalculus…, or in a file under the folder of the package, that reads the drift at a corner of Γ inside an
+    integral reports it; the integral keeps its value and its count."""
     S = _silent(lambda: st.ErrorStructure.from_density(lambda x: 1 + 0 * x, lambda x: max(x, 0.5), support=(0.0, 1.0)))
     space = {"__name__": module, "S": S}
-    exec("def inner(x):\n    return x + float(S.drift(at=0.5)[0]) * 0.0\n", space)
+    exec(compile("def inner(x):\n    return x + float(S.drift(at=0.5)[0]) * 0.0\n", filename, "exec"), space)
     r, n = _ties(lambda: st.uniform(-1.0, 1.0, gamma=1.0).energy(space["inner"], nodes=4))
-    assert n > 0 and r.status == "checked"
+    assert n > 0 and r.status == "checked" and r.value == 0.5
+
+
+def test_the_modules_of_the_package_are_all_named():
+    """The list that tells the package from the user names every module of the package."""
+    files = {f[:-3] for f in os.listdir(_PKG) if f.endswith(".py")}
+    named = {m[1:] if m else "__init__" for m in st._MODULES}
+    assert named == files
+    assert all(st._package_code(vars(sys.modules["errorcalculus" + m])) for m in st._MODULES
+               if "errorcalculus" + m in sys.modules)
 
 
 def test_the_scope_is_not_published_half_built(monkeypatch):

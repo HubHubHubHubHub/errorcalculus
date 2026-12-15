@@ -45,7 +45,6 @@ from __future__ import annotations
 
 import math
 import numbers
-import os
 import sys
 import warnings
 from dataclasses import dataclass, replace as _dc_replace
@@ -756,7 +755,19 @@ def _uncounted(f):
 
 
 _SCOPE = None          # (codes of the readings, codes of the quiet methods), published whole by _scope_codes
-_PACKAGE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "")   # the files of the package itself
+_MODULES = ("", "._array", "._certified", "._certmath", "._core", "._densities", "._diagnostics", "._ext",
+            "._functions", "._rounding", "._rules", "._ties", ".calculus", ".compare", ".errors", ".limits", ".linalg",
+            ".operators", ".structures", ".symbolic")                 # the modules of the package itself
+
+
+def _package_code(globs) -> bool:
+    """Whether the globals of a frame are those of a module of the package, as loaded (not a name or a file: a module
+    of the user named errorcalculus…, or placed in the folder of the package, is the user's)."""
+    name = globs.get("__name__")
+    if not isinstance(name, str) or not name.startswith("errorcalculus") or name[13:] not in _MODULES:
+        return False
+    mod = sys.modules.get(name)
+    return mod is not None and getattr(mod, "__dict__", None) is globs
 
 
 def _quiet_scope() -> bool:
@@ -775,7 +786,7 @@ def _quiet_scope() -> bool:
             return True
         if fr.f_code in readings:
             caller = fr.f_back
-            if caller is None or not caller.f_code.co_filename.startswith(_PACKAGE_DIR):
+            if caller is None or not _package_code(caller.f_globals):
                 return False                                  # a reading asked by the user's code
         fr = fr.f_back
     return False
