@@ -328,6 +328,47 @@ def test_the_package_never_calls_a_public_reading_for_itself():
     assert used == _FREE, "receivers listed without a call"
 
 
+# references to a name of a reading that are not called there (a value, an alias, a deferred call): only data
+# attributes, by (module, enclosing class, receiver) — the bias of a result of limits, the user's function kept by an
+# internal coefficient, the density of an internal law. Each must be used.
+_REFS = {("_diagnostics", "HamzaReport", "s"), ("limits", "<module>", "half"), ("limits", "<module>", "last2"),
+         ("limits", "<module>", "r"), ("limits", "<module>", "raw[0]"), ("limits", "<module>", "raw[1]"),
+         ("limits", "Emergence", "self"), ("limits", "GermReport", "self"), ("limits", "_Sampled", "self"),
+         ("limits", "_Scale", "self"), ("structures", "_Beta", "self"), ("structures", "_DensityCoef", "self"),
+         ("structures", "_DriftCoef", "self"), ("structures", "_Potential", "self"),
+         ("structures", "_UserGamma", "self")}
+
+
+def test_the_package_never_takes_a_public_reading_as_a_value():
+    """`f = s.drift; f(at=x)` or `g(s.drift)` would run a public reading for the package itself: no such reference,
+    except data attributes of the same names."""
+    used, bad = set(), []
+    for name in ("structures", "limits", "operators", "_diagnostics", "_ties", "_densities", "_rounding"):
+        tree = _tree(name)
+        parents = {c: n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Call) and ast.unparse(n.func).split(".")[-1] in ("getattr", "methodcaller",
+                                                                                   "attrgetter"):
+                if any(isinstance(a, ast.Constant) and a.value in READINGS for a in n.args):
+                    bad.append(f"{name}:{n.lineno} {ast.unparse(n)[:80]}")
+                continue
+            if not (isinstance(n, ast.Attribute) and n.attr in READINGS and isinstance(n.ctx, ast.Load)):
+                continue
+            p = parents.get(n)
+            if isinstance(p, ast.Call) and p.func is n:
+                continue
+            q = p
+            while q is not None and not isinstance(q, ast.ClassDef):
+                q = parents.get(q)
+            key = (name, q.name if q else "<module>", ast.unparse(n.value))
+            if key in _REFS:
+                used.add(key)
+            else:
+                bad.append(f"{name}:{n.lineno} {ast.unparse(p)[:80]}")
+    assert bad == []
+    assert used == _REFS, "references listed without a use"
+
+
 def test_no_yield_or_await_inside_a_block():
     for name in ("structures", "limits", "operators", "_diagnostics"):
         for w in ast.walk(_tree(name)):
@@ -358,6 +399,26 @@ _LIAR = ec.wrap(lambda t: t, gradient=lambda t: [2.0], hessian=lambda t: [[0.0]]
 
 def tie_everywhere(x):
     return max(x, _LIAR(x))
+
+
+class _Probe:
+    """A function of the user that, at each call, evaluates a neutral germ at a tie and returns its argument: the germ
+    reports or not as the context of the call says. Inside an entry, it shows the block of the entry even where the
+    entry evaluates the user's functions on numbers only."""
+
+    def __init__(self):
+        self._germ = None
+        self.calls = 0
+
+    def __call__(self, v):
+        self.calls += 1
+        if self._germ is None:
+            self._germ = _quiet(lambda: _corner().germ(extend=True))
+        self._germ.perturb(0.5, 0.0, 0.1)
+        return v
+
+
+PROBE = _Probe()
 
 
 class _Cases:
@@ -416,6 +477,23 @@ class _Cases:
 
     def _IL(self):         # an image whose map has a tie at every point
         return self.OU.image(lambda x: 2 + tie_everywhere(x), inverse=lambda y: y - 2)
+
+    # the same objects with the probe inside every function of the user
+    def _SP(self):
+        return st.ErrorStructure.from_density(lambda x: PROBE(1 + 0 * x), lambda x: PROBE(2 + 0 * x),
+                                              support=(0.0, 1.0))
+
+    def _PP(self):
+        return st.product(self.SP, self.OU)
+
+    def _BP(self):
+        return st.ErrorStructure.from_density(
+            lambda x, y: PROBE(1 + 0 * x + 0 * y), lambda x, y: [[x * (1 - x) * PROBE(2 + 0 * x), 0 * x],
+                                                                 [0 * y, y * (1 - y)]],
+            support=((0, 1), (0, 1)), assume=("reflecting_closure", "coordinates_in_domain"))
+
+    def _IP(self):
+        return self.OU.image(lambda x: PROBE(2 + x), inverse=lambda y: PROBE(y - 2))
 
 
 C = _Cases()
@@ -504,67 +582,96 @@ SENTINELS = {
     ("limits", "finite_form"): lambda: lm.finite_form(tie_everywhere, tau=0.5),
     ("limits", "ou_semigroup"): lambda: lm.ou_semigroup(tie_everywhere, tau=0.5, at=0.0),
 }
-# mutations that cannot be seen, with their reason and a call on inputs that have a tie at every point; each is
-# checked: the entry without its block reports nothing there either. If one day such an entry evaluates a function
-# of the user on jets, the check fails and asks for a sentinel.
-_FLOATS = "evaluates the functions of the user on numbers or arrays only, never on jets"
+# mutations that cannot be seen, with their reason and a call; each is checked: the entry without its block reports
+# nothing there either, although every function of the user it is given carries PROBE (a germ evaluated at a tie).
+# The reasons: the entry refuses these structures in this version, or it evaluates no function of the user (it only
+# stores them, or takes numbers). If one day such an entry evaluates one, the check fails and asks for a sentinel.
 _REFUSES = "refuses these structures in this version"
-_NONE = "takes no function of the user"
-EQUIVALENT = {
-    ("ErrorStructure", "density"): (_FLOATS, lambda: C.SL.density(at=0.5)),
-    ("ErrorStructure", "log_density"): (_FLOATS, lambda: C.SL.log_density(at=0.5)),
-    ("ErrorStructure", "diffusion"): (_FLOATS, lambda: C.SL.diffusion(at=0.5)),
-    ("ProductStructure", "density"): (_FLOATS, lambda: st.product(C.SL, C.OU).density(at=_P25)),
-    ("ProductStructure", "log_density"): (_FLOATS, lambda: st.product(C.SL, C.OU).log_density(at=_P25)),
-    ("ProductStructure", "diffusion"): (_FLOATS, lambda: st.product(C.SL, C.OU).diffusion(at=_P25)),
-    ("_BoxDensityStructure", "density"): (_FLOATS, lambda: C.BL.density(at=_P25)),
-    ("_BoxDensityStructure", "log_density"): (_FLOATS, lambda: C.BL.log_density(at=_P25)),
-    ("_BoxDensityStructure", "diffusion"): (_FLOATS, lambda: C.BL.diffusion(at=_P25)),
-    ("ErrorStructure", "from_density"): (_FLOATS, SENTINELS.pop(("ErrorStructure", "from_density"))),
-    ("ErrorStructure", "from_drift"): (_FLOATS, SENTINELS.pop(("ErrorStructure", "from_drift"))),
-    ("ErrorStructure", "check_drift"): (_FLOATS, SENTINELS.pop(("ErrorStructure", "check_drift"))),
-    ("ErrorStructure", "scaled"): (_FLOATS, SENTINELS.pop(("ErrorStructure", "scaled"))),
-    ("ErrorStructure", "law"): (_FLOATS, SENTINELS.pop(("ErrorStructure", "law"))),
-    ("ErrorStructure", "bias_operator"): (_FLOATS, SENTINELS.pop(("ErrorStructure", "bias_operator"))),
-    ("ErrorStructure", "sample"): (_FLOATS, lambda: C.SL.sample(8, seed=1)),
-    ("ErrorStructure", "germ"): (_FLOATS, lambda: C.BL.germ(extend=True)),
-    ("ErrorStructure", "points_function"): (_FLOATS, lambda: C.SL.points_function(tie_everywhere)),
-    ("ProductStructure", "check_drift"): (_FLOATS, SENTINELS.pop(("ProductStructure", "check_drift"))),
-    ("ProductStructure", "scaled"): (_FLOATS, SENTINELS.pop(("ProductStructure", "scaled"))),
-    ("ProductStructure", "law"): (_FLOATS, lambda: st.product(C.OU, C.OU).law),
-    ("ProductStructure", "sample"): (_FLOATS, lambda: st.product(C.SL, C.OU).sample(8, seed=1)),
-    ("ProductStructure", "domain"): (_FLOATS, SENTINELS.pop(("ProductStructure", "domain"))),
-    ("ProductStructure", "check_generator"): (_FLOATS, SENTINELS.pop(("ProductStructure", "check_generator"))),
-    ("ImageStructure", "check_drift"): (_REFUSES, SENTINELS.pop(("ImageStructure", "check_drift"))),
-    ("ImageStructure", "energy"): (_FLOATS, SENTINELS.pop(("ImageStructure", "energy"))),
-    ("ImageStructure", "domain"): (_FLOATS, SENTINELS.pop(("ImageStructure", "domain"))),
-    ("ImageStructure", "check_generator"): (_FLOATS, SENTINELS.pop(("ImageStructure", "check_generator"))),
-    ("ImageStructure", "scaled"): (_FLOATS, SENTINELS.pop(("ImageStructure", "scaled"))),
-    ("ImageStructure", "sample"): (_FLOATS, SENTINELS.pop(("ImageStructure", "sample"))),
-    ("_BoxDensityStructure", "check_drift"): (_REFUSES, SENTINELS.pop(("_BoxDensityStructure", "check_drift"))),
-    ("_BoxDensityStructure", "domain"): (_REFUSES, SENTINELS.pop(("_BoxDensityStructure", "domain"))),
-    ("_BoxDensityStructure", "scaled"): (_FLOATS, SENTINELS.pop(("_BoxDensityStructure", "scaled"))),
-    ("_BoxDensityStructure", "law"): (_REFUSES, lambda: C.BL.law),
-    ("_BoxDensityStructure", "sample"): (_REFUSES, lambda: C.BL.sample(8, seed=1)),
-    ("OrnsteinUhlenbeck", "semigroup"): (_FLOATS, lambda: C.OU.semigroup(lambda x: x, tau=0.5, at=0.0)),
-    ("FormEvaluation", "norm"): (_FLOATS, SENTINELS.pop(("FormEvaluation", "norm"))),
-    ("FormEvaluation", "__init__"): (_NONE, lambda: C.form),
-    ("Measure", "atoms"): (_NONE, lambda: st.Measure.atoms([0.0], [1.0])),
-    ("Measure", "law"): (_NONE, lambda: st.Measure.law(C.OU.law)),
-    ("BiasOperator", "transport"): (_FLOATS, lambda: C.op.transport(lambda x, y: (x + 2, y),
-                                                                    inverse=lambda u, v: (u - 2, v))),
-    ("structures", "product"): (_NONE, SENTINELS.pop(("structures", "product"))),
-    ("structures", "jacobi"): (_NONE, lambda: st.jacobi(2.0, 3.0)),
-    ("structures", "lognormal"): (_NONE, lambda: st.lognormal(s0=1.0, sigma=0.2, r=0.01, t=1.0)),
-    ("structures", "multiplicative"): (_NONE, lambda: st.multiplicative("exponential", alpha=1.0)),
-    ("structures", "ornstein_uhlenbeck"): (_NONE, lambda: st.ornstein_uhlenbeck(gamma=2.0)),
-    ("structures", "uniform"): (_NONE, lambda: st.uniform(-1.0, 1.0, gamma=2.0)),
-    ("_diagnostics", "hamza_report"): (_FLOATS, SENTINELS.pop(("_diagnostics", "hamza_report"))),
-    ("limits", "finite_form"): (_FLOATS, lambda: lm.finite_form(lambda x: x, tau=0.5)),
-    ("limits", "ou_semigroup"): (_FLOATS, lambda: lm.ou_semigroup(lambda x: x, tau=0.5, at=0.0)),
+_NONE = "evaluates no function of the user"
+_P5 = 0.5
+CANDIDATES = {
+    ("ErrorStructure", "density"): lambda: C.SP.density(at=_P5),
+    ("ErrorStructure", "log_density"): lambda: C.SP.log_density(at=_P5),
+    ("ErrorStructure", "diffusion"): lambda: C.SP.diffusion(at=_P5),
+    ("ProductStructure", "density"): lambda: C.PP.density(at=_P25),
+    ("ProductStructure", "log_density"): lambda: C.PP.log_density(at=_P25),
+    ("ProductStructure", "diffusion"): lambda: C.PP.diffusion(at=_P25),
+    ("_BoxDensityStructure", "density"): lambda: C.BP.density(at=_P25),
+    ("_BoxDensityStructure", "log_density"): lambda: C.BP.log_density(at=_P25),
+    ("_BoxDensityStructure", "diffusion"): lambda: C.BP.diffusion(at=_P25),
+    ("ErrorStructure", "from_density"): lambda: st.ErrorStructure.from_density(
+        lambda x: PROBE(1 + 0 * x), lambda x: PROBE(2 + 0 * x), support=(0.0, 1.0)),
+    ("ErrorStructure", "from_drift"): lambda: st.ErrorStructure.from_drift(
+        lambda x: PROBE(2 + 0 * x), lambda x: PROBE(-x), support=(0.0, 1.0)),
+    ("ErrorStructure", "check_drift"): lambda: C.SP.check_drift(lambda x: PROBE(0 * x), nodes=5),
+    ("ErrorStructure", "scaled"): lambda: C.SP.scaled(2.0),
+    ("ErrorStructure", "law"): lambda: C.SP.law,
+    ("ErrorStructure", "bias_operator"): lambda: C.BP.bias_operator(),
+    ("ErrorStructure", "sample"): lambda: C.SP.sample(8, seed=1),
+    ("ErrorStructure", "germ"): lambda: C.BP.germ(extend=True),
+    ("ErrorStructure", "points_function"): lambda: C.SP.points_function(PROBE),
+    ("ProductStructure", "check_drift"): lambda: st.product(C.SP).check_drift(lambda x: PROBE(0 * x)),
+    ("ProductStructure", "scaled"): lambda: C.PP.scaled(2.0),
+    ("ProductStructure", "law"): lambda: C.PP.law,
+    ("ProductStructure", "sample"): lambda: C.PP.sample(8, seed=1),
+    ("ProductStructure", "domain"): lambda: st.product(C.SP).domain(PROBE),
+    ("ProductStructure", "check_generator"): lambda: st.product(C.SP).check_generator(PROBE, lambda x: PROBE(0 * x)),
+    ("ImageStructure", "check_drift"): lambda: C.IP.check_drift(lambda y: PROBE(0 * y)),
+    ("ImageStructure", "energy"): lambda: C.IP.energy(PROBE),
+    ("ImageStructure", "domain"): lambda: C.IP.domain(PROBE),
+    ("ImageStructure", "check_generator"): lambda: C.IP.check_generator(PROBE, lambda y: PROBE(0 * y)),
+    ("ImageStructure", "scaled"): lambda: C.IP.scaled(2.0),
+    ("ImageStructure", "sample"): lambda: C.IP.sample(8, seed=1),
+    ("_BoxDensityStructure", "check_drift"): lambda: C.BP.check_drift(lambda x, y: [PROBE(0 * x), 0 * y]),
+    ("_BoxDensityStructure", "domain"): lambda: C.BP.domain(lambda x, y: PROBE(x)),
+    ("_BoxDensityStructure", "scaled"): lambda: C.BP.scaled(2.0),
+    ("_BoxDensityStructure", "law"): lambda: C.BP.law,
+    ("_BoxDensityStructure", "sample"): lambda: C.BP.sample(8, seed=1),
+    ("OrnsteinUhlenbeck", "semigroup"): lambda: C.OU.semigroup(PROBE, tau=0.5, at=0.0),
+    ("FormEvaluation", "norm"): lambda: C.form.norm(PROBE),
+    ("FormEvaluation", "__init__"): lambda: st.FormEvaluation(
+        st.Measure.atoms([0.0], [1.0]), lambda u, v, x: PROBE(u.grad(x) * v.grad(x)), core="C1 functions",
+        quadrature=4),
+    ("Measure", "atoms"): lambda: st.Measure.atoms([0.0], [1.0]),
+    ("Measure", "law"): lambda: st.Measure.law(C.OU.law),
+    ("BiasOperator", "transport"): lambda: C.op.transport(lambda x, y: PROBE((x + 2, y)),
+                                                          inverse=lambda u, v: PROBE((u - 2, v))),
+    ("structures", "product"): lambda: st.product(C.SP, C.OU),
+    ("structures", "jacobi"): lambda: st.jacobi(2.0, 3.0),
+    ("structures", "lognormal"): lambda: st.lognormal(s0=1.0, sigma=0.2, r=0.01, t=1.0),
+    ("structures", "multiplicative"): lambda: st.multiplicative("exponential", alpha=1.0),
+    ("structures", "ornstein_uhlenbeck"): lambda: st.ornstein_uhlenbeck(gamma=2.0),
+    ("structures", "uniform"): lambda: st.uniform(-1.0, 1.0, gamma=2.0),
+    ("_diagnostics", "hamza_report"): lambda: st.hamza_report(lambda x: PROBE(1 + 0 * x),
+                                                              lambda x: PROBE(1 + max(x, -x)), support=(-1, 1),
+                                                              grid=(-0.75, -0.25, 0.25, 0.75)),
+    ("limits", "finite_form"): lambda: lm.finite_form(PROBE, tau=0.5),
+    ("limits", "ou_semigroup"): lambda: lm.ou_semigroup(PROBE, tau=0.5, at=0.0),
 }
-for _k in [k for k in SENTINELS if k in EQUIVALENT]:
-    del SENTINELS[_k]
+_DELEGATES = ("evaluates the functions of the user only inside another quiet entry of the package (the integral of "
+              "a source or of a factor, limits.ou_semigroup), whose own block keeps the silence")
+REASONS = {
+    **{k: _NONE for k in (("BiasOperator", "transport"), ("ErrorStructure", "bias_operator"),
+                          ("ErrorStructure", "germ"), ("ErrorStructure", "points_function"),
+                          ("ErrorStructure", "scaled"), ("FormEvaluation", "__init__"), ("ImageStructure", "scaled"),
+                          ("Measure", "atoms"), ("Measure", "law"), ("ProductStructure", "scaled"),
+                          ("_BoxDensityStructure", "scaled"), ("structures", "jacobi"), ("structures", "lognormal"),
+                          ("structures", "multiplicative"), ("structures", "ornstein_uhlenbeck"),
+                          ("structures", "product"), ("structures", "uniform"))},
+    **{k: _REFUSES for k in (("ImageStructure", "check_drift"), ("ProductStructure", "law"),
+                             ("_BoxDensityStructure", "check_drift"), ("_BoxDensityStructure", "domain"),
+                             ("_BoxDensityStructure", "law"), ("_BoxDensityStructure", "sample"))},
+    **{k: _DELEGATES for k in (("ImageStructure", "check_generator"), ("ImageStructure", "domain"),
+                               ("ImageStructure", "energy"), ("OrnsteinUhlenbeck", "semigroup"),
+                               ("ProductStructure", "check_drift"), ("ProductStructure", "check_generator"),
+                               ("ProductStructure", "domain"))},
+}
+EQUIVALENT = {k: (REASONS[k], f) for k, f in CANDIDATES.items() if k in REASONS}
+for _k, _f in CANDIDATES.items():
+    if _k in REASONS:
+        SENTINELS.pop(_k, None)
+    else:
+        SENTINELS[_k] = _f
 
 
 def _ties_of(fn, quiet=False):

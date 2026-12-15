@@ -274,9 +274,13 @@ def _show(c) -> str:
     """c as text for a message, even where printing evaluates a pole (cot(0)) (internal)."""
     try:
         return str(c)
+    except Warning:
+        raise
     except Exception:  # noqa: BLE001 — the printer evaluates a node
         try:
             return sp.srepr(c)
+        except Warning:
+            raise
         except Exception:  # noqa: BLE001
             return "a condition that cannot be printed"
 
@@ -322,6 +326,8 @@ def _sign(d):
             return 1
         if d.is_negative:
             return -1
+    except Warning:
+        raise
     except Exception:  # noqa: BLE001 — SymPy cannot decide
         return None
     return None
@@ -390,6 +396,8 @@ def _real_finite(v):
     """v is a number that SymPy establishes real and finite (internal)."""
     try:
         return not v.free_symbols and v.is_real is True and v.is_finite is True
+    except Warning:
+        raise
     except Exception:  # noqa: BLE001
         return False
 
@@ -752,6 +760,8 @@ def _is_zero(e):
         return True
     try:
         return sp.expand(e) == 0 or sp.simplify(e) == 0
+    except Warning:
+        raise
     except Exception:  # noqa: BLE001 — SymPy may fail on an expression: not shown
         return False
 
@@ -784,6 +794,8 @@ def _equal(f, g, domain, strict):
     if not free:
         try:
             admissible = all(_decide(c, {}) is True for c in conds)
+        except Warning:
+            raise
         except Exception:  # noqa: BLE001
             admissible = False
         return False if admissible and _sign(diff) in (1, -1) else None
@@ -800,6 +812,8 @@ def _equal(f, g, domain, strict):
                 continue
             if _sign(diff.subs(point, simultaneous=True)) in (1, -1):
                 return False
+        except Warning:
+            raise
         except Exception:  # noqa: BLE001 — a point SymPy cannot evaluate: try another
             continue
     return None
@@ -818,6 +832,8 @@ def _refined(e, conds):
         return e
     try:
         return sp.refine(e, sp.And(*facts))
+    except Warning:
+        raise
     except Exception:  # noqa: BLE001
         return e
 
@@ -988,6 +1004,8 @@ def _trace_constant(o):
         raise SymbolicTraceError(f"the tracer meets the constant {o}, not shown to be a real finite number")
     try:
         ok = all(_decide(sp.sympify(c), {}) is True for c in conds)
+    except Warning:
+        raise
     except Exception:  # noqa: BLE001
         ok = False
     if not ok:
@@ -1088,6 +1106,8 @@ def _rel_shown(rel, d):
         try:
             if getattr(form(d), _SIGN_OF[rel]) is True:
                 return True
+        except Warning:
+            raise
         except Exception:  # noqa: BLE001 — SymPy cannot decide this form
             continue
     return False
@@ -1156,6 +1176,8 @@ def _shown_on_box(c, x, box, vals=None):
         try:
             if _rel_shown(type(c), d.subs(v, simultaneous=True) if v else d):
                 return True
+        except Warning:
+            raise
         except Exception:  # noqa: BLE001
             continue
     return False
@@ -1412,6 +1434,8 @@ def structure_from_drift(c, a, coord, *, support, parameters=(), domain=()) -> S
         _check_free(e, x + params, nm)
     try:
         V = sp.integrate(2 * ae / ce, s)
+    except Warning:
+        raise
     except Exception as exc:  # noqa: BLE001
         raise InputError(f"SymPy cannot integrate 2a/c ({exc})") from exc
     if V.has(sp.Integral):
@@ -1457,6 +1481,8 @@ def _from_drift_d(c, a, x, support, params, domain):
             raise InputError("the potential of c⁻¹(2a − div c) cannot be built")
         try:
             I = sp.integrate(h, x[k])
+        except Warning:
+            raise
         except Exception as exc:  # noqa: BLE001
             raise InputError(f"SymPy cannot integrate the potential ({exc})") from exc
         if I.has(sp.Integral):
@@ -1490,6 +1516,8 @@ def _from_drift_d(c, a, x, support, params, domain):
 def _integral_status(e, s, lo, hi):
     try:
         v = sp.integrate(e, (s, lo, hi), conds="none")
+    except Warning:
+        raise
     except Exception:  # noqa: BLE001
         return "not established"
     if v.has(sp.Integral) or v.has(sp.nan):

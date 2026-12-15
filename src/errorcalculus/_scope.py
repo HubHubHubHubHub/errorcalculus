@@ -1,6 +1,7 @@
 """The scope of the diagnostics of a tie in layer 3 (internal; no value depends on it).
 
-A context variable holds REPORT (the default) or QUIET. Each public method of layer 3 declares what it is: a reading
+A context variable holds REPORT (the default) or QUIET. Each public method of layer 3 classed a reading or quiet
+declares what it is (the others, descriptions, results, germs, laws, open no block and inherit the state): a reading
 at a point (``with reading():``, REPORT: a tie met by its own evaluations is reported, G55) or an integral, a check, a
 search or a construction (``with quiet():``, QUIET: the ties met at its nodes are not reported, its rules look for
 corners and jumps themselves). The innermost block decides; outside all of them, REPORT. The package never calls its
@@ -66,19 +67,19 @@ def entry(fn):
 
 
 def call(obj, name: str, *args, **kwargs):
-    """The reading ``name`` of ``obj`` for a computation of the package: its private twin ``_<name>_impl``, which
-    inherits the state of the caller, when the class of ``obj`` has the package's own reading; otherwise (a subclass of
-    the user that overrides it) the override itself, as the user wrote it (it may report: noise, never a silence)."""
-    attr = getattr(type(obj), name, None)
-    if isinstance(attr, (classmethod, staticmethod)):
-        attr = attr.__func__
+    """The reading ``name`` of ``obj`` for a computation of the package. The attribute is resolved on ``obj`` once, as
+    an ordinary call would resolve it (instance attributes, descriptors, ``__getattribute__``). When it is the
+    package's own reading bound to ``obj``, its private twin ``_<name>_impl`` runs instead, inheriting the state of the
+    caller; otherwise (an override of the user, on the instance or in a subclass) the resolved attribute is called as
+    it is (it may report: noise, never a silence)."""
+    bound = getattr(obj, name)
     try:
-        ours = attr in _ENTRIES
+        ours = getattr(bound, "__self__", None) is obj and getattr(bound, "__func__", None) in _ENTRIES
     except TypeError:                                 # an unhashable attribute of a subclass: not ours
         ours = False
     if ours:
         return getattr(obj, f"_{name}_impl")(*args, **kwargs)
-    return getattr(obj, name)(*args, **kwargs)
+    return bound(*args, **kwargs)
 
 
 def warn(message: str, category: type) -> None:

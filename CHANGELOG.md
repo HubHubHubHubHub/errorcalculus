@@ -48,7 +48,8 @@ errors, statuses and classings are those of 0.3.0, bit for bit; only warnings, m
 ### Fixed
 
 - A warning turned into an exception by a filter (`-W error`, `warnings.simplefilter("error")`) now propagates out of
-  layer 3: the fallbacks that evaluate a function point by point after a vectorised attempt no longer catch it.
+  layer 3 and of `symbolic`: the fallbacks that evaluate a function point by point after a vectorised attempt, or
+  print a condition for a message, no longer catch it.
 - The probes of `energy` (also with `method="sampling"`) no longer silence the warnings raised by the user's function
   under them; only the floating-point warnings of NumPy are muted there.
 
