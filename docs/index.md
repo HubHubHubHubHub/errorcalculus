@@ -59,6 +59,7 @@ concepts
 comparison
 complex-quantities
 notebook-day1
+notebook-day2
 tutorial-limits
 four-biases
 choosing-gamma-and-a
