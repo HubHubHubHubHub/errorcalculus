@@ -1010,8 +1010,8 @@ def expression(func, coords) -> Formula | tuple:
     t = _Trace()
     try:
         r = func(*[_Tracer(s, t) for s in x])
-    except SymbolicTraceError:
-        raise
+    except (SymbolicTraceError, Warning):
+        raise                                               # a warning the user's filters turn into an error
     except Exception as exc:  # noqa: BLE001 — the function does not run on the tracer
         raise SymbolicTraceError(f"the function does not run on the tracer ({type(exc).__name__}: {exc}); it may use "
                                  "only the closed list of operations") from exc

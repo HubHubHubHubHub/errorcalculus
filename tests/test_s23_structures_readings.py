@@ -192,8 +192,8 @@ def test_the_package_reading_for_itself_is_not_a_reading_of_the_user():
     """The germ of a box reads its diffusion and drift through the public methods, and the law of an image reads its
     log-density: these are calls of the package itself, so inside weak_limits, emergence, check_germ and the
     construction of a law they stay quiet, like the rest of these computations; Measure.density is a construction. A
-    germ used directly, and an operator read by the user's function inside an integral, still report. The scope is
-    published whole (frozen sets), never half built."""
+    germ used directly, and an operator read by the user's function inside an integral, still report. Outside every
+    block the state is the report."""
     from errorcalculus import limits as lm
     B = st.ErrorStructure.from_density(
         lambda x, y: 1 + 0 * x + 0 * y, lambda x, y: [[x * (1 - x) * max(x, 0.5), 0 * x], [0 * y, y * (1 - y)]],
@@ -221,8 +221,8 @@ def test_the_package_reading_for_itself_is_not_a_reading_of_the_user():
     U = st.uniform(-1.0, 1.0, gamma=1.0)
     inner = lambda x: x + float(G.perturb(0.5, 0.0, 0.1))                                  # noqa: E731
     assert _ties(lambda: U.energy(lambda x: x + op.apply(inner, at=0.25), nodes=4))[1] > 0
-    readings, quiet = st._SCOPE
-    assert isinstance(readings, frozenset) and isinstance(quiet, frozenset) and not readings & quiet
+    from errorcalculus import _scope
+    assert _scope.is_quiet() is False
 
 
 _PKG = os.path.dirname(os.path.abspath(st.__file__))
@@ -246,27 +246,32 @@ def test_a_reading_of_the_user_counts_whatever_its_module_or_file(module, filena
     assert n > 0 and r.status == "checked" and r.value == 0.5
 
 
-def test_the_modules_of_the_package_are_all_named():
-    """The list that tells the package from the user names every module of the package."""
-    files = {f[:-3] for f in os.listdir(_PKG) if f.endswith(".py")}
-    named = {m[1:] if m else "__init__" for m in st._MODULES}
-    assert named == files
-    assert all(st._package_code(vars(sys.modules["errorcalculus" + m])) for m in st._MODULES
-               if "errorcalculus" + m in sys.modules)
+def test_no_frame_and_no_module_decides_the_scope():
+    """The scope is a context variable declared by the public methods: no module of layer 3 reads the frames, the
+    files or the identity of the modules to decide it (only the place of a warning reads the frames, in _scope.warn)."""
+    import ast
+    for name in ("structures", "limits", "operators", "_diagnostics", "_ties", "_core"):
+        with open(os.path.join(_PKG, name + ".py"), encoding="utf-8") as fh:
+            src = fh.read()
+        calls = {ast.unparse(n.func) for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Call)}
+        assert not {"sys._getframe", "inspect.currentframe", "inspect.stack"} & calls, name
+        assert "_package_code" not in src and "_scope_codes" not in src and "_quiet_scope" not in src, name
+    assert "errorcalculus" in sys.modules
 
 
-def test_the_scope_is_not_published_half_built(monkeypatch):
-    """An interruption while the scope is built leaves it unpublished; the next tie builds it whole."""
-    from errorcalculus import limits as lm
-    monkeypatch.setattr(st, "_SCOPE", None)
-    monkeypatch.setattr(lm, "ou_semigroup", None)                      # the last entry fails: nothing is published
-    with pytest.raises(AttributeError):
-        st._scope_codes()
-    assert st._SCOPE is None
-    monkeypatch.undo()
-    monkeypatch.setattr(st, "_SCOPE", None)
-    readings, quiet = st._scope_codes()
-    assert st._SCOPE == (readings, quiet) and isinstance(quiet, frozenset) and not readings & quiet
+def test_an_interruption_in_a_quiet_block_restores_the_report():
+    """An interruption (KeyboardInterrupt) or an error raised by the user's function inside an integral leaves the
+    state as it was: a reading made next, directly, reports."""
+    from errorcalculus import _scope
+    S = _silent(lambda: st.ErrorStructure.from_density(lambda x: 1 + 0 * x, lambda x: max(x, 0.5), support=(0.0, 1.0)))
+    U = st.uniform(-1.0, 1.0, gamma=1.0)
+    for exc in (KeyboardInterrupt, ZeroDivisionError):
+        def stop(x, exc=exc):
+            raise exc()
+        with pytest.raises(exc):
+            U.energy(stop, nodes=4)
+        assert _scope.is_quiet() is False
+        assert _ties(lambda: S.drift(at=0.5))[1] == 1
 
 
 def test_a_point_beyond_the_floats_is_refused_as_in_030():

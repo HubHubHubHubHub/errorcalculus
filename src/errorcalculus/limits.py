@@ -56,6 +56,7 @@ from dataclasses import dataclass, field, fields
 
 import numpy as np
 
+from . import _scope
 from ._array import QuantityArray
 from ._core import Quantity
 from .compare import _fsum, _Inputs, _paired_variance
@@ -1745,6 +1746,14 @@ def emergence(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_
     An overflow raises :class:`~errorcalculus.NonFiniteError`; under a germ of :func:`mehler` far from its mean
     (the check above), its message adds that possible cause.
     """
+    with _scope.quiet():
+        return _emergence_impl(func, germ, at=at, scales=scales, method=method, nodes=nodes, n_samples=n_samples,
+                               seed=seed, variance_reduction=variance_reduction, keep_samples=keep_samples,
+                               vectorized=vectorized)
+
+
+def _emergence_impl(func, germ, *, at=None, scales=None, method="auto", nodes=None, n_samples=200_000, seed=None,
+              variance_reduction="auto", keep_samples=False, vectorized=True) -> Emergence:
     drift = []
     try:
         return _emergence(func, germ, at=at, scales=scales, method=method, nodes=nodes, n_samples=n_samples, seed=seed,
@@ -2193,7 +2202,7 @@ def _emergence(func, germ, *, at, scales, method, nodes, n_samples, seed, varian
                             "smaller scales, or a noise with lighter tails")
 
     for msg in warn:
-        warnings.warn(msg, LimitWarning, stacklevel=3)        # the caller of emergence
+        _scope.warn(msg, LimitWarning)        # the caller of emergence
     notes.extend(f"warning: {msg}" for msg in warn)
 
     results = []
@@ -2435,6 +2444,11 @@ def check_germ(germ, *, at=None, scales=None, n_samples=200_000, nodes=None, see
     required, except for a germ built by :meth:`Germ.from_inputs`; ``scales`` as for :func:`emergence` (at least 3,
     decreasing, geometric).
     """
+    with _scope.quiet():
+        return _check_germ_impl(germ, at=at, scales=scales, n_samples=n_samples, nodes=nodes, seed=seed)
+
+
+def _check_germ_impl(germ, *, at=None, scales=None, n_samples=200_000, nodes=None, seed=None) -> GermReport:
     if not isinstance(germ, Germ):
         raise InputError("germ must be a Germ (see additive, mehler, Germ.from_inputs, Germ.from_sampler)")
     if isinstance(n_samples, bool) or not isinstance(n_samples, numbers.Integral) or n_samples < 1:
@@ -2556,7 +2570,7 @@ def check_germ(germ, *, at=None, scales=None, n_samples=200_000, nodes=None, see
                f"{', '.join(f'{v:.3g}' for v in at_s)}): x is too large for them in double precision, so x̃ − x misses "
                "them; no regime is given; centre the point (work with x − x₀) or use larger scales")
         notes.append(msg)
-        warnings.warn(msg, LimitWarning, stacklevel=2)
+        _scope.warn(msg, LimitWarning)
     # the limit of E[δ]/s, coordinate by coordinate: a Richardson step at the observed order of that coordinate (1 if
     # not resolved) on the last two scales. Its error is estimated by its gap to the step one scale earlier; when the
     # order is fitted, that earlier step takes the order fitted without the smallest scale (at the order fitted on the
@@ -3005,6 +3019,13 @@ def weak_limits(phi, chi, germ, *, law, weight=None, scales=None, method="auto",
     An overflow raises :class:`~errorcalculus.NonFiniteError` (also when only the rounding indicators of the brackets
     overflow); under a germ of :func:`mehler` with the check above exceeded, its message adds that possible cause.
     """
+    with _scope.quiet():
+        return _weak_limits_impl(phi, chi, germ, law=law, weight=weight, scales=scales, method=method, nodes=nodes,
+                                 n_samples=n_samples, seed=seed, keep_samples=keep_samples, vectorized=vectorized)
+
+
+def _weak_limits_impl(phi, chi, germ, *, law, weight=None, scales=None, method="auto", nodes=None, n_samples=1_000_000,
+                seed=None, keep_samples=False, vectorized=True) -> WeakLimits:
     drift = []
     try:
         return _weak_limits(phi, chi, germ, law=law, weight=weight, scales=scales, method=method, nodes=nodes,
@@ -3372,7 +3393,7 @@ def _weak_limits(phi, chi, germ, *, law, weight, scales, method, nodes, n_sample
                         + hint)
 
     for msg in warn:
-        warnings.warn(msg, LimitWarning, stacklevel=3)        # the caller of weak_limits
+        _scope.warn(msg, LimitWarning)        # the caller of weak_limits
     notes.extend(f"warning: {msg}" for msg in warn)
 
     # the symmetric bias is −energy, exactly, at every scale and in the limit
@@ -3571,6 +3592,13 @@ def finite_form(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto", node
     error under sampling, the gap of the check with half the nodes under quadrature, the rounding indicator and the
     notes (the value is the same float).
     """
+    with _scope.quiet():
+        return _finite_form_impl(f, g, tau=tau, dim=dim, mean=mean, std=std, method=method, nodes=nodes,
+                                 n_samples=n_samples, seed=seed, full_output=full_output)
+
+
+def _finite_form_impl(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto", nodes=None, n_samples=1_000_000,
+                seed=None, full_output=False):
     if not callable(f) or (g is not None and not callable(g)):
         raise InputError("f and g must be callables")
     if not isinstance(full_output, bool):
@@ -3679,7 +3707,7 @@ def finite_form(f, g=None, *, tau, dim=1, mean=0.0, std=1.0, method="auto", node
         if msg:
             msgs.append(msg)
     for m in msgs:
-        warnings.warn(m, LimitWarning, stacklevel=2)
+        _scope.warn(m, LimitWarning)
     if full_output:
         return FiniteFormResult(value=float(val), method=chosen, stderr=None if se is None else float(se),
                                 quadrature_error=quad_error, rounding=float(rnd),
@@ -3707,6 +3735,11 @@ def ou_semigroup(f, *, tau, at, mean=0.0, std=1.0, nodes=None) -> float:
     otherwise (no cancellation at short or long times), and the same rule and check; a ``LimitWarning`` when the
     centre still cancels between large terms (x and m large and opposite), which the check cannot see. The defaults
     (0 and 1) take the reduced path itself, unchanged."""
+    with _scope.quiet():
+        return _ou_semigroup_impl(f, tau=tau, at=at, mean=mean, std=std, nodes=nodes)
+
+
+def _ou_semigroup_impl(f, *, tau, at, mean=0.0, std=1.0, nodes=None) -> float:
     if not callable(f):
         raise InputError("f must be a callable")
     t = _tau_of(tau)
@@ -3749,10 +3782,10 @@ def ou_semigroup(f, *, tau, at, mean=0.0, std=1.0, nodes=None) -> float:
             lost = rel > 1e-8 * (np.maximum(np.abs(centre), spread) / M)
             cerr = rel * M
         if np.any(lost):
-            warnings.warn("ou_semigroup: the centre m + e^{−τ/2}(x − m) of the points cancels between large terms; "
-                          f"its rounding (up to {float(np.max(cerr)):.3g}) is not small beside the centre and the spread "
-                          "of the points, and the check with half the nodes does not see it: rescale the variable",
-                          LimitWarning, stacklevel=2)
+            _scope.warn("ou_semigroup: the centre m + e^{−τ/2}(x − m) of the points cancels between large terms; "
+                        f"its rounding (up to {float(np.max(cerr)):.3g}) is not small beside the centre and the spread "
+                        "of the points, and the check with half the nodes does not see it: rescale the variable",
+                        LimitWarning)
 
     def rule(k):
         Z, W = Law.normal(dim=d).nodes(k)
@@ -3772,14 +3805,13 @@ def ou_semigroup(f, *, tau, at, mean=0.0, std=1.0, nodes=None) -> float:
     n = int(nodes)
     out, rnd = rule(n)
     if n < _MIN_CHECKED_NODES:
-        warnings.warn(f"ou_semigroup: {n} nodes per coordinate, not checked (the check with half the nodes needs at "
-                      f"least {_MIN_CHECKED_NODES}); the value may be wrong by much: use more nodes",
-                      LimitWarning, stacklevel=2)
+        _scope.warn(f"ou_semigroup: {n} nodes per coordinate, not checked (the check with half the nodes needs at "
+                    f"least {_MIN_CHECKED_NODES}); the value may be wrong by much: use more nodes", LimitWarning)
     else:
         half, rnd_h = rule(n // 2)
         gap = abs(out - half)
         if gap > _FINITE_CHECK * max(abs(out), abs(half)) + 4.0 * (rnd + rnd_h):
-            warnings.warn(f"ou_semigroup: {n} and {n // 2} nodes per coordinate differ by {gap:.3g} "
-                          f"({gap / max(abs(out), abs(half)):.2g} relatively): f may not be smooth enough for Gauss "
-                          "quadrature at this point; use more nodes", LimitWarning, stacklevel=2)
+            _scope.warn(f"ou_semigroup: {n} and {n // 2} nodes per coordinate differ by {gap:.3g} "
+                        f"({gap / max(abs(out), abs(half)):.2g} relatively): f may not be smooth enough for Gauss "
+                        "quadrature at this point; use more nodes", LimitWarning)
     return float(out)

@@ -600,6 +600,8 @@ def check(f, x, order, powers=False) -> bool:
                                      "a tie that its first two orders do not resolve") from None
     except NonDifferentiableError:
         raise
+    except Warning:
+        raise
     except Exception:  # noqa: BLE001 — not written for these jets, or an operation not followed: no check here
         return False
     attrs = [("x", 0, "value"), ("g", 1, "first derivative")] + ([("h", 2, "second derivative")] if order >= 2 else [])
@@ -645,6 +647,8 @@ def check(f, x, order, powers=False) -> bool:
     try:
         point, _ = _run(f, x, 0.0, powers=pw)
     except NonDifferentiableError:
+        raise
+    except Warning:
         raise
     except Exception:  # noqa: BLE001 — the branch taken at the point is not followed on these jets
         raise NonDifferentiableError(

@@ -20,6 +20,7 @@ from typing import Sequence
 
 import numpy as np
 
+from . import _scope
 from ._core import Model, Quantity, _factorize, _is_number, covariance_matrix
 from ._core import gamma as _gamma
 from ._core import gamma_via_bias as _gamma_via_bias
@@ -126,8 +127,13 @@ class BiasOperator:
             raise InputError("the point must be finite")
         return w
 
+    @_scope.entry
     def coefficients(self, *, at) -> tuple[np.ndarray, np.ndarray]:
         """(drift, diffusion) at the point ``at``."""
+        with _scope.reading():
+            return self._coefficients_impl(at=at)
+
+    def _coefficients_impl(self, *, at) -> tuple[np.ndarray, np.ndarray]:
         w = self._point(at)
         if self._coef is not None:
             b, D = self._coef(w)
@@ -137,12 +143,17 @@ class BiasOperator:
         return _drift(b, self._m).copy(), _symmetric_psd(D, self._m)
 
     def _inputs_at(self, w: np.ndarray) -> list:
-        b, D = self.coefficients(at=w)
+        b, D = _scope.call(self, "coefficients", at=w)
         model = Model(order=2)
         return model._from_factor(w, _factorize(D), b)
 
+    @_scope.entry
     def apply(self, phi, *, at) -> float:
         """(L φ)(at) = Σ drift_k ∂_k φ + ½ Σ diffusion_kl ∂_kl φ."""
+        with _scope.reading():
+            return self._apply_impl(phi, at=at)
+
+    def _apply_impl(self, phi, *, at) -> float:
         xs = self._inputs_at(self._point(at))
         F = _own(phi(*xs), xs, "phi")
         if isinstance(F, Quantity):
@@ -151,15 +162,25 @@ class BiasOperator:
             return 0.0
         raise InputError("phi must return a scalar")
 
+    @_scope.entry
     def gamma(self, phi, psi=None, *, at) -> float:
         """Γ(φ, ψ)(at) = Σ diffusion_kl ∂_k φ ∂_l ψ (Γ(φ) with ψ omitted)."""
+        with _scope.reading():
+            return self._gamma_impl(phi, psi, at=at)
+
+    def _gamma_impl(self, phi, psi=None, *, at) -> float:
         xs = self._inputs_at(self._point(at))
         F = _own(phi(*xs), xs, "phi")
         G = F if psi is None else _own(psi(*xs), xs, "psi")
         return _gamma(F, G)
 
+    @_scope.entry
     def gamma_via_bias(self, phi, psi=None, *, at) -> float:
         """L(φψ) − φ L(ψ) − ψ L(φ) at the point: equal to Γ(φ, ψ)."""
+        with _scope.reading():
+            return self._gamma_via_bias_impl(phi, psi, at=at)
+
+    def _gamma_via_bias_impl(self, phi, psi=None, *, at) -> float:
         xs = self._inputs_at(self._point(at))
         F = _own(phi(*xs), xs, "phi")
         G = F if psi is None else _own(psi(*xs), xs, "psi")
@@ -171,6 +192,10 @@ class BiasOperator:
         At each evaluation, ‖u(u⁻¹(w)) − w‖ ≤ check_tol·(1 + ‖w‖) is checked (:class:`TransportError` otherwise);
         u and its inverse take m positional arguments and return m values.
         """
+        with _scope.quiet():
+            return self._transport_impl(u, inverse=inverse, check_tol=check_tol)
+
+    def _transport_impl(self, u, *, inverse, check_tol: float = 1e-10) -> BiasOperator:
         if not callable(u) or not callable(inverse):
             raise TransportError("u and inverse must be callables")
         parent = self
