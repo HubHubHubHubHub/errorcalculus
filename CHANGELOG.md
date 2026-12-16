@@ -3,6 +3,13 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## 0.4.2 — unreleased
+
+### Added
+
+- A notebook of day 2 (`docs/notebook-day2.md`: the order of an error, three readings of Γ, ties and critical points),
+  each printed value checked by a test.
+
 ## 0.4.1 — 2026-12-21
 
 ### Fixed (real engine)
