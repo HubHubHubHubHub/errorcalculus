@@ -594,7 +594,7 @@ class _Function:
                 if (k, compute) not in self._kept:
                     self._kept[k, compute] = getattr(self, compute)(np.atleast_2d(x))
                 return self._kept[k, compute], False
-        a = np.asarray(x, dtype=float)
+        a = np.asarray(_no_complex(x, "the point"), dtype=float)
         one = a.ndim == 0 if self.d == 1 else a.ndim == 1
         X = a.reshape(self.d, 1) if one else a.reshape(self.d, -1)
         return getattr(self, compute)(X), one
@@ -605,12 +605,15 @@ class _Function:
     def _dual(self, X):
         """f on dual numbers at the points X (d, N): a :class:`_Dual`, or None when f is not written for them (internal)."""
         d, N = X.shape
+        complex_ = False
         try:
             with np.errstate(all="ignore"):
                 r = self.f(*[_Dual(X[i], np.repeat(np.eye(d)[:, i:i + 1], N, axis=1), np.ones(N, dtype=bool))
                              for i in range(d)])
                 if not isinstance(r, _Dual):
-                    r = _Dual(np.broadcast_to(np.asarray(r, dtype=float), (N,)), np.zeros((d, N)), np.zeros(N, dtype=bool))
+                    complex_ = _has_complex(r)
+                    r = None if complex_ else _Dual(np.broadcast_to(np.asarray(r, dtype=float), (N,)),
+                                                    np.zeros((d, N)), np.zeros(N, dtype=bool))
         except _Tie:
             x = tuple(float(t) for t in X[:, 0])
             raise NonDifferentiableError(f"the function is not shown differentiable at {x!r}: a branch is decided there at "
@@ -621,6 +624,8 @@ class _Function:
             raise
         except Exception:  # noqa: BLE001 — not written for dual numbers
             return None
+        if complex_:
+            _no_complex(1j, "the function")
         return r if r.v.shape == (N,) and r.g.shape == (d, N) else None
 
     def _checked(self, r, X):

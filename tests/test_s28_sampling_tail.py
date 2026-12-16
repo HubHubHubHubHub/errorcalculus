@@ -1,4 +1,4 @@
-"""Version 0.3.2, layer 3 (G58): an energy by sampling whose terms have a heavy tail that is not at one finite end of
+"""Version 0.3.2, layer 3 (G63): an energy by sampling whose terms have a heavy tail that is not at one finite end of
 the law sampled (an infinite end, two ends at once, an interior point, dimension ≥ 2) warns at the call. No value
 changes: the numbers below are those of version 0.3.1 (to 1e-12 relative: their last bits depend on NumPy)."""
 

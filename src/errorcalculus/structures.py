@@ -794,6 +794,7 @@ def _d1(f, x, what="a function", sides=True):
     elif _is_number(F):
         out = (float(F), 0.0)
     else:
+        _no_complex(F, "the function")
         raise InputError("the function must return a scalar (a number or a quantity) when called on a quantity")
     if not all(math.isfinite(v) for v in out):
         raise NonFiniteError(f"the function or its derivative is not finite at {x!r}")
@@ -816,6 +817,7 @@ def _jet(f, x, sides=True):
     elif _is_number(F):
         out = (float(F), 0.0, 0.0)
     else:
+        _no_complex(F, "the function")
         raise InputError("the function must return a scalar (a number or a quantity) when called on a quantity")
     if not all(math.isfinite(v) for v in out):
         raise NonFiniteError(f"the function or its derivatives are not finite at {x!r}")
@@ -1296,8 +1298,9 @@ class ErrorStructure:
         one finite end (an infinite end, two ends at once, an interior point, a product of structures) gives one too
         when its estimated exponent is below 1.2, as for exp(x²/4) under the normal law, whose energy is infinite:
         the estimate is finite, its standard error has no meaning, and the quadrature says "not established". Between
-        1.2 and 1.5 such a tail is not reported (the terms of x⁴ under the normal law fall there at 10 000 draws, and
-        their variance is finite): a silent result is not a check of the variance. A jump of f (or g)
+        1.2 and 1.5 such a tail is not reported (the terms of x⁴ under the normal law, of finite variance, are mostly
+        estimated there at 10 000 draws; at 400 draws the estimate is rough, and they are often reported): the
+        warning is an estimate, and a silent result is not a check of the variance. A jump of f (or g)
         between two neighbouring draws, where the derivatives at the draws see nothing (where p c does not vanish, the
         energy of a function with a jump is infinite), or a layer thinner than the draws, is looked for as the
         quadrature looks for it between its nodes (a change that the slopes of f at the two draws allow, as at a
@@ -2458,7 +2461,7 @@ def _energy_args(method, budget, seed, nodes):
     return "quadrature", nodes, None
 
 
-_LOOSE_TAIL = 1.2   # the tail exponent below which a heavy tail that is not at one finite end is reported (G58)
+_LOOSE_TAIL = 1.2   # the tail exponent below which a heavy tail that is not at one finite end is reported (G63)
 
 
 def _hill(vals):
@@ -2475,7 +2478,11 @@ def _hill(vals):
     big = idx[N - k:]                              # the k largest
     if not base > 0.0 or not np.all(np.isfinite(a[big])):
         return None
-    return float(np.mean(np.log(a[big] / base))), big
+    with np.errstate(over="ignore"):
+        ratio = a[big] / base
+    if np.all(np.isfinite(ratio)):
+        return float(np.mean(np.log(ratio))), big
+    return float(np.mean(np.log(a[big]) - math.log(base))), big   # a ratio beyond the largest float
 
 
 def _heavy_end(vals, z, ends):

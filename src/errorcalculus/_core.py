@@ -187,8 +187,8 @@ def _is_number(o) -> bool:
 def _not_ours(o):
     """``NotImplemented`` for an operand that the arithmetic of a quantity does not take; a complex number is
     refused by name first (Python would raise a bare TypeError after NotImplemented)."""
-    if isinstance(o, (complex, np.complexfloating)):
-        raise UnsupportedOperationError(_complex_message("an operand of a quantity"))
+    if isinstance(o, (complex, np.complexfloating, list, tuple, np.ndarray)):
+        _no_complex(o, "an operand of a quantity", UnsupportedOperationError)
     return NotImplemented
 
 

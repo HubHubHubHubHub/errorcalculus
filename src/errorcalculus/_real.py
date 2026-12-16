@@ -10,6 +10,8 @@ conversions of the callers are unchanged.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import numpy as np
 
 from .errors import InputError
@@ -21,29 +23,54 @@ _FLOAT64 = np.float64
 
 def has_complex(o) -> bool:
     """Whether ``o`` is a complex number or holds one: a Python or NumPy complex scalar, an array (or any object
-    with a ``dtype``) of complex kind, a list, a tuple or an object array with such an element (nested ones too)."""
+    with a ``dtype``) of complex kind or with a complex field, a buffer of complex numbers, a list, a tuple, another
+    sequence or an object array with such an element (nested ones too)."""
     t = type(o)
     if t is float or t is int or t is _FLOAT64:
         return False
     if t is np.ndarray:
-        k = o.dtype.kind
-        if k == "c":
-            return True
-        if k != "O":
-            return False
-        return any(has_complex(v) for v in o.flat)
+        dt = o.dtype
+        if dt.kind == "O":
+            return any(has_complex(v) for v in o.flat)
+        return _complex_dtype(dt)
     if isinstance(o, (complex, np.complexfloating)):
         return True
+    if isinstance(o, (float, int, np.floating, np.integer, str, bytes)):
+        return False                               # a real scalar, subclasses included: none of its attributes is read
     if isinstance(o, (list, tuple)):
         return any(has_complex(v) for v in o)
-    dt = getattr(o, "dtype", None)
-    if dt is None:
-        return False
+    if isinstance(o, memoryview):
+        return "Z" in o.format                     # the buffer codes of the complex types: Zf, Zd, Zg
+    try:
+        dt = getattr(o, "dtype", None)
+    except Exception:  # noqa: BLE001 — a property that fails says nothing of a complex number
+        dt = None
+    if dt is not None:
+        if isinstance(o, np.ndarray) and dt.kind == "O":
+            return any(has_complex(v) for v in o.flat)
+        try:
+            return _complex_dtype(dt)
+        except Exception:  # noqa: BLE001
+            return False
+    if isinstance(o, Sequence):                    # collections.UserList, array.array, range…
+        try:
+            return any(has_complex(v) for v in o)
+        except Exception:  # noqa: BLE001
+            return False
+    return False
+
+
+def _complex_dtype(dt) -> bool:
+    """Whether a dtype is complex, or a structured (or sub-array) dtype with a complex field."""
     k = getattr(dt, "kind", None)
     if k == "c":
         return True
-    if k == "O" and isinstance(o, np.ndarray):
-        return any(has_complex(v) for v in o.flat)
+    if k == "V":
+        fields = getattr(dt, "fields", None)
+        if fields:
+            return any(_complex_dtype(f[0]) for f in fields.values())
+        sub = getattr(dt, "subdtype", None)
+        return sub is not None and _complex_dtype(sub[0])
     return False
 
 

@@ -339,6 +339,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         out = np.empty(shape)
         for i, v in np.ndenumerate(raw):
             if not _is_number(v):
+                _no_complex(v, what)
                 raise InputError(f"{what} must return numbers")
             try:
                 f = float(v)
@@ -401,6 +402,7 @@ def _scalar_result(F, what: str, model=None):
         return F
     if _is_number(F):
         return F
+    _no_complex(F, f"{what}: the function")
     raise InputError(f"{what}: the function must return a scalar (a Quantity or a number)")
 
 
