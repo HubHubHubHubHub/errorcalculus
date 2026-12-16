@@ -123,6 +123,7 @@ def test_operands_that_are_not_lists_are_refused_by_name():
 
 
 def test_a_real_object_with_its_own_float_is_not_read_as_a_sequence():
+    """Conservation (passes before and after this round): a real object converted by its own __float__."""
     class Own:
         def __float__(self):
             return 2.0
@@ -132,6 +133,7 @@ def test_a_real_object_with_its_own_float_is_not_read_as_a_sequence():
 
 
 def test_the_tail_estimate_is_the_mean_of_the_log_ratios_with_and_without_overflow():
+    """Conservation (passes before and after this round): _hill, against the computation of 0.3.1."""
     vals = np.abs(np.random.default_rng(0).standard_normal(400)) ** 4
     mean, big = _hill(vals)
     order = np.sort(vals)
