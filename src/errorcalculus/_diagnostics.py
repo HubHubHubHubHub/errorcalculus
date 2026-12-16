@@ -13,6 +13,7 @@ import numpy as np
 
 from . import _scope
 from . import _rules
+from ._real import has_complex as _has_complex, refuse_complex as _no_complex
 from ._rounding import _UFUNC
 from .errors import DomainError, InputError, NonDifferentiableError, StructureError
 
@@ -401,7 +402,7 @@ class _Dual:
     def _lift(self, o):
         if isinstance(o, _Dual):
             return o
-        o = np.asarray(o, dtype=float)
+        o = np.asarray(_no_complex(o, "an operand of the function"), dtype=float)
         if o.shape not in ((), self.v.shape):
             raise TypeError("operand of another shape")
         v = np.broadcast_to(o, self.v.shape)
@@ -457,7 +458,7 @@ class _Dual:
                          self.dep | o.dep, None, np.ones(self.v.shape, dtype=bool))
         if np.ndim(o) != 0:
             raise TypeError("an exponent must be a number")
-        p = float(o)
+        p = float(_no_complex(o, "an exponent of the function"))
         f, f1, _ = _rules.pow_number(self.v, p)
         even, odd = p == math.floor(p) and p % 2 == 0, p == math.floor(p) and p % 2 == 1
         nn = np.full(self.v.shape, even) | self.nn
@@ -878,10 +879,12 @@ def _path_points(path, T):
     try:
         r = path(*T)
         rows = list(r) if isinstance(r, (list, tuple)) or (isinstance(r, np.ndarray) and r.ndim == 2) else [r]
-        X = np.stack([np.broadcast_to(np.asarray(c, dtype=float), (N,)) for c in rows])
+        X = None if _has_complex(rows) else np.stack([np.broadcast_to(np.asarray(c, dtype=float), (N,)) for c in rows])
     except (TypeError, ValueError) as exc:
         raise InputError("path must give a point from arrays of parameters: a number, a tuple of d arrays (N,) or numbers, or "
                          "an array (d, N)") from exc
+    if X is None:
+        _no_complex(rows, "path")
     if not np.all(np.isfinite(X)):
         raise InputError("path must give finite points")
     return X
@@ -1038,7 +1041,7 @@ class FormEvaluation:
         calls, vals = count(), []
         for x, _ in self._rules:
             with np.errstate(all="ignore"):
-                g = np.asarray(self._form(u, v, x), dtype=float)
+                g = np.asarray(_no_complex(self._form(u, v, x), "form"), dtype=float)
             if g.shape not in ((), (self._size(x),)):
                 raise InputError(f"form must return one number per point: an array of shape ({self._size(x)},), got "
                                  f"{g.shape}")

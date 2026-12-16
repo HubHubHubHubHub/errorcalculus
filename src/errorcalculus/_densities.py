@@ -45,6 +45,8 @@ import math
 
 import numpy as np
 
+from ._real import has_complex as _has_complex, refuse_complex as _no_complex
+
 _T_BOUNDED = 6.0        # tanh-sinh: t ∈ [−6, 6] (distance to the ends down to e^{−630}·width)
 _T_END = 6.0            # exp-sinh, towards the finite end
 _T_INF = 4.0            # exp-sinh and sinh-sinh, towards infinity (x up to about 2e18·scale)
@@ -135,17 +137,22 @@ def _de(l, h, n, loc, scale):
 def _evaluate(fn, X):
     """fn on an array of floats: one vectorised call, or point by point if it fails or returns another shape."""
     from .errors import InputError
+    r, complex_ = None, False
     try:
         with np.errstate(all="ignore"):
-            v = np.asarray(fn(X), dtype=float)
+            r = fn(X)
+            complex_ = _has_complex(r)
+            v = None if complex_ else np.asarray(r, dtype=float)
     except Warning:
         raise
     except Exception:   # noqa: BLE001 — a scalar function: called point by point below
         v = None
+    if complex_:                                      # outside the block, which would swallow the refusal
+        _no_complex(r, "the function")
     if v is None or v.shape != X.shape:
         out = np.empty(X.shape)
         for i, x in enumerate(X.reshape(-1)):
-            r = fn(float(x))
+            r = _no_complex(fn(float(x)), "the function")
             try:
                 with np.errstate(all="ignore"):
                     r = np.asarray(r, dtype=float)
@@ -185,8 +192,10 @@ class LogOf:
 def support_of(support, Err):
     """(l, h) from ``support``, l < h (internal)."""
     from .errors import InputError
+    if isinstance(support, (list, tuple, np.ndarray)):
+        _no_complex(support, "support")
     try:
-        l, h = (float(v) for v in support)
+        l, h = (float(_no_complex(v, "support", TypeError)) for v in support)
     except OverflowError as exc:
         raise InputError("support must be a pair (low, high) of floats (a bound is beyond the floats: give inf)") from exc
     except (TypeError, ValueError) as exc:

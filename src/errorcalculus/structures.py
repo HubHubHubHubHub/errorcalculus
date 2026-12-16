@@ -67,6 +67,7 @@ from ._diagnostics import (
     hamza_report,
 )
 from ._core import Model, Quantity, _check_name, _is_number
+from ._real import complex_message as _complex_message, has_complex as _has_complex, refuse_complex as _no_complex
 from .compare import _fsum
 from .errors import (
     BoundaryError,
@@ -854,6 +855,7 @@ def _value(f, x) -> float:
     v = f(float(x))
     if isinstance(v, Quantity):
         raise InputError("the function returned a quantity on a plain number")
+    _no_complex(v, "the function")
     try:
         v = float(np.asarray(v, dtype=float).reshape(-1)[0]) if np.size(v) == 1 else None
     except (TypeError, ValueError):
@@ -1263,8 +1265,10 @@ class ErrorStructure:
         return _outer_nodes(xn, xh)
 
     def _kinks(self, kinks):
+        if isinstance(kinks, (list, tuple, np.ndarray)):
+            _no_complex(kinks, "kinks")
         try:
-            ks = tuple(float(k) for k in kinks)
+            ks = tuple(float(_no_complex(k, "kinks", TypeError)) for k in kinks)
         except (TypeError, ValueError) as exc:
             raise InputError("kinks must be a sequence of numbers") from exc
         l, h = self._law.low, self._law.high
@@ -1288,10 +1292,12 @@ class ErrorStructure:
 
         Sampling assumes a finite variance of the terms. An estimated heavy tail of the terms at a finite end of the
         support, where they keep growing between the nearest draw and the end (an infinite energy, as the length of a
-        random chord near the circle), gives a :class:`~errorcalculus.StructureWarning`; a heavy tail at an infinite
-        end, or at two ends at once, is not diagnosed (the terms of a polynomial under the normal law have one too): an
-        infinite energy that comes from there, as that of exp(x²/4) under the normal law, gives a finite estimate and
-        a standard error with no meaning, and only the quadrature reports it ("not established"). A jump of f (or g)
+        random chord near the circle), gives a :class:`~errorcalculus.StructureWarning`. A heavy tail that is not at
+        one finite end (an infinite end, two ends at once, an interior point, a product of structures) gives one too
+        when its estimated exponent is below 1.2, as for exp(x²/4) under the normal law, whose energy is infinite:
+        the estimate is finite, its standard error has no meaning, and the quadrature says "not established". Between
+        1.2 and 1.5 such a tail is not reported (the terms of x⁴ under the normal law fall there at 10 000 draws, and
+        their variance is finite): a silent result is not a check of the variance. A jump of f (or g)
         between two neighbouring draws, where the derivatives at the draws see nothing (where p c does not vanish, the
         energy of a function with a jump is infinite), or a layer thinner than the draws, is looked for as the
         quadrature looks for it between its nodes (a change that the slopes of f at the two draws allow, as at a
@@ -1942,14 +1948,19 @@ class ErrorStructure:
         xn, wn, xh, wh, method, bad = self._rules(nodes, ())
 
         def values(X):
+            r, complex_ = None, False
             try:
-                b = np.asarray(cd(X), dtype=float)
+                r = cd(X)
+                complex_ = _has_complex(r)
+                b = None if complex_ else np.asarray(r, dtype=float)
             except Warning:
                 raise
             except Exception:   # noqa: BLE001 — a scalar function: called point by point below
                 b = None
+            if complex_:                              # outside the block, which would swallow the refusal
+                _no_complex(r, "the proposed drift")
             if b is None or b.shape != X.shape:
-                b = np.array([float(cd(float(x))) for x in X])
+                b = np.array([float(_no_complex(cd(float(x)), "the proposed drift")) for x in X])
             if not np.all(np.isfinite(b)):
                 raise NonFiniteError("the proposed drift is not finite at some nodes")
             return b
@@ -2360,9 +2371,12 @@ class OrnsteinUhlenbeck(ErrorStructure):
             if nodes is not None and (isinstance(nodes, bool) or not isinstance(nodes, numbers.Integral) or nodes < 2):
                 raise InputError("nodes must be an integer of at least 2 (per coordinate)")
             try:
-                v = np.asarray(_Calls(f)(np.array([x])), dtype=float)
+                r = _Calls(f)(np.array([x]))
+                v = None if _has_complex(r) else np.asarray(r, dtype=float)
             except (TypeError, ValueError) as exc:
                 raise InputError("f must return real numbers") from exc
+            if v is None:
+                _no_complex(r, "f")
             if v.shape not in ((), (1,)):
                 raise InputError(f"f must return one value per point (shape (1,), got {v.shape})")
             return _finite(float(v.reshape(-1)[0]), "f", x)
@@ -2444,17 +2458,13 @@ def _energy_args(method, budget, seed, nodes):
     return "quadrature", nodes, None
 
 
-def _heavy_end(vals, z, ends):
-    """The finite end at which the terms of a sampled energy have a heavy tail (G58), or None (internal).
+_LOOSE_TAIL = 1.2   # the tail exponent below which a heavy tail that is not at one finite end is reported (G58)
 
-    With N ≥ 400 draws and k = ⌊√N⌋, Hill's estimator α̂ of the tail exponent of |terms| on the k largest; a heavy
-    tail is α̂ < 1.5 AND the k draws of the largest terms all lie in the decile of draws nearest to one finite end e
-    (the caller then asks whether the terms keep growing toward e: bounded terms are not reported). A term in
-    dist^(−β) near an end where the density behaves as dist^a (a > −1) has the tail exponent (a + 1)/β: an infinite
-    energy for (a + 1)/β ≤ 1, an infinite variance for (a + 1)/β ≤ 2 (the chord of Bertrand: a = 0, β = 1, α̂ ≈ 1;
-    an estimate, not a proof of either). The terms of a polynomial under a law with an infinite end also have a small
-    α̂ at this depth, but they come from that infinite end: they are not reported (nor is an infinite energy coming
-    from an infinite end, nor from two finite ends at once: written limits)."""
+
+def _hill(vals):
+    """(mean of log(term / base) on the k = ⌊√N⌋ largest |terms|, their indices), or None with fewer than 400 terms,
+    a base that is 0 or a term that is not finite (internal). Hill's estimator of the tail exponent is the inverse of
+    that mean."""
     N = vals.size
     if N < 400:
         return None
@@ -2465,9 +2475,24 @@ def _heavy_end(vals, z, ends):
     big = idx[N - k:]                              # the k largest
     if not base > 0.0 or not np.all(np.isfinite(a[big])):
         return None
-    mean_log = float(np.mean(np.log(a[big] / base)))
-    if not mean_log > 1.0 / 1.5:                  # α̂ = 1/mean_log ≥ 1.5 (α̂ = ∞ when the terms are equal)
+    return float(np.mean(np.log(a[big] / base))), big
+
+
+def _heavy_end(vals, z, ends):
+    """The finite end at which the terms of a sampled energy have a heavy tail (G58), or None (internal).
+
+    With N ≥ 400 draws and k = ⌊√N⌋, Hill's estimator α̂ of the tail exponent of |terms| on the k largest; a heavy
+    tail is α̂ < 1.5 AND the k draws of the largest terms all lie in the decile of draws nearest to one finite end e
+    (the caller then asks whether the terms keep growing toward e: bounded terms are not reported). A term in
+    dist^(−β) near an end where the density behaves as dist^a (a > −1) has the tail exponent (a + 1)/β: an infinite
+    energy for (a + 1)/β ≤ 1, an infinite variance for (a + 1)/β ≤ 2 (the chord of Bertrand: a = 0, β = 1, α̂ ≈ 1;
+    an estimate, not a proof of either). The terms of a polynomial under a law with an infinite end also have a small
+    α̂ at this depth, but they come from that infinite end: they are not reported here. A tail that is not at one
+    finite end is reported by the caller below α̂ = 1.2 only (:func:`_sampled_energy`)."""
+    h = _hill(vals)
+    if h is None or not h[0] > 1.0 / 1.5:          # α̂ = 1/mean_log ≥ 1.5 (α̂ = ∞ when the terms are equal)
         return None
+    N, big = vals.size, h[1]
     for e in ends:
         if not math.isfinite(e):
             continue
@@ -2533,6 +2558,19 @@ def _sampled_energy(derivs, coefs, Z, N, cf, cg, ends=None, probe=None):
     how = "unknown" if e is None or probe is None else _toward(e, Z[0], probe)
     if how == "settle":
         e = None                                   # terms that settle toward the end: taken as bounded
+    elif e is None:
+        # No finite end carries the largest terms (an infinite end, two ends, an interior point, dimension ≥ 2): the
+        # tail is reported when its estimated exponent is below 1.2. Between 1.2 and 1.5 nothing is said: the terms of
+        # a polynomial of degree 4 under the normal law fall there at 10⁴ draws, with a finite variance.
+        h = _hill(vals)
+        if h is not None and h[0] > 1.0 / _LOOSE_TAIL:
+            message += ("; heavy tail of the terms, not at one finite end of the law sampled: the standard error "
+                        "assumes a finite variance, and the energy itself may be infinite")
+            _scope.warn("energy by sampling: the terms seem to have a heavy tail that is not at one finite end of the "
+                        f"law sampled (estimated tail exponent below {_LOOSE_TAIL}; an infinite end, several ends, an "
+                        "interior point, or several coordinates); the standard error, which assumes a finite "
+                        "variance, is probably not reliable, and the energy may be infinite or far from the estimate "
+                        "(the quadrature gives its status)", StructureWarning)
     if e is not None:
         seen = ("the terms keep growing between the nearest draw and the end" if how == "grow" else
                 "the terms between the nearest draw and the end could not be computed")
@@ -3452,11 +3490,13 @@ def _float_map(phi, x, d, what):
     try:
         with np.errstate(all="ignore"):
             v = _as_tuple(phi(*[float(t) for t in x]), d, what)
-        out = tuple(float(t) for t in v)
+        out = None if _has_complex(v) else tuple(float(t) for t in v)
     except _UNDEFINED as exc:
         raise TransportError(f"{what} is not defined at {tuple(x)!r}: {exc}") from exc
     except (TypeError, ValueError) as exc:
         raise InputError(f"{what} must return real numbers on real numbers") from exc
+    if out is None:
+        _no_complex(v, what)
     if not all(math.isfinite(t) for t in out):
         raise TransportError(f"{what} is not finite at {tuple(x)!r}")
     return out
@@ -3653,16 +3693,21 @@ def _box_arg(support, d):
 def _map_array(phi, Z, d):
     """φ applied to the points Z (d, N): a vectorised call, or point by point (internal)."""
     N = Z.shape[1]
+    V, complex_ = None, False
     try:
         with np.errstate(all="ignore"):
             V = _as_tuple(phi(*Z), d, "the map")
-        out = np.stack([np.broadcast_to(np.asarray(v, dtype=float), (N,)) for v in V])
-        if out.shape == (d, N):
-            return np.array(out)
+        complex_ = _has_complex(V)
+        if not complex_:
+            out = np.stack([np.broadcast_to(np.asarray(v, dtype=float), (N,)) for v in V])
+            if out.shape == (d, N):
+                return np.array(out)
     except Warning:
         raise
     except Exception:  # noqa: BLE001 — a map written for numbers (min, max, branches in Python): point by point
         pass
+    if complex_:                                      # outside the block, which would swallow the refusal
+        _no_complex(V, "the map")
     return np.array([_float_map(phi, Z[:, i], d, "the map") for i in range(N)]).T.reshape(d, N)
 
 
@@ -4183,13 +4228,16 @@ def _end_box(func, src_box, x0, d):
         for e in src_box[i]:
             x = list(x0)
             x[i] = e
+            r = None
             try:
                 with np.errstate(all="ignore"):
-                    v = float(_as_tuple(func(*x), d, "func")[i])
+                    r = _as_tuple(func(*x), d, "func")[i]
+                    v = math.nan if _has_complex(r) else float(r)
             except Warning:
                 raise
             except Exception as exc:  # noqa: BLE001 — any failure at an end: the user gives the support
                 raise InputError(f"the image of the end {e!r} cannot be computed ({exc}): give support=") from exc
+            _no_complex(r, "func")
             if math.isnan(v):
                 raise InputError(f"the image of the end {e!r} is not a number: give support=")
             vals.append(v)
@@ -4234,6 +4282,7 @@ def _image_coordinates(S, func, kind, d, x0):
 
 def _affine_image(S, matrix, shift):
     """The image of a Gaussian structure (Ornstein–Uhlenbeck, or a product of them) by y = M x + b, k = 1 (internal)."""
+    _no_complex(matrix, "the matrix of an affine image")
     try:
         M = np.array(matrix, dtype=float)
     except (TypeError, ValueError) as exc:
@@ -4504,22 +4553,31 @@ def _unresolved(lines, vals, total, graded, tol):
 def _eval_points(fn, X, what):
     """fn(*X) at the points X (d, N), one value per point: one vectorised call, or point by point (internal)."""
     N = X.shape[1]
+    r, complex_ = None, False
     try:
         with np.errstate(all="ignore"):
-            v = np.asarray(fn(*X), dtype=float)
-        if v.shape == (N,):
+            r = fn(*X)
+            complex_ = _has_complex(r)
+            v = None if complex_ else np.asarray(r, dtype=float)
+        if v is not None and v.shape == (N,):
             return v
     except Warning:
         raise
     except Exception:  # noqa: BLE001 — written for numbers: point by point below
         pass
+    if complex_:                                      # outside the block, which would swallow the refusal
+        _no_complex(r, what)
     out = np.empty(N)
     for i in range(N):
         try:
             with np.errstate(all="ignore"):
-                r = np.asarray(fn(*[float(t) for t in X[:, i]]), dtype=float)
+                r = fn(*[float(t) for t in X[:, i]])
+                complex_ = _has_complex(r)
+                r = None if complex_ else np.asarray(r, dtype=float)
         except (TypeError, ValueError) as exc:
             raise InputError(f"{what} must return one real number per point") from exc
+        if complex_:
+            raise InputError(_complex_message(what))
         if r.size != 1:
             raise InputError(f"{what} must return one real number per point")
         out[i] = float(r.reshape(-1)[0])
@@ -4529,9 +4587,12 @@ def _eval_points(fn, X, what):
 def _eval_matrices(fn, X, d, what):
     """fn(*X) as matrices (d, d, N) (internal)."""
     N = X.shape[1]
+    r, complex_ = None, False
     try:
         with np.errstate(all="ignore"):
-            v = np.array(fn(*X), dtype=float)
+            r = fn(*X)
+            complex_ = _has_complex(r)
+            v = np.empty(0) if complex_ else np.array(r, dtype=float)
         if v.shape == (d, d, N):
             return v
         if v.shape == (d, d):
@@ -4540,13 +4601,19 @@ def _eval_matrices(fn, X, d, what):
         raise
     except Exception:  # noqa: BLE001 — written for numbers: point by point below
         pass
+    if complex_:                                      # outside the block, which would swallow the refusal
+        _no_complex(r, what)
     out = np.empty((d, d, N))
     for i in range(N):
         try:
             with np.errstate(all="ignore"):
-                r = np.array(fn(*[float(t) for t in X[:, i]]), dtype=float)
+                r = fn(*[float(t) for t in X[:, i]])
+                complex_ = _has_complex(r)
+                r = None if complex_ else np.array(r, dtype=float)
         except (TypeError, ValueError) as exc:
             raise InputError(f"{what} must return a matrix {d} × {d} of real numbers") from exc
+        if complex_:
+            raise InputError(_complex_message(what))
         if r.shape != (d, d):
             raise InputError(f"{what} must return a matrix {d} × {d} (got the shape {r.shape})")
         out[:, :, i] = r
@@ -5219,6 +5286,7 @@ def _value_nd(f, x):
     v = f(*[float(t) for t in x])
     if isinstance(v, Quantity):
         raise InputError("the function returned a quantity on plain numbers")
+    _no_complex(v, "the function")
     try:
         r = np.asarray(v, dtype=float)
     except (TypeError, ValueError) as exc:

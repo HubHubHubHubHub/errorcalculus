@@ -9,6 +9,7 @@ import warnings
 import numpy as np
 
 from . import _rules
+from ._real import refuse_complex as _no_complex
 from ._array import QuantityArray, _as_qa, _binary_fn_array, _contains_quantity, _model_of, _unary_array, array
 from ._core import (
     Model,
@@ -225,9 +226,11 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         raise InputError("hessian must be a callable")
     if n_outputs is not None and (not isinstance(n_outputs, int) or n_outputs < 1):
         raise InputError("n_outputs must be a positive integer")
+    _no_complex(gradient_rtol, "gradient_rtol")
+    _no_complex(hessian_rtol, "hessian_rtol")
 
     def values(x: np.ndarray) -> np.ndarray:
-        r = func(*[float(t) for t in x])
+        r = _no_complex(func(*[float(t) for t in x]), "the wrapped function")
         if n_outputs is None:
             if not _is_number(r):
                 raise InputError("the wrapped function must return a number (or give n_outputs=)")
@@ -240,7 +243,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
     def steps(x: np.ndarray, power: float) -> np.ndarray:
         if step is None:
             return _EPS ** power * np.maximum(np.abs(x), 1.0)
-        h = np.broadcast_to(np.asarray(step, dtype=float), x.shape).copy()
+        h = np.broadcast_to(np.asarray(_no_complex(step, "step"), dtype=float), x.shape).copy()
         if not np.all(np.isfinite(h)) or np.any(h <= 0):
             raise InputError("step must be positive and finite")
         return h
@@ -260,7 +263,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         return np.stack(cols, axis=-1)
 
     def grad_fn(x: np.ndarray) -> np.ndarray:
-        g = np.asarray(gradient(*[float(t) for t in x]), dtype=float)
+        g = np.asarray(_no_complex(gradient(*[float(t) for t in x]), "gradient"), dtype=float)
         mo = 1 if n_outputs is None else n_outputs
         if g.shape == (len(x),) and mo == 1:
             g = g[None, :]
@@ -304,7 +307,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         H = None
         if m._order == 2:
             if hessian is not None:
-                H = np.asarray(hessian(*[float(t) for t in x]), dtype=float)
+                H = np.asarray(_no_complex(hessian(*[float(t) for t in x]), "hessian"), dtype=float)
                 if H.shape == (n, n) and mo == 1:
                     H = H[None]
                 if H.shape != (mo, n, n):
@@ -436,7 +439,7 @@ def sensitivities(func, *, at, hessian=False):
     ``func`` (cost O(n³); a RuntimeWarning beyond n = 200). ``func`` takes n positional arguments and is written
     with the functions of errorcalculus (or passed through :func:`wrap`).
     """
-    x = np.atleast_1d(np.asarray(at, dtype=float))
+    x = np.atleast_1d(np.asarray(_no_complex(at, "at"), dtype=float))
     if x.ndim != 1:
         raise InputError("at must be a point (one-dimensional)")
     if not np.all(np.isfinite(x)):

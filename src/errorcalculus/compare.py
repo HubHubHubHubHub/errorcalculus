@@ -32,6 +32,7 @@ import numpy as np
 from ._array import QuantityArray
 from ._core import Model, Quantity, _is_number
 from ._functions import _paired_form
+from ._real import refuse_complex as _no_complex
 from .errors import (
     ComparisonError,
     InputError,
@@ -226,6 +227,7 @@ def _check_scale(scale) -> float:
 
 
 def _scalar_output(F, method: str, model: Model | None = None):
+    _no_complex(F, f"{method}: func", ComparisonError)
     if isinstance(F, QuantityArray) or (isinstance(F, np.ndarray) and F.ndim > 0):
         raise ComparisonError(f"{method}: func must return a scalar (a vector output is not supported in version 0.1)")
     if isinstance(F, Quantity):
@@ -257,6 +259,7 @@ def _eval_points_raw(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method
                 raise ComparisonError(f"{method}: func returned a quantity on plain numbers (it must be written "
                                       "with the functions of errorcalculus, which return plain NumPy results on "
                                       "numbers)")
+            _no_complex(r, f"{method}: func", ComparisonError)
             try:
                 r = np.asarray(r, dtype=float)
             except (TypeError, ValueError) as exc:
@@ -383,7 +386,7 @@ def _fsum(a) -> float:
 
 def _draw(rng, distribution, shape) -> np.ndarray:
     if callable(distribution):
-        z = np.asarray(distribution(rng, shape), dtype=float)
+        z = np.asarray(_no_complex(distribution(rng, shape), "the distribution callable"), dtype=float)
         if z.shape != shape or not np.all(np.isfinite(z)):
             raise InputError(f"the distribution callable must return finite values of shape {shape}")
         return z

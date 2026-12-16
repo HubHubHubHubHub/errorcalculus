@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use errorcalculus, please cite it as below."
 title: "errorcalculus: Bouleau's error calculus for Python"
 type: software
-version: 0.3.1
+version: 0.3.2
 date-released: 2026-12-16
 authors:
   - family-names: Rabiet

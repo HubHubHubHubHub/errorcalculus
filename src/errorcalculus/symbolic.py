@@ -1079,6 +1079,8 @@ def _support(support, d, params):
         for e in (lo, hi):
             if e.free_symbols - set(params):
                 raise InputError("the support uses symbols that are not declared parameters")
+        if lo.is_extended_real is False or hi.is_extended_real is False:
+            raise InputError("the bounds of the support must be real")
         if (hi > lo) is sp.false:
             raise InputError("each pair of the support must have low < high")
         out.append((lo, hi))

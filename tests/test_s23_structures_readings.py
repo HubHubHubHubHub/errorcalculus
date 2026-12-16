@@ -420,12 +420,14 @@ def test_quadrature_and_finite_energies_by_sampling_are_silent():
     _silent(lambda: S.energy(chord, method="sampling", budget=399, seed=0))    # too few draws: no diagnostic
 
 
-def test_an_infinite_energy_from_an_infinite_end_is_a_written_limit():
-    """½ E[(x/2)² exp(x²/2)] = ∞ under the normal law, from its infinite ends: the sampling gives a finite estimate with
-    no warning (a written limit, GUARANTEES "What is not guaranteed"); the quadrature says "not established"."""
+def test_an_infinite_energy_from_an_infinite_end_is_warned_since_032():
+    """½ E[(x/2)² exp(x²/2)] = ∞ under the normal law, from its infinite ends: the sampling gives a finite estimate, with
+    no warning in 0.3.1 (a written limit then), with the warning of G63 since 0.3.2; the quadrature says "not
+    established"."""
     OU = st.ornstein_uhlenbeck()
     f = lambda x: ec.exp(x * x / 4)  # noqa: E731
-    r = _silent(lambda: OU.energy(f, method="sampling", seed=0))
-    assert r.status == "sampled" and 1.0 < r.value < 4.0 and "heavy tail" not in r.message
+    with pytest.warns(ec.StructureWarning, match="not at one finite end"):
+        r = OU.energy(f, method="sampling", seed=0)
+    assert r.status == "sampled" and 1.0 < r.value < 4.0 and "heavy tail" in r.message
     assert OU.energy(f).status == "not established"
     assert "exp(x²/4)" in st.ErrorStructure.energy.__doc__

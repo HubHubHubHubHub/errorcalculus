@@ -3,6 +3,41 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## 0.3.2 — unreleased
+
+Complex numbers are refused by name on every real path, and an energy by sampling warns of a heavy tail that is not
+at one finite end. No result on real data changes: values, sharps, biases, standard errors, statuses and counts of
+calls are those of 0.3.1, bit for bit.
+
+### Fixed
+
+- A complex number on a real path was truncated to its real part, with the `ComplexWarning` of NumPy as the only
+  signal (lost when warnings are filtered), or refused by a bare `TypeError`. `compare_methods`, `sigma_points` and
+  `monte_carlo` with `vectorized=True` returned the value and the variance of the real part of a complex function;
+  `Model.correlated`, `wrap(n_outputs=…)` and its `gradient`, `hessian` and `step`, `sensitivities`, `BiasOperator`
+  and `transport`, a power with a complex NumPy exponent, `limits.emergence`, `limits.weak_limits`,
+  `limits.finite_form`, `limits.ou_semigroup`, germs, samplers and discrete laws, and in `structures` the energies,
+  semigroups, checks, images, densities and supports did the same. An ordering comparison of a quantity with a
+  complex NumPy number followed the lexicographic order of NumPy with no warning. All of them now raise the named
+  error of the place (`InputError`, `ComparisonError`, `TransportError`, `GermError`,
+  `UnsupportedOperationError`), whatever the warning filters, with a message that says "complex numbers are not
+  supported". The type is read before any conversion: a complex number of imaginary part 0 is refused too, as
+  `Model.input` already did. To carry a complex quantity, carry its real and imaginary parts as two real
+  quantities (G62).
+
+### Added
+
+- `structures`: an energy by sampling whose terms seem to have a heavy tail that is not at one finite end of the law
+  sampled (an infinite end, two ends at once, an interior point, a product of structures; estimated tail exponent
+  below 1.2) gives a `StructureWarning`, and its `message` says so. The energy of e^{x²/4} under the normal law, which
+  is infinite, gave a finite estimate and a standard error with no warning in 0.3.1. The value, the standard error,
+  the status and the count of calls are unchanged (G63).
+
+### Documentation
+
+- The accuracy of a numerical Hessian of `wrap` that raises no warning is of the order of `hessian_rtol`, not of the
+  rounding (`docs/GUARANTEES.md`, "What is not guaranteed").
+
 ## 0.3.1 — 2026-12-16
 
 Warnings and readings found by the review of 0.3.0. No numerical result changes: values, sharps, biases, standard

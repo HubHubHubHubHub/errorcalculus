@@ -21,6 +21,7 @@ from typing import Sequence
 import numpy as np
 
 from . import _scope
+from ._real import refuse_complex as _no_complex
 from ._core import Model, Quantity, _factorize, _is_number, covariance_matrix
 from ._core import gamma as _gamma
 from ._core import gamma_via_bias as _gamma_via_bias
@@ -37,7 +38,7 @@ __all__ = ["BiasOperator"]
 
 
 def _symmetric_psd(D: np.ndarray, m: int) -> np.ndarray:
-    D = np.asarray(D, dtype=float)
+    D = np.asarray(_no_complex(D, "the diffusion", CovarianceError), dtype=float)
     if D.shape != (m, m):
         raise CovarianceError(f"the diffusion must have shape ({m}, {m}), got {D.shape}")
     if not np.all(np.isfinite(D)):
@@ -49,7 +50,7 @@ def _symmetric_psd(D: np.ndarray, m: int) -> np.ndarray:
 
 
 def _drift(b, m: int) -> np.ndarray:
-    b = np.asarray(b, dtype=float)
+    b = np.asarray(_no_complex(b, "the drift"), dtype=float)
     if b.shape != (m,):
         raise InputError(f"the drift must have shape ({m},), got {b.shape}")
     if not np.all(np.isfinite(b)):
@@ -120,7 +121,7 @@ class BiasOperator:
         return self._m
 
     def _point(self, at) -> np.ndarray:
-        w = np.atleast_1d(np.asarray(at, dtype=float))
+        w = np.atleast_1d(np.asarray(_no_complex(at, "the point"), dtype=float))
         if w.shape != (self._m,):
             raise InputError(f"the point must have {self._m} coordinates")
         if not np.all(np.isfinite(w)):
@@ -198,6 +199,7 @@ class BiasOperator:
     def _transport_impl(self, u, *, inverse, check_tol: float = 1e-10) -> BiasOperator:
         if not callable(u) or not callable(inverse):
             raise TransportError("u and inverse must be callables")
+        _no_complex(check_tol, "check_tol")
         parent = self
         m = self._m
 
@@ -229,6 +231,7 @@ def _own(F, xs, what: str):
 
 
 def _vector(r, m: int, what: str) -> np.ndarray:
+    _no_complex(r, what, TransportError)
     try:
         out = np.asarray(r, dtype=float)
     except (TypeError, ValueError) as exc:

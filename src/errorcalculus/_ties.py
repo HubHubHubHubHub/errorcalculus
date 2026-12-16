@@ -30,6 +30,7 @@ import math
 import numpy as np
 
 from . import _rules
+from ._real import has_complex as _has_complex
 from ._array import _UNARY_UFUNCS
 from .errors import NonDifferentiableError
 
@@ -292,6 +293,8 @@ class _J:
     def _lift(self, o):
         if isinstance(o, _J):
             return o
+        if _has_complex(o):
+            raise _Unsupported
         try:
             v = float(np.asarray(o, dtype=float).reshape(-1)[0]) if np.size(o) == 1 else None
         except (TypeError, ValueError):
@@ -422,6 +425,8 @@ class _J:
                 raise _Unsupported
             with np.errstate(all="ignore"):
                 return self._formula(o, _rules.pow_qq)
+        if _has_complex(o):
+            raise _Unsupported
         p = float(np.asarray(o, dtype=float))
         if self.dep and self.x == 0.0 and p != math.floor(p) and not (self.r.powers and p > self.r.powers):
             raise _Unsupported           # (with ``powers``: x^p at 0 for p above the order, a one-sided jet)
@@ -569,6 +574,8 @@ def _run(f, x, s, track=True, powers=0):
     with np.errstate(all="ignore"):
         out = f(*args)
     if not isinstance(out, _J):
+        if _has_complex(out):
+            raise _Unsupported
         try:
             v = float(np.asarray(out, dtype=float).reshape(-1)[0]) if np.size(out) == 1 else None
         except (TypeError, ValueError):

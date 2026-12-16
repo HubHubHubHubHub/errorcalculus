@@ -27,6 +27,7 @@ from typing import Literal, Mapping
 import numpy as np
 
 from . import _ext, _rules
+from ._real import complex_message as _complex_message, refuse_complex as _no_complex
 from .errors import (
     CovarianceError,
     DegenerateFirstOrderWarning,
@@ -156,6 +157,7 @@ def _add_curvature(kappa: dict, sx: dict, sy: dict | None, hxx: float, hxy: floa
 # Validation helpers
 # ======================================================================================================================
 def _finite_real(x, what: str) -> float:
+    _no_complex(x, what)
     if isinstance(x, (Quantity, bool)) or not (isinstance(x, numbers.Real) or (isinstance(x, np.ndarray)
                                                                                and x.ndim == 0)):
         raise InputError(f"{what} must be a real number, got {type(x).__name__}")
@@ -180,6 +182,14 @@ def _is_number(o) -> bool:
     if isinstance(o, numbers.Real):
         return not isinstance(o, Quantity)
     return isinstance(o, np.ndarray) and o.ndim == 0 and o.dtype.kind in "biuf"
+
+
+def _not_ours(o):
+    """``NotImplemented`` for an operand that the arithmetic of a quantity does not take; a complex number is
+    refused by name first (Python would raise a bare TypeError after NotImplemented)."""
+    if isinstance(o, (complex, np.complexfloating)):
+        raise UnsupportedOperationError(_complex_message("an operand of a quantity"))
+    return NotImplemented
 
 
 def _is_arraylike(o) -> bool:
@@ -362,7 +372,7 @@ class Model:
             return (0.0 if n is None else [0.0] * n), False
         if n is None:
             return _finite_real(bias, "bias"), True
-        b = np.asarray(bias, dtype=float)
+        b = np.asarray(_no_complex(bias, "bias"), dtype=float)
         if b.ndim == 0:
             b = np.full(n, float(b))
         if b.shape != (n,):
@@ -462,7 +472,7 @@ class Model:
             raise UncertifiedError("certified mode: the sharps of correlated inputs come from a floating-point "
                                    "factorisation of the covariance and are not certified; declare independent inputs "
                                    "(input, input_array), or the model without certified=True")
-        vals = np.asarray(values, dtype=float)
+        vals = np.asarray(_no_complex(values, "values"), dtype=float)
         if vals.ndim != 1:
             raise InputError("values must be one-dimensional")
         n = vals.shape[0]
@@ -471,14 +481,14 @@ class Model:
         if cov is not None:
             if std is not None or corr is not None:
                 raise InputError("give either cov=, or std= and corr=, not both")
-            C = np.array(cov, dtype=float)
+            C = np.array(_no_complex(cov, "cov"), dtype=float)
             if C.shape != (n, n):
                 raise CovarianceError(f"cov must have shape ({n}, {n}), got {C.shape}")
         else:
             if std is None or corr is None:
                 raise InputError("give either cov=, or std= and corr=")
-            sd = np.asarray(std, dtype=float)
-            R = np.asarray(corr, dtype=float)
+            sd = np.asarray(_no_complex(std, "std"), dtype=float)
+            R = np.asarray(_no_complex(corr, "corr"), dtype=float)
             if sd.shape != (n,):
                 raise InputError(f"std must have {n} elements")
             if not np.all(np.isfinite(sd)) or np.any(sd < 0):
@@ -1093,14 +1103,14 @@ class Quantity:
             return _shift(self, _num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.add, self, o)
-        return NotImplemented
+        return _not_ours(o)
 
     def __radd__(self, o):
         if _is_number(o):
             return _shift(self, _num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.add, o, self)
-        return NotImplemented
+        return _not_ours(o)
 
     def __sub__(self, o):
         if isinstance(o, Quantity):
@@ -1109,14 +1119,14 @@ class Quantity:
             return _shift(self, -_num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.subtract, self, o)
-        return NotImplemented
+        return _not_ours(o)
 
     def __rsub__(self, o):
         if _is_number(o):
             return _shift(_times(self, -1.0), _num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.subtract, o, self)
-        return NotImplemented
+        return _not_ours(o)
 
     def __mul__(self, o):
         if isinstance(o, Quantity):
@@ -1130,14 +1140,14 @@ class Quantity:
             return _times(self, _num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.multiply, self, o)
-        return NotImplemented
+        return _not_ours(o)
 
     def __rmul__(self, o):
         if _is_number(o):
             return _times(self, _num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.multiply, o, self)
-        return NotImplemented
+        return _not_ours(o)
 
     def __truediv__(self, o):
         if isinstance(o, Quantity):
@@ -1159,7 +1169,7 @@ class Quantity:
             return _new_div_number(self, c)
         if _is_arraylike(o):
             return self._delegate(np.true_divide, self, o)
-        return NotImplemented
+        return _not_ours(o)
 
     def __rtruediv__(self, o):
         if _is_number(o):
@@ -1173,7 +1183,7 @@ class Quantity:
             return _unary(self, f, fy, fyy)
         if _is_arraylike(o):
             return self._delegate(np.true_divide, o, self)
-        return NotImplemented
+        return _not_ours(o)
 
     def __pow__(self, o, mod=None):
         if mod is not None:
@@ -1192,7 +1202,7 @@ class Quantity:
             return _pow_number(self, _num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.power, self, o)
-        return NotImplemented
+        return _not_ours(o)
 
     def __rpow__(self, o):
         if _is_number(o):
@@ -1207,7 +1217,7 @@ class Quantity:
             return _unary(self, f, f * lb, f * lb * lb)
         if _is_arraylike(o):
             return self._delegate(np.power, o, self)
-        return NotImplemented
+        return _not_ours(o)
 
     def __neg__(self):
         return _times(self, -1.0)
@@ -1266,12 +1276,13 @@ class Quantity:
         if _is_arraylike(o):
             from ._array import QuantityArray, warn_ties
 
-            other = o.values if isinstance(o, QuantityArray) else o
+            other = o.values if isinstance(o, QuantityArray) else _no_complex(
+                o, "an operand of a comparison", UnsupportedOperationError)
             if isinstance(o, QuantityArray) and o._m is not self._m:
                 raise ModelMismatchError("these quantities belong to two different models")
             warn_ties(self, o, self._v, other)
             return op(self._v, other)
-        return NotImplemented
+        return _not_ours(o)
 
     def __lt__(self, o):
         return self._cmp_value(o, lambda a, b: a < b)

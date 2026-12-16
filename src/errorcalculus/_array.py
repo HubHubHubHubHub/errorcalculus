@@ -15,6 +15,7 @@ import operator
 import numpy as np
 
 from . import _rules
+from ._real import refuse_complex as _no_complex
 from ._core import (
     _UNCERTIFIED,
     _num,
@@ -823,6 +824,7 @@ def _cert_int_pow(sub: list, k: int, order2: bool, bb: bool) -> list:
 def _exact_exponents(m: Model, yo) -> np.ndarray:
     """The exponents of a power as floats; in the certified mode only numbers that are floats exactly (otherwise
     UncertifiedError: the exponent would be rounded before the power)."""
+    _no_complex(yo, "an exponent", UnsupportedOperationError)
     if not m._cert:
         return np.asarray(yo, dtype=float)
     if isinstance(yo, numbers.Real) or (isinstance(yo, np.ndarray) and yo.dtype.kind in "biuf"):
@@ -1129,6 +1131,8 @@ def apply_ufunc(ufunc, operands):
         a, b = operands
         av = a.values if isinstance(a, QuantityArray) else (a._v if isinstance(a, Quantity) else np.asarray(a))
         bv = b.values if isinstance(b, QuantityArray) else (b._v if isinstance(b, Quantity) else np.asarray(b))
+        _no_complex(av, "an operand of a comparison", UnsupportedOperationError)
+        _no_complex(bv, "an operand of a comparison", UnsupportedOperationError)
         warn_ties(a, b, av, bv)
         return _CMP[ufunc](av, bv)
     raise UnsupportedOperationError(f"the NumPy function {ufunc.__name__} is not supported on quantities with "

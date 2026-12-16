@@ -60,6 +60,7 @@ import numpy as np
 from . import _scope
 from ._array import QuantityArray
 from ._core import Quantity
+from ._real import has_complex as _has_complex, refuse_complex as _no_complex
 from .compare import _fsum, _Inputs, _paired_variance
 from .errors import GermError, InputError, LimitWarning, NonFiniteError
 
@@ -124,6 +125,7 @@ def _check_dim(dim, name="dim") -> int:
 
 def _params(value, dim, name, *, positive=False) -> np.ndarray:
     """A scalar or a vector of length dim, finite (and positive), as a float vector of length dim."""
+    _no_complex(value, name)
     try:
         a = np.asarray(value, dtype=float)
     except (TypeError, ValueError) as exc:
@@ -308,6 +310,8 @@ class Law:
         sum 1; points of weight 0 are dropped. Its properties are computed, with tolerance 1e-12 relative to the
         identity (``reduced``: each entry Cov(zᵢ, zⱼ) of Cov z = I within 1e-12·rᵢrⱼ; ``centred``: each E zᵢ = 0
         within 1e-12·rᵢ; rᵢ = max(1, √E zᵢ²), coordinate by coordinate)."""
+        _no_complex(points, "points")
+        _no_complex(weights, "weights")
         try:
             P = np.array(points, dtype=float)
             w = np.array(weights, dtype=float)
@@ -472,7 +476,11 @@ class Law:
         size = int(size)
         rng = np.random.default_rng(rng)
         if self._kind == "sampler":
-            z = np.asarray(self._sampler(rng, (self._dim, size)), dtype=float)
+            z = _no_complex(self._sampler(rng, (self._dim, size)), "the sampler", GermError)
+            try:
+                z = np.asarray(z, dtype=float)
+            except (TypeError, ValueError) as exc:
+                raise GermError("the sampler must return real numbers") from exc
             if z.shape != (self._dim, size) or not np.all(np.isfinite(z)):
                 raise GermError(f"the sampler must return finite values of shape {(self._dim, size)}")
             return z
@@ -626,6 +634,7 @@ class Germ:
         rng = np.random.default_rng(seed)
         with np.errstate(all="ignore"):
             out = self._sampler(rng, X.copy(), s)       # a copy: the sampler may modify x in place
+        _no_complex(out, "the sampler", GermError)
         try:
             out = np.asarray(out, dtype=float)
         except (TypeError, ValueError) as exc:
@@ -691,15 +700,16 @@ class Germ:
         if self._sampler is not None:
             raise GermError("a germ given by a sampler draws its own noise: use sample(x, scale=..., size=..., "
                             "seed=...)")
-        X = np.asarray(x, dtype=float)
-        s = float(scale)
+        X = np.asarray(_no_complex(x, "x"), dtype=float)
+        s = float(_no_complex(scale, "scale"))
         with np.errstate(all="ignore"):
             if self._noise is None:
                 if z is not None:
                     raise GermError("this germ has no noise: z must be None")
                 out = self._perturb(X, s)
             else:
-                out = self._perturb(X, np.asarray(z, dtype=float), s)
+                out = self._perturb(X, np.asarray(_no_complex(z, "z"), dtype=float), s)
+        _no_complex(out, "perturb", GermError)
         try:
             out = np.asarray(out, dtype=float)
         except (TypeError, ValueError) as exc:
@@ -746,6 +756,7 @@ def _point(at, dim) -> np.ndarray:
     """The point x as a float vector of length dim."""
     if isinstance(at, bool) or isinstance(at, (Quantity, QuantityArray)):
         raise InputError("the point must be a number (dimension 1) or a vector of numbers")
+    _no_complex(at, "the point")
     try:
         x = np.array(at, dtype=float)
     except (TypeError, ValueError) as exc:
@@ -802,6 +813,7 @@ def additive(*, std=None, sharp=None, bias=None, noise=None, dim=None, n_sources
             k = n
         Lc = None
     elif std is not None:
+        _no_complex(std, "std")
         try:
             sd = np.asarray(std, dtype=float)
         except (TypeError, ValueError) as exc:
@@ -822,6 +834,7 @@ def additive(*, std=None, sharp=None, bias=None, noise=None, dim=None, n_sources
         k = n
         Lc = ("diag", sd)
     else:
+        _no_complex(sharp, "sharp")
         try:
             Lm = np.asarray(sharp, dtype=float)
         except (TypeError, ValueError) as exc:
@@ -883,9 +896,12 @@ def additive(*, std=None, sharp=None, bias=None, noise=None, dim=None, n_sources
 
 def _function_value(f, X, shape, what) -> np.ndarray:
     try:
-        v = np.asarray(f(X), dtype=float)
+        r = f(X)
+        v = None if _has_complex(r) else np.asarray(r, dtype=float)
     except (TypeError, ValueError) as exc:
         raise GermError(f"{what} must return real numbers") from exc
+    if v is None:
+        _no_complex(r, what, GermError)
     if v.shape != tuple(shape):
         raise GermError(f"{what} must return the shape {tuple(shape)}, got {v.shape}")
     return v
@@ -979,6 +995,7 @@ def _rebuild_frozen(cls, items):
 
 
 def _vector(v, name) -> np.ndarray:
+    _no_complex(v, name)
     try:
         a = np.array(v, dtype=float)
     except (TypeError, ValueError) as exc:
@@ -1027,6 +1044,7 @@ def fit_order(scales, values, *, limit=None, covariance=None, rounding=None) -> 
     if rounding is None:
         rnd = np.zeros(m)
     else:
+        _no_complex(rounding, "rounding")
         try:
             r0 = np.asarray(rounding, dtype=float)
         except (TypeError, ValueError) as exc:
@@ -1043,7 +1061,7 @@ def fit_order(scales, values, *, limit=None, covariance=None, rounding=None) -> 
     if covariance is None:
         C = None
     else:
-        C = np.array(covariance, dtype=float)
+        C = np.array(_no_complex(covariance, "covariance"), dtype=float)
         if C.shape != (m, m) or not np.all(np.isfinite(C)):
             raise InputError(f"covariance must be a finite matrix {m} × {m}")
         if np.max(np.abs(C - C.T)) > 1e-12 * max(float(np.max(np.abs(C))), 1e-300):
@@ -1446,6 +1464,7 @@ def _as_values(r, n, offer=True) -> np.ndarray:
     if isinstance(r, (Quantity, QuantityArray)):
         raise InputError("func returned a quantity on plain numbers: write it with NumPy or with the functions of "
                          "errorcalculus, which return plain NumPy results on numbers")
+    _no_complex(r, "func")
     try:
         a = np.asarray(r, dtype=float)
     except (TypeError, ValueError) as exc:
@@ -3842,6 +3861,7 @@ def _ou_semigroup_impl(f, *, tau, at, mean=0.0, std=1.0, nodes=None) -> float:
     t = _tau_of(tau)
     if isinstance(at, bool):
         raise InputError("at must be a number or a vector of numbers")
+    _no_complex(at, "at")
     try:
         x = np.array(at, dtype=float)
     except (TypeError, ValueError) as exc:
