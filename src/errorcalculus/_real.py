@@ -10,7 +10,9 @@ conversions of the callers are unchanged.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import collections
+from collections.abc import Mapping, Sequence
+from itertools import islice
 
 import numpy as np
 
@@ -19,45 +21,80 @@ from .errors import InputError
 __all__ = ["has_complex", "refuse_complex", "real_array", "real_float", "complex_message"]
 
 _FLOAT64 = np.float64
+_ATOMS = (float, int, np.floating, np.integer, str, bytes, bytearray, range, collections.UserString)
+_DEPTH = 64                                        # NumPy converts no sequence nested deeper
 
 
 def has_complex(o) -> bool:
-    """Whether ``o`` is a complex number or holds one: a Python or NumPy complex scalar, an array (or any object
-    with a ``dtype``) of complex kind or with a complex field, a buffer of complex numbers, a list, a tuple, another
-    sequence or an object array with such an element (nested ones too)."""
+    """Whether ``o`` is a complex number or holds one: a Python or NumPy complex scalar, an array or a buffer of
+    complex kind, with a complex field or with a complex element (object arrays, object fields), an object whose
+    ``dtype`` is complex, a list, a tuple or another sequence (by ``collections.abc.Sequence`` or by ``__len__`` and
+    ``__getitem__``, as NumPy reads them) with such an element, nested ones too. A sequence is read once here and once
+    more by the conversion that follows: one that changes between two readings is not covered."""
     t = type(o)
     if t is float or t is int or t is _FLOAT64:
         return False
-    if t is np.ndarray:
-        dt = o.dtype
-        if dt.kind == "O":
-            return any(has_complex(v) for v in o.flat)
-        return _complex_dtype(dt)
+    if t is np.ndarray and o.dtype.kind in "fiub":
+        return False
+    return _holds(o, 0, {})
+
+
+def _holds(o, depth: int, seen: dict) -> bool:
+    t = type(o)
+    if t is float or t is int or t is _FLOAT64:
+        return False
     if isinstance(o, (complex, np.complexfloating)):
         return True
-    if isinstance(o, (float, int, np.floating, np.integer, str, bytes)):
+    if isinstance(o, _ATOMS):
         return False                               # a real scalar, subclasses included: none of its attributes is read
-    if isinstance(o, (list, tuple)):
-        return any(has_complex(v) for v in o)
+    if depth >= _DEPTH or id(o) in seen:
+        return False                               # a container already read, or one that holds itself
     if isinstance(o, memoryview):
-        return "Z" in o.format                     # the buffer codes of the complex types: Zf, Zd, Zg
+        try:
+            o = np.asarray(o)                      # a view of the buffer: its dtype, not the letters of its format
+        except Exception:  # noqa: BLE001 — a buffer that NumPy does not read is refused by the conversion
+            return False
+    if isinstance(o, (np.ndarray, np.void)):
+        try:
+            a = np.asarray(o)                      # the data that a conversion reads (a mask, a subclass set aside)
+        except Exception:  # noqa: BLE001
+            return False
+        seen[id(o)] = o
+        return _array_holds(a, depth, seen)
     try:
         dt = getattr(o, "dtype", None)
     except Exception:  # noqa: BLE001 — a property that fails says nothing of a complex number
         dt = None
     if dt is not None:
-        if isinstance(o, np.ndarray) and dt.kind == "O":
-            return any(has_complex(v) for v in o.flat)
         try:
-            return _complex_dtype(dt)
+            if _complex_dtype(dt):
+                return True
         except Exception:  # noqa: BLE001
-            return False
-    if isinstance(o, Sequence):                    # collections.UserList, array.array, range…
+            pass
+        if isinstance(dt, np.dtype) and not dt.hasobject:
+            return False                           # a real dtype of NumPy is trusted: the elements are not read
+    if isinstance(o, Mapping) or t.__module__.partition(".")[0] == "errorcalculus":
+        return False
+    if isinstance(o, Sequence) or (hasattr(t, "__len__") and hasattr(t, "__getitem__")):
+        seen[id(o)] = o                            # kept alive: an id is not reused during the reading
         try:
-            return any(has_complex(v) for v in o)
-        except Exception:  # noqa: BLE001
+            return any(_holds(v, depth + 1, seen) for v in islice(o, len(o)))
+        except Exception:  # noqa: BLE001 — a sequence that cannot be read is refused by the conversion
             return False
     return False
+
+
+def _array_holds(a, depth: int, seen: dict) -> bool:
+    dt = a.dtype
+    if dt.kind == "O":
+        return any(_holds(v, depth + 1, seen) for v in a.flat)
+    if dt.kind == "V":
+        if _complex_dtype(dt):
+            return True
+        if dt.hasobject and dt.names:
+            return any(_array_holds(a[n], depth + 1, seen) for n in dt.names if dt.fields[n][0].hasobject)
+        return False
+    return dt.kind == "c"
 
 
 def _complex_dtype(dt) -> bool:
@@ -66,9 +103,9 @@ def _complex_dtype(dt) -> bool:
     if k == "c":
         return True
     if k == "V":
-        fields = getattr(dt, "fields", None)
-        if fields:
-            return any(_complex_dtype(f[0]) for f in fields.values())
+        names = getattr(dt, "names", None)
+        if names:                                  # by name: a title is a second key of ``fields`` for the same field
+            return any(_complex_dtype(dt.fields[n][0]) for n in names)
         sub = getattr(dt, "subdtype", None)
         return sub is not None and _complex_dtype(sub[0])
     return False

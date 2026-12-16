@@ -532,11 +532,13 @@ def _as_qa(o, m: Model) -> QuantityArray:
     if isinstance(o, Quantity):
         return QuantityArray._from_quantities(_obj0(o), m)
     if isinstance(o, np.ndarray) and o.dtype == object:
+        _no_complex(o, "an operand of a quantity", UnsupportedOperationError)
         return QuantityArray._from_quantities(o, m)
     if isinstance(o, (list, tuple)) and _contains_quantity(o):
         return array(o)
     if o is None or isinstance(o, (str, bytes)):
         raise UnsupportedOperationError(f"unsupported operand of type {type(o).__name__}")
+    _no_complex(o, "an operand of a quantity", UnsupportedOperationError)
     raw = np.asarray(o)
     if raw.dtype.kind not in "biuf":  # complex, strings, objects: not supported, never truncated
         raise UnsupportedOperationError(f"unsupported operand of dtype {raw.dtype} (real numbers only)")

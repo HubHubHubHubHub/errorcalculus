@@ -1299,7 +1299,7 @@ class ErrorStructure:
         when its estimated exponent is below 1.2, as for exp(x²/4) under the normal law, whose energy is infinite:
         the estimate is finite, its standard error has no meaning, and the quadrature says "not established". Between
         1.2 and 1.5 such a tail is not reported (the terms of x⁴ under the normal law, of finite variance, are mostly
-        estimated there at 10 000 draws; at 400 draws the estimate is rough, and they are often reported): the
+        estimated there for about half of the seeds at 10 000 draws; at 400 draws the estimate is rough, and they are often reported): the
         warning is an estimate, and a silent result is not a check of the variance. A jump of f (or g)
         between two neighbouring draws, where the derivatives at the draws see nothing (where p c does not vanish, the
         energy of a function with a jump is infinite), or a layer thinner than the draws, is looked for as the
