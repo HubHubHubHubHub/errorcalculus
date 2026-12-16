@@ -135,8 +135,8 @@ print(variance(cubic, x1, w1))              # 6.25 = 25/4
 
 The Gaussian Poincaré inequality, Var F ≤ E Γ[F], holds in the three cases, with equality for F affine only; in the
 Wiener chaos of order k, E Γ[F] = k Var F. A first-order model at the mean point gives the first reading. The three
-readings agree for every F of the first chaos (F affine); outside it, two of them agree only by accident, as Γ at the
-mean point and Var F do for the cubic.
+readings agree for every affine F, that is, for every F whose centred part F − E[F] lies in the first chaos; for an F
+that is not affine, two of them agree only by accident, as Γ at the mean point and Var F do for the cubic.
 
 ## 3. Ties
 
@@ -216,7 +216,9 @@ error, 0.0609. The warning says so: the first-order standard deviation is below 
 deviation of the term it leaves out, for Gaussian input errors (`DegenerateFirstOrderWarning`, {doc}`GUARANTEES`).
 This bound is a criterion, not a certificate: its silence does not establish the standard deviation (xy at (0, 0),
 with two independent errors εY₁ and εY₂, gives 0 ± 0 and the bias 0 without a warning, while the error ε²Y₁Y₂ has the
-variance ε⁴), and it depends on the scale and on the curvature, not only on the first derivative.
+variance ε⁴), and it depends on the scale and on the curvature, not only on the first derivative. It bounds the term of
+Taylor's formula that the first order leaves out, not the error itself: for the cosine above, the bound is
+σ²/√2 = 0.0636, above the exact standard deviation 0.0609.
 
 The bias can be exact and the standard deviation still wrong. The energy of two independent centred Gaussian errors,
 T = Y₁² + Y₂², at the origin, with σ = 1:

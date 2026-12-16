@@ -310,5 +310,31 @@ def test_the_statements_of_the_text():
                   "When E[Y³] f‴(θ) is not zero, the term in ε³ is there",
                   "Three printed values are limits", "an estimate, not a certified bound",
                   "max² and min² have the same law, by symmetry",
-                  "This bound is a criterion, not a certificate", "Far from a critical point at this scale"):
+                  "This bound is a criterion, not a certificate", "Far from a critical point at this scale",
+                  "while the error ε²Y₁Y₂ has the variance ε⁴",
+                  "for every affine F, that is, for every F whose centred part F − E[F] lies in the first chaos",
+                  "It bounds the term of Taylor's formula that the first order leaves out, not the error itself",
+                  "the bound is σ²/√2 = 0.0636, above the exact standard deviation 0.0609"):
         assert right in text, right
+
+
+def test_the_silence_at_a_saddle_and_the_bound_of_the_cosine():
+    """Two statements of the prose that print nothing: xy at (0, 0) is silent with 0 ± 0 and the bias 0, while
+    Var(ε²Y₁Y₂) = ε⁴; and, for the cosine at a critical point, the bound σ²/√2 exceeds the exact standard deviation."""
+    sp = pytest.importorskip("sympy")
+    y1, y2 = sp.symbols("y1 y2")
+    gm = lambda e: sp.integrate(sp.integrate(sp.expand(e) * sp.exp(-(y1 ** 2 + y2 ** 2) / 2) / (2 * sp.pi),  # noqa: E731
+                                             (y1, -sp.oo, sp.oo)), (y2, -sp.oo, sp.oo))
+    assert gm(y1 * y2) == 0 and gm((y1 * y2) ** 2) == 1                       # Var(ε²Y₁Y₂) = ε⁴
+    eps = 0.1
+    m = ec.Model(order=2)
+    x = m.input(0.0, std=eps, name="x")
+    y = m.input(0.0, std=eps, name="y")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        s = (x * y).summary()
+    assert caught == [] and s.std == 0.0 and s.corrected_value == 0.0
+    sigma = sp.Rational(3, 10)
+    bound = sigma ** 2 / sp.sqrt(2)
+    exact = sp.sqrt((1 + sp.exp(-2 * sigma ** 2)) / 2 - sp.exp(-sigma ** 2))
+    assert round(float(bound), 4) == 0.0636 and round(float(exact), 4) == 0.0609 and bound > exact
