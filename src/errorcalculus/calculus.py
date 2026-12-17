@@ -18,6 +18,14 @@ from ._core import (
     gamma,
     gamma_via_bias,
 )
+from ._complex import (
+    ComplexQuantity,
+    complex_quantity,
+    hermitian_covariance,
+    hermitian_gamma,
+    pseudo_covariance,
+    pseudo_gamma,
+)
 from .compare import Comparison, MethodResult, compare_methods
 from ._functions import (
     acos,
@@ -76,8 +84,11 @@ from .operators import BiasOperator
 __all__ = [
     # classes
     "Model", "Quantity", "QuantityArray", "ErrorSummary", "BiasOperator", "Comparison", "MethodResult",
+    "ComplexQuantity",
     # readings and tools
     "gamma", "gamma_via_bias", "covariance_matrix", "correlation_matrix", "contributions", "sensitivities", "array",
+    # complex quantities: construction and readings
+    "complex_quantity", "hermitian_gamma", "pseudo_gamma", "hermitian_covariance", "pseudo_covariance",
     # elementary functions (23)
     "exp", "expm1", "log", "log1p", "log2", "log10", "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
     "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "hypot", "erf", "erfc",

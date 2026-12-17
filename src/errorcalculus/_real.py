@@ -23,6 +23,7 @@ __all__ = ["has_complex", "refuse_complex", "real_array", "real_float", "complex
 _FLOAT64 = np.float64
 _ATOMS = (float, int, np.floating, np.integer, str, bytes, bytearray, range, collections.UserString)
 _DEPTH = 64                                        # NumPy converts no sequence nested deeper
+COMPLEX_CLASSES: tuple = ()                        # the complex quantities (set by _complex): complex, wherever met
 
 
 def has_complex(o) -> bool:
@@ -33,7 +34,7 @@ def has_complex(o) -> bool:
     included) is read by its storage, as NumPy reads it: neither a ``dtype`` attribute nor a redefined ``__len__``
     changes what is read. A sequence of another kind is read once here and once more by the conversion that follows:
     one that changes between two readings is not covered. Each container is read at most once from each depth, and a
-    dtype once per detection."""
+    dtype once per detection. A complex quantity (or an array of them) is complex too, nested ones included."""
     t = type(o)
     if t is float or t is int or t is _FLOAT64:
         return False
@@ -46,7 +47,7 @@ def _holds(o, depth: int, seen: dict, dtypes: dict) -> bool:
     t = type(o)
     if t is float or t is int or t is _FLOAT64:
         return False
-    if isinstance(o, (complex, np.complexfloating)):
+    if isinstance(o, (complex, np.complexfloating)) or isinstance(o, COMPLEX_CLASSES):
         return True
     if isinstance(o, _ATOMS):
         return False                               # a real scalar, subclasses included: none of its attributes is read
@@ -128,8 +129,9 @@ def _complex_dtype(dt, memo: dict | None = None) -> bool:
 
 
 def complex_message(what: str) -> str:
-    return (f"{what}: complex numbers are not supported (the calculus is real; no real part is taken silently). "
-            "Carry the real and the imaginary parts as two real quantities")
+    return (f"{what}: complex numbers are not supported here (this path is real; no real part is taken silently). "
+            "Declare a complex input with Model.complex_input, or build a complex quantity from two real ones with "
+            "complex_quantity")
 
 
 def refuse_complex(o, what: str, error: type = InputError):

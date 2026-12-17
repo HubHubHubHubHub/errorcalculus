@@ -223,6 +223,15 @@ def _not_ours(o):
     return NotImplemented
 
 
+def _is_complex_quantity(o) -> bool:
+    return getattr(type(o), "_ec_complex", False) is True
+
+
+_COMPLEX_READING = ("{what} of a complex quantity is ambiguous: use hermitian_gamma (Γ(F, F̄)) or pseudo_gamma "
+                    "(Γ(F, F)), hermitian_covariance or pseudo_covariance, or real_cov() (the covariance of the real and "
+                    "imaginary parts)")
+
+
 def _is_arraylike(o) -> bool:
     from ._array import QuantityArray
 
@@ -453,7 +462,7 @@ class Model:
         """
         from ._array import QuantityArray
 
-        vals = _real_array(values, "values")
+        vals = _real_array(_no_complex(values, "values"), "values")
         if not np.all(np.isfinite(vals)):
             raise InputError("values must be finite")
         if (std is None) == (variance is None):
@@ -486,6 +495,26 @@ class Model:
             b = None if self._order == 1 else float(bs[ix])
             objs[ix] = self._make_input(float(vals[ix]), float(sig[ix]), b, declared, nm)
         return QuantityArray._from_quantities(objs, self)
+
+    def complex_input(self, value, *, std=None, variance=None, pseudo_variance, bias=None, name=None):
+        """Declare a complex input F = U + iV: a group of two real components (named ``name.re`` and ``name.im``),
+        of rank r ≤ 2, whose sources are the columns of a real factor 2 × r, named ``name[0]``, ``name[1]``.
+
+        ``variance`` (or ``std`` = √G) is the hermitian variance G = Γ(F, F̄) and ``pseudo_variance`` the
+        pseudo-variance p = Γ(F, F), mandatory (0 means isotropy at second order, not a circular law): the
+        covariance of the errors of (U, V) is ½ [[G + Re p, Im p], [Im p, G − Re p]], positive semidefinite exactly
+        when abs(p) ≤ G. The factor is built directly, at a power-of-two scale, and checked by rebuilding G and p; r = 0
+        for G = 0, 1 for abs(p) = G, 2 for abs(p) < G, and no direction is removed in silence. abs(p) ≤ G is tested without
+        squares, within 4ε relative to G (abs(p) is then brought back to G). ``bias`` (order 2) is a real or complex
+        number, A[F]; ``bias=None`` follows the model (assumed zero, or :class:`MissingBiasError` under
+        ``require_bias``). Refused, with nothing registered: abs(p) > G (:class:`CovarianceError`), a number that is not
+        finite (:class:`InputError`), a bias at order 1 (:class:`FirstOrderError`), a certified model
+        (:class:`UncertifiedError`). Returns a :class:`ComplexQuantity`.
+        """
+        from ._complex import complex_input
+
+        return complex_input(self, value, std=std, variance=variance, pseudo_variance=pseudo_variance, bias=bias,
+                             name=name)
 
     def correlated(self, values, *, cov=None, std=None, corr=None, bias=None, names=None, group=None,
                    as_array=False):
@@ -1804,6 +1833,8 @@ def gamma(f, g=None):
     """
     from ._array import QuantityArray, elementwise_gamma
 
+    if _is_complex_quantity(f) or _is_complex_quantity(g):
+        raise UnsupportedOperationError(_COMPLEX_READING.format(what="gamma"))
     if isinstance(f, QuantityArray) or isinstance(g, QuantityArray):
         return elementwise_gamma(f, g)
     if g is None:
@@ -1830,6 +1861,8 @@ def gamma_via_bias(f, g=None) -> float:
     """
     if g is None:
         g = f
+    if _is_complex_quantity(f) or _is_complex_quantity(g):
+        raise UnsupportedOperationError(_COMPLEX_READING.format(what="gamma_via_bias"))
     for q in (f, g):
         if isinstance(q, Quantity):
             if q._m._order == 1:
@@ -1862,6 +1895,8 @@ def _collect(seq) -> tuple[Model | None, list]:
             sharps.append(q._s)
         elif _is_number(q):
             sharps.append({})
+        elif _is_complex_quantity(q):
+            raise UnsupportedOperationError(_COMPLEX_READING.format(what="a covariance matrix"))
         else:
             raise InputError("expected a sequence of quantities (or numbers)")
     return model, sharps
@@ -1918,6 +1953,9 @@ def contributions(q, *, by: Literal["group", "source"] = "group",
         return elementwise_contributions(q, by=by, kind=kind)
     if _is_number(q):
         return {}
+    if _is_complex_quantity(q):
+        raise UnsupportedOperationError("contributions of a complex quantity are not supported in this version: read "
+                                        "those of its real and imaginary parts (.real, .imag)")
     if not isinstance(q, Quantity):
         raise InputError("contributions expects a quantity")
     m = q._m

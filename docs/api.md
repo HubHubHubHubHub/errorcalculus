@@ -29,6 +29,24 @@ All names below are exported at the root of the package (`import errorcalculus a
 .. autofunction:: errorcalculus.contributions
 ```
 
+## Complex quantities
+
+A complex quantity F = U + iV is a pair of real quantities of the same model, which may share their sources; Γ is
+extended by complex bilinearity and A by complex linearity. Its readings are the hermitian variance
+G = Γ(F, F̄) = Γ[U] + Γ[V], the pseudo-variance P = Γ(F, F) = Γ[U] − Γ[V] + 2i Γ[U, V] (|P| ≤ G), the bias
+A[F] = A[U] + i A[V], and the covariance of the errors of (U, V), ½ [[G + Re P, Im P], [Im P, G − Re P]]. In this
+version, complex quantities are built and read; their arithmetic and functions come next.
+
+```{eval-rst}
+.. autoclass:: errorcalculus.ComplexQuantity
+
+.. autofunction:: errorcalculus.complex_quantity
+.. autofunction:: errorcalculus.hermitian_gamma
+.. autofunction:: errorcalculus.pseudo_gamma
+.. autofunction:: errorcalculus.hermitian_covariance
+.. autofunction:: errorcalculus.pseudo_covariance
+```
+
 ## Elementary functions
 
 `exp`, `expm1`, `log`, `log1p`, `log2`, `log10`, `sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`,

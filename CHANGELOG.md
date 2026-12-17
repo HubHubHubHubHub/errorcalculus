@@ -3,6 +3,30 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## 0.4.0 — unreleased
+
+### Added
+
+- **Complex quantities, first part: construction and readings.** `ComplexQuantity`, a pair F = U + iV of real
+  quantities of the same model (`.real`, `.imag`), which may share their sources; `complex_quantity(re, im)` from two
+  real quantities, or a real quantity and a real number (an exact constant, whose sign of zero is kept);
+  `Model.complex_input(value, variance= or std=, pseudo_variance=, bias=)`, a complex input whose real and imaginary
+  parts form a group of rank 0, 1 or 2 (sources `name[0]`, `name[1]`), built from a scaled real factor 2 × r,
+  `pseudo_variance` mandatory, |p| ≤ G checked without squares, nothing registered on a refusal. Readings:
+  `.value` (complex), `.bias` (complex, order 2), `.hermitian_gamma` (G = Γ(F, F̄)), `.pseudo_gamma` (P = Γ(F, F)),
+  `.real_cov()`, each with its own check of finiteness; `hermitian_gamma(F, H)`, `pseudo_gamma(F, H)`,
+  `hermitian_covariance(seq)`, `pseudo_covariance(seq)`. `gamma`, `std`, `sharp`, the conversions and the order
+  comparisons of a complex quantity are refused by name (`UnsupportedOperationError`), as are `gamma`,
+  `gamma_via_bias`, `covariance_matrix` and `contributions` of one. The arithmetic and the functions of complex
+  quantities, complex arrays and `compare_methods` with a complex output come next; until then a complex quantity is
+  refused by name wherever a real one is expected.
+
+### Changed
+
+- The message of the refusal of a complex number on a real path points to `Model.complex_input` and
+  `complex_quantity`; the class of the refusal is unchanged. `Model.input_array` refuses complex values by that
+  message (it said "an array of real numbers").
+
 ## 0.3.4 — unreleased
 
 Defects of the real engine: a power by a large exponent returned a wrong number, and an axis out of bounds, a number

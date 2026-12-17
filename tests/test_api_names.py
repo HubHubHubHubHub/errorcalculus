@@ -11,9 +11,10 @@ import errorcalculus.calculus as calc
 import errorcalculus.compare as cmp
 import errorcalculus.errors as errs
 
-CLASSES = ["Model", "Quantity", "QuantityArray", "ErrorSummary", "BiasOperator", "Comparison", "MethodResult"]
+CLASSES = ["Model", "Quantity", "QuantityArray", "ErrorSummary", "BiasOperator", "Comparison", "MethodResult",
+           "ComplexQuantity"]
 TOOLS = ["gamma", "gamma_via_bias", "covariance_matrix", "correlation_matrix", "contributions", "sensitivities",
-         "array"]
+         "array", "complex_quantity", "hermitian_gamma", "pseudo_gamma", "hermitian_covariance", "pseudo_covariance"]
 FUNCTIONS = ["exp", "expm1", "log", "log1p", "log2", "log10", "sqrt", "sin", "cos", "tan", "asin", "acos", "atan",
              "atan2", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "hypot", "erf", "erfc"]
 EXCEPTIONS = ["ErrorCalculusError", "ModelError", "ModelMismatchError", "DuplicateNameError", "NotAnInputError",
@@ -30,11 +31,11 @@ LAYER_EXCEPTIONS = LIMITS_EXCEPTIONS + STRUCTURES_EXCEPTIONS
 
 def test_names():
     assert len(FUNCTIONS) == 23 and len(EXCEPTIONS) == 23
-    assert len(CLASSES) == 7
+    assert len(CLASSES) == 8
     for n in CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS:
         assert hasattr(ec, n), n
         assert getattr(calc, n) is getattr(ec, n)
-    assert len(CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS) + 1 == 63  # + __version__
+    assert len(CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS) + 1 == 69  # + __version__
     for n in EXCEPTIONS + LAYER_EXCEPTIONS:
         assert getattr(errs, n) is getattr(ec, n)
     assert set(errs.__all__) == set(EXCEPTIONS + LAYER_EXCEPTIONS)

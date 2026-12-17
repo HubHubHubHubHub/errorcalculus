@@ -93,7 +93,8 @@ def test_correlated_refuses_a_complex_covariance_std_corr_or_bias():
 
 def test_input_array_refuses_complex_arrays():
     named = "must be an array of real numbers"                       # already refused by name in 0.3.1
-    _refused(lambda: ec.Model(order=2).input_array(AZ, std=0.1), match=named)
+    _refused(lambda: ec.Model(order=2).input_array(AZ, std=0.1), match="complex_input")   # the common message
+    _refused(lambda: ec.Model(order=2).input_array(AZ, std=0.1))
     _refused(lambda: ec.Model(order=2).input_array([1.0, 3.0], std=np.array([0.1, 0.2j])), match=named)
     _refused(lambda: ec.Model(order=2).input_array([1.0, 3.0], std=0.1, bias=AZ), match=named)
 
