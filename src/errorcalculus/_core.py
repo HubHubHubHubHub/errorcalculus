@@ -227,6 +227,18 @@ def _is_complex_quantity(o) -> bool:
     return getattr(type(o), "_ec_complex", False) is True
 
 
+def _complex_operand(o) -> bool:
+    """A complex number (Python or NumPy scalar) or a complex quantity: the operand of a real quantity that the
+    arithmetic of the complex quantities takes (tested only after the real operands, in the fallback branch)."""
+    return isinstance(o, (complex, np.complexfloating)) or _is_complex_quantity(o)
+
+
+def _complex_op(op: str, a, b):
+    from ._complex import arith
+
+    return arith(op, a, b)
+
+
 _COMPLEX_READING = ("{what} of a complex quantity is ambiguous: use hermitian_gamma (Γ(F, F̄)) or pseudo_gamma "
                     "(Γ(F, F)), hermitian_covariance or pseudo_covariance, or real_cov() (the covariance of the real and "
                     "imaginary parts)")
@@ -1547,6 +1559,8 @@ class Quantity:
             return _shift(self, _num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.add, self, o)
+        if _complex_operand(o):
+            return _complex_op("add", self, o)
         return _not_ours(o)
 
     def __radd__(self, o):
@@ -1554,6 +1568,8 @@ class Quantity:
             return _shift(self, _num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.add, o, self)
+        if _complex_operand(o):
+            return _complex_op("add", o, self)
         return _not_ours(o)
 
     def __sub__(self, o):
@@ -1563,6 +1579,8 @@ class Quantity:
             return _shift(self, -_num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.subtract, self, o)
+        if _complex_operand(o):
+            return _complex_op("sub", self, o)
         return _not_ours(o)
 
     def __rsub__(self, o):
@@ -1570,6 +1588,8 @@ class Quantity:
             return _shift(_times(self, -1.0), _num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.subtract, o, self)
+        if _complex_operand(o):
+            return _complex_op("sub", o, self)
         return _not_ours(o)
 
     def __mul__(self, o):
@@ -1584,6 +1604,8 @@ class Quantity:
             return _times(self, _num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.multiply, self, o)
+        if _complex_operand(o):
+            return _complex_op("mul", self, o)
         return _not_ours(o)
 
     def __rmul__(self, o):
@@ -1591,6 +1613,8 @@ class Quantity:
             return _times(self, _num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.multiply, o, self)
+        if _complex_operand(o):
+            return _complex_op("mul", o, self)
         return _not_ours(o)
 
     def __truediv__(self, o):
@@ -1613,6 +1637,8 @@ class Quantity:
             return _new_div_number(self, c)
         if _is_arraylike(o):
             return self._delegate(np.true_divide, self, o)
+        if _complex_operand(o):
+            return _complex_op("div", self, o)
         return _not_ours(o)
 
     def __rtruediv__(self, o):
@@ -1627,6 +1653,8 @@ class Quantity:
             return _unary(self, f, fy, fyy)
         if _is_arraylike(o):
             return self._delegate(np.true_divide, o, self)
+        if _complex_operand(o):
+            return _complex_op("div", o, self)
         return _not_ours(o)
 
     def __pow__(self, o, mod=None):
@@ -1650,6 +1678,8 @@ class Quantity:
             return self._delegate(np.power, self, o)
         if type(o) is decimal.Decimal and o.is_snan():
             raise DomainError("the exponent must be finite")
+        if _complex_operand(o):
+            return _complex_op("pow", self, o)
         return _not_ours(o)
 
     def __rpow__(self, o):
@@ -1665,6 +1695,8 @@ class Quantity:
             return _unary(self, f, f * lb, f * lb * lb)
         if _is_arraylike(o):
             return self._delegate(np.power, o, self)
+        if _complex_operand(o):
+            return _complex_op("pow", o, self)
         return _not_ours(o)
 
     def __neg__(self):
@@ -1697,6 +1729,10 @@ class Quantity:
             return _is_exact(self)
         elif _is_arraylike(o):
             return self._delegate(np.equal, self, o)
+        elif _complex_operand(o):
+            from ._complex import equal
+
+            return equal(self, o)
         else:
             return NotImplemented
         return _is_exact(d)

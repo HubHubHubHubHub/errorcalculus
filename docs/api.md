@@ -34,17 +34,41 @@ All names below are exported at the root of the package (`import errorcalculus a
 A complex quantity F = U + iV is a pair of real quantities of the same model, which may share their sources; Γ is
 extended by complex bilinearity and A by complex linearity. Its readings are the hermitian variance
 G = Γ(F, F̄) = Γ[U] + Γ[V], the pseudo-variance P = Γ(F, F) = Γ[U] − Γ[V] + 2i Γ[U, V] (|P| ≤ G), the bias
-A[F] = A[U] + i A[V], and the covariance of the errors of (U, V), ½ [[G + Re P, Im P], [Im P, G − Re P]]. In this
-version, complex quantities are built and read; their arithmetic and functions come next.
+A[F] = A[U] + i A[V], and the covariance of the errors of (U, V), ½ [[G + Re P, Im P], [Im P, G − Re P]].
+
+**Arithmetic.** `+`, `-`, `*`, `/`, `-F`, `+F`, integer powers `F ** k` (an exponent of integer value: `2`, `2.0`,
+`2+0j`, NumPy integers), `F.conjugate()` (and `np.conj`), `abs(F)` (a real quantity, `hypot(U, V)`) and `abs2(F)`
+(a real quantity, U² + V², smooth also at 0) between complex quantities, real quantities, real numbers and complex
+numbers (`x + 1j * y` builds a complex quantity). Each part of a result is computed by the real engine, so Γ and A
+are those of the real map x ↦ (U, V). A real operand is not turned into a complex number with a zero imaginary part
+(the rule of C99, Annex G): `x * F = xU + i xV`, `F + r = (U + r) + iV`, `r - F = (r - U) - iV`. A product of two
+complex operands follows the order of Python's complex product. The value of a quotient by a complex number or
+quantity is computed by the robust division of Baudin and Smith (2012), which scales both operands by powers of two;
+its sharp and bias come from the real engine on scaled operands. A division by a nominal value 0 raises `DomainError`;
+`F ** 0` is the constant 1 (also at 0); a negative power of a nominal value 0 raises `DomainError`. Not in this
+version, refused by name: a non-integer exponent, a quantity as exponent, a power of a number to a complex quantity,
+the elementary functions of a complex quantity, arrays of complex quantities, and the certified mode
+(`UncertifiedError`, also for `x * 1j` with `x` of a certified model).
+
+**Equality.** `F == H` compares the propagated data of each part (value, sharp, bias) case by case, without
+subtraction, with complex quantities, real quantities and real or complex numbers, in both directions; two models are
+never equal. Equal data do not mean a stable branch: `(x + 0j) ** 3 == 0` at x = 0 is true, while a function of it
+that is not smooth at 0 sees the difference (the data are the jet of order 2 only); +0 and −0 are equal, but lead to
+the two sides of a cut.
 
 ```{eval-rst}
 .. autoclass:: errorcalculus.ComplexQuantity
+   :members: summary, conjugate, real_cov
+
+.. autoclass:: errorcalculus.ComplexErrorSummary
+   :no-members:
 
 .. autofunction:: errorcalculus.complex_quantity
 .. autofunction:: errorcalculus.hermitian_gamma
 .. autofunction:: errorcalculus.pseudo_gamma
 .. autofunction:: errorcalculus.hermitian_covariance
 .. autofunction:: errorcalculus.pseudo_covariance
+.. autofunction:: errorcalculus.abs2
 ```
 
 ## Elementary functions

@@ -17,23 +17,31 @@ from __future__ import annotations
 import cmath
 import math
 import numbers
+import sys
+from dataclasses import dataclass
 
 import numpy as np
 
 from . import _ext, _real
 from ._core import (
     _EMPTY,
+    ErrorSummary,
     Model,
     Quantity,
+    _apply_binary,
+    _binary,
     _check_name,
     _const,
     _finite_real,
     _is_number,
+    _new,
     _new_input,
     _std_arg,
+    _times,
 )
 from .errors import (
     CovarianceError,
+    DomainError,
     FirstOrderError,
     InputError,
     MissingBiasError,
@@ -63,13 +71,6 @@ def _refused(what: str):
     method.__name__ = what
     return method
 
-
-def _refused_arithmetic(what: str):
-    def method(self, *args, **kwargs):
-        raise UnsupportedOperationError(f"{what}: the arithmetic of complex quantities is not supported in this version "
-                                        "(compute with .real and .imag, two real quantities)")
-    method.__name__ = what
-    return method
 
 
 # ======================================================================================================================
@@ -239,26 +240,18 @@ class ComplexQuantity:
     def __str__(self) -> str:
         return f"({self._u}) + i({self._v})"
 
+    def summary(self, *, scale: float = 1.0) -> "ComplexErrorSummary":
+        """The error at scale s = ε² (Bouleau's gauge): s·G, s·P (with its modulus and its phase), s·A and the corrected
+        value F + s·A, the summaries of the two parts (each with its own checks, DegenerateFirstOrderWarning included)
+        and the groups whose bias was assumed to be zero. See :class:`ComplexErrorSummary`."""
+        return _summary(self, scale)
+
     # --- equality: the propagated data (value, sharp, bias) of each part ----------------------------------------
     def __eq__(self, o):
-        if isinstance(o, ComplexQuantity):
-            if o._u._m is not self._u._m:
-                return False
-            return _same(self._u, o._u) and _same(self._v, o._v)
-        if isinstance(o, Quantity):
-            if o._m is not self._u._m:
-                return False
-            return _same(self._u, o) and _is_zero(self._v)
-        if _is_number(o) or isinstance(o, (complex, np.complexfloating)):
-            c = complex(o)
-            if not (_isfinite(c.real) and _isfinite(c.imag)):
-                return False
-            return (self._u._v == c.real and self._v._v == c.imag and not self._u._s and not self._u._a
-                    and not self._v._s and not self._v._a)
-        return NotImplemented
+        return equal(self, o)
 
     def __ne__(self, o):
-        r = self.__eq__(o)
+        r = equal(self, o)
         return r if r is NotImplemented else not r
 
     # --- refused: order comparisons, conversions ----------------------------------------------------------------
@@ -274,16 +267,57 @@ class ComplexQuantity:
     __round__ = _refused("round()")
     __array__ = _refused("conversion to a NumPy array")
 
-    __add__ = __radd__ = _refused_arithmetic("+")
-    __sub__ = __rsub__ = _refused_arithmetic("-")
-    __mul__ = __rmul__ = _refused_arithmetic("*")
-    __truediv__ = __rtruediv__ = _refused_arithmetic("/")
-    __pow__ = __rpow__ = _refused_arithmetic("**")
-    __matmul__ = __rmatmul__ = _refused_arithmetic("@")
-    __neg__ = _refused_arithmetic("-")
-    __pos__ = _refused_arithmetic("+")
-    __abs__ = _refused_arithmetic("abs()")
-    conjugate = _refused_arithmetic("conjugate()")
+    # --- arithmetic: each part computed by the real engine ------------------------------------------------------
+    def __add__(self, o):
+        return arith("add", self, o)
+
+    def __radd__(self, o):
+        return arith("add", o, self)
+
+    def __sub__(self, o):
+        return arith("sub", self, o)
+
+    def __rsub__(self, o):
+        return arith("sub", o, self)
+
+    def __mul__(self, o):
+        return arith("mul", self, o)
+
+    def __rmul__(self, o):
+        return arith("mul", o, self)
+
+    def __truediv__(self, o):
+        return arith("div", self, o)
+
+    def __rtruediv__(self, o):
+        return arith("div", o, self)
+
+    def __pow__(self, o, mod=None):
+        if mod is not None:
+            raise UnsupportedOperationError("pow with a modulus is not supported on quantities")
+        return arith("pow", self, o)
+
+    def __rpow__(self, o):
+        return arith("pow", o, self)
+
+    def __neg__(self):
+        return _pair(-self._u, -self._v)
+
+    def __pos__(self):
+        return self
+
+    def __abs__(self) -> Quantity:
+        """|F| = hypot(U, V), a real quantity, computed by the real engine (with its rules at the origin)."""
+        return _apply_binary("hypot", self._u, self._v)
+
+    def conjugate(self) -> "ComplexQuantity":
+        """F̄ = U − iV (G and the sign of a zero imaginary part change: P and A are conjugated)."""
+        return _pair(self._u, -self._v)
+
+    def __matmul__(self, o):
+        raise _array_refusal()
+
+    __rmatmul__ = __matmul__
     __floordiv__ = __rfloordiv__ = _refused("//")
     __mod__ = __rmod__ = _refused("%")
     __divmod__ = __rdivmod__ = _refused("divmod()")
@@ -298,8 +332,14 @@ class ComplexQuantity:
     __invert__ = _refused("~")
 
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
-        raise UnsupportedOperationError(f"the NumPy function {ufunc.__name__} is not supported for complex "
-                                        "quantities in this version")
+        if method != "__call__":
+            raise UnsupportedOperationError(f"{ufunc.__name__}.{method} is not supported on quantities with errors")
+        if kwargs:
+            raise UnsupportedOperationError(f"keyword arguments of {ufunc.__name__} ({', '.join(kwargs)}) are not "
+                                            "supported on quantities with errors")
+        if any(_is_array(o) for o in inputs):
+            raise _array_refusal()
+        return apply_ufunc_scalar(ufunc, inputs)
 
 
 def _same(a: Quantity, b: Quantity) -> bool:
@@ -307,15 +347,468 @@ def _same(a: Quantity, b: Quantity) -> bool:
     return a._v == b._v and a._s == b._s and a._a == b._a
 
 
-def _is_zero(a: Quantity) -> bool:
-    return a._v == 0.0 and not a._s and not a._a
-
-
 def _pair(u: Quantity, v: Quantity) -> ComplexQuantity:
     q = object.__new__(ComplexQuantity)
     _set(q, "_u", u)
     _set(q, "_v", v)
     return q
+
+
+# ======================================================================================================================
+# Arithmetic
+# ======================================================================================================================
+# A part is a Quantity or a float (a number); the imaginary part of a real operand is None (absent). Every operation on
+# parts is an operation of the real engine (or of floats), so that Γ and A of a result are those of the real map
+# x ↦ (U, V) (G64). A real operand is not promoted to a complex number with a +0 imaginary part (the rule of C99,
+# Annex G): x·F = xU + i xV, F + r = (U + r) + iV, r − F = (r − U) − iV. Between two complex operands, the formulas
+# of Python's complex arithmetic, in its order: (a + ib)(c + id) = (ac − bd) + i(ad + bc).
+def _array_refusal() -> UnsupportedOperationError:
+    return UnsupportedOperationError("arrays of complex quantities are not supported in this version: operate on the "
+                                     "complex quantities one by one")
+
+
+def _is_array(o) -> bool:
+    from ._array import QuantityArray
+
+    return isinstance(o, QuantityArray) or (isinstance(o, np.ndarray) and o.ndim > 0)
+
+
+def _complex_scalar(o) -> bool:
+    """A complex number (Python, NumPy, a 0-d array of complex kind) or a complex quantity."""
+    return (isinstance(o, (complex, np.complexfloating, ComplexQuantity))
+            or (isinstance(o, np.ndarray) and o.ndim == 0 and o.dtype.kind == "c"))
+
+
+def _operand(o):
+    """(re, im, model) of a scalar operand: a complex quantity (two Quantity), a real quantity (im None), a real number
+    (a float, im None, as the real engine converts it), a complex number (two floats); None for anything else."""
+    if isinstance(o, ComplexQuantity):
+        return o._u, o._v, o._u._m
+    if isinstance(o, Quantity):
+        return o, None, o._m
+    if _is_number(o):
+        return float(o), None, None
+    if isinstance(o, (complex, np.complexfloating)) or (isinstance(o, np.ndarray) and o.ndim == 0
+                                                       and o.dtype.kind == "c"):
+        c = complex(o[()] if isinstance(o, np.ndarray) else o)
+        return c.real, c.imag, None
+    return None
+
+
+def _model(pa, pb) -> Model:
+    """The model of two operands (at least one quantity): certified first, then two models (B15)."""
+    ms = [p[2] for p in (pa, pb) if p[2] is not None]
+    for m in ms:
+        if m._cert:
+            raise UncertifiedError("certified mode: complex quantities are not supported in a certified model; "
+                                   "declare the model without certified=True")
+    if len(ms) == 2 and ms[0] is not ms[1]:
+        raise ModelMismatchError("these quantities belong to two different models")
+    return ms[0]
+
+
+def _is_const(q) -> bool:
+    """A quantity that depends on no source of error (E1): an empty sharp, no bias, no dependency."""
+    return not q._d and not q._s and not q._a
+
+
+def _prod(p, q):
+    """p·q for two parts. A constant factor (a number, or a quantity that depends on no source) multiplies as a
+    number: 0·x is the constant 0 (not a quantity that depends on x), as in the real engine for a number; the
+    groups of an assumed zero bias that the constant carries are kept."""
+    pq, qq = isinstance(p, Quantity), isinstance(q, Quantity)
+    if not pq and not qq:
+        return p * q
+    if pq and qq:
+        if _is_const(q):
+            return _with_groups(_times(p, q._v), q)
+        if _is_const(p):
+            return _with_groups(_times(q, p._v), p)
+        return p * q
+    return _times(p, q) if pq else _times(q, p)
+
+
+def _with_groups(r: Quantity, c: Quantity) -> Quantity:
+    if c._z and r._a is not None and not c._z <= r._z:
+        _set(r, "_z", r._z | c._z)             # r is new (_times creates it)
+    return r
+
+
+def _neg(p):
+    return -p
+
+
+def _part(m: Model, p) -> Quantity:
+    """A part as a Quantity: a number becomes an exact constant (its sign of zero kept)."""
+    return p if isinstance(p, Quantity) else _const(m, float(p), _EMPTY)
+
+
+def _value(p) -> float:
+    return p._v if isinstance(p, Quantity) else p
+
+
+def _mul_parts(ar, ai, br, bi):
+    if ai is None:
+        return _prod(ar, br), (None if bi is None else _prod(ar, bi))
+    if bi is None:
+        return _prod(ar, br), _prod(ai, br)
+    return _prod(ar, br) - _prod(ai, bi), _prod(ar, bi) + _prod(ai, br)
+
+
+# --- division --------------------------------------------------------------------------------------------------------
+_OV = sys.float_info.max
+_BE = 2.0 ** 105                       # 2/ε², ε = 2^-52
+_SMALL = 2.0 ** -969                   # 2·(the smallest normal float)/ε
+
+
+def _compreal(a: float, b: float, c: float, d: float, r: float, t: float) -> float:
+    if r != 0.0:
+        br = b * r
+        if br != 0.0:
+            return (a + br) * t
+        return a * t + (b * t) * r
+    return (a + d * (b / c)) * t
+
+
+def _smith(a: float, b: float, c: float, d: float):
+    r = d / c
+    t = 1.0 / (c + d * r)
+    return _compreal(a, b, c, d, r, t), _compreal(b, -a, c, d, r, t)
+
+
+def _cdiv(a: float, b: float, c: float, d: float) -> complex:
+    """(a + ib)/(c + id), c + id ≠ 0: the robust division of Baudin and Smith (2012), Smith's method with a scaling
+    of both operands by powers of two and an order of the operations that avoids the underflow of d/c
+    ((0 + 10³⁰⁸i)/(10²⁰⁰ + 10⁻²⁰⁰i) = 10⁻²⁹² + 10¹⁰⁸i, where Smith's method alone gives a zero real part)."""
+    ab, cd, s = max(abs(a), abs(b)), max(abs(c), abs(d)), 1.0
+    if ab >= _OV / 2:
+        a, b, s = a / 2, b / 2, s * 2
+    if cd >= _OV / 2:
+        c, d, s = c / 2, d / 2, s / 2
+    if ab <= _SMALL:
+        a, b, s = a * _BE, b * _BE, s / _BE
+    if cd <= _SMALL:
+        c, d, s = c * _BE, d * _BE, s * _BE
+    if abs(d) <= abs(c):
+        e, f = _smith(a, b, c, d)
+    else:
+        e, f = _smith(b, a, d, c)
+        f = -f
+    return complex(e * s, f * s)
+
+
+def _scale(p, k: int):
+    """p·2^k, exact for a power of two (but for an underflow), in steps that move the magnitude one way."""
+    if not k:
+        return p
+    if not isinstance(p, Quantity):
+        try:
+            return math.ldexp(p, k)
+        except OverflowError:
+            return math.copysign(math.inf, p)
+    while k:
+        step = max(-1000, min(1000, k))
+        p = _times(p, math.ldexp(1.0, step))
+        k -= step
+    return p
+
+
+def _with_value(m: Model, p, v: float) -> Quantity:
+    if not isinstance(p, Quantity):
+        return _const(m, v, _EMPTY)
+    return _new(m, v, p._s, p._a, p._z, p._beta, p._kappa, d=p._d)
+
+
+def _inverse(m: Model, x, y):
+    """1/(x + iy) as two parts, for |x + iy| in [1/2, √2) (the caller scales): a holomorphic function of the two parts,
+    by the binary rule of the real engine (φ = 1/z, φ′ = −φ², φ″ = 2φ³)."""
+    w = _cdiv(1.0, 0.0, _value(x), _value(y))
+    if not isinstance(x, Quantity) and not isinstance(y, Quantity):
+        return w.real, w.imag
+    return _holomorphic(_part(m, x), _part(m, y), w, -w * w, 2.0 * w * w * w)
+
+
+def _holomorphic(x: Quantity, y: Quantity, f: complex, f1: complex, f2: complex):
+    """The two parts of φ(x + iy), φ holomorphic, from φ, φ′, φ″ at the nominal value: ∂/∂x = φ′, ∂/∂y = iφ′,
+    ∂²/∂x² = φ″, ∂²/∂x∂y = iφ″, ∂²/∂y² = −φ″ (the real engine's rule of two arguments, for each part)."""
+    re = _binary(x, y, f.real, f1.real, -f1.imag, f2.real, -f2.imag, -f2.real)
+    im = _binary(x, y, f.imag, f1.imag, f1.real, f2.imag, f2.real, -f2.imag)
+    return re, im
+
+
+def _divide(m: Model, ar, ai, br, bi):
+    """(ar + i ai)/(br + i bi) with a complex divisor. The value: the robust division of the nominal values
+    (``_cdiv``). The jets: F·(1/H′)·2^(a − b), H′ = H·2^-b of modulus in [1/2, √2), F scaled by 2^-a when it is large
+    (powers of two: exact, but for terms below 2^-1074 times the largest part of an operand)."""
+    fu, fv = _value(ar), (0.0 if ai is None else _value(ai))
+    hx, hy = _value(br), _value(bi)
+    if hx == 0.0 and hy == 0.0:
+        raise DomainError("division by a complex number or quantity of nominal value 0")
+    q = _cdiv(fu, fv, hx, hy)
+    big = max(abs(fu), abs(fv))
+    a = math.frexp(big)[1] if big > 1.0 else 0
+    b = math.frexp(max(abs(hx), abs(hy)))[1]
+    wr, wi = _inverse(m, _scale(br, -b), _scale(bi, -b))
+    re, im = _mul_parts(_scale(ar, -a), None if ai is None else _scale(ai, -a), wr, wi)
+    return _with_value(m, _scale(re, a - b), q.real), _with_value(m, _scale(im, a - b), q.imag)
+
+
+# --- powers ----------------------------------------------------------------------------------------------------------
+def _integer_exponent(e):
+    """k for a constant exponent of integer value (int, an integral float, a complex number of zero imaginary part and
+    integral real part, NumPy scalars); None for another constant number; ``False`` for anything else."""
+    if isinstance(e, (bool, np.bool_, int, np.integer)):
+        return int(e)
+    if _is_number(e) or isinstance(e, (complex, np.complexfloating)) or (
+            isinstance(e, np.ndarray) and e.ndim == 0 and e.dtype.kind == "c"):
+        c = complex(e[()] if isinstance(e, np.ndarray) else e)
+        if not (_isfinite(c.real) and _isfinite(c.imag)):
+            raise DomainError("the exponent must be finite")
+        if c.imag == 0.0 and c.real == math.floor(c.real):
+            return int(c.real)
+        return None
+    return False
+
+
+def _power(m: Model, base, k: int) -> ComplexQuantity:
+    """base ** k, k an integer: iterated squaring (products of the real engine); 1/base^|k| for k < 0; the constant
+    1 for k = 0 (also at 0); base itself for k = 1. A real base gives a real power (the real engine's), with a +0
+    imaginary part."""
+    br, bi = base
+    if bi is None:
+        return _pair(br ** k, _const(m, 0.0, _EMPTY))
+    if k == 0:
+        z = br._z | bi._z if (br._z or bi._z) else _EMPTY
+        return _pair(_const(m, 1.0, z, exact=True), _const(m, 0.0, z, exact=True))
+    if k < 0 and br._v == 0.0 and bi._v == 0.0:
+        raise DomainError(f"0 ** {k} is not defined (a complex quantity of nominal value 0 to a negative power)")
+    n = abs(k)
+    r, p = None, (br, bi)
+    while True:
+        if n & 1:
+            r = p if r is None else _mul_parts(*r, *p)
+        n >>= 1
+        if not n:
+            break
+        p = _mul_parts(*p, *p)
+    if k < 0:
+        r = _divide(m, 1.0, 0.0, *r)
+    return _pair(_part(m, r[0]), _part(m, r[1]))
+
+
+def _pow(pa, pb, a, b):
+    if isinstance(b, (ComplexQuantity, Quantity)):
+        raise UnsupportedOperationError("a power whose exponent is a quantity (exp(H log F)) is not supported for "
+                                        "complex quantities in this version")
+    if not isinstance(a, (ComplexQuantity, Quantity)):
+        raise UnsupportedOperationError("a power of a number to a complex quantity (exp(F log c)) is not supported in "
+                                        "this version")
+    k = _integer_exponent(b)
+    if k is None:
+        raise UnsupportedOperationError("a power of a complex quantity to a non-integer exponent (exp(c log F)) is not "
+                                        "supported in this version; integer powers are")
+    if k is False:
+        return NotImplemented
+    m = _model(pa, pb)
+    if k == 1 and pa[1] is not None:
+        return a
+    return _power(m, (pa[0], pa[1]), k)
+
+
+def arith(op: str, a, b):
+    """a op b for scalar operands, one of them complex (a complex quantity or a complex number) and one a quantity.
+    ``NotImplemented`` for an operand that is not ours; an array is refused by name."""
+    pa, pb = _operand(a), _operand(b)
+    if pa is None or pb is None:
+        if _is_array(a) or _is_array(b):
+            raise _array_refusal()
+        return NotImplemented
+    if op == "pow":
+        return _pow(pa, pb, a, b)
+    m = _model(pa, pb)
+    ar, ai, _ = pa
+    br, bi, _ = pb
+    if op == "add":
+        re = ar + br
+        im = bi if ai is None else (ai if bi is None else ai + bi)
+    elif op == "sub":
+        re = ar - br
+        im = _neg(bi) if ai is None else (ai if bi is None else ai - bi)
+    elif op == "mul":
+        re, im = _mul_parts(ar, ai, br, bi)
+    elif bi is None:                                       # by a real: part by part (the real engine's division)
+        re, im = ar / br, ai / br
+    else:
+        re, im = _divide(m, ar, ai, br, bi)
+    return _pair(_part(m, re), _part(m, im))
+
+
+def abs2(f):
+    """The squared modulus U² + V² (U·U + V·V by the real engine): a real quantity, smooth everywhere, also at 0,
+    where its bias is G.
+    A real quantity x gives x·x; a number, its squared modulus; a real array, its elementwise square."""
+    from ._array import QuantityArray
+
+    if isinstance(f, ComplexQuantity):
+        return _prod(f._u, f._u) + _prod(f._v, f._v)
+    if isinstance(f, (Quantity, QuantityArray)):
+        return _prod(f, f) if isinstance(f, Quantity) else f * f
+    if _is_number(f):
+        x = float(f)
+        return x * x
+    if isinstance(f, (complex, np.complexfloating)):
+        c = complex(f)
+        return c.real * c.real + c.imag * c.imag
+    if isinstance(f, np.ndarray) and f.dtype.kind in "biufc" and f.dtype != object:
+        return f.real * f.real + f.imag * f.imag if f.dtype.kind == "c" else f * f
+    raise InputError("abs2 expects a quantity, a complex quantity, a number or an array of numbers")
+
+
+# --- equality --------------------------------------------------------------------------------------------------------
+def _same_part(p, q) -> bool:
+    pq, qq = isinstance(p, Quantity), isinstance(q, Quantity)
+    if pq and qq:
+        return _same(p, q)
+    if not pq and not qq:
+        return _isfinite(p) and p == q
+    x, c = (p, q) if pq else (q, p)
+    return _isfinite(c) and x._v == c and not x._s and not x._a
+
+
+def equal(a, b):
+    """a == b, one of them complex: the propagated data (value, sharp, bias) of each part, compared case by case,
+    without subtraction; False between two models; a real operand has an exact zero imaginary part."""
+    pa, pb = _operand(a), _operand(b)
+    if pa is None or pb is None:
+        return NotImplemented
+    if pa[2] is not None and pb[2] is not None and pa[2] is not pb[2]:
+        return False
+    return _same_part(pa[0], pb[0]) and _same_part(0.0 if pa[1] is None else pa[1], 0.0 if pb[1] is None else pb[1])
+
+
+# --- NumPy functions -------------------------------------------------------------------------------------------------
+_UFUNC_ARITH = {np.add: "add", np.subtract: "sub", np.multiply: "mul", np.true_divide: "div", np.power: "pow"}
+_UFUNC_ORDER = (np.less, np.less_equal, np.greater, np.greater_equal)
+
+
+def apply_ufunc_scalar(ufunc, operands):
+    """A NumPy function of scalar operands, one of them complex: the arithmetic, the conjugate, the modulus, ==, !=."""
+    name = ufunc.__name__
+    if ufunc in _UFUNC_ARITH:
+        r = arith(_UFUNC_ARITH[ufunc], *operands)
+    elif ufunc in (np.equal, np.not_equal):
+        r = equal(*operands)
+        if r is not NotImplemented and ufunc is np.not_equal:
+            r = not r
+    elif ufunc in _UFUNC_ORDER:
+        raise UnsupportedOperationError("an order comparison is not supported for complex quantities")
+    elif len(operands) == 1 and isinstance(operands[0], ComplexQuantity):
+        F = operands[0]
+        if ufunc is np.negative:
+            return -F
+        if ufunc is np.positive:
+            return F
+        if ufunc is np.conjugate:
+            return F.conjugate()
+        if ufunc is np.absolute:
+            return abs(F)
+        if ufunc is np.square:
+            return F ** 2
+        if ufunc is np.reciprocal:
+            return 1.0 / F
+        r = None
+    else:
+        r = None
+    if r is None or r is NotImplemented:
+        raise UnsupportedOperationError(f"the NumPy function {name} is not supported for complex quantities in this "
+                                        "version")
+    return r
+
+
+# --- summary ---------------------------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class ComplexErrorSummary:
+    """The error of a complex quantity at a given scale s = ε² (a record, not a computation).
+
+    ``hermitian_variance`` = s·G, ``pseudo_variance`` = s·P, with ``pseudo_modulus`` = abs(s·P) ≤ s·G and ``pseudo_phase``
+    = arg P in (−π, π] (0 for P = 0); ``bias`` = s·A and ``corrected_value`` = F + s·A (``None`` at order 1);
+    ``real`` and ``imag`` are the summaries of the two parts (:class:`ErrorSummary`), at the same scale;
+    ``assumed_zero_bias`` lists the groups on which the quantity depends and whose bias was assumed to be zero.
+    """
+
+    value: complex
+    scale: float
+    order: int
+    hermitian_variance: float
+    pseudo_variance: complex
+    pseudo_modulus: float
+    pseudo_phase: float
+    bias: complex | None
+    corrected_value: complex | None
+    real: ErrorSummary
+    imag: ErrorSummary
+    assumed_zero_bias: tuple
+
+    def __str__(self) -> str:
+        text = (f"{self.value!r}: hermitian variance {self.hermitian_variance!r}, pseudo-variance "
+                f"{self.pseudo_variance!r} (modulus {self.pseudo_modulus!r}, phase {self.pseudo_phase!r})")
+        if self.scale != 1.0:
+            text += f" (scale {self.scale!r})"
+        if self.bias is not None:
+            text += f" [bias {self.bias!r}, corrected value {self.corrected_value!r}]"
+        if self.assumed_zero_bias:
+            text += f" (bias assumed zero for: {', '.join(self.assumed_zero_bias)})"
+        return text
+
+
+def _scaled_form(parts, s: float) -> float:
+    """s·Σ w·<da, db>: s times the reading (one more rounding), or, where the reading or the product leaves the range,
+    the exact sum of the rounded products times s, rounded once."""
+    try:
+        r = _form(parts)
+        v = s * r
+        if _isfinite(v) and (r == 0.0 or abs(v) >= 2.0 ** -1022):
+            return v
+    except NonFiniteError:
+        pass
+    exact = []
+    for w, da, db in parts:
+        x, y = (da, db) if len(da) <= len(db) else (db, da)
+        for k, c in x.items():
+            if k in y:
+                mm, e = _ext.xmul(_ext.xf(c), _ext.xf(y[k]))
+                if mm:
+                    n, e2 = _ext._int53(mm, e)
+                    exact.append((w * n, e2))
+    if not exact or s == 0.0:
+        return 0.0 * s
+    ns, es = _ext._int53(*math.frexp(s))
+    lo = min(e for _, e in exact)
+    r = _ext.xval(_ext.xdiv(sum(n << (e - lo) for n, e in exact) * ns, 1, lo + es))
+    if not _isfinite(r):
+        raise NonFiniteError(f"summary at scale {s!r} overflows")
+    return r
+
+
+def _summary(F: ComplexQuantity, scale) -> ComplexErrorSummary:
+    s = _finite_real(scale, "scale")
+    if s < 0:
+        raise InputError("scale must be non-negative")
+    re, im = F._u.summary(scale=s), F._v.summary(scale=s)
+    u, v = F._u._s, F._v._s
+    g = _scaled_form([(1, u, u), (1, v, v)], s)
+    p = complex(_scaled_form([(1, u, u), (-1, v, v)], s) + 0.0, _scaled_form([(2, u, v)], s) + 0.0)
+    mod = math.hypot(p.real, p.imag)
+    if not _isfinite(mod):
+        raise NonFiniteError(f"summary at scale {s!r} overflows")
+    phase = math.atan2(p.imag, p.real)
+    m = F._u._m
+    if re.bias is None:
+        return ComplexErrorSummary(F.value, s, 1, g, p, mod, phase, None, None, re, im, ())
+    names = m._grp_names
+    groups = tuple(names[k] for k in sorted(F._u._z | F._v._z))
+    return ComplexErrorSummary(F.value, s, 2, g, p, mod, phase, complex(re.bias, im.bias),
+                               complex(re.corrected_value, im.corrected_value), re, im, groups)
 
 
 # ======================================================================================================================

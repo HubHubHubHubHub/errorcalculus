@@ -26,6 +26,7 @@ from ._core import (
     _beyond_floats,
     _check_integer_exponents,
     _has_unchecked_exponent_sequence,
+    _is_complex_quantity,
     _is_number,
     _isfinite,
     _new,
@@ -1161,6 +1162,11 @@ def _scalar_operand(o, cert: bool = False, equality: bool = False):
     return None
 
 
+def _complex_scalar(o) -> bool:
+    return (isinstance(o, (complex, np.complexfloating)) or _is_complex_quantity(o)
+            or (isinstance(o, np.ndarray) and o.ndim == 0 and o.dtype.kind == "c"))
+
+
 def apply_ufunc(ufunc, operands):
     """Apply a supported ufunc to operands among quantities, quantity arrays, ndarray and numbers."""
     if ufunc is np.matmul:
@@ -1177,6 +1183,14 @@ def apply_ufunc(ufunc, operands):
         if marked and isinstance(scal[0], Quantity):   # an exponent that is not an integer, whose float is one
             return _pow_number(scal[0], scal[1], operands[1])
         return _apply_scalar(ufunc, scal)
+    # scalar operands, one of them complex (a complex number, a 0-d complex array, a complex quantity): the complex
+    # arithmetic (reached only when the real scalar path above does not apply; an order comparison keeps the refusal
+    # of the real path, below)
+    cx = [s is None and _complex_scalar(o) for o, s in zip(operands, scal)]
+    if any(cx) and ufunc not in _CMP and all(c or s is not None for c, s in zip(cx, scal)):
+        from ._complex import apply_ufunc_scalar
+
+        return apply_ufunc_scalar(ufunc, operands)
     if ufunc in (np.equal, np.not_equal):
         return _equal(ufunc, *operands)
     m = _model_of(operands)

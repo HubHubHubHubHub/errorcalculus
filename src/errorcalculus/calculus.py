@@ -19,7 +19,9 @@ from ._core import (
     gamma_via_bias,
 )
 from ._complex import (
+    ComplexErrorSummary,
     ComplexQuantity,
+    abs2,
     complex_quantity,
     hermitian_covariance,
     hermitian_gamma,
@@ -84,11 +86,11 @@ from .operators import BiasOperator
 __all__ = [
     # classes
     "Model", "Quantity", "QuantityArray", "ErrorSummary", "BiasOperator", "Comparison", "MethodResult",
-    "ComplexQuantity",
+    "ComplexQuantity", "ComplexErrorSummary",
     # readings and tools
     "gamma", "gamma_via_bias", "covariance_matrix", "correlation_matrix", "contributions", "sensitivities", "array",
     # complex quantities: construction and readings
-    "complex_quantity", "hermitian_gamma", "pseudo_gamma", "hermitian_covariance", "pseudo_covariance",
+    "complex_quantity", "hermitian_gamma", "pseudo_gamma", "hermitian_covariance", "pseudo_covariance", "abs2",
     # elementary functions (23)
     "exp", "expm1", "log", "log1p", "log2", "log10", "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
     "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "hypot", "erf", "erfc",

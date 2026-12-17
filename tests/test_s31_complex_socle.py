@@ -217,10 +217,8 @@ def test_has_complex_recognises_complex_quantities():
     nested[0] = F
     assert has_complex(F) and has_complex([[F]]) and has_complex((1.0, [F])) and has_complex(nested)
     assert not has_complex(x) and not has_complex([x, 1.0])
-    with pytest.raises(ec.UnsupportedOperationError, match="complex_input"):
-        x + F                                                        # until the arithmetic of complex quantities
-    for op in (lambda: F * 2, lambda: 2 - F, lambda: F / x, lambda: -F, lambda: abs(F), lambda: F ** 2,
-               lambda: F.conjugate(), lambda: ec.wrap(lambda t: t)(F), lambda: ec.wrap(lambda a, b: a)(x, F)):
+    assert type(x + F).__name__ == "ComplexQuantity"                  # the arithmetic of complex quantities (S32)
+    for op in (lambda: ec.wrap(lambda t: t)(F), lambda: ec.wrap(lambda a, b: a)(x, F), lambda: x < F, lambda: F @ F):
         with pytest.raises(ec.UnsupportedOperationError):
             op()
 
