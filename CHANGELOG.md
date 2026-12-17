@@ -34,8 +34,9 @@ right one or to a named refusal.
 - `compare_methods(..., methods=["taylor2"])` and `taylor2_variance` with input biases: the variance was a sum of three
   terms that could cancel (a variance 0 instead of 0.5, or slightly negative); it is now a sum of squares. Without input
   biases the floats are those of 0.3.2.
-- `Model.correlated` with a covariance near the largest float: the symmetrisation overflowed and every error was lost
-  (Γ = 0, with two `RuntimeWarning` of NumPy). Elsewhere the floats are those of 0.3.2 (G9).
+- `Model.correlated` with a covariance near the largest float: the symmetrisation overflowed, and every error was lost
+  (Γ = 0, with two `RuntimeWarning` of NumPy) or the covariance was refused (`NonFiniteError`). Elsewhere the floats
+  are those of 0.3.2 (G9).
 
 ### Documentation
 
