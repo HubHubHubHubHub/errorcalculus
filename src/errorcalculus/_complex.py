@@ -64,6 +64,14 @@ def _refused(what: str):
     return method
 
 
+def _refused_arithmetic(what: str):
+    def method(self, *args, **kwargs):
+        raise UnsupportedOperationError(f"{what}: the arithmetic of complex quantities is not supported in this version "
+                                        "(compute with .real and .imag, two real quantities)")
+    method.__name__ = what
+    return method
+
+
 # ======================================================================================================================
 # Sums of products, exactly rounded (one rounding of the exact sum of the rounded products)
 # ======================================================================================================================
@@ -246,6 +254,17 @@ class ComplexQuantity:
     __complex__ = _refused("complex()")
     __round__ = _refused("round()")
     __array__ = _refused("conversion to a NumPy array")
+
+    __add__ = __radd__ = _refused_arithmetic("+")
+    __sub__ = __rsub__ = _refused_arithmetic("-")
+    __mul__ = __rmul__ = _refused_arithmetic("*")
+    __truediv__ = __rtruediv__ = _refused_arithmetic("/")
+    __pow__ = __rpow__ = _refused_arithmetic("**")
+    __matmul__ = __rmatmul__ = _refused_arithmetic("@")
+    __neg__ = _refused_arithmetic("-")
+    __pos__ = _refused_arithmetic("+")
+    __abs__ = _refused_arithmetic("abs()")
+    conjugate = _refused_arithmetic("conjugate()")
 
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
         raise UnsupportedOperationError(f"the NumPy function {ufunc.__name__} is not supported for complex "

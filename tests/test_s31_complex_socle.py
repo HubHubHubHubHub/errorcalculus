@@ -218,6 +218,10 @@ def test_has_complex_recognises_complex_quantities():
     assert not has_complex(x) and not has_complex([x, 1.0])
     with pytest.raises(ec.UnsupportedOperationError, match="complex_input"):
         x + F                                                        # until the arithmetic of complex quantities
+    for op in (lambda: F * 2, lambda: 2 - F, lambda: F / x, lambda: -F, lambda: abs(F), lambda: F ** 2,
+               lambda: F.conjugate(), lambda: ec.wrap(lambda t: t)(F), lambda: ec.wrap(lambda a, b: a)(x, F)):
+        with pytest.raises(ec.UnsupportedOperationError):
+            op()
 
 
 # --- Model.complex_input -----------------------------------------------------------------------------------------------

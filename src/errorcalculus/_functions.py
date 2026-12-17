@@ -20,6 +20,7 @@ from ._core import (
     _EMPTY,
     _form_dot,
     _finite_real,
+    _is_complex_quantity,
     _is_number,
     _new,
 )
@@ -273,6 +274,9 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         return g
 
     def wrapped(*args):
+        if any(_is_complex_quantity(a) for a in args):
+            raise UnsupportedOperationError("a wrapped function takes real quantities: complex quantities are not "
+                                            "supported by wrap in this version (pass .real and .imag)")
         if any(isinstance(a, QuantityArray) for a in args):
             raise UnsupportedOperationError("a wrapped function takes scalar quantities (unpack the array)")
         qs = [a for a in args if isinstance(a, Quantity)]
