@@ -266,7 +266,7 @@ def test_large_arguments_with_an_error_on_both_parts(name, y):
     # the cross term of φ″ (|φ″| ≥ 2^1023) stays finite (it gave inf·0 = NaN in the bias): tour 1, B1
     m = ec.Model(order=2)
     p, q = m.input(0.0, std=1e-160), m.input(0.0, std=1e-160)
-    x = 709.1 if name == "exp" else 710.4              # |φ″| above 2^1023 in the real (y = 1.5) or imaginary part
+    x = 709.1 if name == "exp" else 710.4    # |φ″| above 2^1023 in its real (y = 0.1) or imaginary (y = 1.5) part
     H = getattr(ec, name)(ec.complex_quantity(x + p, y + q))
     ref = getattr(mp, name)(mp.mpc(x, y))
     assert max(abs(ref.real), abs(ref.imag)) > 2.0 ** 1023
@@ -277,6 +277,39 @@ def test_large_arguments_with_an_error_on_both_parts(name, y):
     with pytest.raises(ec.NonFiniteError, match="Γ"):    # a Γ beyond the floats is refused as such
         u, v = m.input(0.0, std=1e-3), m.input(0.0, std=1e-3)
         getattr(ec, name)(ec.complex_quantity(x + u, y + v)).hermitian_gamma
+
+
+def _bias_oracle(name, z, gu, gv, guv):
+    """A′ = ½φ″P (no input bias), P = Γ[U] − Γ[V] + 2iΓ[U, V], with mpmath."""
+    w = mp.mpc(z.real, z.imag)
+    f2 = {"exp": mp.exp, "sinh": mp.sinh, "cosh": mp.cosh}[name](w)
+    return complex(f2 * mp.mpc(gu - gv, 2 * guv) / 2)
+
+
+@pytest.mark.parametrize("name", ["exp", "sinh", "cosh"])
+def test_large_curvature_with_correlated_parts(name):
+    # tour 2: a cross term Γ[U, V] beyond 2^1023 (B1) and a partial sum of the curvature beyond the floats (B2); the
+    # halves are summed, the bias is the float of ½φ″P
+    m = ec.Model(order=2)
+    s = 1.3e154 if name == "exp" else 1e154      # the bias itself a float (|A| up to 1.4e308)
+    x = m.input(0.0, std=s)
+    H = getattr(ec, name)(ec.complex_quantity(x - 1.0, x + 0.5))
+    ref = _bias_oracle(name, complex(-1.0, 0.5), s * s, s * s, s * s)
+    assert abs(complex(H.bias) - ref) <= 4e-16 * abs(ref)
+    m = ec.Model(order=2)
+    x = m.input(0.0, std=1.0)
+    z = complex(709.5 if name == "exp" else 710.2, 0.7)
+    H = getattr(ec, name)(ec.complex_quantity(z.real + x, z.imag + 0.5 * x))
+    ref = _bias_oracle(name, z, 1.0, 0.25, 0.5)
+    assert abs(complex(H.bias) - ref) <= 4e-16 * abs(ref)
+    # correlated parts at a moderate point: the same A as the plain formula
+    m = ec.Model(order=2)
+    x, q = m.input(0.0, std=0.3, bias=0.01), m.input(0.0, std=0.2)
+    H = getattr(ec, name)(ec.complex_quantity(0.4 + x, -0.3 + 0.7 * x + q))
+    w = mp.mpc(0.4, -0.3)
+    f1 = {"exp": mp.exp, "sinh": mp.cosh, "cosh": mp.sinh}[name](w)
+    ref = complex(f1 * mp.mpc(0.01, 0.007)) + _bias_oracle(name, complex(0.4, -0.3), 0.09, 0.49 * 0.09 + 0.04, 0.063)
+    assert abs(complex(H.bias) - ref) <= 4e-16 * abs(ref)
 
 
 @pytest.mark.parametrize("name", ["sin", "cos"])

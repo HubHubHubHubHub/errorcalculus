@@ -65,9 +65,11 @@ first; `exp` stays finite beyond e^709 where the result is finite; `tanh` and `t
 w = e^(−2sz) and s the sign of Re z, for large arguments, and refuse a pole (`DomainError`) when the nominal value lies within one ulp of
 it. On the real axis (an imaginary part that is a constant 0, a number or a constant quantity), the real part is the
 real engine's function of U, and the imaginary part a constant zero of the sign of the limit φ(u ± i0); the one
-exception is a pole of `tan`, refused also on the real axis (the real `tan` computes at the float of π/2). As in the
-real engine, a derivative φ′ or φ″ beyond the largest float raises `NonFiniteError`, even where the final reading
-would be in the range (sqrt near 1e-208, where φ″ ≈ z^(−3/2) overflows).
+exception is a pole of `tan`: a real part within one ulp of (k + ½)π is refused also on the real axis, where the
+real `tan` computes (at the float of π/2 and at the floats next to it). As in the real engine, a derivative φ′, or
+at order 2 φ″, beyond the largest float raises `NonFiniteError`, even where the final reading would be in the range
+(sqrt near 1e-208 at order 2, where φ″ ≈ z^(−3/2) overflows). The bias is ½ Re(φ″P) and ½ Im(φ″P) for the two parts
+(plus φ′A), with Γ[U] − Γ[V] formed first, so that it is refused only where it is itself beyond the floats.
 `angle(F)` is atan2(V, U) of the real engine, a real quantity in (−π, π]. Powers that are not integers are
 exp(· log ·): `F ** c` (c a constant, real or complex), `F ** H` (H a real or complex quantity, with its term in
 dH·log F even where H has an integer value), `c ** H` (a number to a quantity, one of them complex; log c is the

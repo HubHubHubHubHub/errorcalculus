@@ -1203,9 +1203,21 @@ def _unary(x: Quantity, f, f1, f2) -> Quantity:
     return _new(m, f, s, a, x._z, beta, kappa, d=x._d)
 
 
+def _half_curvature(m: Model, x: Quantity, y: Quantity, fxx: float, fxy: float) -> float:
+    """½fxx·(Γ[x] − Γ[y]) + fxy·Γ[x, y] = ½ Re(φ″P) for a part of a holomorphic φ (fyy = −fxx): the difference
+    Γ[x] − Γ[y] is formed first and no term is doubled, so that nothing overflows before the bias does
+    (``_binary`` with ``wide``)."""
+    d = (_form_sq(m, x._s) if x._s else 0.0) - (_form_sq(m, y._s) if y._s else 0.0)
+    h = 0.5 * fxx * d if fxx and d else 0.0
+    if fxy and x._s and y._s:
+        h += fxy * _form_dot(m, x._s, y._s)
+    return h
+
+
 def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy, *, wide: bool = False) -> Quantity:
-    """f(x, y) for two quantities of the same model. ``wide`` (the complex functions only): the cross term doubles the
-    form, not fxy, which stays finite up to |fxy| = the largest float (same bits wherever 2·fxy is finite)."""
+    """f(x, y) for two quantities of the same model. ``wide`` (a part of a holomorphic function, fyy = −fxx, from
+    ``_complex._holomorphic`` only): the half curvature is ½fxx·(Γ[x] − Γ[y]) + fxy·Γ[x, y] (``_half_curvature``);
+    the real engine's path (``wide`` false) is unchanged."""
     m = x._m
     if y._m is not m:
         raise ModelMismatchError("these quantities belong to two different models")
@@ -1221,14 +1233,17 @@ def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy, *, wide: bool = 
         a += fx * x._a
     if y._a:
         a += fy * y._a
-    curv = 0.0
-    if fxx and x._s:
-        curv += fxx * _form_sq(m, x._s)
-    if fxy and x._s and y._s:
-        curv += fxy * (2.0 * _form_dot(m, x._s, y._s)) if wide else 2.0 * fxy * _form_dot(m, x._s, y._s)
-    if fyy and y._s:
-        curv += fyy * _form_sq(m, y._s)
-    a += 0.5 * curv
+    if wide:
+        a += _half_curvature(m, x, y, fxx, fxy)
+    else:
+        curv = 0.0
+        if fxx and x._s:
+            curv += fxx * _form_sq(m, x._s)
+        if fxy and x._s and y._s:
+            curv += 2.0 * fxy * _form_dot(m, x._s, y._s)
+        if fyy and y._s:
+            curv += fyy * _form_sq(m, y._s)
+        a += 0.5 * curv
     beta = kappa = None
     if m._bb:
         beta = _comb(fx, x._beta, fy, y._beta)
