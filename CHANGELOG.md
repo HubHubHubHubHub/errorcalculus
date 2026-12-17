@@ -3,7 +3,7 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
-## 0.3.2 — unreleased
+## 0.3.2 — 2026-12-17
 
 Complex numbers are refused by name on every real path, and an energy by sampling warns of a heavy tail that is not
 at one finite end. No result on real data changes: values, sharps, biases, standard errors, statuses and counts of
