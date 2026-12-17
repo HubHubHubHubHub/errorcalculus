@@ -266,9 +266,11 @@ def test_complex_and_none_operands_refused():
     m = ec.Model(order=2)
     x = m.input(1.0, std=0.1)
     qa = m.input_array([1.0, 2.0], std=0.1)
+    assert type(x * np.complex128(1 + 2j)).__name__ == "ComplexQuantity"      # S32: a complex quantity
     for bad in (np.complex128(1 + 2j), np.array([1 + 2j, 3.0])):
-        with pytest.raises((ec.UnsupportedOperationError, TypeError)):
-            x * bad
+        if np.ndim(bad):
+            with pytest.raises((ec.UnsupportedOperationError, TypeError)):
+                x * bad
         with pytest.raises((ec.UnsupportedOperationError, TypeError)):
             qa * bad
     with pytest.raises(TypeError):
