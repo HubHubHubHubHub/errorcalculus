@@ -26,6 +26,7 @@ from ._core import (
     _is_number,
     _isfinite,
     _new,
+    _null_jet_error,
     _tie,
     contributions,
 )
@@ -116,7 +117,7 @@ class QuantityArray:
     :class:`UnsupportedOperationError` (never a silent conversion to float).
     """
 
-    __slots__ = ("_m", "_v", "_S", "_sup", "_A", "_Z", "_zg", "_B", "_bg", "_K", "_objs")
+    __slots__ = ("_m", "_v", "_S", "_sup", "_A", "_Z", "_zg", "_B", "_bg", "_K", "_objs", "_D")
     __hash__ = None
     __array_priority__ = 1000
 
@@ -135,11 +136,14 @@ class QuantityArray:
             if isinstance(v, np.ndarray) and v.dtype != object:
                 v = _ro(v)
             object.__setattr__(self, k, v)
+        if len(state) < len(QuantityArray.__slots__):  # a state of 0.3.2 or earlier: the sharp decides
+            object.__setattr__(self, "_D", None)
 
     # --- construction -------------------------------------------------------------------------------------------
     @staticmethod
-    def _make(m: Model, v, S, sup, A, Z, zg, B, bg, K, objs=None, check=True, exact=False) -> QuantityArray:
+    def _make(m: Model, v, S, sup, A, Z, zg, B, bg, K, objs=None, check=True, exact=False, D=None) -> QuantityArray:
         # certified mode: only the callers that pass exact=True (see _core._new) may create an array
+        # D: the elements that depend on a source of error (see _core._new); None: the sharp decides (_dep_mask)
         if m._cert and not exact:
             raise UncertifiedError(_UNCERTIFIED)
         v = np.asarray(v, dtype=float)
@@ -158,6 +162,7 @@ class QuantityArray:
         st(qa, "_bg", _ro(np.asarray(bg, dtype=np.intp)))
         st(qa, "_K", None if K is None else _ro(K))
         st(qa, "_objs", objs)
+        st(qa, "_D", None if D is None else _ro(np.array(np.broadcast_to(np.asarray(D, dtype=bool), v.shape))))
         return qa
 
     @staticmethod
@@ -186,6 +191,7 @@ class QuantityArray:
         Z = np.zeros((N, len(zg)), dtype=bool)
         order2 = model._order == 2
         A = np.zeros(N) if order2 else None
+        D = np.zeros(N, dtype=bool)
         bb = model._bb
         if bb:
             bg = np.array(sorted(set().union(*[q._beta.keys() for q in qs])), dtype=np.intp)
@@ -199,6 +205,7 @@ class QuantityArray:
                 v[i] = _num(model, q)
                 continue
             v[i] = q._v
+            D[i] = q._d
             for k, c in q._s.items():
                 S[i, col[k]] = c
             for g in q._z:
@@ -219,7 +226,7 @@ class QuantityArray:
             model, v.reshape(shape), S.reshape(shape + (len(sup),)), sup,
             None if A is None else A.reshape(shape), Z.reshape(shape + (len(zg),)), zg,
             None if B is None else B.reshape(shape + (len(bg),)), bg,
-            None if K is None else K.reshape(shape + (len(sup),)), objs=keep, exact=True)
+            None if K is None else K.reshape(shape + (len(sup),)), objs=keep, exact=True, D=D.reshape(shape))
 
     # --- readings -----------------------------------------------------------------------------------------------
     @property
@@ -311,7 +318,8 @@ class QuantityArray:
             K = self._K.reshape(n, -1)[i]
             beta = {int(self._bg[j]): float(B[j]) for j in np.flatnonzero(B)}
             kappa = {int(sup[j]): float(K[j]) for j in np.flatnonzero(K)}
-        return _new(self._m, float(self._v.ravel()[i]), s, a, z, beta, kappa, exact=True)
+        d = None if self._D is None else bool(self._D.ravel()[i])
+        return _new(self._m, float(self._v.ravel()[i]), s, a, z, beta, kappa, exact=True, d=d)
 
     def _gather(self, pos: np.ndarray):
         """Array (or quantity, for a 0-d pos) of the flat elements at positions pos."""
@@ -326,7 +334,7 @@ class QuantityArray:
             objs.setflags(write=False)
         return QuantityArray._make(self._m, self._v.ravel()[pos], take(self._S), self._sup, take(self._A),
                                    take(self._Z), self._zg, take(self._B), self._bg, take(self._K), objs=objs,
-                                   check=False, exact=True)
+                                   check=False, exact=True, D=take(self._D))
 
     def _positions(self) -> np.ndarray:
         return np.arange(self.size).reshape(self.shape)
@@ -399,7 +407,7 @@ class QuantityArray:
         red = lambda C: None if C is None else C.sum(axis=ax)  # noqa: E731
         v = self._v.sum(axis=ax)
         res = QuantityArray._make(self._m, v, red(self._S), self._sup, red(self._A), self._Z.any(axis=ax), self._zg,
-                                  red(self._B), self._bg, red(self._K))
+                                  red(self._B), self._bg, red(self._K), D=_dep_mask(self).any(axis=ax))
         return res._element(0) if res.ndim == 0 else res
 
     def mean(self, axis=None):
@@ -414,7 +422,7 @@ class QuantityArray:
         red = lambda C: None if C is None else C.sum(axis=ax) / count  # noqa: E731
         v = self._v.sum(axis=ax) / count
         res = QuantityArray._make(self._m, v, red(self._S), self._sup, red(self._A), self._Z.any(axis=ax), self._zg,
-                                  red(self._B), self._bg, red(self._K))
+                                  red(self._B), self._bg, red(self._K), D=_dep_mask(self).any(axis=ax))
         return res._element(0) if res.ndim == 0 else res
 
     # --- operators ----------------------------------------------------------------------------------------------
@@ -535,7 +543,10 @@ def _as_qa(o, m: Model) -> QuantityArray:
         _no_complex(o, "an operand of a quantity", UnsupportedOperationError)
         return QuantityArray._from_quantities(o, m)
     if isinstance(o, (list, tuple)) and _contains_quantity(o):
-        return array(o)
+        res = array(o)
+        if m is not None and res._m is not m:  # R3: never merge the sources of two models
+            raise ModelMismatchError("these quantities belong to two different models")
+        return res
     if o is None or isinstance(o, (str, bytes)):
         raise UnsupportedOperationError(f"unsupported operand of type {type(o).__name__}")
     _no_complex(o, "an operand of a quantity", UnsupportedOperationError)
@@ -593,6 +604,19 @@ def _errorless_mask(x: QuantityArray) -> np.ndarray:
     return ~np.any(x._S != 0.0, axis=-1)
 
 
+def _dep_mask(x: QuantityArray) -> np.ndarray:
+    """The elements that depend on a source of error (``_core._new``): the stored mask, else a non-empty sharp."""
+    return np.any(x._S != 0.0, axis=-1) if x._D is None else x._D
+
+
+def _check_null_jet(name: str, where, *xs: QuantityArray, cut: str = "") -> None:
+    """NonDifferentiableError where the function is not smooth and an errorless element is not a constant (R1)."""
+    for x in xs:
+        dm = _dep_mask(x)
+        if np.any(np.broadcast_to(where, np.broadcast_shapes(np.shape(where), dm.shape)) & dm):
+            raise _null_jet_error(name, cut)
+
+
 def _check_bias_at(name: str, where, *xs: QuantityArray) -> None:
     """NonFiniteError if an operand carries a bias where the function is not C² (scalar `_singular_exact`)."""
     for x in xs:
@@ -630,9 +654,12 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
         Sx = np.broadcast_to(x._S, shape + (k,))
         Sy = None
         S = _m0(fx[..., None], Sx)
+    D = np.broadcast_to(_dep_mask(x), shape)
+    if y is not None:
+        D = D | np.broadcast_to(_dep_mask(y), shape)
     if m._order == 1:
         Zs = np.zeros(shape + (0,), dtype=bool)
-        return QuantityArray._make(m, f, S, sup, None, Zs, _EMPTY_IDX, None, _EMPTY_IDX, None, exact=exact)
+        return QuantityArray._make(m, f, S, sup, None, Zs, _EMPTY_IDX, None, _EMPTY_IDX, None, exact=exact, D=D)
     Ax = np.broadcast_to(x._A, shape)
     A = _m0(fx, Ax)
     if two:
@@ -680,7 +707,7 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
                 curvK = (curvK + 2.0 * _m0(fxy[..., None], Sx * Sy, (Sx != 0.0) & (Sy != 0.0))
                          + _m0(fyy[..., None], Sy * Sy, Sy != 0.0))
             K = K + 0.5 * curvK
-    return QuantityArray._make(m, f, S, sup, A, np.ascontiguousarray(Z), zg, B, bg, K, exact=exact)
+    return QuantityArray._make(m, f, S, sup, A, np.ascontiguousarray(Z), zg, B, bg, K, exact=exact, D=D)
 
 
 # ======================================================================================================================
@@ -742,7 +769,8 @@ def _cert_engine(kind: str, x: QuantityArray, y: QuantityArray | None = None, k:
         out = _certified.log(px, order2, bb)
     v, S, A, B, K = out
     Z, zg = _cert_zstruct(m, xs, shape)
-    return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg if bb else _EMPTY_IDX, K, exact=True)
+    return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg if bb else _EMPTY_IDX, K, exact=True,
+                               D=_dep_union(xs, shape))
 
 
 def _cert_pow(x: QuantityArray, p: np.ndarray, singular=None) -> QuantityArray:
@@ -780,7 +808,8 @@ def _cert_pow(x: QuantityArray, p: np.ndarray, singular=None) -> QuantityArray:
                 o[idx] = r
     v, S, A, B, K = (None if o is None else o.reshape(shape + o.shape[1:]) for o in out)
     Z, zg = _cert_zstruct(m, [x], shape)
-    return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg if bb else _EMPTY_IDX, K, exact=True)
+    D = np.broadcast_to(_dep_mask(x), shape)       # as in the default mode (x ** 0 of an array depends on x)
+    return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg if bb else _EMPTY_IDX, K, exact=True, D=D)
 
 
 _EXACT_POW_BITS = 4096           # an element whose exact x^|k| would be longer takes the bounds of e^(k ln|x|)
@@ -885,7 +914,8 @@ def _cert_apply(points: list, xs: list, shape: tuple) -> QuantityArray:
         B = B.reshape(shape + (len(bg),))
         K = K.reshape(shape + (len(sup),))
     Z, zg = _cert_zstruct(m, xs, shape)
-    return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg if bb else _EMPTY_IDX, K, exact=True)
+    return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg if bb else _EMPTY_IDX, K, exact=True,
+                               D=_dep_union(xs, shape))
 
 
 def _cert_unary(name: str, x: QuantityArray) -> QuantityArray:
@@ -904,6 +934,7 @@ def _cert_unary(name: str, x: QuantityArray) -> QuantityArray:
         if np.any(nd & ~_errorless_mask(x)):
             raise NonDifferentiableError(f"{name} is not twice differentiable (or has an infinite derivative) "
                                          "at an element that carries an error")
+        _check_null_jet(name, nd, x)
         _check_bias_at(name, nd, x)
     pts = [_certmath.point(name, t, z) for t, z in zip(v.ravel().tolist(), nd.ravel().tolist())]
     return _cert_apply(pts, [x], v.shape)
@@ -915,7 +946,8 @@ def _cert_reduce(x: QuantityArray, ax: tuple, count: int | None):
     _cert_check(x._m)
     parts = (x._v, x._S, x._A, x._B, x._K)
     v, S, A, B, K = _certified.reduce(parts, ax, count)
-    return QuantityArray._make(x._m, v, S, x._sup, A, x._Z.any(axis=ax), x._zg, B, x._bg, K, exact=True)
+    return QuantityArray._make(x._m, v, S, x._sup, A, x._Z.any(axis=ax), x._zg, B, x._bg, K, exact=True,
+                               D=_dep_mask(x).any(axis=ax))
 
 
 def _unary_array(name: str, x: QuantityArray) -> QuantityArray:
@@ -936,6 +968,7 @@ def _unary_array(name: str, x: QuantityArray) -> QuantityArray:
             if np.any(nd & ~_errorless_mask(x)):
                 raise NonDifferentiableError(f"{name} is not twice differentiable (or has an infinite derivative) "
                                              "at an element that carries an error")
+            _check_null_jet(name, nd, x)
             _check_bias_at(name, nd, x)
             with np.errstate(all="ignore"):
                 f = np.where(nd, _rules.VALUE[name](v), f)
@@ -956,6 +989,9 @@ def _binary_fn_array(name: str, x: QuantityArray, y: QuantityArray) -> QuantityA
         singular = origin & ~(ex & ey)
     if np.any(singular):
         raise NonDifferentiableError(f"{name} is not differentiable at an element where the arguments carry an error")
+    _check_null_jet(name, origin, x, y)
+    if name == "atan2":
+        _check_null_jet(name, (xv == 0.0) & (yv < 0.0), x, cut=" (on the cut, where atan2 is discontinuous)")
     _check_bias_at(name, origin, x, y)
     if name == "atan2":
         _check_bias_at(name, (xv == 0.0) & (yv < 0.0), x)
@@ -1000,6 +1036,7 @@ def _pow_array(xo, yo, m: Model) -> QuantityArray:
                                          "and an element carries an error there")
         if np.any(nondiff & ~zero_ok):
             raise DomainError("0 ** p is not defined for p < 0")
+        _check_null_jet("pow", nondiff, x)
         _check_bias_at("pow", nondiff, x)
         if m._cert:
             return _cert_pow(x, pv, nondiff)
@@ -1211,11 +1248,20 @@ def _equal(ufunc, a, b):
         if ma is not None and mb is not None and ma is not mb:
             raise _Unequal
         qa_, qb_ = _as_qa(a, m), _as_qa(b, m)  # None, complex, strings: never equal
+        # element by element, without arithmetic (R2: a difference that overflows elsewhere in the array no longer
+        # makes every element unequal): equal values, equal sharps on the union of the supports, equal biases; the
+        # same answer as "the difference is an exact zero" wherever that difference is finite (x − y = 0 ⇔ x = y)
         try:
-            d = _as_qa(apply_ufunc(np.subtract, (a, b)), m)
-            eq = (d._v == 0.0) & _exact_mask(d)
-        except NonFiniteError:  # the difference overflows: certainly not an exact zero (equal values subtract to 0)
-            eq = np.zeros(np.broadcast_shapes(qa_._v.shape, qb_._v.shape), dtype=bool)
+            shape = np.broadcast_shapes(qa_._v.shape, qb_._v.shape)
+        except ValueError:
+            raise InputError(f"operands of shapes {qa_._v.shape} and {qb_._v.shape} cannot be broadcast together")
+        sup = _union(qa_._sup, qb_._sup)
+        eq = np.broadcast_to(qa_._v, shape) == np.broadcast_to(qb_._v, shape)
+        Sa = np.broadcast_to(_expand(qa_._S, qa_._sup, sup), shape + (len(sup),))
+        Sb = np.broadcast_to(_expand(qb_._S, qb_._sup, sup), shape + (len(sup),))
+        eq = eq & np.all(Sa == Sb, axis=-1)
+        if m._order == 2:
+            eq = eq & (np.broadcast_to(qa_._A, shape) == np.broadcast_to(qb_._A, shape))
     except (_Unequal, UnsupportedOperationError):
         shape = np.broadcast_shapes(np.shape(_shape_probe(a)), np.shape(_shape_probe(b)))
         eq = np.zeros(shape, dtype=bool)
@@ -1302,7 +1348,8 @@ def _cert_matmul(xa: QuantityArray, yb: QuantityArray, sup: np.ndarray) -> Quant
         Z = za[:, None, :] | zb[None, :, :]
     else:
         zg, Z = _EMPTY_IDX, np.zeros(v.shape + (0,), dtype=bool)
-    return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg if bb else _EMPTY_IDX, K, exact=True)
+    return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg if bb else _EMPTY_IDX, K, exact=True,
+                               D=_dep_matmul(xa, yb))
 
 
 def _matmul_float(m: Model, xa: QuantityArray, yb: QuantityArray, sup: np.ndarray) -> QuantityArray:
@@ -1331,7 +1378,19 @@ def _matmul_float(m: Model, xa: QuantityArray, yb: QuantityArray, sup: np.ndarra
             Kb = _expand(yb._K, yb._sup, sup)
             K = (np.einsum("imk,mp->ipk", Ka, bv) + np.einsum("im,mpk->ipk", av, Kb)
                  + np.einsum("imk,mpk->ipk", Sa, Sb))
-    return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg, K)
+    return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg, K, D=_dep_matmul(xa, yb))
+
+
+def _dep_matmul(xa: QuantityArray, yb: QuantityArray) -> np.ndarray:
+    """(ab)_ij depends on a source when an element of the row i of a or of the column j of b does."""
+    return _dep_mask(xa).any(axis=1)[:, None] | _dep_mask(yb).any(axis=0)[None, :]
+
+
+def _dep_union(xs: list, shape: tuple) -> np.ndarray:
+    D = np.zeros(shape, dtype=bool)
+    for q in xs:
+        D = D | np.broadcast_to(_dep_mask(q), shape)
+    return D
 
 
 def elementwise_gamma(f, g=None):
@@ -1434,7 +1493,8 @@ def _combine(arrays, how: str, axis: int):
         K = op([_expand(q._K, q._sup, sup) for q in qs], axis=ax)
     else:
         bg = _EMPTY_IDX
-    return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg, K, check=False, exact=True)
+    D = op([_dep_mask(q) for q in qs], axis=ax)
+    return QuantityArray._make(m, v, S, sup, A, Z, zg, B, bg, K, exact=True, D=D)  # a number given inf: refused (R3)
 
 
 def _np_stack(arrays, axis=0, out=None, **kwargs):

@@ -501,13 +501,15 @@ def _taylor2(func, inp: _Inputs, s: float) -> MethodResult:
     g = gD[:k]                                                          # Lᵀ ∇F
     Mk = M[:k, :k]                                                      # Lᵀ H L
     with np.errstate(all="ignore"):
-        gamma = _fsum(g * g)
         gb = gD[k] if with_b else 0.0                                   # ∇F · b
         a = gb + 0.5 * _fsum(np.diag(Mk))
         w = M[:k, k] if with_b else np.zeros(k)                         # Lᵀ H b
         beta = M[k, k] if with_b else 0.0                               # bᵀ H b
-        s3 = s * s * s                                                  # (not s ** 3: OverflowError on floats)
-        variance = (s * gamma + s * s * (0.5 * _fsum(Mk * Mk) + 2.0 * _fsum(g * w)) + s3 * _fsum(w * w))
+        # the variance as a sum of squares (R5): the part linear in z is √s (g + s w), the quadratic part ½ s zᵀ Mk z,
+        # so variance = s ‖g + s w‖² + ½ s² ‖Mk‖²_F, which loses no term to a cancellation between s Γ, 2 s² gᵀw and
+        # s³ wᵀw; with b = 0 (w = 0) the same floats as s Γ + ½ s² ‖Mk‖²_F, bit for bit
+        u = g + s * w if with_b else g
+        variance = s * _fsum(u * u) + s * s * (0.5 * _fsum(Mk * Mk))
         bias = s * a + 0.5 * s * s * beta
     notes = list(inp.notes())
     notes.append("mean and variance of the quadratic Taylor polynomial under normal inputs (as soerp and R propagate "

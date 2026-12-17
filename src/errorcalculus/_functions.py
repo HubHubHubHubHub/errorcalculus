@@ -123,8 +123,9 @@ def _rule_n(m: Model, args: list, f: float, g: np.ndarray, H: np.ndarray | None)
             for k, c in q._s.items():
                 s[k] = s.get(k, 0.0) + gi * c
     s = {k: c for k, c in s.items() if c}
+    d = any(q._d for _, q in qs)
     if m._order == 1:
-        return _new(m, f, s, None, _EMPTY, None, None)
+        return _new(m, f, s, None, _EMPTY, None, None, d=d)
     terms = [float(g[i]) * q._a for i, q in qs if q._a and g[i]]
     for i, qi in qs:
         for j, qj in qs:
@@ -150,7 +151,7 @@ def _rule_n(m: Model, args: list, f: float, g: np.ndarray, H: np.ndarray | None)
                     kappa = _add_curvature(kappa, qi._s, qj._s, 0.0, 0.25 * hij, 0.0)
         beta = {k: c for k, c in beta.items() if c}
         kappa = {k: c for k, c in kappa.items() if c}
-    return _new(m, f, s, a, z, beta, kappa)
+    return _new(m, f, s, a, z, beta, kappa, d=d)
 
 
 def _relative_gap(D1: np.ndarray, D2: np.ndarray) -> float:

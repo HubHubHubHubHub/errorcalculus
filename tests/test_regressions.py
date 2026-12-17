@@ -161,23 +161,25 @@ def test_g17_readings_overflow_is_nonfinite_error():
             ec.contributions(x * x * x, kind="bias")
 
 
-# --- G7, G17: refusals identical at both orders (empty sharp is the criterion; a lone bias gives NonFiniteError) ----
+# --- G7, G17: refusals identical at both orders (an empty sharp that depends on a source is refused; a lone bias of a
+# constant gives NonFiniteError) -----------------------------------------------------------------------------------------
 @pytest.mark.parametrize("op", [abs, ec.sqrt, lambda w: w ** 0.5, lambda w: ec.hypot(w, 0.0),
                                 lambda w: ec.atan2(w, 0.0)])
 def test_g17_refusal_same_at_both_orders(op):
-    """The domain rule depends on the sharp only, identical at both orders: no NonDifferentiableError at either
-    order for an operand without sharp. At order 2 the bias 0.01 of w cannot be carried through the singular point:
-    NonFiniteError, a failure of A (which order 1 does not compute), not a domain refusal."""
+    """Identical at both orders. w = (x − 1)² at x = 1 has an empty sharp but depends on x: it is refused by
+    NonDifferentiableError at both orders (0.3.3, R1; up to 0.3.2 order 1 returned a value without error, wrong for
+    the square root: √w = |x − 1| has Γ = 0.01, and order 2 refused it through its bias by NonFiniteError). A
+    constant (an input with std=0) passes at both orders, with the same value."""
     m1, m2 = ec.Model(order=1), ec.Model(order=2)
     w1 = (lambda x: x ** 2 - 2 * x + 1)(m1.input(1.0, std=0.1))
     w2 = (lambda x: x ** 2 - 2 * x + 1)(m2.input(1.0, std=0.1))
     assert not w1.sharp and not w2.sharp and w2.bias == pytest.approx(0.01)
-    assert op(w1).sharp == {}
-    with pytest.raises(ec.NonFiniteError):
-        op(w2)
-    # the same operand without bias passes at order 2, with the value of order 1
-    z2 = m2.input(0.0, std=0.0)
-    assert op(z2).value == op(w1).value
+    for w in (w1, w2):
+        with pytest.raises(ec.NonDifferentiableError, match="depends on a source of error"):
+            op(w)
+    z1, z2 = m1.input(0.0, std=0.0), m2.input(0.0, std=0.0)
+    assert op(z1).sharp == {} and op(z2).sharp == {} and op(z2).bias == 0.0
+    assert op(z2).value == op(z1).value
 
 
 def test_g17_lone_bias_at_singular_point():

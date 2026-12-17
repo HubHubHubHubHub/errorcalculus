@@ -211,10 +211,27 @@ def pow_qq(x, y):
 
 
 def atan2(y, x):
-    """atan2(y, x): the first argument is y (NumPy and math order)."""
-    ir = 1.0 / np.hypot(x, y)
+    """atan2(y, x): the first argument is y (NumPy and math order).
+
+    Where the radius √(x² + y²) overflows although x and y are finite, x and y are first scaled by the same power of
+    two (R4: the derivatives no longer vanish there); elsewhere the formulas are those of 0.3.2, bit for bit."""
+    r = np.hypot(x, y)
+    ir = 1.0 / r
     c, s = x * ir, y * ir                # cos and sin of the angle
     ir2 = ir * ir
+    # floats only: the rule also runs on the bounded terms of _ties, which keep their own rule of overflow
+    if isinstance(r, (float, np.floating, np.ndarray)) and np.any(np.isinf(r)):
+        over = np.isinf(r)
+        xa, ya = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+        e = np.frexp(np.maximum(np.abs(xa), np.abs(ya)))[1]
+        e = np.where(over, e, 0)
+        xs, ys = np.ldexp(xa, -e), np.ldexp(ya, -e)
+        rs = np.hypot(xs, ys)                        # in [1/2, √2] where the radius overflows
+        irs = 1.0 / rs
+        c = np.where(over, xs * irs, c)
+        s = np.where(over, ys * irs, s)
+        ir = np.where(over, np.ldexp(irs, -e), ir)   # 1/r = 2^-e / rs, exactly scaled (may be subnormal)
+        ir2 = np.where(over, np.ldexp(irs * irs, -2 * e), ir2)
     f = np.arctan2(y, x)
     return f, c * ir, -s * ir, -2.0 * c * s * ir2, (s * s - c * c) * ir2, 2.0 * c * s * ir2
 

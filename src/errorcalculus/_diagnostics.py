@@ -636,8 +636,9 @@ class _Function:
         x = tuple(float(t) for t in X[:, np.flatnonzero(~ok)[0]])  # 0·∞ in the chain rule: the engine says why, or
         try:                                                          # the first order does not tell √(x²) from √(x⁴)
             _s()._grad(self.f, x, "the function")
-        except DomainError:
-            raise
+        except DomainError as e:
+            if not getattr(e, "_null_jet", False):     # a null jet (√(x⁴) at 0): our message, with its advice
+                raise
         except Warning:
             raise
         except Exception:  # noqa: BLE001 — the engine cannot run this function (maximum…): our message

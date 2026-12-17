@@ -504,7 +504,11 @@ class Model:
         scale = np.max(np.abs(C)) if C.size else 0.0
         if np.max(np.abs(C - C.T), initial=0.0) > 1e-12 * scale:
             raise CovarianceError("the covariance matrix is not symmetric (tolerance 1e-12 relative)")
-        C = 0.5 * (C + C.T)
+        with np.errstate(over="ignore"):
+            twice = C + C.T
+        # halves added where the sum overflows (R6: a variance near the largest float kept its error); elsewhere the
+        # floats of 0.3.2, bit for bit (both forms round the same exact value)
+        C = np.where(np.isfinite(twice), 0.5 * twice, 0.5 * C + 0.5 * C.T)
         L = _factorize(C)
         bs, declared = self._bias_arg(bias, n)
         gname = self._new_name("c") if group is None else _check_name(group)
@@ -665,10 +669,15 @@ def _num(m: Model, o) -> float:
     return f
 
 
-def _new(m: Model, v, s: dict, a, z: frozenset, beta, kappa, exact: bool = False) -> Quantity:
+def _new(m: Model, v, s: dict, a, z: frozenset, beta, kappa, exact: bool = False, d=None) -> Quantity:
     """Create a quantity, after checking that everything is finite (never return nan or inf silently). In the
     certified mode, only the callers that pass ``exact=True`` (operations whose every output is the floating-point
-    number nearest to the exact value of their rule, and structural operations) may create one."""
+    number nearest to the exact value of their rule, and structural operations) may create one.
+
+    ``d``: the quantity depends on a source of error (an operand of the operation did), even if its sharp is empty
+    (x³ at 0, x − x); ``None``: the sharp decides (a caller that does not follow the dependency). A quantity with an
+    empty sharp that does not depend on a source is a constant; one that does is refused where a function is not
+    smooth (R1, G17)."""
     if m._cert and not exact:
         raise UncertifiedError(_UNCERTIFIED)
     v = float(v)
@@ -697,6 +706,7 @@ def _new(m: Model, v, s: dict, a, z: frozenset, beta, kappa, exact: bool = False
     _set(q, "_beta", beta)
     _set(q, "_kappa", kappa)
     _set(q, "_inp", False)
+    _set(q, "_d", bool(s) or bool(d))
     return q
 
 
@@ -726,14 +736,33 @@ def _errorless(x) -> bool:
 def _singular_exact(name: str, m: Model, value, z: frozenset, *operands) -> Quantity:
     """Exact result at a point where the function is not C², for operands with an empty sharp.
 
-    At order 2, an operand with an empty sharp but a non-zero bias (a purely systematic error) cannot be
-    propagated there (infinite or undefined derivative): NonFiniteError. The refusal concerns A only, so the domain
-    refusals stay identical at both orders.
+    An operand with an empty sharp that depends on a source of error (x³ or x − x at 0) is refused at both orders
+    (NonDifferentiableError, R1): its error beyond the first order is not known. At order 2, a constant with a
+    non-zero bias (a purely systematic error) cannot be propagated there (infinite or undefined derivative):
+    NonFiniteError. That refusal concerns A only, so the domain refusals stay identical at both orders.
     """
+    if any(isinstance(o, Quantity) and o._d for o in operands):
+        raise _null_jet_error(name)
     if any(isinstance(o, Quantity) and o._a for o in operands):
         raise NonFiniteError(f"{name}: the bias of the argument cannot be propagated at this point (the derivative "
                              "is infinite or undefined there)")
     return _const(m, value, z)
+
+
+def _null_jet_message(name: str) -> str:
+    """The refusal of an argument with an empty sharp that is not a constant, at a point where the function is not
+    smooth (R1), at both orders."""
+    return (f"{name}: the argument has no error at the first order (an empty sharp) but depends on a source of "
+            "error (x**3 or x - x at 0, for instance), at a point where the function is not smooth; the error it "
+            "carries beyond the first order cannot be propagated there (sqrt(x**4) = x**2 has a bias, sqrt(x**2) = |x| "
+            "a variance) and is not known to vanish; pass a number for a constant")
+
+
+def _null_jet_error(name: str, where: str = "") -> NonDifferentiableError:
+    """The NonDifferentiableError of R1, marked ``_null_jet`` (layer 3 then gives its own advice)."""
+    e = NonDifferentiableError(_null_jet_message(name) + where)
+    e._null_jet = True
+    return e
 
 
 def _zunion(x: Quantity, y: Quantity) -> frozenset:
@@ -750,7 +779,7 @@ def _unary(x: Quantity, f, f1, f2) -> Quantity:
     f1 = float(f1)
     s = _scale(f1, x._s)
     if m._order == 1:
-        return _new(m, f, s, None, _EMPTY, None, None)
+        return _new(m, f, s, None, _EMPTY, None, None, d=x._d)
     f2 = float(f2)
     a = f1 * x._a if x._a else 0.0
     if f2 and x._s:
@@ -761,7 +790,7 @@ def _unary(x: Quantity, f, f1, f2) -> Quantity:
         kappa = _scale(f1, x._kappa)
         if f2 and x._s:
             kappa = _add_curvature(kappa, x._s, None, 0.5 * f2, 0.0, 0.0)
-    return _new(m, f, s, a, x._z, beta, kappa)
+    return _new(m, f, s, a, x._z, beta, kappa, d=x._d)
 
 
 def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy) -> Quantity:
@@ -772,8 +801,9 @@ def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy) -> Quantity:
     fx = float(fx)
     fy = float(fy)
     s = _comb(fx, x._s, fy, y._s)
+    d = x._d or y._d
     if m._order == 1:
-        return _new(m, f, s, None, _EMPTY, None, None)
+        return _new(m, f, s, None, _EMPTY, None, None, d=d)
     fxx, fxy, fyy = float(fxx), float(fxy), float(fyy)
     a = 0.0
     if x._a:
@@ -794,7 +824,7 @@ def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy) -> Quantity:
         kappa = _comb(fx, x._kappa, fy, y._kappa)
         if (fxx and x._s) or (fxy and x._s and y._s) or (fyy and y._s):
             kappa = _add_curvature(kappa, x._s, y._s, 0.5 * fxx, 0.5 * fxy, 0.5 * fyy)
-    return _new(m, f, s, a, _zunion(x, y), beta, kappa)
+    return _new(m, f, s, a, _zunion(x, y), beta, kappa, d=d)
 
 
 def _linear(x: Quantity, y: Quantity, sign: float) -> Quantity:
@@ -803,33 +833,35 @@ def _linear(x: Quantity, y: Quantity, sign: float) -> Quantity:
     if y._m is not m:
         raise ModelMismatchError("these quantities belong to two different models")
     s = _comb(1.0, x._s, sign, y._s)
+    d = x._d or y._d
     if m._order == 1:
-        return _new(m, x._v + sign * y._v, s, None, _EMPTY, None, None, exact=True)
+        return _new(m, x._v + sign * y._v, s, None, _EMPTY, None, None, exact=True, d=d)
     beta = kappa = None
     if m._bb:
         beta = _comb(1.0, x._beta, sign, y._beta)
         kappa = _comb(1.0, x._kappa, sign, y._kappa)
     # every output is one sum of two floats (sign·y is exact): the float nearest to the exact sum (certified)
-    return _new(m, x._v + sign * y._v, s, x._a + sign * y._a, _zunion(x, y), beta, kappa, exact=True)
+    return _new(m, x._v + sign * y._v, s, x._a + sign * y._a, _zunion(x, y), beta, kappa, exact=True, d=d)
 
 
 def _shift(x: Quantity, c: float) -> Quantity:
     """x + c, c a number."""
-    return _new(x._m, x._v + c, x._s, x._a, x._z, x._beta, x._kappa, exact=True)
+    return _new(x._m, x._v + c, x._s, x._a, x._z, x._beta, x._kappa, exact=True, d=x._d)
 
 
 def _times(x: Quantity, c: float) -> Quantity:
     """c·x, c a number: exact, no curvature."""
     m = x._m
     s = _scale(c, x._s)
+    d = x._d and c != 0.0  # 0·x is the constant 0
     if m._order == 1:
-        return _new(m, c * x._v, s, None, _EMPTY, None, None, exact=True)
+        return _new(m, c * x._v, s, None, _EMPTY, None, None, exact=True, d=d)
     beta = kappa = None
     if m._bb:
         beta = _scale(c, x._beta)
         kappa = _scale(c, x._kappa)
     # every output is one product of two floats: the float nearest to the exact product (certified)
-    return _new(m, c * x._v, s, c * x._a if x._a else 0.0, x._z, beta, kappa, exact=True)
+    return _new(m, c * x._v, s, c * x._a if x._a else 0.0, x._z, beta, kappa, exact=True, d=d)
 
 
 def _apply_unary(name: str, x: Quantity) -> Quantity:
@@ -873,6 +905,8 @@ def _apply_binary(name: str, x, y) -> Quantity:
     if ex and ey and xv == 0.0 and yv == 0.0:
         z = _zunion(x, y) if (xq and yq) else q._z
         return _singular_exact(name, q._m, float(_rules.VALUE[name](xv, yv)), z, x, y)
+    if name == "atan2" and xv == 0.0 and yv < 0.0 and xq and x._d:
+        raise _null_jet_error("atan2", " (on the cut, where atan2 is discontinuous)")
     if name == "atan2" and xv == 0.0 and yv < 0.0 and xq and x._a:
         raise NonFiniteError("atan2: the bias of the ordinate cannot be propagated on the cut (the function is "
                              "discontinuous there)")
@@ -983,7 +1017,7 @@ class Quantity:
         Bouleau's sharp (2003, V.2.2).
     """
 
-    __slots__ = ("_m", "_v", "_s", "_a", "_z", "_beta", "_kappa", "_inp")
+    __slots__ = ("_m", "_v", "_s", "_a", "_z", "_beta", "_kappa", "_inp", "_d")
     __hash__ = None  # == is the exact-zero rule of uncertainties: not hashable
     __array_priority__ = 1000
 
@@ -998,11 +1032,13 @@ class Quantity:
         raise AttributeError("Quantity objects are immutable")
 
     def __getstate__(self):
-        return (self._m, self._v, self._s, self._a, self._z, self._beta, self._kappa, self._inp)
+        return (self._m, self._v, self._s, self._a, self._z, self._beta, self._kappa, self._inp, self._d)
 
     def __setstate__(self, state):
         for k, v in zip(Quantity.__slots__, state):
             _set(self, k, v)
+        if len(state) < len(Quantity.__slots__):  # a state of 0.3.2 or earlier: the sharp decides
+            _set(self, "_d", bool(self._s))
 
     # --- readings -----------------------------------------------------------------------------------------------
     @property
@@ -1328,12 +1364,12 @@ def _new_div_number(x: Quantity, c: float) -> Quantity:
     inv = 1.0 / c
     s = _scale(inv, x._s)
     if m._order == 1:
-        return _new(m, x._v / c, s, None, _EMPTY, None, None)
+        return _new(m, x._v / c, s, None, _EMPTY, None, None, d=x._d)
     beta = kappa = None
     if m._bb:
         beta = _scale(inv, x._beta)
         kappa = _scale(inv, x._kappa)
-    return _new(m, x._v / c, s, inv * x._a if x._a else 0.0, x._z, beta, kappa)
+    return _new(m, x._v / c, s, inv * x._a if x._a else 0.0, x._z, beta, kappa, d=x._d)
 
 
 # ======================================================================================================================

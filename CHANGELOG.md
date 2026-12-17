@@ -3,6 +3,47 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## 0.3.3 — unreleased
+
+Six silent defects of the real engine, present since 0.1 or 0.2: each returned a wrong number without an error.
+Results on ordinary data are those of 0.3.2, bit for bit; only the cases below change, each from a wrong number to the
+right one or to a named refusal.
+
+### Changed
+
+- **An argument with no error at the first order is no longer taken for a constant where a function is not smooth.**
+  `sqrt`, `abs`, `x ** p` (p not an integer), `hypot` and `atan2` at their singular points accepted a quantity whose
+  sharp is empty as an exact constant. A quantity can have an empty sharp and still carry an error beyond the first
+  order: `sqrt(x**4)` at x = 0 returned the bias 0, while x² has the bias 1; `hypot(x*x - y*y, 2*x*y)` at the origin
+  returned the bias 0 instead of 2; `atan2(x**3, -1)` returned π without an error, although the function jumps from π
+  to −π there; at order 1, `sqrt(x*x)` at 0 returned a standard deviation 0, while |x| has that of x. Such an argument,
+  one that depends on a source of error, is now refused by `NonDifferentiableError` at both orders (at order 2 it was
+  sometimes refused by `NonFiniteError` through its bias). Numbers, inputs with `std=0`, and quantities computed from
+  them only (`0 * x` of a quantity included) are constants and pass as before (G17). In layer 3, the advice of `FormEvaluation`
+  ("write it without this step") is unchanged.
+
+### Fixed
+
+- `==` and `!=` between arrays compare element by element: an element whose difference overflowed made every element
+  unequal (`ec.array([x, 1e308]) == ec.array([x, -1e308])` gave `[False, False]`).
+- An operand given as a list of quantities of another model (`a @ [y]`, `ec.gamma(a, [y])`, `np.stack([a, [y]])`)
+  merged the error sources of the two models (Γ = 4 instead of a refusal): it raises `ModelMismatchError`. A number
+  `inf` or `nan` given to `np.stack` or `np.concatenate` went into the array: it raises `NonFiniteError`.
+- `atan2(y, x)` where √(x² + y²) exceeds the largest float: its derivatives were 0 (Γ and the bias lost); x and y are
+  now scaled by a power of two there. Elsewhere the floats are those of 0.3.2.
+- `compare_methods(..., methods=["taylor2"])` and `taylor2_variance` with input biases: the variance was a sum of three
+  terms that could cancel (a variance 0 instead of 0.5, or slightly negative); it is now a sum of squares. Without input
+  biases the floats are those of 0.3.2.
+- `Model.correlated` with a covariance near the largest float: the symmetrisation overflowed and every error was lost
+  (Γ = 0, with two `RuntimeWarning` of NumPy). Elsewhere the floats are those of 0.3.2 (G9).
+
+### Documentation
+
+- G9: a direction of a covariance whose eigenvalue falls below the tolerance of the factorisation is removed, and a
+  later amplification makes the removal visible (a correlation of 1 − 10⁻¹⁵ gives Γ[10⁸(u − v)] = 0, not 9.99).
+- What is not guaranteed: the dependency on a source of error is followed through the operations of layer 1, not
+  through `linalg` nor inside layers 2 and 3.
+
 ## 0.3.2 — 2026-12-17
 
 Complex numbers are refused by name on every real path, and an energy by sampling warns of a heavy tail that is not
