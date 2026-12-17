@@ -520,8 +520,8 @@ def _with_value(m: Model, p, v: float) -> Quantity:
 
 
 def _inverse(m: Model, x, y):
-    """1/(x + iy) as two parts, for |x + iy| in [2^-301, 2^301] (the caller scales beyond): a holomorphic function of
-    the two parts, by the binary rule of the real engine (φ = 1/z, φ′ = −φ², φ″ = 2φ³, all in the range)."""
+    """1/(x + iy) as two parts, for |x + iy| in [1/2, √2) (the caller scales): a holomorphic function of the two
+    parts, by the binary rule of the real engine (φ = 1/z, φ′ = −φ², φ″ = 2φ³)."""
     w = _cdiv(1.0, 0.0, _value(x), _value(y))
     if not isinstance(x, Quantity) and not isinstance(y, Quantity):
         return w.real, w.imag
@@ -549,25 +549,34 @@ def _quot(p, q):
     return p / q
 
 
+def _keep_groups(m: Model, r, c):
+    """r as a part that keeps the groups of an assumed zero bias of the constant c (as ``_prod`` does)."""
+    if isinstance(c, Quantity) and c._z:
+        return _with_groups(_part(m, r), c)
+    return r
+
+
 def _divide(m: Model, ar, ai, br, bi):
-    """(ar + i ai)/(br + i bi). A divisor of constant imaginary part 0: part by part (the real engine's division).
-    Otherwise the value is the robust division of the nominal values (``_cdiv``), and the jets are F·(1/H) for
-    |H| in [2^-300, 2^300] (the real engine's products, at the scale of the quotient itself), and beyond
-    F·2^-b·(1/H′), H′ = H·2^-b of modulus in [1/2, √2) (powers of two): a term of a jet is then lost to an underflow
-    where it lies 2^-1074 below the leading term of its operand."""
+    """(ar + i ai)/(br + i bi). A divisor of constant imaginary part 0: part by part (the real engine's division; the
+    groups of an assumed zero bias of that 0 are kept). Otherwise the value is the robust division of the nominal
+    values (``_cdiv``), and the jets are (F·2^-b)·(1/H′), H′ = H·2^-b of modulus in [1/2, √2): one power of two for
+    both operands, so that F·2^-b lies at the scale of the quotient (halved once more, and doubled at the end, where
+    a part of F·2^-b would reach the largest float). Within an operand, a term of a jet that lies more than 2^-1074
+    below its leading term in the scaled frame is lost to an underflow."""
     fu, fv = _value(ar), (0.0 if ai is None else _value(ai))
     hx, hy = _value(br), _value(bi)
     if hx == 0.0 and hy == 0.0:
         raise DomainError("division by a complex number or quantity of nominal value 0")
     if _is_zero_const(bi):                          # Im(1/H) = -d/c² with d = ±0: a constant 0 of the sign of -d
-        return _quot(ar, br), (_prod(ar, math.copysign(0.0, -_value(bi))) if ai is None else _quot(ai, br))
+        re = _quot(ar, br)
+        im = _prod(ar, math.copysign(0.0, -_value(bi))) if ai is None else _quot(ai, br)
+        return _keep_groups(m, re, bi), _keep_groups(m, im, bi)
     q = _cdiv(fu, fv, hx, hy)
     b = math.frexp(max(abs(hx), abs(hy)))[1]
-    if -300 <= b <= 300:
-        b = 0
+    h = 1 if max(abs(fu), abs(fv)) >= math.ldexp(1.0, min(1023, 1022 + b)) else 0
     wr, wi = _inverse(m, _scale(br, -b), _scale(bi, -b))
-    re, im = _mul_parts(_scale(ar, -b), None if ai is None else _scale(ai, -b), wr, wi)
-    return _with_value(m, re, q.real), _with_value(m, im, q.imag)
+    re, im = _mul_parts(_scale(ar, -b - h), None if ai is None else _scale(ai, -b - h), wr, wi)
+    return _with_value(m, _scale(re, h), q.real), _with_value(m, _scale(im, h), q.imag)
 
 
 # --- powers ----------------------------------------------------------------------------------------------------------
@@ -588,10 +597,10 @@ def _integer_exponent(e):
 
 
 def _power(m: Model, base, k: int) -> ComplexQuantity:
-    """base ** k, k an integer: iterated squaring (products of the real engine); (1/base)^|k| for k < 0 (each
-    intermediate lies between 1/base and the result in magnitude: none leaves the range unless one of them does); the
-    constant 1 for k = 0 (also at 0); base itself for k = 1. A real base gives a real power (the real engine's), with
-    a +0 imaginary part."""
+    """base ** k, k an integer: iterated squaring (products of the real engine); for k < 0, the jets of (1/base)^|k|
+    (the values of its intermediates lie between 1/base and the result), and the value of Python's complex power
+    where it is finite and not zero; the constant 1 for k = 0 (also at 0); base itself for k = 1. A real base, or a
+    base of constant imaginary part 0, gives the real engine's power, with a constant 0 imaginary part."""
     br, bi = base
     if bi is None:
         return _pair(br ** k, _const(m, 0.0, _EMPTY))
@@ -600,6 +609,15 @@ def _power(m: Model, base, k: int) -> ComplexQuantity:
         return _pair(_const(m, 1.0, z, exact=True), _const(m, 0.0, z, exact=True))
     if k < 0 and br._v == 0.0 and bi._v == 0.0:
         raise DomainError(f"0 ** {k} is not defined (a complex quantity of nominal value 0 to a negative power)")
+    try:
+        z = complex(br._v, bi._v) ** k
+        if not (_isfinite(z.real) and _isfinite(z.imag)) or (z.real == 0.0 and z.imag == 0.0):
+            z = None
+    except (OverflowError, ZeroDivisionError):
+        z = None
+    if _is_zero_const(bi):                                 # the real axis: the real engine's power
+        im = _const(m, 0.0 if z is None else math.copysign(0.0, z.imag), _EMPTY)
+        return _pair(_keep_groups(m, br ** k, bi), _keep_groups(m, im, bi))
     n = abs(k)
     r, p = None, ((br, bi) if k > 0 else _divide(m, 1.0, 0.0, br, bi))
     while True:
@@ -609,6 +627,8 @@ def _power(m: Model, base, k: int) -> ComplexQuantity:
         if not n:
             break
         p = _mul_parts(*p, *p)
+    if k < 0 and z is not None:
+        r = (_with_value(m, r[0], z.real), _with_value(m, r[1], z.imag))
     return _pair(_part(m, r[0]), _part(m, r[1]))
 
 

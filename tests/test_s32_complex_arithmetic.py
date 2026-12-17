@@ -555,3 +555,50 @@ def test_a_real_over_a_divisor_of_constant_imaginary_part_zero():
         assert kind(q) == "ComplexQuantity" and q.real == x / (y if not isinstance(d, complex) else 2.0)
         z = (x * math.copysign(0.0, -dim)).value
         assert not q.imag._d and q.imag == 0 and math.copysign(1.0, q.value.imag) == math.copysign(1.0, z)
+
+
+# --- review of the corrections (tour 2) -------------------------------------------------------------------------------
+
+def test_division_keeps_the_jets_of_the_divisor():
+    """Tour 2, A1: the jets of the divisor (−F·S_H/H², curvature F·S_H²/H³) at |H| = 2^±300 and with a large F."""
+    m = ec.Model(order=2)
+    v = m.input(0.0, std=1e-170, name="v")
+    Q = 1e200 / ec.complex_quantity(1e80, v)
+    close((Q.hermitian_gamma, Q.imag.sharp["v"]), (1e-260, -1e-130), rtol=1e-14)
+    hr = m.input(2.0 ** -300, std=2.0 ** -600, name="hr")
+    close((ec.complex_quantity(hr, 2.0 ** -301) ** -1).bias, 6.283639635581093e-92 - 3.4560017995696004e-91j, rtol=1e-12)
+    m = ec.Model(order=2, bias_breakdown=True)
+    x = m.input(0.0, std=1.0, bias=1.0, name="x")
+    R = ec.complex_quantity(1e-74, 1e-188 * x) ** -1
+    close((R.real.bias, math.fsum(ec.contributions(R.real, kind="bias").values())), (-1e-154, -1e-154), rtol=1e-14)
+
+
+def test_division_near_the_largest_float():
+    """Tour 2, A2: a finite quotient near the largest float, the dividend scaled up by the divisor's power of two."""
+    m = ec.Model(order=2)
+    u = m.input(math.ldexp(1.2, 714), std=1.0, name="u")
+    h = complex(math.ldexp(1.99, -311), math.ldexp(1.99, -311))
+    Q = u / h
+    assert Q.value == u.value / h
+    close(Q.real.sharp["u"], (1 / h).real, rtol=1e-15)
+
+
+def test_a_constant_zero_divisor_part_keeps_its_groups():
+    """Tour 2, A3: the groups of an assumed zero bias carried by a constant 0 imaginary part of the divisor."""
+    m = ec.Model(order=2)
+    p, q = m.correlated([1.0, 2.0], std=[0.1, 0.1], corr=[[1, .5], [.5, 1]], group="g")
+    x = m.input(3.0, std=0.1, bias=0.0)
+    y = m.input(2.0, std=0.1, bias=0.0)
+    H = ec.complex_quantity(y, (p ** 0) * 0.0)
+    for r in (ec.complex_quantity(x, 1.0) / H, x / H, H ** -1, H ** -2, H ** 3, ec.complex_quantity(x, 1.0) * H):
+        assert r.summary().assumed_zero_bias == ("g",)
+
+
+def test_the_value_of_a_negative_power_is_pythons():
+    """Tour 2, B1: the value of F ** -k is Python's complex power (1/F^k), the real power on the real axis."""
+    m = ec.Model(order=2)
+    y = m.input(3.0, std=0.1, bias=0.0)
+    assert (ec.complex_quantity(y, 0.0) ** -33).real == y ** -33
+    F = ec.complex_quantity(m.input(3.0, std=0.1), 1.1)
+    for k in (-1, -2, -5, -17, -99):
+        assert (F ** k).value == complex(3.0, 1.1) ** k
