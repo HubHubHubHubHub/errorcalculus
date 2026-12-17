@@ -19,6 +19,7 @@ import math
 import numbers
 import sys
 from dataclasses import dataclass
+from fractions import Fraction
 
 import numpy as np
 
@@ -29,6 +30,7 @@ from ._core import (
     Model,
     Quantity,
     _apply_binary,
+    _apply_unary,
     _binary,
     _check_name,
     _const,
@@ -46,6 +48,7 @@ from .errors import (
     InputError,
     MissingBiasError,
     ModelMismatchError,
+    NonDifferentiableError,
     NonFiniteError,
     UncertifiedError,
     UnsupportedOperationError,
@@ -612,7 +615,7 @@ def _power(m: Model, base, k: int) -> ComplexQuantity:
         raise DomainError(f"0 ** {k} is not defined (a complex quantity of nominal value 0 to a negative power)")
     if _is_zero_const(bi):                                 # the real axis: the real engine's power
         sign = math.copysign(1.0, bi._v) * (1.0 if k > 0 else -1.0)
-        if br._v < 0 and (k - 1) % 2:
+        if math.copysign(1.0, br._v) < 0 and (k - 1) % 2:  # x = -0.0 included (x^(k-1) = -0.0 for k - 1 odd)
             sign = -sign                                   # the sign of x^(k-1)
         im = _const(m, math.copysign(0.0, sign), _EMPTY)
         return _pair(_keep_groups(m, br ** k, bi), _keep_groups(m, im, bi))
@@ -630,18 +633,15 @@ def _power(m: Model, base, k: int) -> ComplexQuantity:
 
 def _pow(pa, pb, a, b):
     m = _model(pa, pb)                                     # B15: certified first, then two models
-    if not isinstance(a, (ComplexQuantity, Quantity)):
-        raise UnsupportedOperationError("a power of a number to a quantity, one of them complex (exp(H log c)), is not "
-                                        "supported in this version")
-    if isinstance(b, (ComplexQuantity, Quantity)):
-        raise UnsupportedOperationError("a power whose exponent is a quantity (exp(H log F)) is not supported for "
-                                        "complex quantities in this version")
+    if not isinstance(a, (ComplexQuantity, Quantity)):     # c ** H = exp(H log c)
+        return _reflected_power(pa, b)
+    if isinstance(b, (ComplexQuantity, Quantity)):         # F ** H = exp(H log F), with its term in dH·log F
+        return _quantity_power(m, pa, b)
     k = _integer_exponent(b)
-    if k is None:
-        raise UnsupportedOperationError("a power of a complex quantity to a non-integer exponent (exp(c log F)) is not "
-                                        "supported in this version; integer powers are")
     if k is False:
         return NotImplemented
+    if k is None:                                          # F ** c, c constant, not an integer: exp(c log F)
+        return _constant_power(m, pa, complex(b[()] if isinstance(b, np.ndarray) else b))
     if k == 1 and pa[1] is not None:
         return a
     return _power(m, (pa[0], pa[1]), k)
@@ -676,6 +676,251 @@ def arith(op: str, a, b):
     else:
         re, im = _divide(m, ar, ai, br, bi)
     return _pair(_part(m, re), _part(m, im))
+
+
+# --- elementary functions --------------------------------------------------------------------------------------------
+# φ(F) for a holomorphic φ: each part by the real engine's rule of two arguments (``_holomorphic``, G64), from φ, φ′ and
+# φ″ at the nominal value, each computed by a stable formula (design § 2.3). On the real axis (an imaginary part that
+# is a constant 0, of either sign), the real engine's function of U and a constant zero imaginary part, of the sign
+# that the limit φ(u ± i0) takes (the rule of the division). log, sqrt, angle and the non-integer powers follow the
+# table of the cut (design § 3.4): at 0 and on the negative real axis.
+HOLOMORPHIC = ("exp", "log", "sqrt", "sin", "cos", "tan", "sinh", "cosh", "tanh")
+_PI200 = Fraction(5048344754617993871973410141242436836214643421488662971535368, 2 ** 200)   # π, to 200 bits
+_LN2 = math.log(2.0)
+
+
+def _near_pole(y: float, x: float) -> bool:
+    """Whether x + iy lies within one ulp of y of a pole i(k + ½)π of tanh (tan z = −i tanh(iz)): the nominal value
+    is then the pole, up to its own rounding. The distance |y − (k + ½)π| is computed with π to 200 bits; for
+    |y| ≥ 2^52 the floats no longer separate the poles and none is refused."""
+    if not 0.0 < abs(y) < 2.0 ** 52:
+        return False
+    yf = Fraction(y)
+    k0 = math.floor(y / math.pi - 0.5)
+    d = min((abs(yf - (2 * k + 1) * _PI200 / 2) for k in range(k0 - 1, k0 + 3)))
+    return math.hypot(x, float(d)) <= math.ulp(y)
+
+
+def _log_modulus(u: float, v: float) -> float:
+    """log|u + iv|: ½ log1p(u² + v² − 1) where u² + v² lies in [½, 2], the increment computed exactly and rounded once
+    (log(1 + 2⁻³⁰i) has the real part 4.34e-19, not 0); elsewhere log of the hypot of the parts scaled by a power of
+    two, plus that power times log 2 (no overflow, no underflow of the modulus)."""
+    big = max(abs(u), abs(v))
+    if 0.5 <= big <= 2.0:
+        r2 = u * u + v * v
+        if 0.5 <= r2 <= 2.0:
+            return 0.5 * math.log1p(float(Fraction(u) ** 2 + Fraction(v) ** 2 - 1))
+    e = math.frexp(big)[1]
+    return math.log(math.hypot(math.ldexp(u, -e), math.ldexp(v, -e))) + e * _LN2
+
+
+def _exp_value(z: complex) -> complex:
+    """e^x cos y + i e^x sin y; beyond |x| = 708, e^(x/2)·(e^(x/2) cos y): finite wherever the result is (exp(710 + iπ/4)
+    is finite although e^710 overflows). An OverflowError where it is not."""
+    x, y = z.real, z.imag
+    if abs(x) <= 708.0:
+        return cmath.exp(z)
+    h = math.exp(0.5 * x)
+    return complex((h * math.cos(y)) * h, (h * math.sin(y)) * h)
+
+
+def _tanh_d(z: complex):
+    """tanh z, sech² z, −2 tanh z sech² z without overflow: for |Re z| ≥ 1, sech² z = 4w/(1 + w)² with w = e^(−2sz),
+    s = sign(Re z), |w| ≤ e^-2 (it may underflow to 0); else 1/cosh² z. Not tanh′ = 1 − tanh², which cancels
+    (tanh(20) rounds to 1 within 2^-53)."""
+    t = cmath.tanh(z)
+    x = z.real
+    if abs(x) >= 1.0:
+        s = 1.0 if x > 0 else -1.0
+        w = cmath.exp(complex(-2.0 * s * x, -2.0 * s * z.imag))
+        q = 1.0 + w
+        f1 = 4.0 * w / (q * q)
+    else:
+        c = cmath.cosh(z)
+        ic = _cdiv(1.0, 0.0, c.real, c.imag)
+        f1 = ic * ic
+    return t, f1, -2.0 * t * f1
+
+
+def _derivs(name: str, z: complex):
+    """φ(z), φ′(z), φ″(z) for a holomorphic elementary function, at a point off its poles and cuts."""
+    if name == "exp":
+        f = _exp_value(z)
+        return f, f, f
+    if name == "log":
+        f = complex(_log_modulus(z.real, z.imag), math.atan2(z.imag, z.real))
+        w = _cdiv(1.0, 0.0, z.real, z.imag)
+        return f, w, -(w * w)
+    if name == "sqrt":
+        f = cmath.sqrt(z)                                  # the larger component first; the bank kept
+        w = _cdiv(0.5, 0.0, f.real, f.imag)                # 1/(2√z)
+        return f, w, -2.0 * (w * w * w)
+    if name == "sin":
+        f = cmath.sin(z)
+        return f, cmath.cos(z), -f
+    if name == "cos":
+        f = cmath.cos(z)
+        return f, -cmath.sin(z), -f
+    if name == "sinh":
+        f = cmath.sinh(z)
+        return f, cmath.cosh(z), f
+    if name == "cosh":
+        f = cmath.cosh(z)
+        return f, cmath.sinh(z), f
+    if name == "tanh":
+        return _tanh_d(z)
+    _, f1, _ = _tanh_d(complex(-z.imag, z.real))           # tan z = −i tanh(iz): tan′ z = sech²(iz)
+    f = cmath.tan(z)
+    return f, f1, 2.0 * f * f1
+
+
+def _slope_sign(name: str, u: float) -> float:
+    """The sign of φ′(u) for real u (the sign of Im φ(u ± i0) = φ′(u)·(±0)), a signed zero where φ′(u) is one."""
+    if name == "sin":
+        return math.cos(u)
+    if name == "cos":
+        return -math.sin(u)
+    if name == "cosh":
+        return u                                           # sinh u has the sign of u, ±0 included
+    return 1.0                                             # exp, sinh, tanh, tan, log and sqrt off 0
+
+
+def _cut(what: str, U: Quantity, V: Quantity):
+    """The table of the cut (design § 3.4) for log, sqrt, angle and the non-integer powers, at a point where V = ±0:
+    returns ``"zero"`` at 0 when both parts are constants (the caller decides: log(0) and angle(0) are refused,
+    sqrt(0) = 0), ``None`` where the computation goes on (off the cut; on the cut with a constant imaginary part, the
+    bank given by the sign of its zero), and raises otherwise."""
+    u, v = U._v, V._v
+    if v != 0.0:
+        return None
+    if u == 0.0:
+        if _is_const(U) and _is_const(V):
+            return "zero"
+        raise DomainError(f"{what} at 0: the complex quantity has the nominal value 0 and carries an error (or depends "
+                          "on a source of error) there, where the function is not differentiable")
+    if u > 0.0 or _is_const(V):
+        return None
+    if V._s:
+        raise NonDifferentiableError(f"{what}: the nominal value lies on the branch cut of log (the negative real axis) "
+                                     "and the imaginary part carries an error: the function is discontinuous there")
+    if V._a:
+        raise NonFiniteError(f"{what}: on the branch cut of log, the imaginary part has an empty sharp and a bias: its "
+                             "bias cannot be propagated (the function is discontinuous there)")
+    raise NonDifferentiableError(f"{what}: on the branch cut of log, the imaginary part has a null jet but is not a "
+                                 "constant (x**3 or x - x at 0, for instance): its constancy cannot be established, "
+                                 "and the side of the cut is not known; pass a number for a constant imaginary part")
+
+
+def _on_axis(m: Model, re, im, V: Quantity) -> ComplexQuantity:
+    """A result on the real axis: its parts keep the groups of an assumed zero bias of the constant V."""
+    return _pair(_keep_groups(m, _part(m, re), V), _keep_groups(m, _part(m, im), V))
+
+
+def _finite_derivs(name: str, z: complex, order: int):
+    try:
+        f, f1, f2 = _derivs(name, z)
+    except (OverflowError, ValueError):
+        f = None
+    if f is None or not all(_isfinite(c.real) and _isfinite(c.imag) for c in ((f, f1) if order == 1 else (f, f1, f2))):
+        raise NonFiniteError(f"{name}({z!r}): the value or a derivative is not finite (overflow)")
+    return f, f1, f2
+
+
+def function(name: str, F: ComplexQuantity) -> ComplexQuantity:
+    """φ(F) for φ in ``HOLOMORPHIC`` (``ec.exp``, ``np.exp``, ...)."""
+    U, V = F._u, F._v
+    m = U._m
+    u, v = U._v, V._v
+    if name in ("tan", "tanh"):
+        y, x = (u, -v) if name == "tan" else (v, u)
+        if _near_pole(y, x):
+            raise DomainError(f"{name}({complex(u, v)!r}): the nominal value is a pole of {name}, up to its rounding")
+    if name in ("log", "sqrt") and _cut(name, U, V) == "zero":
+        if name == "log":
+            raise DomainError("log(0) is not defined (a complex quantity of nominal value 0)")
+        return _on_axis(m, 0.0, math.copysign(0.0, v), V)    # sqrt(0) = 0, both parts constant
+    if _is_zero_const(V):                                  # the real axis: the real engine's function of U
+        if name == "log":
+            if u > 0.0:
+                return _on_axis(m, _apply_unary("log", U), math.copysign(0.0, v), V)
+            return _on_axis(m, _apply_unary("log", -U), math.copysign(math.pi, v), V)
+        if name == "sqrt":
+            if u > 0.0:
+                return _on_axis(m, _apply_unary("sqrt", U), math.copysign(0.0, v), V)
+            r = _apply_unary("sqrt", -U)
+            return _on_axis(m, 0.0, r if math.copysign(1.0, v) > 0 else -r, V)
+        return _on_axis(m, _apply_unary(name, U), math.copysign(1.0, _slope_sign(name, u)) * v, V)
+    f, f1, f2 = _finite_derivs(name, complex(u, v), m._order)
+    return _pair(*_holomorphic(U, V, f, f1, f2))
+
+
+def angle(f):
+    """arg F = atan2(V, U) in (−π, π], a real quantity, computed by the real engine (with its rules at the top of the
+    float range), after the table of the cut (design § 3.4): angle(0) is refused (:class:`DomainError`), as F = 0 with
+    an error; on the cut, a constant imaginary part gives ±π (its sign of zero), a part that carries an error is
+    refused. A real quantity x is x + 0i (0 for x > 0, π for x < 0, without error); a number or an array of numbers
+    gives ``np.angle``."""
+    from ._array import QuantityArray
+
+    if isinstance(f, Quantity):
+        f = _pair(f, _const(f._m, 0.0, _EMPTY))
+    if isinstance(f, ComplexQuantity):
+        U, V = f._u, f._v
+        if _cut("angle", U, V) == "zero":
+            raise DomainError("angle(0) is not defined (a complex quantity of nominal value 0)")
+        return _apply_binary("atan2", V, U)
+    if isinstance(f, QuantityArray) or (isinstance(f, np.ndarray) and f.dtype == object) or (
+            isinstance(f, (list, tuple)) and any(isinstance(o, (Quantity, ComplexQuantity, list, tuple)) for o in f)):
+        raise _array_refusal()
+    if _is_number(f) or isinstance(f, (complex, np.complexfloating, np.ndarray, list, tuple)):
+        return np.angle(f)
+    raise InputError("angle expects a complex quantity, a quantity, a number or an array of numbers")
+
+
+def _base(m: Model, pa) -> tuple:
+    """(U, V) of a base: a real quantity is U + 0i (+0: the upper side of the cut, as Python and NumPy)."""
+    return pa[0], (_const(m, 0.0, _EMPTY) if pa[1] is None else pa[1])
+
+
+def _constant_power(m: Model, pa, c: complex) -> ComplexQuantity:
+    """F ** c, c a constant that is not an integer: φ = exp(c log F), φ′ = cφ/F, φ″ = c(c − 1)φ/F², with the table of
+    the cut; 0 ** c is refused. On the positive real axis, with c real, the real engine's power U ** c."""
+    U, V = _base(m, pa)
+    if _cut("a non-integer power", U, V) == "zero":
+        raise DomainError(f"0 ** {c!r} is not defined for an exponent that is not an integer")
+    u, v = U._v, V._v
+    if _is_zero_const(V) and u > 0.0 and c.imag == 0.0:
+        return _on_axis(m, U ** c.real, math.copysign(1.0, c.real) * v, V)
+    try:
+        f = _exp_value(c * complex(_log_modulus(u, v), math.atan2(v, u)))
+        q = _cdiv(f.real, f.imag, u, v)                    # φ/F
+        f1 = c * q
+        f2 = c * (c - 1.0) * _cdiv(q.real, q.imag, u, v)
+    except (OverflowError, ValueError):
+        f = f1 = f2 = complex(math.inf, 0.0)
+    if not all(_isfinite(w.real) and _isfinite(w.imag) for w in ((f, f1) if m._order == 1 else (f, f1, f2))):
+        raise NonFiniteError(f"F ** {c!r} at F = {complex(u, v)!r}: the value or a derivative is not finite (overflow)")
+    return _pair(*_holomorphic(U, V, f, f1, f2))
+
+
+def _quantity_power(m: Model, pa, h) -> ComplexQuantity:
+    """F ** H = exp(H log F), H a quantity (real or complex): its term in dH·log F is kept, even where H has an integer
+    value; log F follows the table of the cut."""
+    U, V = _base(m, pa)
+    if _cut("a power with a quantity exponent", U, V) == "zero":
+        raise DomainError("0 ** H is not defined for an exponent that carries an error")
+    return function("exp", arith("mul", h, function("log", _pair(U, V))))
+
+
+def _reflected_power(pa, h) -> ComplexQuantity:
+    """c ** H = exp(H log c), c a number (real or complex), H a quantity, one of them complex: log c is the principal
+    logarithm (a negative real c lies on the upper side of the cut, as in Python); 0 ** H is refused."""
+    cr, ci = pa[0], (0.0 if pa[1] is None else pa[1])
+    if not (_isfinite(cr) and _isfinite(ci)):
+        raise NonFiniteError(f"the base is not finite ({complex(cr, ci)!r})")
+    if cr == 0.0 and ci == 0.0:
+        raise DomainError("0 ** H is not defined for an exponent that carries an error")
+    return function("exp", arith("mul", h, complex(_log_modulus(cr, ci), math.atan2(ci, cr))))
 
 
 def abs2(f):
@@ -724,6 +969,8 @@ def equal(a, b):
 # --- NumPy functions -------------------------------------------------------------------------------------------------
 _UFUNC_ARITH = {np.add: "add", np.subtract: "sub", np.multiply: "mul", np.true_divide: "div", np.power: "pow"}
 _UFUNC_ORDER = (np.less, np.less_equal, np.greater, np.greater_equal)
+_UFUNC_HOLOMORPHIC = {"exp": "exp", "log": "log", "sqrt": "sqrt", "sin": "sin", "cos": "cos", "tan": "tan",
+                      "sinh": "sinh", "cosh": "cosh", "tanh": "tanh"}
 
 
 def apply_ufunc_scalar(ufunc, operands):
@@ -751,6 +998,8 @@ def apply_ufunc_scalar(ufunc, operands):
             return F ** 2
         if ufunc is np.reciprocal:
             return 1.0 / F
+        if name in _UFUNC_HOLOMORPHIC:
+            return function(_UFUNC_HOLOMORPHIC[name], F)
         r = None
     else:
         r = None

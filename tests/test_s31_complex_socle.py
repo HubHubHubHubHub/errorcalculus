@@ -179,7 +179,7 @@ def test_ambiguous_readings_and_conversions_are_refused():
         ec.contributions(F)
     for op in (lambda: bool(F), lambda: float(F), lambda: complex(F), lambda: int(F), lambda: F < F,
                lambda: F >= 1j, lambda: round(F), lambda: np.asarray(F), lambda: np.asarray(F, dtype=complex),
-               lambda: np.exp(F), lambda: ec.log1p(F), lambda: ec.atan2(F, 1.0), lambda: ec.hypot(F, 1.0)):
+               lambda: np.expm1(F), lambda: ec.log1p(F), lambda: ec.atan2(F, 1.0), lambda: ec.hypot(F, 1.0)):
         with pytest.raises(ec.UnsupportedOperationError):
             op()
 

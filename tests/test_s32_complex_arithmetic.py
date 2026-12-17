@@ -321,14 +321,16 @@ def test_integer_powers():
     close(readings(F ** -1), readings(1 / F), rtol=1e-15)
 
 
-def test_powers_outside_this_version_are_refused_by_name():
+def test_powers_of_every_kind_compute_and_a_modulus_is_refused():
+    """S33: the non-integer, quantity and reflected powers compute (exp(· log ·)); pow with a modulus is refused."""
     m = ec.Model(order=2)
     x = m.input(1.0, std=0.1, bias=0.0)
     F = ec.complex_quantity(x, 1.0)
     for op in (lambda: F ** 0.5, lambda: F ** (1 + 1j), lambda: F ** x, lambda: F ** F, lambda: 2 ** F,
-               lambda: (1 + 1j) ** x, lambda: x ** 2j, lambda: x ** F, lambda: pow(F, 2, 3)):
-        with pytest.raises(ec.UnsupportedOperationError):
-            op()
+               lambda: (1 + 1j) ** x, lambda: x ** 2j, lambda: x ** F):
+        assert kind(op()) == "ComplexQuantity"
+    with pytest.raises(ec.UnsupportedOperationError):
+        pow(F, 2, 3)
     with pytest.raises(ec.DomainError):
         F ** math.inf
     R = x ** (2 + 0j)
@@ -378,7 +380,7 @@ def test_refusals_and_their_order():
             op()
     F = 1j * x
     for op in (lambda: F + np.array([1.0, 2.0]), lambda: np.array([1.0, 2.0]) * F, lambda: F @ F,
-               lambda: F < F, lambda: x < 1j, lambda: np.exp(F), lambda: ec.exp(F), lambda: ec.log1p(F),
+               lambda: F < F, lambda: x < 1j, lambda: np.expm1(F), lambda: ec.erf(F), lambda: ec.log1p(F),
                lambda: np.add(F, 1.0, dtype=complex), lambda: np.add.reduce([F, F]), lambda: F // 2, lambda: F % 2):
         with pytest.raises(ec.UnsupportedOperationError):
             op()
@@ -539,8 +541,11 @@ def test_review_contract_points():
     for op in (lambda: xc ** (2.5 + 0j), lambda: xc ** complex(math.nan, 0.0), lambda: xc ** 2j):
         with pytest.raises(ec.UncertifiedError):
             op()
-    for op in (lambda: 2 ** F, lambda: np.power(2, F), lambda: 1j ** x):
-        with pytest.raises(ec.UnsupportedOperationError, match="a power of a number to a quantity"):
+    # S33: a number to a complex power is exp(H log c); 0 ** H is refused
+    assert readings(2 ** F) == readings(np.power(2, F))
+    assert kind(1j ** x) == "ComplexQuantity"
+    for op in (lambda: 0 ** F, lambda: 0j ** x):
+        with pytest.raises(ec.DomainError):
             op()
 
 

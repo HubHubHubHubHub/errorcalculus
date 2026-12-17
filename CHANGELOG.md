@@ -29,11 +29,19 @@ signatures, and says so below.
   (C99, Annex G); a divisor of constant imaginary part 0 divides part by part. The value of a quotient by another
   complex divisor comes from the robust division of Baudin and Smith (2012). `F.summary(scale=)` returns a `ComplexErrorSummary` (s·G, s·P with its modulus and phase, s·A, the corrected
   value, the summaries of the two parts, the groups of an assumed zero bias). Equality compares the propagated data
-  of each part, in both directions, with numbers and real quantities. Refused by name in this version: non-integer
-  exponents, quantity exponents, powers of a number to a quantity (one of them complex), the elementary functions of a complex
-  quantity, arrays of complex quantities (named refusal), the certified mode (`x * 1j` with `x` of a certified model:
-  `UncertifiedError`). The functions of complex quantities, complex arrays and `compare_methods` with a complex
-  output come next.
+  of each part, in both directions, with numbers and real quantities. Refused by name in this version: arrays of
+  complex quantities, the certified mode (`x * 1j` with `x` of a certified model: `UncertifiedError`).
+- **Complex quantities, third part: functions, cuts, powers.** `exp`, `log`, `sqrt`, `sin`, `cos`, `tan`, `sinh`,
+  `cosh`, `tanh` of a complex quantity (and the corresponding NumPy ufuncs), each part by the real engine's rule of two
+  arguments from φ, φ′, φ″ at the nominal value, the value and the derivatives by a formula fixed for each function
+  (log near the unit circle from an exact increment, exp finite beyond e^709, sech² of tanh and tan without
+  cancellation, poles of tan and tanh refused within one ulp); on the real axis (an imaginary part that is a constant 0),
+  the real engine's function of the real part and a constant zero of the sign of the limit. `angle(F)` (public), a real
+  quantity. Non-integer powers `F ** c`, `F ** H`, `c ** H` (one of them complex) by exp(· log ·). The cut of log,
+  sqrt, angle and the non-integer powers follows a table: a constant imaginary part fixes the side by its sign of zero,
+  one that carries an error is refused (`NonDifferentiableError`), as one with a null jet that is not a constant; an
+  empty sharp with a bias raises `NonFiniteError`; at 0, `DomainError` (but `sqrt(0)` = 0 for a constant). The other
+  functions of a complex quantity, complex arrays and `compare_methods` with a complex output come next.
 
 ### Changed
 

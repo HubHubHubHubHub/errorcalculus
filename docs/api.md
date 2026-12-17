@@ -46,16 +46,40 @@ complex operands follows the order of Python's complex product. The value of a q
 quantity is computed by the robust division of Baudin and Smith (2012), which scales both operands by powers of two;
 its sharp and bias come from the real engine on both operands scaled by one power of two, which brings the divisor
 near 1 (a divisor of constant imaginary part 0 divides part by part, as the real engine). A negative power
-`F ** -k` is `(1/F) ** k` (value, sharp and bias); a base of constant imaginary part 0 gives the real power. As in
+`F ** -k` is `(1/F) ** k` (value, sharp and bias); a base of constant imaginary part 0 gives the real power, with a
+constant zero imaginary part of the sign of the limit (x ± i0)^k, that is of k·x^(k−1)·(±0). As in
 the real engine, a term of a sharp or of a bias that falls below the smallest float in an intermediate result (a
 partial product, 1/H on the scaled divisor, the square of a small sharp in a curvature term) is lost, even where
 the final term would be in the range: this happens for parts or sources whose magnitudes differ by several
 hundred powers of two (from about 2^540 for a curvature term). A division by a nominal value 0 raises `DomainError`;
 `F ** 0` is the constant 1 (also at 0); a negative power of a nominal value 0 raises `DomainError`. Not in this
-version, refused by name: a non-integer exponent, a quantity as exponent, a power of a number to a quantity (one of
-them complex),
-the elementary functions of a complex quantity, arrays of complex quantities, and the certified mode
-(`UncertifiedError`, also for `x * 1j` with `x` of a certified model).
+version, refused by name: arrays of complex quantities, the elementary functions other than those below, and the
+certified mode (`UncertifiedError`, also for `x * 1j` with `x` of a certified model).
+
+**Functions.** `exp`, `log`, `sqrt`, `sin`, `cos`, `tan`, `sinh`, `cosh`, `tanh` (and the corresponding NumPy
+ufuncs) of a complex quantity: each part is computed by the real engine's rule of two arguments from φ, φ′ and φ″ at
+the nominal value, so that G′ = |φ′|² G, P′ = φ′² P and A′ = φ′ A + ½ φ″ P at a regular point. The value and the
+derivatives come from a formula fixed for each function: `log` takes ½ log1p(u² + v² − 1) near the unit circle (the
+increment exact, rounded once) and the logarithm of a scaled modulus elsewhere; `sqrt` computes its larger component
+first; `exp` stays finite beyond e^709 where the result is finite; `tanh` and `tan` use sech² = 4w/(1 + w)²,
+w = e^(−2sz) and s the sign of Re z, for large arguments, and refuse a pole (`DomainError`) when the nominal value lies within one ulp of
+it. On the real axis (an imaginary part that is a constant 0, a number or a constant quantity), the real part is the
+real engine's function of U, and the imaginary part a constant zero of the sign of the limit φ(u ± i0).
+`angle(F)` is atan2(V, U) of the real engine, a real quantity in (−π, π]. Powers that are not integers are
+exp(· log ·): `F ** c` (c a constant, real or complex), `F ** H` (H a real or complex quantity, with its term in
+dH·log F even where H has an integer value), `c ** H` (a number to a quantity, one of them complex; log c is the
+principal logarithm).
+
+**Cuts and singular points** of `log`, `sqrt`, `angle` and the non-integer powers (the negative real axis, and 0).
+The quantity carries no record of its history: whether its imaginary part is a constant is read from the part itself
+(a number, or a quantity that depends on no source). On the cut, an imaginary part that is a constant gives the side
+fixed by the sign of its zero (`log(u − 0j)` has the imaginary part −π), with the derivative along the cut; one that
+carries an error raises `NonDifferentiableError`; one with an empty sharp and a bias raises `NonFiniteError`; one
+with an empty sharp and no bias that is not a constant (`x**3` at 0) raises `NonDifferentiableError`. At 0: `log(0)`,
+`angle(0)` and `0 ** c` (c not an integer) raise `DomainError`, `sqrt(0)` is 0; a complex quantity of nominal value
+0 that carries an error, or depends on a source, raises `DomainError` in `log`, `sqrt`, `angle` and the non-integer
+powers (`abs` follows the real `hypot`; `abs2` is smooth). No warning is given near a cut: the computation off the
+cut is exact locally, even where a perturbation at a finite gauge crosses the cut.
 
 **Equality.** `F == H` compares the propagated data of each part (value, sharp, bias) case by case, without
 subtraction, with complex quantities, real quantities and real or complex numbers, in both directions; two models are
@@ -76,6 +100,7 @@ the two sides of a cut.
 .. autofunction:: errorcalculus.hermitian_covariance
 .. autofunction:: errorcalculus.pseudo_covariance
 .. autofunction:: errorcalculus.abs2
+.. autofunction:: errorcalculus.angle
 ```
 
 ## Elementary functions
