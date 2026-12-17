@@ -99,8 +99,9 @@ explicit, and state the limit separately.
 Outside the domain of a function the library raises {class}`~errorcalculus.DomainError`. Where a function is defined
 but not C² (`sqrt` at 0, `abs` at 0, `asin` at ±1, …) and the argument carries an error,
 {class}`~errorcalculus.NonDifferentiableError` is raised; with an exact argument the result is exact. These domain
-refusals are the same at both orders. At order 2, an argument whose error is purely systematic (an empty sharp and a
-non-zero bias) cannot be carried through such a point: {class}`~errorcalculus.NonFiniteError` is raised.
+refusals are the same at both orders. An argument with an empty sharp that still depends on an error (`x**3` at 0; at
+order 2, an input of `std=0` with a non-zero bias, a purely systematic error, and what is computed from it) is not a
+constant: it is refused there by {class}`~errorcalculus.NonDifferentiableError` (guarantee G17).
 
 A result or a reading (Γ, a covariance matrix, contributions, a summary) that overflows raises
 {class}`~errorcalculus.NonFiniteError`. No nan or inf is returned in silence (guarantee G17), with one documented

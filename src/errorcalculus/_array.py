@@ -606,8 +606,12 @@ def _errorless_mask(x: QuantityArray) -> np.ndarray:
 
 
 def _dep_mask(x: QuantityArray) -> np.ndarray:
-    """The elements that depend on a source of error (``_core._new``): the stored mask, else a non-empty sharp."""
-    return np.any(x._S != 0.0, axis=-1) if x._D is None else x._D
+    """The elements that depend on an error (``_core._new``): the stored mask, else a non-empty sharp or a non-zero
+    bias."""
+    if x._D is not None:
+        return x._D
+    dm = np.any(x._S != 0.0, axis=-1)
+    return dm if x._A is None else dm | (x._A != 0.0)
 
 
 def _check_null_jet(name: str, where, *xs: QuantityArray, cut: str = "", p=None) -> None:

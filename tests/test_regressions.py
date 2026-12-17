@@ -205,10 +205,10 @@ def test_g17_lone_bias_at_singular_point():
     s = m.input(0.0, std=0.0, bias=0.5)
     for op in (abs, ec.sqrt, lambda w: w ** 0.5, lambda w: ec.hypot(w, 0.0), lambda w: ec.atan2(w, 0.0),
                lambda w: ec.atan2(w, -1.0)):
-        with pytest.raises(ec.NonFiniteError):
+        with pytest.raises(ec.NonDifferentiableError):
             op(s)
     sa = m.input_array([0.0, 1.0], std=0.0, bias=[0.5, 0.0])
-    with pytest.raises(ec.NonFiniteError):
+    with pytest.raises(ec.NonDifferentiableError):
         ec.sqrt(sa)
     # without bias: exact result, at both engines
     z = m.input(0.0, std=0.0)

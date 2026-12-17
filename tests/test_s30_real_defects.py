@@ -202,11 +202,53 @@ def test_r1_pickle_keeps_the_dependency():
     assert ec.sqrt(old).value == 0.0
 
 
-def test_r1_lone_bias_of_a_constant_is_still_non_finite():
+def test_r1_an_input_of_std_0_with_a_bias_is_not_a_constant():
+    """X = x + ε²b with std=0: sqrt(X*X) at 0 has the bias |b|, acos(1 − X²) and acosh(1 + X²) the bias √2·|b|; 0.3.2
+    returned 0 for each. Refused, for scalars, arrays, correlated inputs and BiasOperator; without a bias, exact."""
     m = ec.Model(order=2)
     s = m.input(0.0, std=0.0, bias=0.5)
-    with pytest.raises(ec.NonFiniteError):
-        ec.sqrt(s)
+    for f in (lambda: ec.sqrt(s), lambda: ec.sqrt(s * s), lambda: abs(s * s), lambda: ec.acos(1.0 - s * s),
+              lambda: ec.acosh(1.0 + s * s), lambda: ec.atan2(s ** 3, -1.0)):
+        with pytest.raises(ec.NonDifferentiableError, match="bias of an input"):
+            f()
+    sa = m.input_array([0.0, 1.0], std=0.0, bias=[0.5, 0.0])
+    with pytest.raises(ec.NonDifferentiableError):
+        ec.sqrt(sa * sa)
+    u, v = m.correlated([0.0, 0.0], cov=[[1.0, 0.0], [0.0, 0.0]], bias=[0.0, 1.0])
+    with pytest.raises(ec.NonDifferentiableError):
+        ec.sqrt(v * v)
+    from errorcalculus.operators import BiasOperator
+    with pytest.raises(ec.NonDifferentiableError):
+        BiasOperator(drift=[1.0], diffusion=[[0.0]], dimension=1).apply(lambda w: ec.sqrt(w * w), at=[0.0])
+    c = m.input(0.0, std=0.0)
+    assert ec.sqrt(c * c).value == 0.0 and not ec.sqrt(c * c)._d
+
+
+def test_r1_the_decision_reads_the_inputs_at_the_call():
+    """abs(x**3) at 0 is accepted in a model of one input and one source; declaring a further input, even an
+    unrelated constant with a bias, makes the next call refused (the null jet of order 2 no longer decides)."""
+    m = ec.Model(order=2)
+    x = m.input(0.0, std=1.0, bias=0.0)
+    assert abs(x ** 3).bias == 0.0
+    m.input(3.0, std=0.0, bias=1.0)
+    with pytest.raises(ec.NonDifferentiableError):
+        abs(x ** 3)
+
+
+@pytest.mark.parametrize("certified", [False, True])
+def test_r1_hypot_of_arrays_with_one_source(certified):
+    """hypot of an array whose elements have a null jet of order 2, in a model of one input and one source: exact
+    and dependent where the jet is null, as for scalars; refused at order 2 with two sources."""
+    m = ec.Model(order=2, certified=certified) if certified else ec.Model(order=2)
+    x = m.input(0.0, std=1.0, bias=0.0)
+    a = ec.array([x ** 3, x ** 3])
+    r = ec.hypot(a, 0.0)
+    assert r.values.tolist() == [0.0, 0.0]
+    m2 = ec.Model(order=2)
+    y = m2.input(0.0, std=1.0, bias=0.0)
+    m2.input(0.0, std=1.0, bias=0.0)
+    with pytest.raises(ec.NonDifferentiableError):
+        ec.hypot(ec.array([y ** 3]), 0.0)
 
 
 # --- R2 --------------------------------------------------------------------------------------------------------------

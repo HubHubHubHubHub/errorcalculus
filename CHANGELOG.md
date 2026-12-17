@@ -19,26 +19,30 @@ reach some cases whose null value was right (listed there).
   has the bias 1; `hypot(x*x - y*y, 2*x*y)` at the origin returned the bias 0 instead of 2; `abs(s - x*x)`, with s
   an input of `std=0` and bias 1, returned the bias 0 instead of E|1 − ξ²| ≈ 0.968; `atan2(x**3, -1)` returned π
   without an error, although the function jumps from π to −π there; at order 1, `sqrt(x*x)` at 0 returned a
-  standard deviation 0, while |x| has that of x. Such an argument, one that depends on a source of error, is now
-  refused by `NonDifferentiableError` at both orders (at order 2 it was sometimes refused by `NonFiniteError`
-  through its bias). Two cases are still computed, because the null jet decides them: `abs` and `hypot` at order 1
+  standard deviation 0, while |x| has that of x; at order 2, `sqrt(s*s)` with s an input of `std=0` and bias 1
+  returned the bias 0 instead of 1. Such an argument, one that depends on a source of error or, at order 2, on the
+  bias of an input of `std=0`, is now refused by `NonDifferentiableError` at both orders (at order 2 it was
+  sometimes refused by `NonFiniteError` through its bias; `sqrt(s)` itself, for instance, which is now refused by
+  `NonDifferentiableError`). Two cases are still computed, because the null jet decides them: `abs` and `hypot` at order 1
   (a null jet gives g = O(|x|²), and so does |g|), and at order 2 in a model with a single input and a single
-  source (g = O(|x|³)): `abs(x**3)` at 0 gives 0 without error, and the result still depends on x. Numbers, inputs
-  with `std=0`, and quantities computed from them only (`0 * x` of a quantity included) are constants and pass as
-  before (G17). The rule also applies to a user's function that layers 2 and 3 evaluate on jets:
+  source (g = O(|x|³)): `abs(x**3)` at 0 gives 0 without error, and the result still depends on x. The decision reads
+  the inputs of the model at the time of the call: declaring a further input, even an unrelated constant with a
+  bias, makes a later `abs(x**3)` refused. Numbers, inputs with `std=0` and no bias, and quantities computed from
+  them only (`0 * x` of a quantity included) are constants and pass as before (G17). The rule also applies to a user's function that layers 2 and 3 evaluate on jets:
   `ErrorStructure.from_density` with Γ(x) = 1 + |x³| is built as before; `compare_methods` on `sqrt(x**4)` at 0
   raises, as it already did on `abs(x)` (its rows `calculus` and `taylor2` showed the bias 0, where Monte Carlo
   gives ≈ 1; on `atan2(x**3, -1)` they showed the variance 0, where Monte Carlo gives π²). In layer 3, the advice of
   `FormEvaluation` ("write it without this step") is unchanged.
 
   Refusals of cases whose null value was right: the jet does not tell x⁴ from x⁶, so `sqrt(x**6)` (= |x|³, no bias)
-  is refused like `sqrt(x**4)`; a fractional power of a null jet is refused, its sign being unknown (`(x**2)**1.5`
-  at 0, so Γ(x) = 1 + (x²)^1.5 in `from_density`: write `abs(x**3)`); `sqrt(x - x)` and `sqrt(x * c)` with c = 0 an
+  is refused like `sqrt(x**4)`; a fractional power of a null jet is refused, as `sqrt` is (its sign is unknown, and
+  the power may lower the order of vanishing: `(x**2)**1.5` at 0, so Γ(x) = 1 + (x²)^1.5 in `from_density`: write
+  `abs(x**3)`); `sqrt(x - x)` and `sqrt(x * c)` with c = 0 an
   input of `std=0` are refused (the dependency is not cleared by a cancellation, nor by a product with a quantity
   of value 0); `abs(x**3)` at order 2 in a model with two inputs or more is refused (a null jet of order 2 then does
-  not exclude x² − y², nor a bias in a direction without a source), and so are the second derivatives of
-  `abs(x**3)` at 0 by `sensitivities(..., hessian=True)` and the method `taylor2` of `compare_methods`, which work on
-  an internal model of two inputs. Write the function in a form that is smooth at the point (`x**2` for
+  not exclude x² − y², nor a bias in a direction without a source), and so are `sensitivities(..., hessian=True)` of
+  `abs(x**3)` at 0 and the method `taylor2` of `compare_methods` on it, which work on an internal model of two
+  sources. Write the function in a form that is smooth at the point (`x**2` for
   `sqrt(x**4)`), or pass a number for a constant.
 
 ### Fixed

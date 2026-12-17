@@ -56,14 +56,14 @@ def test_g17_nondiff(fn, x, order):
 
 @pytest.mark.parametrize("order", [1, 2])
 def test_g17_systematic_error_at_nondiff_point(order):
-    """The domain rule looks at the sharp only, identically at both orders;
-    at order 2 a bias alone cannot be carried through a point where f′ is infinite: NonFiniteError."""
+    """The domain rule looks at the sharp only, identically at both orders; at order 2 an input of std=0 with a
+    bias depends on an error and cannot be carried through a point where f′ is infinite: NonDifferentiableError (G17)."""
     m = ec.Model(order=order)
     s = m.input(0.0, std=0.0, bias=0.1) if order == 2 else m.input(0.0, std=0.0)
     if order == 1:
         assert ec.sqrt(s).value == 0.0
         return
-    with pytest.raises(ec.NonFiniteError):
+    with pytest.raises(ec.NonDifferentiableError):
         ec.sqrt(s)
 
 

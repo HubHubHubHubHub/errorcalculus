@@ -387,7 +387,7 @@ class Model:
         Exactly one of ``std`` (≥ 0) and ``variance`` (≥ 0) is given; quantities are declared in physical units,
         at gauge 1 (Γ[X] = std², A[X] = bias; see :meth:`Quantity.summary` for the scale). With ``std == 0`` and no
         (or a zero) bias, the input is an exact constant; with ``std == 0`` and a non-zero bias, a group without
-        source (a purely systematic error).
+        source (a purely systematic error), which is not a constant at a singular point (G17).
         """
         v = _finite_real(value, "value")
         sigma = _std_arg(std, variance)
@@ -707,7 +707,9 @@ def _new(m: Model, v, s: dict, a, z: frozenset, beta, kappa, exact: bool = False
 
 
 def _new_input(m, v, s, b, z, beta, kappa) -> Quantity:
-    q = _new(m, v, s, b, z, beta, kappa, exact=True)
+    # an input depends on an error when it has a source, or, at order 2, a non-zero bias: X = x + ε²b with std=0 is not
+    # a constant (sqrt(X*X) at x = 0 has the bias |b|)
+    q = _new(m, v, s, b, z, beta, kappa, exact=True, d=bool(b))
     _set(q, "_inp", True)
     return q
 
@@ -741,10 +743,10 @@ def _errorless(x) -> bool:
 def _singular_exact(name: str, m: Model, value, z: frozenset, *operands, p=None) -> Quantity:
     """Exact result at a point where the function is not C², for operands with an empty sharp.
 
-    An operand with an empty sharp that depends on a source of error (x³ or x − x at 0) is refused at both orders
-    (NonDifferentiableError, R1): its error beyond the first order is not known. At order 2, a constant with a
-    non-zero bias (a purely systematic error) cannot be propagated there (infinite or undefined derivative):
-    NonFiniteError. That refusal concerns A only, so the domain refusals stay identical at both orders.
+    An operand with an empty sharp that depends on a source of error (x³ or x − x at 0) or, at order 2, on the bias
+    of an input of std=0 is refused at both orders (NonDifferentiableError, R1), unless ``_null_jet_determined``
+    (abs and hypot only): its error beyond the first order is not known. The NonFiniteError below, for a bias that
+    does not come with a dependency, is kept as a guard.
     """
     dep = any(isinstance(o, Quantity) and o._d for o in operands)
     if dep and not bool(_null_jet_determined(name, m, p)):
@@ -772,7 +774,7 @@ def _null_jet_determined(name: str, m: Model, p=None) -> bool:
     the span of its factor, opens a direction of perturbation that a single source does not see (s − x**2 with s of
     bias 1 has a null jet, and |s − x²| the bias E|1 − ξ²| ≈ 0.968); with two sources, x² − y² of equal variances has
     a null jet and |x² − y²| a bias. sqrt and the fractional powers lower the order of vanishing (sqrt(x**4) = x**2
-    has a bias; |x|**2.4 ** 0.6 an infinite one), and a null jet does not give the sign of the base of a power. atan2
+    has a bias; (|x|**2.4) ** 0.6 = |x|**1.44 an infinite one), and a null jet does not give the sign of the base of a power. atan2
     is discontinuous on its cut and at the origin; asin, acos, acosh are at an end of their domains. ``p`` is unused
     (the signature is shared with the arrays)."""
     if name not in ("abs", "hypot"):
@@ -784,7 +786,7 @@ def _null_jet_message(name: str) -> str:
     """The refusal of an argument with an empty sharp that is not a constant, at a point where the function is not
     smooth (R1), at both orders."""
     return (f"{name}: the argument has no error at the first order (an empty sharp) but depends on a source of "
-            "error (x**3 or x - x at 0, for instance), at a point where the function is not smooth; the error it "
+            "error (x**3 or x - x at 0, for instance), or on the bias of an input of std=0, at a point where the function is not smooth; the error it "
             "carries beyond the first order cannot be propagated there (sqrt(x**4) = x**2 has a bias, sqrt(x**2) = |x| "
             "a variance) and is not known to vanish; pass a number for a constant")
 
