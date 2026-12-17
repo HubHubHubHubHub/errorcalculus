@@ -3,7 +3,7 @@ message: "If you use errorcalculus, please cite it as below."
 title: "errorcalculus: Bouleau's error calculus for Python"
 type: software
 version: 0.3.3
-date-released: 2026-12-17
+date-released: 2026-12-18
 authors:
   - family-names: Rabiet
     given-names: Victor

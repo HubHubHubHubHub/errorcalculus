@@ -3,7 +3,7 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
-## 0.3.3 — unreleased
+## 0.3.3 — 2026-12-18
 
 Six silent defects of the real engine, present since 0.1 or 0.2: each returned a wrong number without an error.
 Results on ordinary data are those of 0.3.2, bit for bit, except `taylor2` with input biases (last bits, see below);
