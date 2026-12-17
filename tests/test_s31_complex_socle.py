@@ -368,3 +368,50 @@ def test_real_constructors_point_to_complex_input():
         with pytest.raises(ec.InputError, match="complex_input"):
             make()
     assert m.sources == ()
+
+
+# --- review of the first part ------------------------------------------------------------------------------------------
+
+def test_a_subnormal_std_is_kept_as_for_a_real_input():
+    m = ec.Model(order=2)
+    F = m.complex_input(0j, std=1e-310, pseudo_variance=0.0, bias=0.0)
+    assert len(m.sources) == 2
+    c = F.real.sharp["z0[0]"]
+    assert 0.0 < c < 1e-308 and abs(c - 1e-310 / math.sqrt(2)) <= 2 * 2.0 ** -1074
+    assert m.input(0.0, std=1e-310, bias=0.0).sharp == {"x0": 1e-310}
+
+
+def test_a_finite_reading_beyond_finite_parts():
+    """P = Γ[U] − Γ[V] + 2i Γ[U, V] is finite (here 0) although Γ[U] and Γ[V] are beyond the largest float: it is
+    computed exactly; G itself is beyond the range and refused."""
+    m = ec.Model(order=2)
+    F = m.complex_input(0j, std=1e200, pseudo_variance=0.0, bias=0.0)
+    assert F.pseudo_gamma == 0j
+    with pytest.raises(ec.NonFiniteError):
+        F.hermitian_gamma
+    x = m.input(0.0, std=2e154, bias=0.0)
+    y = m.input(0.0, std=2e154, bias=0.0)
+    G = ec.complex_quantity(x, y)
+    assert G.pseudo_gamma == 0j and ec.pseudo_gamma(G, G) == 0j
+    assert ec.hermitian_gamma(G, ec.complex_quantity(x, -1.0 * y)) == 0j   # Γ[x] − Γ[y] + i(...)
+    with pytest.raises(ec.NonFiniteError):
+        G.real_cov()
+    with pytest.raises(ec.NonFiniteError):
+        ec.hermitian_gamma(G)
+
+
+def test_more_refusals_and_names():
+    m, x, y = pair_inputs()
+    F = ec.complex_quantity(x, y)
+    for op in (lambda: F // 2, lambda: F % 2, lambda: divmod(F, 2), lambda: format(F, "")):
+        with pytest.raises(ec.UnsupportedOperationError):
+            op()
+    with pytest.raises(ec.InputError):
+        ec.hermitian_covariance(F)
+    assert ec.hermitian_gamma(np.array(1j)) == 0.0 and ec.pseudo_gamma(np.array(1j)) == 0j
+    m.input(0.0, std=1.0, name="z0.re")
+    Z = m.complex_input(0j, variance=1.0, pseudo_variance=0.0, bias=0.0)
+    assert "z1" in m.groups
+    other = pair_inputs()[1]
+    with pytest.raises(ec.ModelMismatchError):                  # models before arrays
+        ec.complex_quantity(x, other)

@@ -504,7 +504,8 @@ class Model:
         pseudo-variance p = Γ(F, F), mandatory (0 means isotropy at second order, not a circular law): the
         covariance of the errors of (U, V) is ½ [[G + Re p, Im p], [Im p, G − Re p]], positive semidefinite exactly
         when abs(p) ≤ G. The factor is built directly, at a power-of-two scale, and checked by rebuilding G and p; r = 0
-        for G = 0, 1 for abs(p) = G, 2 for abs(p) < G, and no direction is removed in silence. abs(p) ≤ G is tested without
+        for G = 0; r = 1 when abs(p), rounded, reaches G (a direction of variance (G − abs(p))/2 below that rounding,
+        about ε·G, is not kept); r = 2 otherwise; no other direction is removed. abs(p) ≤ G is tested without
         squares, within 4ε relative to G (abs(p) is then brought back to G). ``bias`` (order 2) is a real or complex
         number, A[F]; ``bias=None`` follows the model (assumed zero, or :class:`MissingBiasError` under
         ``require_bias``). Refused, with nothing registered: abs(p) > G (:class:`CovarianceError`), a number that is not

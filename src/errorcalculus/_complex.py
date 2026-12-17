@@ -20,7 +20,7 @@ import numbers
 
 import numpy as np
 
-from . import _real
+from . import _ext, _real
 from ._core import (
     _EMPTY,
     Model,
@@ -73,39 +73,47 @@ def _refused_arithmetic(what: str):
 
 
 # ======================================================================================================================
-# Sums of products, exactly rounded (one rounding of the exact sum of the rounded products)
+# Bilinear readings: Σ w·a_k·b_k over the common support, rounded once
 # ======================================================================================================================
-def _fsum(terms: list) -> float:
+def _form(parts) -> float:
+    """Σ over ``parts`` = [(w, da, db), ...] (w = ±1 or ±2) of w·<da, db>.
+
+    As the real engine (``_dot``): one ``math.fsum`` of the rounded products, so that a reading of a part equals the
+    real reading bit for bit. Where a product or a partial sum leaves the range, the sum is computed again exactly, on
+    integers, and rounded once: a reading that is finite (Γ[U] − Γ[V] with Γ[U] = Γ[V] beyond the largest float) is
+    returned; one that is not raises :class:`NonFiniteError`."""
+    terms = []
+    for w, da, db in parts:
+        a, b = (da, db) if len(da) <= len(db) else (db, da)
+        terms += [w * (v * b[k]) for k, v in a.items() if k in b]
     try:
         r = math.fsum(terms)
-    except (OverflowError, ValueError) as exc:
-        raise NonFiniteError("Γ is not finite (overflow)") from exc
+        if _isfinite(r):
+            return r
+    except (OverflowError, ValueError):
+        pass
+    exact = []
+    for w, da, db in parts:
+        a, b = (da, db) if len(da) <= len(db) else (db, da)
+        for k, v in a.items():
+            if k in b:
+                n1, e1 = _ext._int53(v, 0)
+                n2, e2 = _ext._int53(b[k], 0)
+                exact.append((w * n1 * n2, e1 + e2))
+    r = _ext.xval(_ext._exact_sum(exact))
     if not _isfinite(r):
         raise NonFiniteError("Γ is not finite (overflow)")
     return r
 
 
-def _products(sign: float, da: dict, db: dict) -> list:
-    """The products sign·da[k]·db[k] over the common support (no rounding beyond that of each product)."""
-    if len(da) > len(db):
-        da, db = db, da
-    if sign == 1.0:
-        return [v * db[k] for k, v in da.items() if k in db]
-    return [-(v * db[k]) for k, v in da.items() if k in db]
-
-
-def _hermitian(u: dict, v: dict, x: dict, y: dict) -> complex | float:
+def _hermitian(u: dict, v: dict, x: dict, y: dict) -> complex:
     """Γ(U + iV, conj(X + iY)) = Γ[U, X] + Γ[V, Y] + i(Γ[V, X] − Γ[U, Y]), each part rounded once."""
-    re = _fsum(_products(1.0, u, x) + _products(1.0, v, y))
-    im = _fsum(_products(1.0, v, x) + _products(-1.0, u, y))
-    return complex(re, im)
+    return complex(_form([(1, u, x), (1, v, y)]), _form([(1, v, x), (-1, u, y)]))
 
 
 def _pseudo(u: dict, v: dict, x: dict, y: dict) -> complex:
     """Γ(U + iV, X + iY) = Γ[U, X] − Γ[V, Y] + i(Γ[U, Y] + Γ[V, X]), each part rounded once."""
-    re = _fsum(_products(1.0, u, x) + _products(-1.0, v, y))
-    im = _fsum(_products(1.0, u, y) + _products(1.0, v, x))
-    return complex(re, im)
+    return complex(_form([(1, u, x), (-1, v, y)]), _form([(1, u, y), (1, v, x)]))
 
 
 # ======================================================================================================================
@@ -181,20 +189,18 @@ class ComplexQuantity:
     @property
     def hermitian_gamma(self) -> float:
         u, v = self._u._s, self._v._s
-        return _fsum([c * c for c in u.values()] + [c * c for c in v.values()])
+        return _form([(1, u, u), (1, v, v)])
 
     @property
     def pseudo_gamma(self) -> complex:
         u, v = self._u._s, self._v._s
-        re = _fsum([c * c for c in u.values()] + [-(c * c) for c in v.values()])
-        im = _fsum(_products(1.0, u, v) + _products(1.0, u, v))
-        return complex(re, im)
+        return complex(_form([(1, u, u), (-1, v, v)]), _form([(2, u, v)]))
 
     def real_cov(self) -> np.ndarray:
         """The 2 × 2 covariance of the errors of (U, V): [[Γ[U], Γ[U, V]], [Γ[U, V], Γ[V]]]."""
         u, v = self._u._s, self._v._s
-        c = _fsum(_products(1.0, u, v))
-        return np.array([[_fsum([x * x for x in u.values()]), c], [c, _fsum([x * x for x in v.values()])]])
+        c = _form([(1, u, v)])
+        return np.array([[_form([(1, u, u)]), c], [c, _form([(1, v, v)])]])
 
     @property
     def gamma(self):
@@ -265,6 +271,10 @@ class ComplexQuantity:
     __pos__ = _refused_arithmetic("+")
     __abs__ = _refused_arithmetic("abs()")
     conjugate = _refused_arithmetic("conjugate()")
+    __floordiv__ = __rfloordiv__ = _refused("//")
+    __mod__ = __rmod__ = _refused("%")
+    __divmod__ = __rdivmod__ = _refused("divmod()")
+    __format__ = _refused("format()")
 
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
         raise UnsupportedOperationError(f"the NumPy function {ufunc.__name__} is not supported for complex "
@@ -314,15 +324,16 @@ def complex_quantity(re, im) -> ComplexQuantity:
         if isinstance(p, (ComplexQuantity, complex, np.complexfloating)) or _real.has_complex(p):
             raise InputError(f"complex_quantity: {what} must be a real quantity or a real number, got a complex "
                              "number")
+    qs = [p for p in parts if isinstance(p, Quantity)]
+    if len(qs) == 2 and qs[0]._m is not qs[1]._m:
+        raise ModelMismatchError("these quantities belong to two different models")
+    for p in parts:
         if isinstance(p, QuantityArray) or (isinstance(p, np.ndarray) and p.ndim > 0):
             raise UnsupportedOperationError("complex_quantity: arrays of complex quantities are not supported in "
                                             "this version")
-    qs = [p for p in parts if isinstance(p, Quantity)]
     if not qs:
         raise InputError("complex_quantity needs at least one real quantity (two numbers make a complex number)")
     m = qs[0]._m
-    if any(q._m is not m for q in qs):
-        raise ModelMismatchError("these quantities belong to two different models")
     u, v = (p if isinstance(p, Quantity) else _const(m, _real_number(p, what), _EMPTY)
             for p, what in zip(parts, ("re", "im")))
     return _pair(u, v)
@@ -404,26 +415,23 @@ def _factor(gs: float, k: int, p: complex) -> list:
         w = cmath.sqrt(complex(pa, pb) / math.hypot(pa, pb))
         c, s = w.real, w.imag
     h = k // 2
-    cols = []
-    for lam, (x, y) in ((lp, (c, s)), (lm, (-s, c))):
-        if lam == 0.0:
-            continue
-        r = math.sqrt(lam)
-        col = (math.ldexp(r * x, h), math.ldexp(r * y, h))
-        if not (col[0] or col[1]):
-            raise CovarianceError("the factor of the complex input loses a direction (underflow below the smallest "
-                                  "float): a requested rank cannot be kept")
-        if not (_isfinite(col[0]) and _isfinite(col[1])):
-            raise CovarianceError("the factor of the complex input is not finite (overflow)")
-        cols.append(col)
-    # verification at the scale 2^-k: G and p rebuilt from the factor
-    sc = [(math.ldexp(x, -h), math.ldexp(y, -h)) for x, y in cols]
+    sc = [(math.sqrt(lam) * x, math.sqrt(lam) * y) for lam, (x, y) in ((lp, (c, s)), (lm, (-s, c))) if lam != 0.0]
+    # verification at the scale 2^-k, before the columns are scaled back: G and p rebuilt from the factor
     g_back = math.fsum([x * x + y * y for x, y in sc])
     p_back = complex(math.fsum([x * x - y * y for x, y in sc]), 2.0 * math.fsum([x * y for x, y in sc]))
     pa_s, pb_s = _ldexp(a, -k), _ldexp(b, -k)
     if abs(g_back - gs) > 1e-14 * gs or abs(p_back - complex(pa_s, pb_s)) > 1e-14 * gs + _TOL * gs:
         raise CovarianceError("the factor of the complex input does not rebuild its variance and pseudo-variance "
                               "(internal check)")
+    cols = []
+    for x, y in sc:
+        col = (_ldexp(x, h), _ldexp(y, h))       # subnormal coefficients are kept, as the std of a real input
+        if not (col[0] or col[1]):
+            raise CovarianceError("the factor of the complex input loses a direction (underflow below the smallest "
+                                  "float): a requested rank cannot be kept")
+        if not (_isfinite(col[0]) and _isfinite(col[1])):
+            raise CovarianceError("the factor of the complex input is not finite (overflow)")
+        cols.append(col)
     return cols
 
 
@@ -433,7 +441,8 @@ def complex_input(m: Model, value, *, std=None, variance=None, pseudo_variance, 
     The covariance of the errors of the real and imaginary parts is ½ [[G + Re p, Im p], [Im p, G − Re p]], with
     G = ``variance`` (or ``std``²) the hermitian variance and p = ``pseudo_variance`` (mandatory: 0 means isotropy at
     second order, not a circular law). The sources are the columns of a real factor 2 × r, built directly and scaled
-    (r = 0 for G = 0, 1 for |p| = G, 2 for |p| < G), named ``name[0]``, ``name[1]``. Refused (and nothing is
+    (r = 0 for G = 0; r = 1 when |p|, rounded by ``hypot``, reaches G: a direction of variance (G − |p|)/2 below that
+    rounding, about ε·G, is not kept; r = 2 otherwise), named ``name[0]``, ``name[1]``. Refused (and nothing is
     registered): abs(p) > G beyond 4ε relative (:class:`CovarianceError`), non-finite numbers, a certified model, a bias
     at order 1.
     """
@@ -455,7 +464,13 @@ def complex_input(m: Model, value, *, std=None, variance=None, pseudo_variance, 
     else:
         bz, declared = _complex_number(bias, "bias"), True
     cols = _factor(gs, k, p)
-    gname = m._new_name("z") if name is None else _check_name(name)
+    if name is None:
+        i = 0
+        while any(n in m._names for n in (f"z{i}", f"z{i}.re", f"z{i}.im", f"z{i}[0]", f"z{i}[1]")):
+            i += 1
+        gname = f"z{i}"
+    else:
+        gname = _check_name(name)
     inames = [f"{gname}.re", f"{gname}.im"]
     r = len(cols)
     snames = [f"{gname}[{j}]" for j in range(r)]
@@ -495,8 +510,9 @@ def _parts(o, m_box: list):
         u, v, cx = o._s, {}, False
     elif _is_number(o):
         return {}, {}, False
-    elif isinstance(o, (complex, np.complexfloating)):
-        c = complex(o)
+    elif isinstance(o, (complex, np.complexfloating)) or (isinstance(o, np.ndarray) and o.ndim == 0
+                                                         and o.dtype.kind == "c"):
+        c = complex(o[()] if isinstance(o, np.ndarray) else o)
         if not (_isfinite(c.real) and _isfinite(c.imag)):
             raise InputError("a number must be finite")
         return {}, {}, True
@@ -507,6 +523,11 @@ def _parts(o, m_box: list):
     elif m_box[0] is not m:
         raise ModelMismatchError("these quantities belong to two different models")
     return u, v, cx
+
+
+def _is_complex_number(o) -> bool:
+    return isinstance(o, (complex, np.complexfloating)) or (isinstance(o, np.ndarray) and o.ndim == 0
+                                                            and o.dtype.kind == "c")
 
 
 def _is_real_thing(o) -> bool:
@@ -522,7 +543,7 @@ def hermitian_gamma(f, g=None):
     from ._core import gamma
 
     if not isinstance(f, ComplexQuantity) and not isinstance(g, ComplexQuantity):
-        if isinstance(f, (complex, np.complexfloating)) or isinstance(g, (complex, np.complexfloating)):
+        if _is_complex_number(f) or _is_complex_number(g):
             box = [None]
             _parts(f, box)
             if g is not None:
@@ -533,7 +554,7 @@ def hermitian_gamma(f, g=None):
     box = [None]
     u, v, _ = _parts(f, box)
     if g is None:
-        return _fsum([c * c for c in u.values()] + [c * c for c in v.values()])
+        return _form([(1, u, u), (1, v, v)])
     x, y, _ = _parts(g, box)
     return _hermitian(u, v, x, y)
 
@@ -545,7 +566,7 @@ def pseudo_gamma(f, g=None):
     from ._core import gamma
 
     if not isinstance(f, ComplexQuantity) and not isinstance(g, ComplexQuantity):
-        if isinstance(f, (complex, np.complexfloating)) or isinstance(g, (complex, np.complexfloating)):
+        if _is_complex_number(f) or _is_complex_number(g):
             box = [None]
             _parts(f, box)
             if g is not None:
@@ -561,7 +582,12 @@ def pseudo_gamma(f, g=None):
 
 def _sharp_matrices(seq) -> tuple:
     box = [None]
-    items = list(seq)
+    if isinstance(seq, (Quantity, ComplexQuantity)) or _is_number(seq):
+        raise InputError("expected a sequence of quantities, complex quantities or numbers")
+    try:
+        items = list(seq)
+    except TypeError as exc:
+        raise InputError("expected a sequence of quantities, complex quantities or numbers") from exc
     pairs = [_parts(o, box)[:2] for o in items]
     support = sorted(set().union(*(set(u) | set(v) for u, v in pairs))) if pairs else []
     col = {k: j for j, k in enumerate(support)}
