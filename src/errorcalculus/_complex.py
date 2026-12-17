@@ -597,10 +597,11 @@ def _integer_exponent(e):
 
 
 def _power(m: Model, base, k: int) -> ComplexQuantity:
-    """base ** k, k an integer: iterated squaring (products of the real engine); for k < 0, the jets of (1/base)^|k|
-    (the values of its intermediates lie between 1/base and the result), and the value of Python's complex power
-    where it is finite and not zero; the constant 1 for k = 0 (also at 0); base itself for k = 1. A real base, or a
-    base of constant imaginary part 0, gives the real engine's power, with a constant 0 imaginary part."""
+    """base ** k, k an integer: iterated squaring (products of the real engine); for k < 0, (1/base)^|k| (value and
+    jets; the values of its intermediates lie between 1/base and the result; Python's complex power is not used: it
+    turns polar beyond |k| = 100 and loses a subnormal component of base^|k|); the constant 1 for k = 0 (also at 0);
+    base itself for k = 1. A real base, or a base of constant imaginary part 0, gives the real engine's power, with a
+    constant 0 imaginary part of the sign of k·x^(k−1)·(±0)."""
     br, bi = base
     if bi is None:
         return _pair(br ** k, _const(m, 0.0, _EMPTY))
@@ -609,14 +610,11 @@ def _power(m: Model, base, k: int) -> ComplexQuantity:
         return _pair(_const(m, 1.0, z, exact=True), _const(m, 0.0, z, exact=True))
     if k < 0 and br._v == 0.0 and bi._v == 0.0:
         raise DomainError(f"0 ** {k} is not defined (a complex quantity of nominal value 0 to a negative power)")
-    try:
-        z = complex(br._v, bi._v) ** k
-        if not (_isfinite(z.real) and _isfinite(z.imag)) or (z.real == 0.0 and z.imag == 0.0):
-            z = None
-    except (OverflowError, ZeroDivisionError):
-        z = None
     if _is_zero_const(bi):                                 # the real axis: the real engine's power
-        im = _const(m, 0.0 if z is None else math.copysign(0.0, z.imag), _EMPTY)
+        sign = math.copysign(1.0, bi._v) * (1.0 if k > 0 else -1.0)
+        if br._v < 0 and (k - 1) % 2:
+            sign = -sign                                   # the sign of x^(k-1)
+        im = _const(m, math.copysign(0.0, sign), _EMPTY)
         return _pair(_keep_groups(m, br ** k, bi), _keep_groups(m, im, bi))
     n = abs(k)
     r, p = None, ((br, bi) if k > 0 else _divide(m, 1.0, 0.0, br, bi))
@@ -627,8 +625,6 @@ def _power(m: Model, base, k: int) -> ComplexQuantity:
         if not n:
             break
         p = _mul_parts(*p, *p)
-    if k < 0 and z is not None:
-        r = (_with_value(m, r[0], z.real), _with_value(m, r[1], z.imag))
     return _pair(_part(m, r[0]), _part(m, r[1]))
 
 

@@ -594,11 +594,22 @@ def test_a_constant_zero_divisor_part_keeps_its_groups():
         assert r.summary().assumed_zero_bias == ("g",)
 
 
-def test_the_value_of_a_negative_power_is_pythons():
-    """Tour 2, B1: the value of F ** -k is Python's complex power (1/F^k), the real power on the real axis."""
+def test_the_value_of_a_negative_power():
+    """Tour 2 B1, tour 3 A1: the real power on the real axis; (1/F)^k elsewhere, also beyond |k| = 100 (where Python's
+    complex power turns polar) and where a component of F^k is subnormal; the imaginary 0 of the real axis has the
+    sign of k·x^(k−1)·(±0)."""
+    import mpmath as mp
+    mp.mp.dps = 50
     m = ec.Model(order=2)
     y = m.input(3.0, std=0.1, bias=0.0)
     assert (ec.complex_quantity(y, 0.0) ** -33).real == y ** -33
-    F = ec.complex_quantity(m.input(3.0, std=0.1), 1.1)
-    for k in (-1, -2, -5, -17, -99):
-        assert (F ** k).value == complex(3.0, 1.1) ** k
+    w = m.input(-2.0, std=0.1, bias=0.0)
+    for k, s in ((-3, -1.0), (-2, 1.0), (2, -1.0), (3, 1.0)):     # k·x^(k-1)·(+0), x = -2
+        assert math.copysign(1.0, (ec.complex_quantity(w, 0.0) ** k).value.imag) == s
+        assert math.copysign(1.0, (ec.complex_quantity(w, -0.0) ** k).value.imag) == -s
+    for z, k in ((complex(-3.0, 1e-20), -101), (complex(2.0 ** -5, 2.0 ** -588), -100), (complex(3.0, 1.1), -17)):
+        F = ec.complex_quantity(-3.0 if z.real == -3.0 else z.real, m.input(z.imag, std=z.imag / 8))
+        v = (F ** k).value
+        ref = mp.mpc(z.real, z.imag) ** k
+        assert abs(v.real - float(ref.real)) <= 1e-13 * abs(float(ref.real))
+        assert abs(v.imag - float(ref.imag)) <= 1e-13 * abs(float(ref.imag))

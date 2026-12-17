@@ -19,8 +19,8 @@ signatures, and says so below.
   comparisons of a complex quantity are refused by name (`UnsupportedOperationError`), as are `gamma`,
   `gamma_via_bias`, `covariance_matrix` and `contributions` of one.
 - **Complex quantities, second part: arithmetic, summary, equality.** `+`, `-`, `*`, `/`, `-F`, `+F`, integer powers
-  (`F ** k`, iterated squaring; the jets of a negative power are those of (1/F)^|k|, its value Python's;
-  `F ** 0` = 1), `F.conjugate()`, `abs(F)` (a real quantity,
+  (`F ** k`, iterated squaring; a negative power is (1/F)^|k|; a base of constant imaginary part 0 gives
+  the real power; `F ** 0` = 1), `F.conjugate()`, `abs(F)` (a real quantity,
   `hypot(U, V)`) and `abs2(F)` (a real quantity, U² + V²), between complex quantities, real quantities, real and
   complex numbers; a complex quantity, or a real quantity with a complex number, also through the NumPy functions
   `add`, `subtract`, `multiply`, `true_divide`, `power`, `negative`, `positive`, `conjugate`, `absolute`,
