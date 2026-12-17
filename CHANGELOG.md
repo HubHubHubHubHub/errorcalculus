@@ -29,8 +29,8 @@ signatures, and says so below.
   (C99, Annex G); a divisor of constant imaginary part 0 divides part by part. The value of a quotient by another
   complex divisor comes from the robust division of Baudin and Smith (2012). `F.summary(scale=)` returns a `ComplexErrorSummary` (s·G, s·P with its modulus and phase, s·A, the corrected
   value, the summaries of the two parts, the groups of an assumed zero bias). Equality compares the propagated data
-  of each part, in both directions, with numbers and real quantities. Refused by name in this version: arrays of
-  complex quantities, the certified mode (`x * 1j` with `x` of a certified model: `UncertifiedError`).
+  of each part, in both directions, with numbers and real quantities. Refused by name in this version: the certified
+  mode (`x * 1j` with `x` of a certified model: `UncertifiedError`).
 - **Complex quantities, third part: functions, cuts, powers.** `exp`, `log`, `sqrt`, `sin`, `cos`, `tan`, `sinh`,
   `cosh`, `tanh` of a complex quantity (and the corresponding NumPy ufuncs), each part by the real engine's rule of two
   arguments from φ, φ′, φ″ at the nominal value, the value and the derivatives by a formula fixed for each function
@@ -41,10 +41,26 @@ signatures, and says so below.
   sqrt, angle and the non-integer powers follows a table: a constant imaginary part fixes the side by its sign of zero,
   one that carries an error is refused (`NonDifferentiableError`), as one with a null jet that is not a constant; an
   empty sharp with a bias raises `NonFiniteError`; at 0, `DomainError` (but `sqrt(0)` = 0 for a constant). The other
-  functions of a complex quantity, complex arrays and `compare_methods` with a complex output come next.
+  functions of a complex quantity and `compare_methods` with a complex output come next.
+- **Complex quantities, fourth part: arrays.** `ComplexQuantityArray`, a pair of real `QuantityArray` of the same
+  shape (`.real`, `.imag`), built by `array` (from a sequence that holds a complex quantity or a complex number; the
+  parts are separated before any NumPy conversion), by `complex_quantity` with an array part (broadcast), by
+  `Model.complex_input_array` (independent complex inputs, one group per element, atomic), or by an operation of an
+  array with something complex. Structure (`[]`, `reshape`, `T` and `transpose` without conjugation, `ravel`,
+  iteration, `tolist`, `np.stack`, `np.concatenate`), `sum` and `mean` part by part; `@` and `np.dot` as four real
+  matrix products. Arithmetic, powers, functions, `abs`, `abs2`, `angle`, `conjugate` and `==` element by element by
+  the scalar calculus, with broadcasting: every element is the complex quantity computed alone, bit for bit, with the
+  same refusals. Readings `.values`, `.bias`, `.hermitian_gamma`, `.pseudo_gamma`, and the matrices
+  `hermitian_cov()` and `pseudo_cov()` of the flattened array; `hermitian_gamma`, `pseudo_gamma`,
+  `hermitian_covariance` and `pseudo_covariance` accept these arrays.
+- The bias of a part of a holomorphic function is computed at a power-of-two scale, Γ[U] − Γ[V] in one exact sum:
+  a term beyond the largest float that the other term compensates no longer refuses a finite bias, with or without
+  `bias_breakdown`, and a difference Γ[U] − Γ[V] below the rounding of Γ[U] is kept.
 
 ### Changed
 
+- An operation of a real quantity or array with a complex array (`x * np.array([1j, 2])`, `qa * 1j`) returns a
+  `ComplexQuantityArray`; it was refused (`UnsupportedOperationError`). The order comparisons keep their refusal.
 - The message of the refusal of a complex number on a real path points to `Model.complex_input` and
   `complex_quantity`; the class of the refusal is unchanged. `Model.input_array` refuses complex values by that
   message (it said "an array of real numbers").

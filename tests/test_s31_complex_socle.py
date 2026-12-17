@@ -77,11 +77,12 @@ def test_complex_quantity_refusals():
         ec.complex_quantity(xc, 1j)
 
 
-def test_arrays_are_refused_in_this_version():
+def test_complex_quantity_of_an_array():
+    """S34: complex_quantity of an array of quantities is an array of complex quantities (a number part broadcast)."""
     m = ec.Model(order=2)
     u = m.input_array([1.0, 2.0], std=0.1, bias=0.0)
-    with pytest.raises(ec.UnsupportedOperationError):
-        ec.complex_quantity(u, 0.0)
+    A = ec.complex_quantity(u, 0.0)
+    assert type(A).__name__ == "ComplexQuantityArray" and list(A.values) == [1.0, 2.0]
 
 
 # --- the readings ------------------------------------------------------------------------------------------------------

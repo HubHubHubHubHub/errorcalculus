@@ -7,7 +7,7 @@ the Forward Laplacian recursion (Li et al. 2023), cited, not claimed.
 
 from __future__ import annotations
 
-from ._array import QuantityArray, array
+from ._array import QuantityArray
 from ._core import (
     ErrorSummary,
     Model,
@@ -29,6 +29,7 @@ from ._complex import (
     pseudo_covariance,
     pseudo_gamma,
 )
+from ._complex_array import ComplexQuantityArray, array
 from .compare import Comparison, MethodResult, compare_methods
 from ._functions import (
     acos,
@@ -87,7 +88,7 @@ from .operators import BiasOperator
 __all__ = [
     # classes
     "Model", "Quantity", "QuantityArray", "ErrorSummary", "BiasOperator", "Comparison", "MethodResult",
-    "ComplexQuantity", "ComplexErrorSummary",
+    "ComplexQuantity", "ComplexQuantityArray", "ComplexErrorSummary",
     # readings and tools
     "gamma", "gamma_via_bias", "covariance_matrix", "correlation_matrix", "contributions", "sensitivities", "array",
     # complex quantities: construction and readings

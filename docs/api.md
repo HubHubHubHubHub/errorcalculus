@@ -53,8 +53,8 @@ partial product, 1/H on the scaled divisor, the square of a small sharp in a cur
 the final term would be in the range: this happens for parts or sources whose magnitudes differ by several
 hundred powers of two (from about 2^540 for a curvature term). A division by a nominal value 0 raises `DomainError`;
 `F ** 0` is the constant 1 (also at 0); a negative power of a nominal value 0 raises `DomainError`. Not in this
-version, refused by name: arrays of complex quantities, the elementary functions other than those below, and the
-certified mode (`UncertifiedError`, also for `x * 1j` with `x` of a certified model).
+version, refused by name: the elementary functions other than those below, and the certified mode
+(`UncertifiedError`, also for `x * 1j` with `x` of a certified model).
 
 **Functions.** `exp`, `log`, `sqrt`, `sin`, `cos`, `tan`, `sinh`, `cosh`, `tanh` (and the corresponding NumPy
 ufuncs) of a complex quantity: each part is computed by the real engine's rule of two arguments from φ, φ′ and φ″ at
@@ -66,10 +66,12 @@ w = e^(−2sz) and s the sign of Re z, for large arguments, and refuse a pole (`
 it. On the real axis (an imaginary part that is a constant 0, a number or a constant quantity), the real part is the
 real engine's function of U, and the imaginary part a constant zero of the sign of the limit φ(u ± i0); the one
 exception is a pole of `tan`: a real part within one ulp of (k + ½)π is refused also on the real axis, where the
-real `tan` computes (at the float of π/2 and at the floats next to it). As in the real engine, a derivative φ′, or
-at order 2 φ″, beyond the largest float raises `NonFiniteError`, even where the final reading would be in the range
-(sqrt near 1e-208 at order 2, where φ″ ≈ z^(−3/2) overflows). The bias is ½ Re(φ″P) and ½ Im(φ″P) for the two parts
-(plus φ′A), with Γ[U] − Γ[V] formed first, so that it is refused only where it is itself beyond the floats.
+real `tan` computes (at the float of π/2, and at its neighbour on the other side of the pole). As in the real engine,
+a derivative φ′, or at order 2 φ″, beyond the largest float raises `NonFiniteError`, even where the final reading
+would be in the range (sqrt near 1e-208 at order 2, where φ″ ≈ z^(−3/2) overflows). The bias is ½ Re(φ″P) and
+½ Im(φ″P) for the two parts (plus φ′A), computed at a power-of-two scale (Γ[U] − Γ[V] in one exact sum, as
+`pseudo_gamma`), so that it is refused only where it is itself beyond the floats; the terms of `bias_breakdown` are
+computed source by source in the same way. Γ[U] and Γ[V] themselves may then exceed the floats while the bias does not.
 `angle(F)` is atan2(V, U) of the real engine, a real quantity in (−π, π]. Powers that are not integers are
 exp(· log ·): `F ** c` (c a constant, real or complex), `F ** H` (H a real or complex quantity, with its term in
 dH·log F even where H has an integer value), `c ** H` (a number to a quantity, one of them complex; log c is the
@@ -92,9 +94,32 @@ never equal. Equal data do not mean a stable branch: `(x + 0j) ** 3 == 0` at x =
 that is not smooth at 0 sees the difference (the data are the jet of order 2 only); +0 and −0 are equal, but lead to
 the two sides of a cut.
 
+**Arrays.** A `ComplexQuantityArray` is a pair of real `QuantityArray` of the same shape (`.real`, `.imag`). It is
+built by `array` from a (nested) sequence that holds a complex quantity or a complex number (the parts are separated
+before any NumPy conversion; a real quantity or number has the imaginary part +0), by `complex_quantity` with an
+array part (the two parts broadcast together), by `Model.complex_input_array` (independent complex inputs, one group
+per element, every element checked before anything is registered), or by an operation between an array and something
+complex (`np.array([1j, 2]) * x`). Its structure (`[]`, `reshape`, `T` and `transpose` without conjugation, `ravel`,
+`len`, iteration, `tolist`, `np.stack`, `np.concatenate`), `sum` and `mean` are those of its two parts. Its arithmetic,
+powers, functions (`exp`, …, `abs`, `abs2`, `angle`, `conjugate`) and `==` are computed element by element by the
+scalar calculus above, with broadcasting: every element of the result is the complex quantity that the same
+computation gives on the elements alone, with the same refusals (cuts, poles, singular points), which raise for the
+whole array. `@` and `np.dot` (dimensions 1 and 2, as the real arrays, without conjugation) are four real matrix
+products, with their covariance and bias terms. The readings are element by element: `.values` (read-only complex128,
+assembled part by part), `.bias`, `.hermitian_gamma`, `.pseudo_gamma` (summed as the real arrays sum Γ; an element
+whose sum leaves the range is the exact scalar reading), and the matrices of the flattened array (C order)
+`hermitian_cov()` and `pseudo_cov()`; the full real covariance is
+`covariance_matrix(np.concatenate([F.real.ravel(), F.imag.ravel()]))`. Refused by name: `gamma`, `std`, `sharp`,
+`cov()`, the order comparisons, `bool`, the conversions, `np.asarray`, `np.linalg` and `errorcalculus.linalg`, the
+arguments `out`, `where` and `dtype` of a ufunc, and the methods `reduce` and `accumulate`. The element-by-element
+computation costs one scalar computation per element (tens of microseconds).
+
 ```{eval-rst}
 .. autoclass:: errorcalculus.ComplexQuantity
    :members: summary, conjugate, real_cov
+
+.. autoclass:: errorcalculus.ComplexQuantityArray
+   :members: hermitian_cov, pseudo_cov, summary, conjugate, sum, mean, reshape, transpose, ravel, tolist
 
 .. autoclass:: errorcalculus.ComplexErrorSummary
    :no-members:

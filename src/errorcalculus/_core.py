@@ -529,6 +529,19 @@ class Model:
         return complex_input(self, value, std=std, variance=variance, pseudo_variance=pseudo_variance, bias=bias,
                              name=name)
 
+    def complex_input_array(self, values, *, std=None, variance=None, pseudo_variance, bias=None, name=None):
+        """Declare an array of independent complex inputs: one group of rank r ≤ 2 per element (named
+        ``name[i,j]``, with the components ``name[i,j].re``, ``name[i,j].im`` and the sources ``name[i,j][0]``,
+        ``name[i,j][1]``), each as :meth:`complex_input`. ``std`` or ``variance``, ``pseudo_variance`` (mandatory) and
+        ``bias`` are numbers or arrays broadcast to the shape of ``values``. Every element is checked first: nothing
+        is registered when one of them is refused. Inputs correlated with each other go through :meth:`correlated`
+        (dimension 2n) and :func:`complex_quantity`. Returns a :class:`ComplexQuantityArray`.
+        """
+        from ._complex_array import complex_input_array
+
+        return complex_input_array(self, values, std=std, variance=variance, pseudo_variance=pseudo_variance,
+                                   bias=bias, name=name)
+
     def correlated(self, values, *, cov=None, std=None, corr=None, bias=None, names=None, group=None,
                    as_array=False):
         """Declare correlated inputs: one group, whose sources are the columns of a factor L, cov = L Lᵀ.
@@ -1207,11 +1220,50 @@ def _half_curvature(m: Model, x: Quantity, y: Quantity, fxx: float, fxy: float) 
     """½fxx·(Γ[x] − Γ[y]) + fxy·Γ[x, y] = ½ Re(φ″P) for a part of a holomorphic φ (fyy = −fxx): the difference
     Γ[x] − Γ[y] is formed first and no term is doubled, so that nothing overflows before the bias does
     (``_binary`` with ``wide``)."""
-    d = (_form_sq(m, x._s) if x._s else 0.0) - (_form_sq(m, y._s) if y._s else 0.0)
-    h = 0.5 * fxx * d if fxx and d else 0.0
-    if fxy and x._s and y._s:
-        h += fxy * _form_dot(m, x._s, y._s)
-    return h
+    if m._pair is not None:                 # the private paired mode (two sources, indefinite form): as before
+        d = (_form_sq(m, x._s) if x._s else 0.0) - (_form_sq(m, y._s) if y._s else 0.0)
+        h = 0.5 * fxx * d if fxx and d else 0.0
+        if fxy and x._s and y._s:
+            h += fxy * _form_dot(m, x._s, y._s)
+        return h
+    return _scaled_half(fxx, fxy, x._s, y._s)
+
+
+def _scaled_half(fxx: float, fxy: float, sx: dict, sy: dict) -> float:
+    """½fxx·Σ(x♯_k² − y♯_k²) + fxy·Σ x♯_k y♯_k (k over the sources of sx, sy), computed at a power-of-two scale:
+    the sharps scaled by their largest coefficient, fxx and fxy by the larger of the two (exact, but for coefficients
+    more than 2^1074 below the largest), the difference of the squares formed in one ``math.fsum`` (as
+    ``pseudo_gamma`` forms Γ[U] − Γ[V]), the result scaled back once: nothing overflows or underflows before the
+    result does (±inf where it exceeds the floats)."""
+    fb = max(abs(fxx), abs(fxy))
+    big = max(max(map(abs, sx.values()), default=0.0), max(map(abs, sy.values()), default=0.0))
+    if fb == 0.0 or big == 0.0:
+        return 0.0
+    e = math.frexp(big)[1]
+    ef = math.frexp(fb)[1]
+    ux = {k: math.ldexp(c, -e) for k, c in sx.items()}
+    uy = {k: math.ldexp(c, -e) for k, c in sy.items()}
+    d = math.fsum([c * c for c in ux.values()] + [-(c * c) for c in uy.values()]) if fxx else 0.0
+    if fxy:
+        a, b = (ux, uy) if len(ux) <= len(uy) else (uy, ux)
+        c = math.fsum([v * b[k] for k, v in a.items() if k in b])
+    else:
+        c = 0.0
+    hs = 0.5 * math.ldexp(fxx, -ef) * d + math.ldexp(fxy, -ef) * c
+    try:
+        return math.ldexp(hs, 2 * e + ef)
+    except OverflowError:
+        return math.copysign(math.inf, hs)
+
+
+def _add_half_curvature(kappa: dict, sx: dict, sy: dict, fxx: float, fxy: float) -> dict:
+    """κ + ½fxx(x♯_k² − y♯_k²) + fxy x♯_k y♯_k source by source (a part of a holomorphic function, fyy = −fxx), each
+    term by ``_scaled_half`` on that source alone (no intermediate overflow)."""
+    out = dict(kappa)
+    for k in sx.keys() | sy.keys():
+        u, w = sx.get(k, 0.0), sy.get(k, 0.0)
+        out[k] = out.get(k, 0.0) + _scaled_half(fxx, fxy, {k: u} if u else {}, {k: w} if w else {})
+    return {k: v for k, v in out.items() if v}
 
 
 def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy, *, wide: bool = False) -> Quantity:
@@ -1248,7 +1300,10 @@ def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy, *, wide: bool = 
     if m._bb:
         beta = _comb(fx, x._beta, fy, y._beta)
         kappa = _comb(fx, x._kappa, fy, y._kappa)
-        if (fxx and x._s) or (fxy and x._s and y._s) or (fyy and y._s):
+        if wide and m._pair is None:
+            if (fxx and (x._s or y._s)) or (fxy and x._s and y._s):
+                kappa = _add_half_curvature(kappa, x._s, y._s, fxx, fxy)
+        elif (fxx and x._s) or (fxy and x._s and y._s) or (fyy and y._s):
             kappa = _add_curvature(kappa, x._s, y._s, 0.5 * fxx, 0.5 * fxy, 0.5 * fyy)
     return _new(m, f, s, a, _zunion(x, y), beta, kappa, d=d)
 

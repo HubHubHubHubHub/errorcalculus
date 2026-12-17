@@ -379,7 +379,9 @@ def test_refusals_and_their_order():
         with pytest.raises(ec.ModelMismatchError):
             op()
     F = 1j * x
-    for op in (lambda: F + np.array([1.0, 2.0]), lambda: np.array([1.0, 2.0]) * F, lambda: F @ F,
+    for op in (lambda: F + np.array([1.0, 2.0]), lambda: np.array([1.0, 2.0]) * F):        # S34: arrays
+        assert type(op()).__name__ == "ComplexQuantityArray"
+    for op in (lambda: F @ F,
                lambda: F < F, lambda: x < 1j, lambda: np.expm1(F), lambda: ec.erf(F), lambda: ec.log1p(F),
                lambda: np.add(F, 1.0, dtype=complex), lambda: np.add.reduce([F, F]), lambda: F // 2, lambda: F % 2):
         with pytest.raises(ec.UnsupportedOperationError):

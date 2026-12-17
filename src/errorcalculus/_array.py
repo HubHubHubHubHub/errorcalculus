@@ -521,6 +521,8 @@ class QuantityArray:
         return array_ufunc(ufunc, method, inputs, kwargs)
 
     def __array_function__(self, func, types, args, kwargs):
+        if any(getattr(t, "_ec_complex_array", False) is True for t in types):
+            return NotImplemented                   # an array of complex quantities takes the call
         impl = _HANDLED.get(func)
         if impl is None:
             raise UnsupportedOperationError(f"the NumPy function {getattr(func, '__name__', func)} is not supported "
@@ -1163,8 +1165,17 @@ def _scalar_operand(o, cert: bool = False, equality: bool = False):
 
 
 def _complex_scalar(o) -> bool:
-    return (isinstance(o, (complex, np.complexfloating)) or _is_complex_quantity(o)
+    return (isinstance(o, (complex, np.complexfloating))
+            or (_is_complex_quantity(o) and getattr(type(o), "_ec_complex_array", False) is not True)
             or (isinstance(o, np.ndarray) and o.ndim == 0 and o.dtype.kind == "c"))
+
+
+def _complex_route(operands) -> bool:
+    """Whether operands that are not all scalars hold something complex (a complex number or quantity, an array of
+    complex kind or of complex quantities, a sequence that holds one): the arrays of complex quantities take them."""
+    from ._complex_array import is_complex_array_operand
+
+    return any(_complex_scalar(o) or is_complex_array_operand(o) for o in operands)
 
 
 def apply_ufunc(ufunc, operands):
@@ -1191,6 +1202,10 @@ def apply_ufunc(ufunc, operands):
         from ._complex import apply_ufunc_scalar
 
         return apply_ufunc_scalar(ufunc, operands)
+    if ufunc not in _CMP and _complex_route(operands):          # an order comparison keeps the real refusal
+        from ._complex_array import apply_ufunc_array
+
+        return apply_ufunc_array(ufunc, operands)
     if ufunc in (np.equal, np.not_equal):
         return _equal(ufunc, *operands)
     m = _model_of(operands)
@@ -1383,6 +1398,10 @@ def _apply_scalar(ufunc, scal):
 def matmul(a, b):
     """a @ b for dimensions ≤ 2: (ab)♯_ij = Σ_k (a♯_ik b_kj + a_ik b♯_kj); A[(ab)_ij] = Σ_k (A[a_ik] b_kj +
     a_ik A[b_kj] + Γ[a_ik, b_kj])."""
+    if _complex_route((a, b)):
+        from ._complex_array import matmul as complex_matmul
+
+        return complex_matmul(a, b)
     m = _model_of((a, b))
     if m is None:  # pragma: no cover
         return np.matmul(a, b)

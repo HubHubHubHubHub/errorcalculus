@@ -40,6 +40,10 @@ _EPS = float(np.finfo(float).eps)
 # ======================================================================================================================
 # Elementary functions
 # ======================================================================================================================
+def _holds_complex_quantity(x) -> bool:
+    return any(_is_complex_quantity(o) or (isinstance(o, (list, tuple)) and _holds_complex_quantity(o)) for o in x)
+
+
 def _make_unary(name: str, doc: str):
     def fn(x):
         if isinstance(x, Quantity):
@@ -49,6 +53,10 @@ def _make_unary(name: str, doc: str):
         if (isinstance(x, np.ndarray) and x.dtype == object) or (isinstance(x, (list, tuple))
                                                                 and _contains_quantity(x)):
             return _unary_array(name, array(x))
+        if isinstance(x, (list, tuple)) and _holds_complex_quantity(x):
+            from ._complex_array import array as complex_array
+
+            return _rules.VALUE[name](complex_array(x))
         return _rules.VALUE[name](x)
 
     fn.__name__ = fn.__qualname__ = name

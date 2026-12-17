@@ -318,7 +318,7 @@ class ComplexQuantity:
         return _pair(self._u, -self._v)
 
     def __matmul__(self, o):
-        raise _array_refusal()
+        raise UnsupportedOperationError("matmul: scalar operands are not allowed (use *)")
 
     __rmatmul__ = __matmul__
     __floordiv__ = __rfloordiv__ = _refused("//")
@@ -341,7 +341,9 @@ class ComplexQuantity:
             raise UnsupportedOperationError(f"keyword arguments of {ufunc.__name__} ({', '.join(kwargs)}) are not "
                                             "supported on quantities with errors")
         if any(_is_array(o) for o in inputs):
-            raise _array_refusal()
+            from ._complex_array import apply_ufunc_array
+
+            return apply_ufunc_array(ufunc, inputs)
         return apply_ufunc_scalar(ufunc, inputs)
 
 
@@ -371,9 +373,12 @@ def _array_refusal() -> UnsupportedOperationError:
 
 
 def _is_array(o) -> bool:
+    """An array operand: a QuantityArray, an array of complex quantities, an ndarray of at least one dimension, or a
+    list or tuple (taken as an array, as the real quantities take them)."""
     from ._array import QuantityArray
 
-    return isinstance(o, QuantityArray) or (isinstance(o, np.ndarray) and o.ndim > 0)
+    return (isinstance(o, QuantityArray) or getattr(type(o), "_ec_complex_array", False) is True
+            or (isinstance(o, np.ndarray) and o.ndim > 0) or isinstance(o, (list, tuple)))
 
 
 def _complex_scalar(o) -> bool:
@@ -653,7 +658,9 @@ def arith(op: str, a, b):
     pa, pb = _operand(a), _operand(b)
     if pa is None or pb is None:
         if _is_array(a) or _is_array(b):
-            raise _array_refusal()
+            from ._complex_array import arith_array
+
+            return arith_array(op, a, b)
         return NotImplemented
     if op == "pow":
         return _pow(pa, pb, a, b)
@@ -869,9 +876,10 @@ def angle(f):
         if _cut("angle", U, V) == "zero":
             raise DomainError("angle(0) is not defined (a complex quantity of nominal value 0)")
         return _apply_binary("atan2", V, U)
-    if isinstance(f, QuantityArray) or (isinstance(f, np.ndarray) and f.dtype == object) or (
-            isinstance(f, (list, tuple)) and any(isinstance(o, (Quantity, ComplexQuantity, list, tuple)) for o in f)):
-        raise _array_refusal()
+    if _holds_quantities(f):
+        from ._complex_array import _elementwise
+
+        return _elementwise(angle, (f,))
     if _is_number(f) or isinstance(f, (complex, np.complexfloating, np.ndarray, list, tuple)):
         return np.angle(f)
     raise InputError("angle expects a complex quantity, a quantity, a number or an array of numbers")
@@ -931,8 +939,12 @@ def abs2(f):
 
     if isinstance(f, ComplexQuantity):
         return _prod(f._u, f._u) + _prod(f._v, f._v)
-    if isinstance(f, (Quantity, QuantityArray)):
-        return _prod(f, f) if isinstance(f, Quantity) else f * f
+    if isinstance(f, Quantity):
+        return _prod(f, f)
+    if isinstance(f, QuantityArray) or _holds_quantities(f):
+        from ._complex_array import _elementwise
+
+        return _elementwise(abs2, (f,))
     if _is_number(f):
         x = float(f)
         return x * x
@@ -942,6 +954,19 @@ def abs2(f):
     if isinstance(f, np.ndarray) and f.dtype.kind in "biufc" and f.dtype != object:
         return f.real * f.real + f.imag * f.imag if f.dtype.kind == "c" else f * f
     raise InputError("abs2 expects a quantity, a complex quantity, a number or an array of numbers")
+
+
+def _holds_quantities(f) -> bool:
+    """An array of quantities or complex quantities, or a sequence (or an object array) that holds one."""
+    from ._array import QuantityArray
+
+    if isinstance(f, QuantityArray) or getattr(type(f), "_ec_complex_array", False) is True:
+        return True
+    if isinstance(f, (list, tuple)):
+        return any(isinstance(o, (Quantity, ComplexQuantity)) or _holds_quantities(o) for o in f)
+    if isinstance(f, np.ndarray) and f.dtype == object:
+        return any(isinstance(o, (Quantity, ComplexQuantity)) or _holds_quantities(o) for o in f.reshape(-1))
+    return False
 
 
 # --- equality --------------------------------------------------------------------------------------------------------
@@ -1125,10 +1150,11 @@ def complex_quantity(re, im) -> ComplexQuantity:
     qs = [p for p in parts if isinstance(p, Quantity)]
     if len(qs) == 2 and qs[0]._m is not qs[1]._m:
         raise ModelMismatchError("these quantities belong to two different models")
-    for p in parts:
-        if isinstance(p, QuantityArray) or (isinstance(p, np.ndarray) and p.ndim > 0):
-            raise UnsupportedOperationError("complex_quantity: arrays of complex quantities are not supported in "
-                                            "this version")
+    if any(isinstance(p, QuantityArray) or (isinstance(p, np.ndarray) and p.ndim > 0) or isinstance(p, (list, tuple))
+           for p in parts):
+        from ._complex_array import complex_quantity_array
+
+        return complex_quantity_array(re, im)
     if not qs:
         raise InputError("complex_quantity needs at least one real quantity (two numbers make a complex number)")
     m = qs[0]._m
@@ -1334,6 +1360,16 @@ def _is_real_thing(o) -> bool:
     return isinstance(o, (Quantity, QuantityArray)) or _is_number(o) or isinstance(o, np.ndarray)
 
 
+def _reading_of_arrays(f, g) -> bool:
+    """A reading of arrays that holds something complex (a real one stays :func:`gamma`)."""
+    from ._array import QuantityArray
+    from ._complex_array import _is_complex_thing
+
+    arrays = [o for o in (f, g) if o is not None and (isinstance(o, (QuantityArray, list, tuple)) or getattr(
+        type(o), "_ec_complex_array", False) is True or (isinstance(o, np.ndarray) and o.ndim > 0))]
+    return bool(arrays) and any(o is not None and _is_complex_thing(o) for o in (f, g))
+
+
 def hermitian_gamma(f, g=None):
     """G = Γ(F, F̄) (``g`` omitted), a float ≥ 0, or the hermitian covariance Γ(F, Ḡ) of two quantities (linear in F,
     hermitian: Γ(G, F̄) is its conjugate), a complex number. For real quantities it is :func:`gamma` (with its
@@ -1341,6 +1377,10 @@ def hermitian_gamma(f, g=None):
     exactly); a number (real or complex) is exact (0)."""
     from ._core import gamma
 
+    if _reading_of_arrays(f, g):
+        from ._complex_array import elementwise_reading
+
+        return elementwise_reading(hermitian_gamma, f, g)
     if not isinstance(f, ComplexQuantity) and not isinstance(g, ComplexQuantity):
         if _is_complex_number(f) or _is_complex_number(g):
             box = [None]
@@ -1364,6 +1404,10 @@ def pseudo_gamma(f, g=None):
     a number is exact (0, and 0j for a complex number)."""
     from ._core import gamma
 
+    if _reading_of_arrays(f, g):
+        from ._complex_array import elementwise_reading
+
+        return elementwise_reading(pseudo_gamma, f, g)
     if not isinstance(f, ComplexQuantity) and not isinstance(g, ComplexQuantity):
         if _is_complex_number(f) or _is_complex_number(g):
             box = [None]
@@ -1381,6 +1425,8 @@ def pseudo_gamma(f, g=None):
 
 def _pairs_of(seq) -> list:
     box = [None]
+    if getattr(type(seq), "_ec_complex_array", False) is True:
+        seq = [seq._element(i) for i in range(seq.size)]          # flattened in C order, as hermitian_cov()
     if isinstance(seq, (Quantity, ComplexQuantity)) or _is_number(seq):
         raise InputError("expected a sequence of quantities, complex quantities or numbers")
     try:

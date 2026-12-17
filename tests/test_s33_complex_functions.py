@@ -280,10 +280,19 @@ def test_large_arguments_with_an_error_on_both_parts(name, y):
 
 
 def _bias_oracle(name, z, gu, gv, guv):
-    """A′ = ½φ″P (no input bias), P = Γ[U] − Γ[V] + 2iΓ[U, V], with mpmath."""
-    w = mp.mpc(z.real, z.imag)
-    f2 = {"exp": mp.exp, "sinh": mp.sinh, "cosh": mp.cosh}[name](w)
-    return complex(f2 * mp.mpc(gu - gv, 2 * guv) / 2)
+    """A′ = ½φ″P (no input bias), P = Γ[U] − Γ[V] + 2iΓ[U, V], with mpmath at 60 digits (the Γ given as floats,
+    their difference exact); S34 (C2 of the review): computed off the working precision of 53 bits."""
+    with mp.workdps(60):
+        w = mp.mpc(z.real, z.imag)
+        f2 = {"exp": mp.exp, "sinh": mp.sinh, "cosh": mp.cosh}[name](w)
+        return complex(f2 * mp.mpc(mp.mpf(gu) - mp.mpf(gv), 2 * mp.mpf(guv)) / 2)
+
+
+def _close_parts(a, ref, ulps=2.0):
+    """Each part of a within ``ulps`` units of abs(½φ″P), checked part by part (a mixed error: a part much smaller than
+    the modulus comes from two terms of that modulus that cancel, each rounded at its own scale)."""
+    for x, r in ((a.real, ref.real), (a.imag, ref.imag)):
+        assert abs(x - r) <= ulps * 2.0 ** -52 * abs(ref), (a, ref)
 
 
 @pytest.mark.parametrize("name", ["exp", "sinh", "cosh"])
@@ -295,13 +304,13 @@ def test_large_curvature_with_correlated_parts(name):
     x = m.input(0.0, std=s)
     H = getattr(ec, name)(ec.complex_quantity(x - 1.0, x + 0.5))
     ref = _bias_oracle(name, complex(-1.0, 0.5), s * s, s * s, s * s)
-    assert abs(complex(H.bias) - ref) <= 4e-16 * abs(ref)
+    _close_parts(complex(H.bias), ref)
     m = ec.Model(order=2)
     x = m.input(0.0, std=1.0)
     z = complex(709.5 if name == "exp" else 710.2, 0.7)
     H = getattr(ec, name)(ec.complex_quantity(z.real + x, z.imag + 0.5 * x))
     ref = _bias_oracle(name, z, 1.0, 0.25, 0.5)
-    assert abs(complex(H.bias) - ref) <= 4e-16 * abs(ref)
+    _close_parts(complex(H.bias), ref)
     # correlated parts at a moderate point: the same A as the plain formula
     m = ec.Model(order=2)
     x, q = m.input(0.0, std=0.3, bias=0.01), m.input(0.0, std=0.2)
@@ -405,7 +414,7 @@ def test_angle_of_numbers_quantities_and_arrays():
     T = ec.angle(x)
     assert T.value == math.pi and T.gamma == 0.0
     assert ec.angle(1j) == np.angle(1j) and np.all(ec.angle(np.array([1j, -1.0])) == np.angle(np.array([1j, -1.0])))
-    with pytest.raises(ec.UnsupportedOperationError):
-        ec.angle(ec.array([x, x]))
+    A = ec.angle(ec.array([x, -x]))                         # S34 (D16): element by element, a real array
+    assert type(A).__name__ == "QuantityArray" and list(A.values) == [math.pi, 0.0]
     with pytest.raises(ec.InputError):
         ec.angle("1")
