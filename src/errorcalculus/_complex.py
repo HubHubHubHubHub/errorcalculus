@@ -534,8 +534,8 @@ def _inverse(m: Model, x, y):
 def _holomorphic(x: Quantity, y: Quantity, f: complex, f1: complex, f2: complex):
     """The two parts of φ(x + iy), φ holomorphic, from φ, φ′, φ″ at the nominal value: ∂/∂x = φ′, ∂/∂y = iφ′,
     ∂²/∂x² = φ″, ∂²/∂x∂y = iφ″, ∂²/∂y² = −φ″ (the real engine's rule of two arguments, for each part)."""
-    re = _binary(x, y, f.real, f1.real, -f1.imag, f2.real, -f2.imag, -f2.real)
-    im = _binary(x, y, f.imag, f1.imag, f1.real, f2.imag, f2.real, -f2.imag)
+    re = _binary(x, y, f.real, f1.real, -f1.imag, f2.real, -f2.imag, -f2.real, wide=True)
+    im = _binary(x, y, f.imag, f1.imag, f1.real, f2.imag, f2.real, -f2.imag, wide=True)
     return re, im
 
 
@@ -831,7 +831,7 @@ def function(name: str, F: ComplexQuantity) -> ComplexQuantity:
     U, V = F._u, F._v
     m = U._m
     u, v = U._v, V._v
-    if name in ("tan", "tanh"):
+    if name in ("tan", "tanh"):              # also on the real axis: tan(x + 0i) at the float of π/2 is refused
         y, x = (u, -v) if name == "tan" else (v, u)
         if _near_pole(y, x):
             raise DomainError(f"{name}({complex(u, v)!r}): the nominal value is a pole of {name}, up to its rounding")
@@ -908,7 +908,7 @@ def _quantity_power(m: Model, pa, h) -> ComplexQuantity:
     value; log F follows the table of the cut."""
     U, V = _base(m, pa)
     if _cut("a power with a quantity exponent", U, V) == "zero":
-        raise DomainError("0 ** H is not defined for an exponent that carries an error")
+        raise DomainError("0 ** H is not defined for a quantity exponent H (exp(H log 0))")
     return function("exp", arith("mul", h, function("log", _pair(U, V))))
 
 
@@ -919,7 +919,7 @@ def _reflected_power(pa, h) -> ComplexQuantity:
     if not (_isfinite(cr) and _isfinite(ci)):
         raise NonFiniteError(f"the base is not finite ({complex(cr, ci)!r})")
     if cr == 0.0 and ci == 0.0:
-        raise DomainError("0 ** H is not defined for an exponent that carries an error")
+        raise DomainError("0 ** H is not defined for a quantity exponent H (exp(H log 0))")
     return function("exp", arith("mul", h, complex(_log_modulus(cr, ci), math.atan2(ci, cr))))
 
 

@@ -1203,8 +1203,9 @@ def _unary(x: Quantity, f, f1, f2) -> Quantity:
     return _new(m, f, s, a, x._z, beta, kappa, d=x._d)
 
 
-def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy) -> Quantity:
-    """f(x, y) for two quantities of the same model."""
+def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy, *, wide: bool = False) -> Quantity:
+    """f(x, y) for two quantities of the same model. ``wide`` (the complex functions only): the cross term doubles the
+    form, not fxy, which stays finite up to |fxy| = the largest float (same bits wherever 2·fxy is finite)."""
     m = x._m
     if y._m is not m:
         raise ModelMismatchError("these quantities belong to two different models")
@@ -1224,7 +1225,7 @@ def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy) -> Quantity:
     if fxx and x._s:
         curv += fxx * _form_sq(m, x._s)
     if fxy and x._s and y._s:
-        curv += 2.0 * fxy * _form_dot(m, x._s, y._s)
+        curv += fxy * (2.0 * _form_dot(m, x._s, y._s)) if wide else 2.0 * fxy * _form_dot(m, x._s, y._s)
     if fyy and y._s:
         curv += fyy * _form_sq(m, y._s)
     a += 0.5 * curv

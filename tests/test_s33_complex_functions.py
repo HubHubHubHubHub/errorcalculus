@@ -167,8 +167,10 @@ def test_on_the_cut_the_table_of_refusals(fn):
     y = m.input(0.0, std=1.0, bias=0.0)
     z = m.input(0.0, std=0.0, bias=1.0)
     h = m.input(0.5, std=0.1, bias=0.0)
-    with pytest.raises(ec.NonDifferentiableError, match="branch cut"):
-        fn(ec.complex_quantity(u, x))
+    xb = m.input(0.0, std=1.0, bias=0.3)                 # a sharp and a bias: the sharp decides
+    for v in (x, xb):
+        with pytest.raises(ec.NonDifferentiableError, match="carries an error"):
+            fn(ec.complex_quantity(u, v))
     with pytest.raises(ec.NonFiniteError):
         fn(ec.complex_quantity(u, z))
     for v in (x ** 3, x - x, x * x - y * y):
@@ -258,6 +260,47 @@ def test_tanh_and_tan_of_large_arguments():
     close(ec.tan(ec.complex_quantity(1.0, -800.0 + u)).value, -1j)
 
 
+@pytest.mark.parametrize("y", [0.1, 1.5])
+@pytest.mark.parametrize("name", ["exp", "sinh", "cosh"])
+def test_large_arguments_with_an_error_on_both_parts(name, y):
+    # the cross term of φ″ (|φ″| ≥ 2^1023) stays finite (it gave inf·0 = NaN in the bias): tour 1, B1
+    m = ec.Model(order=2)
+    p, q = m.input(0.0, std=1e-160), m.input(0.0, std=1e-160)
+    x = 709.1 if name == "exp" else 710.4              # |φ″| above 2^1023 in the real (y = 1.5) or imaginary part
+    H = getattr(ec, name)(ec.complex_quantity(x + p, y + q))
+    ref = getattr(mp, name)(mp.mpc(x, y))
+    assert max(abs(ref.real), abs(ref.imag)) > 2.0 ** 1023
+    assert abs(complex(H.value) - complex(ref)) <= 1e-15 * abs(ref)
+    d1 = ref if name == "exp" else getattr(mp, "cosh" if name == "sinh" else "sinh")(mp.mpc(x, y))
+    assert math.isclose(H.hermitian_gamma, float(abs(d1) ** 2 * mp.mpf("2e-320")), rel_tol=1e-13)
+    assert H.bias == 0
+    with pytest.raises(ec.NonFiniteError, match="Γ"):    # a Γ beyond the floats is refused as such
+        u, v = m.input(0.0, std=1e-3), m.input(0.0, std=1e-3)
+        getattr(ec, name)(ec.complex_quantity(x + u, y + v)).hermitian_gamma
+
+
+@pytest.mark.parametrize("name", ["sin", "cos"])
+def test_large_imaginary_arguments_with_an_error_on_both_parts(name):
+    m = ec.Model(order=2)
+    p, q = m.input(0.0, std=1e-160), m.input(0.0, std=1e-160)
+    H = getattr(ec, name)(ec.complex_quantity(0.1 + p, 709.1 + q))
+    ref = getattr(mp, name)(mp.mpc(0.1, 709.1))
+    assert abs(complex(H.value) - complex(ref)) <= 1e-15 * abs(ref)
+    assert H.bias == 0
+
+
+def test_tan_on_the_real_axis_at_the_float_of_a_pole_is_refused():
+    # tour 1, B2: the one exception to the rule of the real axis, named in docs/api.md (the real tan computes there)
+    m = ec.Model(order=2)
+    x = m.input(math.pi / 2, std=1e-3, bias=0.0)
+    assert math.isfinite(ec.tan(x).value)
+    for z in (ec.complex_quantity(x, 0.0), ec.complex_quantity(x * 0.0 + math.pi / 2, 0.0)):
+        with pytest.raises(ec.DomainError, match="pole"):
+            ec.tan(z)
+    with pytest.raises(ec.DomainError, match="pole"):
+        ec.tanh(ec.complex_quantity(0.0, x))
+
+
 @pytest.mark.parametrize("k", [0, 1, -1, 7, -40])
 def test_poles_of_tan_and_tanh(k):
     """A nominal value within one ulp of (k + ½)π is the pole (refused); the next float below the float nearest to it,
@@ -265,15 +308,20 @@ def test_poles_of_tan_and_tanh(k):
     p = math.fsum([(k + 0.5) * math.pi, (k + 0.5) * 1.2246467991473532e-16])   # (k + ½)π to about one ulp
     m = ec.Model(order=2)
     x = m.input(0.0, std=0.1, bias=0.0)
+    y = m.input(0.0, std=0.1, bias=0.0)                  # an imaginary part of value 0 that carries an error
     with pytest.raises(ec.DomainError, match="pole"):
-        ec.tan(ec.complex_quantity(p + x, 0.0))
+        ec.tan(ec.complex_quantity(p + x, y))
     with pytest.raises(ec.DomainError, match="pole"):
         ec.tanh(ec.complex_quantity(x, p))
     q = p
     for _ in range(4):
         q = math.nextafter(q, 0.0)
-    T = ec.tan(ec.complex_quantity(q + x, 0.0))
+    T = ec.tan(ec.complex_quantity(q + x, y))
     assert math.isfinite(T.value.real) and abs(T.value.real) > 1e12
+    with pytest.raises(ec.DomainError, match="pole"):      # on the real axis too
+        ec.tan(ec.complex_quantity(p + x, 0.0))
+    T = ec.tan(ec.complex_quantity(q + x, 0.0))
+    assert T.real.value == ec.tan(q + x).value
 
 
 # --- powers -------------------------------------------------------------------------------------------------------------
