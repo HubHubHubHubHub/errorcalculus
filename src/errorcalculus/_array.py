@@ -26,7 +26,9 @@ from ._core import (
     _is_number,
     _isfinite,
     _new,
+    _null_jet_determined,
     _null_jet_error,
+    _symmetrise,
     _tie,
     contributions,
 )
@@ -285,8 +287,7 @@ class QuantityArray:
         """Matrix of Γ of the flattened array (N × N), symmetrised explicitly."""
         S = self._S.reshape(self.size, -1)
         with np.errstate(all="ignore"):
-            M = S @ S.T
-            M = 0.5 * (M + M.T)
+            M = _symmetrise(S @ S.T)
         if not np.all(np.isfinite(M)):
             raise NonFiniteError("the covariance matrix is not finite (overflow)")
         return M
@@ -609,11 +610,16 @@ def _dep_mask(x: QuantityArray) -> np.ndarray:
     return np.any(x._S != 0.0, axis=-1) if x._D is None else x._D
 
 
-def _check_null_jet(name: str, where, *xs: QuantityArray, cut: str = "") -> None:
-    """NonDifferentiableError where the function is not smooth and an errorless element is not a constant (R1)."""
+def _check_null_jet(name: str, where, *xs: QuantityArray, cut: str = "", p=None) -> None:
+    """NonDifferentiableError where the function is not smooth and an errorless element is not a constant (R1),
+    unless its null jet determines the result there (``_core._null_jet_determined``)."""
+    if not xs:
+        return
+    ok = _null_jet_determined(name, xs[0]._m, p)
     for x in xs:
         dm = _dep_mask(x)
-        if np.any(np.broadcast_to(where, np.broadcast_shapes(np.shape(where), dm.shape)) & dm):
+        shape = np.broadcast_shapes(np.shape(where), dm.shape, np.shape(ok))
+        if np.any(np.broadcast_to(where, shape) & np.broadcast_to(dm, shape) & ~np.broadcast_to(ok, shape)):
             raise _null_jet_error(name, cut)
 
 
@@ -1036,7 +1042,7 @@ def _pow_array(xo, yo, m: Model) -> QuantityArray:
                                          "and an element carries an error there")
         if np.any(nondiff & ~zero_ok):
             raise DomainError("0 ** p is not defined for p < 0")
-        _check_null_jet("pow", nondiff, x)
+        _check_null_jet("pow", nondiff, x, p=pv)
         _check_bias_at("pow", nondiff, x)
         if m._cert:
             return _cert_pow(x, pv, nondiff)
@@ -1254,7 +1260,7 @@ def _equal(ufunc, a, b):
         try:
             shape = np.broadcast_shapes(qa_._v.shape, qb_._v.shape)
         except ValueError:
-            raise InputError(f"operands of shapes {qa_._v.shape} and {qb_._v.shape} cannot be broadcast together")
+            raise InputError(f"operands of shapes {qa_._v.shape} and {qb_._v.shape} cannot be broadcast together") from None
         sup = _union(qa_._sup, qb_._sup)
         eq = np.broadcast_to(qa_._v, shape) == np.broadcast_to(qb_._v, shape)
         Sa = np.broadcast_to(_expand(qa_._S, qa_._sup, sup), shape + (len(sup),))

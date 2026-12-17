@@ -7,7 +7,8 @@ R3  an operand given as a list is converted in the model of the other operand, o
     their sources); a number inf given to np.stack or np.concatenate is refused.
 R4  atan2 where the radius √(x² + y²) overflows: the derivatives no longer vanish.
 R5  taylor2: the variance as a sum of squares, s‖g + s w‖² + ½ s²‖M‖², no term lost to a cancellation.
-R6  Model.correlated: the symmetrisation no longer overflows near the largest float.
+R6  Model.correlated, covariance_matrix, QuantityArray.cov and BiasOperator: the symmetrisation no longer overflows
+    near the largest float.
 """
 import math
 import pickle
@@ -40,12 +41,52 @@ NULL_JET = [
 ]
 
 
+# at order 1 a null jet gives g = O(|x|²), which decides |g| and hypot(g, h): their jet is null exactly
+DECIDED_AT_ORDER_1 = {"abs(X**3)", "hypot(X²−Y², 2XY)"}
+
+
 @pytest.mark.parametrize("name, f", NULL_JET, ids=[n for n, _ in NULL_JET])
 @pytest.mark.parametrize("order", [1, 2])
 def test_r1_a_null_jet_is_not_a_constant_scalar(name, f, order):
     m, X, Y = _xy(order)
+    if order == 1 and name in DECIDED_AT_ORDER_1:
+        r = f(X, Y)
+        assert r.value == 0.0 and r.sharp == {} and r._d
+        return
     with pytest.raises(ec.NonDifferentiableError, match="depends on a source of error"):
         f(X, Y)
+
+
+@pytest.mark.parametrize("order", [1, 2])
+def test_r1_a_null_jet_that_decides_with_one_source(order):
+    """With a single source, a null jet of order 2 gives g = O(|x|³): |x³|, hypot(x³, 0) and |x³| ** 1.5 have a null
+    jet exactly, scalars, arrays and certified alike; the result still depends on x. sqrt(x⁴) = x² (bias 1) and
+    sqrt(x⁶) = |x|³ (bias 0) have the same null argument: still refused."""
+    for cert in (False, True):
+        m = ec.Model(order=order, certified=cert)
+        X = m.input(0.0, std=1.0, **({"bias": 0.0} if order == 2 else {}))
+        for r in (abs(X ** 3), ec.hypot(X ** 3, 0.0), abs(X ** 3) ** 1.5):
+            assert r.value == 0.0 and r.sharp == {} and r._d
+            if order == 2:
+                assert r.bias == 0.0
+            with pytest.raises(ec.NonDifferentiableError):
+                ec.sqrt(r)
+        for g in (X ** 4, X ** 6):
+            with pytest.raises(ec.NonDifferentiableError):
+                ec.sqrt(g)
+    m = ec.Model(order=order)
+    Xa = m.input_array([0.0], std=1.0, **({"bias": 0.0} if order == 2 else {}))
+    r = abs(Xa ** 3)
+    assert r.values.tolist() == [0.0] and r.gamma.tolist() == [0.0]
+
+
+def test_r1_layer2_structures_keep_their_smooth_gammas():
+    """Γ(x) = 1 + |x³| and 1 + (x²) ** 1.5 are C² at the node 0: the structure is built as up to 0.3.2."""
+    from errorcalculus import structures as st
+    for g in (lambda x: 1.0 + abs(x ** 3), lambda x: 1.0 + (x ** 2) ** 1.5):
+        S = st.ErrorStructure.from_density(lambda x: 1.0 + 0.0 * x, g, support=(-1.0, 1.0))
+        assert S.drift(at=0.0).tolist() == [0.0]
+        assert S.drift(at=0.5).tolist() == pytest.approx([0.375], rel=1e-12)
 
 
 @pytest.mark.parametrize("name, f", NULL_JET, ids=[n for n, _ in NULL_JET])
@@ -253,6 +294,20 @@ def test_r6_correlated_near_the_largest_float():
         m = ec.Model(order=2)
         u, v = m.correlated([0.0, 0.0], cov=[[1.7e308, 1e308], [1e308, 1.7e308]])
         assert ec.gamma(u) == pytest.approx(1.7e308, rel=1e-14) and ec.gamma(u, v) == pytest.approx(1e308, rel=1e-14)
+
+
+def test_r6_the_readings_of_the_covariance_near_the_largest_float():
+    """covariance_matrix, correlation_matrix, QuantityArray.cov and BiasOperator symmetrise without overflow (0.3.2
+    refused them with NonFiniteError, or with two RuntimeWarning of NumPy and a misleading message)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        m = ec.Model(order=2)
+        u, v = m.correlated([0.0, 0.0], cov=[[1e308, 0.0], [0.0, 1.0]], bias=0.0)
+        assert ec.covariance_matrix([u, v]).tolist() == [[1e308, 0.0], [0.0, 1.0]]
+        assert ec.array([u, v]).cov().tolist() == [[1e308, 0.0], [0.0, 1.0]]
+        assert ec.correlation_matrix([u, v]).tolist() == [[1.0, 0.0], [0.0, 1.0]]
+        L = ec.BiasOperator(drift=[0.0, 0.0], diffusion=[[1.7e308, 1e308], [1e308, 1.7e308]], dimension=2)
+        assert L.apply(lambda a, b: 1e-200 * a * b, at=[1.0, 1.0]) == pytest.approx(1e108, rel=1e-14)
 
 
 def test_r6_ordinary_covariances_unchanged():

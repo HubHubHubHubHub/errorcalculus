@@ -161,25 +161,43 @@ def test_g17_readings_overflow_is_nonfinite_error():
             ec.contributions(x * x * x, kind="bias")
 
 
-# --- G7, G17: refusals identical at both orders (an empty sharp that depends on a source is refused; a lone bias of a
-# constant gives NonFiniteError) -----------------------------------------------------------------------------------------
-@pytest.mark.parametrize("op", [abs, ec.sqrt, lambda w: w ** 0.5, lambda w: ec.hypot(w, 0.0),
-                                lambda w: ec.atan2(w, 0.0)])
-def test_g17_refusal_same_at_both_orders(op):
-    """Identical at both orders. w = (x − 1)² at x = 1 has an empty sharp but depends on x: it is refused by
-    NonDifferentiableError at both orders (0.3.3, R1; up to 0.3.2 order 1 returned a value without error, wrong for
-    the square root: √w = |x − 1| has Γ = 0.01, and order 2 refused it through its bias by NonFiniteError). A
-    constant (an input with std=0) passes at both orders, with the same value."""
+# --- G7, G17: an empty sharp that depends on a source, at a singular point; a lone bias of a constant gives
+# NonFiniteError --------------------------------------------------------------------------------------------------------
+def _w_both_orders():
     m1, m2 = ec.Model(order=1), ec.Model(order=2)
     w1 = (lambda x: x ** 2 - 2 * x + 1)(m1.input(1.0, std=0.1))
     w2 = (lambda x: x ** 2 - 2 * x + 1)(m2.input(1.0, std=0.1))
     assert not w1.sharp and not w2.sharp and w2.bias == pytest.approx(0.01)
+    return m1, m2, w1, w2
+
+
+@pytest.mark.parametrize("op", [ec.sqrt, lambda w: w ** 0.5, lambda w: ec.atan2(w, 0.0)])
+def test_g17_refusal_same_at_both_orders(op):
+    """Identical at both orders. w = (x − 1)² at x = 1 has an empty sharp but depends on x, and its null jet does not
+    decide √w = |x − 1| (Γ = 0.01): refused by NonDifferentiableError at both orders (0.3.3, R1; up to 0.3.2 order 1
+    returned a value without error, and order 2 refused it through its bias by NonFiniteError). A constant (an input
+    with std=0) passes at both orders, with the same value."""
+    m1, m2, w1, w2 = _w_both_orders()
     for w in (w1, w2):
         with pytest.raises(ec.NonDifferentiableError, match="depends on a source of error"):
             op(w)
     z1, z2 = m1.input(0.0, std=0.0), m2.input(0.0, std=0.0)
     assert op(z1).sharp == {} and op(z2).sharp == {} and op(z2).bias == 0.0
     assert op(z2).value == op(z1).value
+
+
+@pytest.mark.parametrize("op", [abs, lambda w: ec.hypot(w, 0.0), lambda w: w ** 1.5])
+def test_g17_a_null_jet_that_decides(op):
+    """|w|, hypot(w, 0) and w ** 1.5 with w = (x − 1)² = O(|x − 1|²): at order 1 the jet is null exactly (Γ = 0) and
+    the result still depends on x; at order 2 the bias of w is not zero and cannot be propagated there
+    (NonFiniteError, as up to 0.3.2)."""
+    m1, m2, w1, w2 = _w_both_orders()
+    r = op(w1)
+    assert r.value == 0.0 and r.sharp == {} and r._d
+    with pytest.raises(ec.NonDifferentiableError):
+        ec.sqrt(r)
+    with pytest.raises(ec.NonFiniteError):
+        op(w2)
 
 
 def test_g17_lone_bias_at_singular_point():

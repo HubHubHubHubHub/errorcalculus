@@ -6,44 +6,64 @@ signatures, and says so below.
 ## 0.3.3 — unreleased
 
 Six silent defects of the real engine, present since 0.1 or 0.2: each returned a wrong number without an error.
-Results on ordinary data are those of 0.3.2, bit for bit; only the cases below change, each from a wrong number to the
-right one or to a named refusal.
+Results on ordinary data are those of 0.3.2, bit for bit, except `taylor2` with input biases (last bits, see below);
+the cases below change, from a wrong number to the right one or to a named refusal, and the refusals of R1 also
+reach some cases whose null value was right (listed there).
 
 ### Changed
 
 - **An argument with no error at the first order is no longer taken for a constant where a function is not smooth.**
-  `sqrt`, `abs`, `x ** p` (p not an integer), `hypot` and `atan2` at their singular points accepted a quantity whose
-  sharp is empty as an exact constant. A quantity can have an empty sharp and still carry an error beyond the first
-  order: `sqrt(x**4)` at x = 0 returned the bias 0, while x² has the bias 1; `hypot(x*x - y*y, 2*x*y)` at the origin
-  returned the bias 0 instead of 2; `atan2(x**3, -1)` returned π without an error, although the function jumps from π
-  to −π there; at order 1, `sqrt(x*x)` at 0 returned a standard deviation 0, while |x| has that of x. Such an argument,
-  one that depends on a source of error, is now refused by `NonDifferentiableError` at both orders (at order 2 it was
-  sometimes refused by `NonFiniteError` through its bias). Numbers, inputs with `std=0`, and quantities computed from
-  them only (`0 * x` of a quantity included) are constants and pass as before (G17). In layer 3, the advice of `FormEvaluation`
-  ("write it without this step") is unchanged.
+  `sqrt`, `abs`, `x ** p` (p not an integer), `hypot`, `atan2`, `asin` and `acos` (at ±1) and `acosh` (at 1)
+  accepted at their singular points a quantity whose sharp is empty as an exact constant. A quantity can have an
+  empty sharp and still carry an error beyond the first order: `sqrt(x**4)` at x = 0 returned the bias 0, while x²
+  has the bias 1; `hypot(x*x - y*y, 2*x*y)` at the origin returned the bias 0 instead of 2; `atan2(x**3, -1)`
+  returned π without an error, although the function jumps from π to −π there; at order 1, `sqrt(x*x)` at 0 returned
+  a standard deviation 0, while |x| has that of x. Such an argument, one that depends on a source of error, is now
+  refused by `NonDifferentiableError` at both orders (at order 2 it was sometimes refused by `NonFiniteError`
+  through its bias), unless its null jet decides the result: a null jet gives g = O(|x|²), and O(|x|³) at order 2
+  with a single source of error, so `abs`, `hypot` and `x ** p` keep a null jet exactly when the power of this
+  order, times 1 (`abs`, `hypot`) or p, exceeds the order of the model (`abs(x**3)` at 0 with one source, `abs(w)`
+  and `w ** 1.5` with w = (x − 1)² at order 1; the value is 0 without error, and the result still depends on x).
+  Numbers, inputs with `std=0`, and quantities computed from them only (`0 * x` of a quantity included) are
+  constants and pass as before (G17). The rule also applies to a user's function that layers 2 and 3 evaluate on
+  jets: `ErrorStructure.from_density` with Γ(x) = 1 + |x³| is built as before, and `compare_methods` on `sqrt(x**4)`
+  at 0 raises, as it already did on `abs(x)` (it showed rows of `calculus` and `taylor2` with a variance 0, while
+  that of `atan2(x**3, -1)` is π² by Monte Carlo). In layer 3, the advice of `FormEvaluation` ("write it without
+  this step") is unchanged.
+
+  Refusals of cases whose null value was right: the jet does not tell x⁴ from x⁶, so `sqrt(x**6)` (= |x|³, no bias)
+  is refused like `sqrt(x**4)`; `sqrt(x - x)` and `sqrt(x * c)` with c = 0 an input of `std=0` are refused (the
+  dependency is not cleared by a cancellation, nor by a product with a quantity of value 0); `abs(x**3)` at order 2
+  with two sources or more is refused (a null jet of order 2 then does not exclude x² − y²). Write the function in a
+  form that is smooth at the point (`x**2` for `sqrt(x**4)`), or pass a number for a constant.
 
 ### Fixed
 
 - `==` and `!=` between arrays compare element by element: an element whose difference overflowed made every element
-  unequal (`ec.array([x, 1e308]) == ec.array([x, -1e308])` gave `[False, False]`).
+  unequal (`ec.array([x, 1e308]) == ec.array([x, -1e308])` gave `[False, False]`). Arrays whose shapes cannot be
+  broadcast raise `InputError` (a `ValueError`, as before).
 - An operand given as a list of quantities of another model (`a @ [y]`, `ec.gamma(a, [y])`, `np.stack([a, [y]])`)
   merged the error sources of the two models (Γ = 4 instead of a refusal): it raises `ModelMismatchError`. A number
   `inf` or `nan` given to `np.stack` or `np.concatenate` went into the array: it raises `NonFiniteError`.
 - `atan2(y, x)` where √(x² + y²) exceeds the largest float: its derivatives were 0 (Γ and the bias lost); x and y are
   now scaled by a power of two there. Elsewhere the floats are those of 0.3.2.
 - `compare_methods(..., methods=["taylor2"])` and `taylor2_variance` with input biases: the variance was a sum of three
-  terms that could cancel (a variance 0 instead of 0.5, or slightly negative); it is now a sum of squares. Without input
-  biases the floats are those of 0.3.2.
-- `Model.correlated` with a covariance near the largest float: the symmetrisation overflowed, and every error was lost
-  (Γ = 0, with two `RuntimeWarning` of NumPy) or the covariance was refused (`NonFiniteError`). Elsewhere the floats
-  are those of 0.3.2 (G9).
+  terms that could cancel (a variance 0 instead of 0.5, or slightly negative); it is now a sum of squares, whose last
+  bits can differ from those of 0.3.2 on ordinary data. Without input biases the floats are those of 0.3.2.
+- `Model.correlated`, `covariance_matrix`, `correlation_matrix`, `QuantityArray.cov` and the diffusion of
+  `BiasOperator`, with a covariance near the largest float: the symmetrisation ½(C + Cᵀ) overflowed, and every error
+  was lost (Γ = 0, with two `RuntimeWarning` of NumPy), or the covariance was refused (`NonFiniteError`, or "the
+  diffusion must be finite" for a finite diffusion). The halves are now added where the sum overflows; elsewhere the
+  floats are those of 0.3.2 (G9).
 
 ### Documentation
 
 - G9: a direction of a covariance whose eigenvalue falls below the tolerance of the factorisation is removed, and a
-  later amplification makes the removal visible (a correlation of 1 − 10⁻¹⁵ gives Γ[10⁸(u − v)] = 0, not 9.99).
-- What is not guaranteed: the dependency on a source of error is followed through the operations of layer 1, not
-  through `linalg` nor inside layers 2 and 3.
+  later amplification makes the removal visible (unit variances and a correlation of 1 − 10⁻¹⁵ give
+  Γ[10⁸(u − v)] = 0, not 19.98).
+- What is not guaranteed: the dependency on a source of error is followed through the operations of layer 1 and the
+  jets of a user's function in layers 2 and 3, not through `linalg` nor through the arrays that layers 2 and 3 build
+  inside; its over-approximations are listed.
 
 ## 0.3.2 — 2026-12-17
 

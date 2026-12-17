@@ -22,7 +22,7 @@ import numpy as np
 
 from . import _scope
 from ._real import refuse_complex as _no_complex
-from ._core import Model, Quantity, _factorize, _is_number, covariance_matrix
+from ._core import Model, Quantity, _factorize, _is_number, _symmetrise, covariance_matrix
 from ._core import gamma as _gamma
 from ._core import gamma_via_bias as _gamma_via_bias
 from .errors import (
@@ -46,7 +46,7 @@ def _symmetric_psd(D: np.ndarray, m: int) -> np.ndarray:
     scale = float(np.max(np.abs(D), initial=0.0))
     if float(np.max(np.abs(D - D.T), initial=0.0)) > 1e-12 * scale:
         raise CovarianceError("the diffusion is not symmetric (tolerance 1e-12 relative)")
-    return 0.5 * (D + D.T)
+    return _symmetrise(D)
 
 
 def _drift(b, m: int) -> np.ndarray:

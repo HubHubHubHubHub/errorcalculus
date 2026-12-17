@@ -504,11 +504,7 @@ class Model:
         scale = np.max(np.abs(C)) if C.size else 0.0
         if np.max(np.abs(C - C.T), initial=0.0) > 1e-12 * scale:
             raise CovarianceError("the covariance matrix is not symmetric (tolerance 1e-12 relative)")
-        with np.errstate(over="ignore"):
-            twice = C + C.T
-        # halves added where the sum overflows (R6: a variance near the largest float kept its error); elsewhere the
-        # floats of 0.3.2, bit for bit (both forms round the same exact value)
-        C = np.where(np.isfinite(twice), 0.5 * twice, 0.5 * C + 0.5 * C.T)
+        C = _symmetrise(C)
         L = _factorize(C)
         bs, declared = self._bias_arg(bias, n)
         gname = self._new_name("c") if group is None else _check_name(group)
@@ -728,12 +724,21 @@ def _is_exact(x: Quantity) -> bool:
     return not x._s and not x._a
 
 
+def _symmetrise(M: np.ndarray) -> np.ndarray:
+    """½(M + Mᵀ) without overflow: the halves are added where the sum overflows (R6: a variance near the largest
+    float keeps its error); elsewhere the floats of 0.3.2, bit for bit (both forms round the same exact value). An
+    entry of M that is not finite stays so (internal)."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        twice = M + M.T
+        return np.where(np.isfinite(twice), 0.5 * twice, 0.5 * M + 0.5 * M.T)
+
+
 def _errorless(x) -> bool:
     """Empty sharp (numbers included): the criterion of the domain rules, identical at both orders."""
     return not isinstance(x, Quantity) or not x._s
 
 
-def _singular_exact(name: str, m: Model, value, z: frozenset, *operands) -> Quantity:
+def _singular_exact(name: str, m: Model, value, z: frozenset, *operands, p=None) -> Quantity:
     """Exact result at a point where the function is not C², for operands with an empty sharp.
 
     An operand with an empty sharp that depends on a source of error (x³ or x − x at 0) is refused at both orders
@@ -741,12 +746,37 @@ def _singular_exact(name: str, m: Model, value, z: frozenset, *operands) -> Quan
     non-zero bias (a purely systematic error) cannot be propagated there (infinite or undefined derivative):
     NonFiniteError. That refusal concerns A only, so the domain refusals stay identical at both orders.
     """
-    if any(isinstance(o, Quantity) and o._d for o in operands):
+    dep = any(isinstance(o, Quantity) and o._d for o in operands)
+    if dep and not bool(_null_jet_determined(name, m, p)):
         raise _null_jet_error(name)
     if any(isinstance(o, Quantity) and o._a for o in operands):
         raise NonFiniteError(f"{name}: the bias of the argument cannot be propagated at this point (the derivative "
                              "is infinite or undefined there)")
-    return _const(m, value, z)
+    r = _const(m, value, z)
+    if dep:
+        _set(r, "_d", True)                        # |x**3| at 0 still depends on x
+    return r
+
+
+_HOLDER = {"abs": 1.0, "hypot": 1.0, "sqrt": 0.5}
+
+
+def _null_jet_determined(name: str, m: Model, p=None):
+    """Whether a null jet that depends on a source determines the jet of ``name`` at its singular point (R1); for
+    ``pow``, element by element of the exponents p.
+
+    A null jet means g′ = 0, so g = O(|x|²) (g of class C², every operation before it being smooth at the point); at
+    order 2 with a single source of error it means g″ = 0 as well, so g = O(|x|³) (g of class C³); write k for this
+    order. The function is Hölder of exponent h at its singular point (|g|, hypot(g, h) with h of the same kind: 1;
+    sqrt: ½; |g| ** p: p), so f(g) − f(0) = O(|x|^(kh)), and its jet of the model's order is null exactly when kh is
+    larger than that order: |x**3| at order 2, (x**2) ** 1.5 at order 1. Otherwise the null jet does not decide:
+    sqrt(x**4) = x**2 has a bias, sqrt(x**6) = |x|**3 none; |x² − y²| with two sources of equal variance has a bias.
+    atan2 is discontinuous on its cut and at the origin: never."""
+    h = p if name == "pow" else _HOLDER.get(name)
+    if h is None:
+        return False
+    k = 3.0 if (m._order == 2 and len(m._src_names) == 1) else 2.0
+    return np.asarray(k * np.asarray(h, dtype=float) > m._order)
 
 
 def _null_jet_message(name: str) -> str:
@@ -959,7 +989,7 @@ def _pow_number(x: Quantity, p: float) -> Quantity:
     if nondiff:
         if _errorless(x):
             if zero_ok:
-                return _singular_exact("pow", x._m, 0.0, x._z, x)
+                return _singular_exact("pow", x._m, 0.0, x._z, x, p=p)
             raise DomainError(f"0 ** {p!r} is not defined")
         raise NonDifferentiableError(f"x ** {p!r} is not differentiable at x = 0 (boundary of the domain [0, ∞)) and "
                                      "the argument carries an error there")
@@ -1492,8 +1522,7 @@ def covariance_matrix(seq) -> np.ndarray:
     _, sharps = _collect(seq)
     S = _sharp_matrix(sharps)
     with np.errstate(all="ignore"):
-        M = S @ S.T
-        M = 0.5 * (M + M.T)
+        M = _symmetrise(S @ S.T)
     if not np.all(np.isfinite(M)):
         raise NonFiniteError("the covariance matrix is not finite (overflow)")
     return M
