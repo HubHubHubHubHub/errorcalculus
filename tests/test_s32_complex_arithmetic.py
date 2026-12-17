@@ -471,3 +471,87 @@ def test_pickle_of_a_result():
     m, a, b, F, H = shared_pair()
     q = pickle.loads(pickle.dumps(F * H))
     close(readings(q), readings(F * H))
+
+
+# --- review of the arithmetic (tour 1): extreme scales ---------------------------------------------------------------
+
+def test_division_keeps_the_small_jets_of_a_large_dividend():
+    """A1: H/(1 + 0i), H/(1 + 1e-300i) and H/(2 + 1i) keep the jets of a part far below the other part."""
+    m = ec.Model(order=2)
+    u = m.input(2.0 ** 600, std=0.0, name="u")
+    v = m.input(0.0, std=2.0 ** -500, bias=2.0 ** -501, name="v")
+    H = ec.complex_quantity(u, v)
+    for d in (1 + 0j, 1 + 1e-300j, 2 + 1j):
+        Q = H / d
+        w = 1 / d
+        close(Q.hermitian_gamma, abs(w) ** 2 * 2.0 ** -1000, rtol=1e-13)
+        close(Q.bias, 1j * w * 2.0 ** -501, rtol=1e-13)
+    m = ec.Model(order=2)
+    u = m.input(1e200, std=0.0, name="u")
+    v = m.input(0.0, std=1e-120, bias=1e-121, name="v")
+    Q = ec.complex_quantity(u, v) / (1 + 0j)
+    assert Q.imag.sharp == {"v": 1e-120} and Q.bias == 1e-121j
+
+
+def test_negative_powers_keep_their_jets():
+    """A2: (x + 0i)^-3 and F^-3 off the real axis: the jet −3F^-4·S_F, also where F^3 itself would underflow."""
+    m = ec.Model(order=2)
+    x = m.input(1e-60, std=1e-260, name="x")
+    R = ec.complex_quantity(x, 0.0) ** -3
+    close(list(R.real.sharp.values()), list((x ** -3).sharp.values()), rtol=1e-14)
+    assert not R.imag._d
+    y = m.input(1e-120, std=1e-300, name="y")
+    F = ec.complex_quantity(x, y)
+    r = abs(3 * (1 / (1e-60 + 1e-120j)) ** 4)
+    close((F ** -3).hermitian_gamma, (r * 1e-260) ** 2 + (r * 1e-300) ** 2, rtol=1e-13)
+    with pytest.raises(ec.NonFiniteError):                                       # B2: an overflow, not "value 0"
+        ec.complex_quantity(m.input(0.5, std=0.01), 0.0) ** -3000
+
+
+def test_summary_below_the_range_of_the_products():
+    """A3: s·G = 1e-240 where each product of the sharp underflows (as the real summary)."""
+    m = ec.Model(order=2)
+    t = m.input(1.0, std=1e-170, bias=0.0, name="t")
+    u = m.input(1.0, std=1e-170, bias=0.0, name="u")
+    s = ec.complex_quantity(t, 0.0).summary(scale=1e100)
+    close((s.hermitian_variance, s.pseudo_variance, s.real.variance), (1e-240, 1e-240, 1e-240), rtol=1e-14)
+    s = ec.complex_quantity(t, u).summary(scale=1e100)
+    close((s.hermitian_variance, s.pseudo_variance), (2e-240, 0.0), rtol=1e-14, atol=1e-300)
+
+
+def test_review_contract_points():
+    """B1 a complex number that is not finite: NonFiniteError; B3 a constant 0 over a quantity stays the constant 0;
+    B4 certified first for powers; B5 the refusal of a number to a complex power is reachable."""
+    m = ec.Model(order=2)
+    x = m.input(1.0, std=0.1, bias=0.0)
+    y = m.input(2.0, std=0.1, bias=0.0)
+    F = ec.complex_quantity(x, y)
+    for d in (complex(math.nan, 0.0), complex(0.0, math.inf), complex(1.0, math.nan)):
+        with pytest.raises(ec.NonFiniteError):
+            F / d
+    c0 = m.input(0.0, std=0.0)
+    for q in ((c0 + 0j) / y, (y + 0j) ** -1, 1j / y, ec.complex_quantity(c0, 0.0) / (y + 0j)):
+        z = q.imag if q.real._v else q.real
+        assert not z._d and z == 0
+    assert abs((c0 + 0j) / y) == 0
+    mc = ec.Model(order=2, certified=True)
+    xc = mc.input(1.0, std=0.1, bias=0.0)
+    for op in (lambda: xc ** (2.5 + 0j), lambda: xc ** complex(math.nan, 0.0), lambda: xc ** 2j):
+        with pytest.raises(ec.UncertifiedError):
+            op()
+    for op in (lambda: 2 ** F, lambda: np.power(2, F), lambda: 1j ** x):
+        with pytest.raises(ec.UnsupportedOperationError, match="a power of a number to a quantity"):
+            op()
+
+
+def test_a_real_over_a_divisor_of_constant_imaginary_part_zero():
+    """x/(y + 0i) and x/(2 − 0i): the real quotient, and the constant 0 x·(−d) of the real engine (Annex G: the
+    imaginary part is x·(−d)/c²)."""
+    m = ec.Model(order=2)
+    x = m.input(-3.0, std=0.1, bias=0.0)
+    y = m.input(2.0, std=0.1, bias=0.0)
+    for d, dim in ((ec.complex_quantity(y, 0.0), 0.0), (2 + 0j, 0.0), (complex(2.0, -0.0), -0.0)):
+        q = x / d
+        assert kind(q) == "ComplexQuantity" and q.real == x / (y if not isinstance(d, complex) else 2.0)
+        z = (x * math.copysign(0.0, -dim)).value
+        assert not q.imag._d and q.imag == 0 and math.copysign(1.0, q.value.imag) == math.copysign(1.0, z)

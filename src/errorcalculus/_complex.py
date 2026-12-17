@@ -520,8 +520,8 @@ def _with_value(m: Model, p, v: float) -> Quantity:
 
 
 def _inverse(m: Model, x, y):
-    """1/(x + iy) as two parts, for |x + iy| in [1/2, √2) (the caller scales): a holomorphic function of the two parts,
-    by the binary rule of the real engine (φ = 1/z, φ′ = −φ², φ″ = 2φ³)."""
+    """1/(x + iy) as two parts, for |x + iy| in [2^-301, 2^301] (the caller scales beyond): a holomorphic function of
+    the two parts, by the binary rule of the real engine (φ = 1/z, φ′ = −φ², φ″ = 2φ³, all in the range)."""
     w = _cdiv(1.0, 0.0, _value(x), _value(y))
     if not isinstance(x, Quantity) and not isinstance(y, Quantity):
         return w.real, w.imag
@@ -536,21 +536,38 @@ def _holomorphic(x: Quantity, y: Quantity, f: complex, f1: complex, f2: complex)
     return re, im
 
 
+def _is_zero_const(p) -> bool:
+    """A part that is the constant 0: the number 0, or a quantity of value 0 that depends on no source."""
+    return (not isinstance(p, Quantity) or _is_const(p)) and _value(p) == 0.0
+
+
+def _quot(p, q):
+    """p/q for a part p and a real divisor q (the real engine's division); a constant 0 over a quantity is the
+    constant 0 (0/y is identically 0: the rule of ``_prod``), of the sign of the quotient of the values."""
+    if isinstance(q, Quantity) and _is_zero_const(p):
+        return _prod(p, 1.0 / q)
+    return p / q
+
+
 def _divide(m: Model, ar, ai, br, bi):
-    """(ar + i ai)/(br + i bi) with a complex divisor. The value: the robust division of the nominal values
-    (``_cdiv``). The jets: F·(1/H′)·2^(a − b), H′ = H·2^-b of modulus in [1/2, √2), F scaled by 2^-a when it is large
-    (powers of two: exact, but for terms below 2^-1074 times the largest part of an operand)."""
+    """(ar + i ai)/(br + i bi). A divisor of constant imaginary part 0: part by part (the real engine's division).
+    Otherwise the value is the robust division of the nominal values (``_cdiv``), and the jets are F·(1/H) for
+    |H| in [2^-300, 2^300] (the real engine's products, at the scale of the quotient itself), and beyond
+    F·2^-b·(1/H′), H′ = H·2^-b of modulus in [1/2, √2) (powers of two): a term of a jet is then lost to an underflow
+    where it lies 2^-1074 below the leading term of its operand."""
     fu, fv = _value(ar), (0.0 if ai is None else _value(ai))
     hx, hy = _value(br), _value(bi)
     if hx == 0.0 and hy == 0.0:
         raise DomainError("division by a complex number or quantity of nominal value 0")
+    if _is_zero_const(bi):                          # Im(1/H) = -d/c² with d = ±0: a constant 0 of the sign of -d
+        return _quot(ar, br), (_prod(ar, math.copysign(0.0, -_value(bi))) if ai is None else _quot(ai, br))
     q = _cdiv(fu, fv, hx, hy)
-    big = max(abs(fu), abs(fv))
-    a = math.frexp(big)[1] if big > 1.0 else 0
     b = math.frexp(max(abs(hx), abs(hy)))[1]
+    if -300 <= b <= 300:
+        b = 0
     wr, wi = _inverse(m, _scale(br, -b), _scale(bi, -b))
-    re, im = _mul_parts(_scale(ar, -a), None if ai is None else _scale(ai, -a), wr, wi)
-    return _with_value(m, _scale(re, a - b), q.real), _with_value(m, _scale(im, a - b), q.imag)
+    re, im = _mul_parts(_scale(ar, -b), None if ai is None else _scale(ai, -b), wr, wi)
+    return _with_value(m, re, q.real), _with_value(m, im, q.imag)
 
 
 # --- powers ----------------------------------------------------------------------------------------------------------
@@ -571,9 +588,10 @@ def _integer_exponent(e):
 
 
 def _power(m: Model, base, k: int) -> ComplexQuantity:
-    """base ** k, k an integer: iterated squaring (products of the real engine); 1/base^|k| for k < 0; the constant
-    1 for k = 0 (also at 0); base itself for k = 1. A real base gives a real power (the real engine's), with a +0
-    imaginary part."""
+    """base ** k, k an integer: iterated squaring (products of the real engine); (1/base)^|k| for k < 0 (each
+    intermediate lies between 1/base and the result in magnitude: none leaves the range unless one of them does); the
+    constant 1 for k = 0 (also at 0); base itself for k = 1. A real base gives a real power (the real engine's), with
+    a +0 imaginary part."""
     br, bi = base
     if bi is None:
         return _pair(br ** k, _const(m, 0.0, _EMPTY))
@@ -583,7 +601,7 @@ def _power(m: Model, base, k: int) -> ComplexQuantity:
     if k < 0 and br._v == 0.0 and bi._v == 0.0:
         raise DomainError(f"0 ** {k} is not defined (a complex quantity of nominal value 0 to a negative power)")
     n = abs(k)
-    r, p = None, (br, bi)
+    r, p = None, ((br, bi) if k > 0 else _divide(m, 1.0, 0.0, br, bi))
     while True:
         if n & 1:
             r = p if r is None else _mul_parts(*r, *p)
@@ -591,25 +609,23 @@ def _power(m: Model, base, k: int) -> ComplexQuantity:
         if not n:
             break
         p = _mul_parts(*p, *p)
-    if k < 0:
-        r = _divide(m, 1.0, 0.0, *r)
     return _pair(_part(m, r[0]), _part(m, r[1]))
 
 
 def _pow(pa, pb, a, b):
+    m = _model(pa, pb)                                     # B15: certified first, then two models
+    if not isinstance(a, (ComplexQuantity, Quantity)):
+        raise UnsupportedOperationError("a power of a number to a quantity, one of them complex (exp(H log c)), is not "
+                                        "supported in this version")
     if isinstance(b, (ComplexQuantity, Quantity)):
         raise UnsupportedOperationError("a power whose exponent is a quantity (exp(H log F)) is not supported for "
                                         "complex quantities in this version")
-    if not isinstance(a, (ComplexQuantity, Quantity)):
-        raise UnsupportedOperationError("a power of a number to a complex quantity (exp(F log c)) is not supported in "
-                                        "this version")
     k = _integer_exponent(b)
     if k is None:
         raise UnsupportedOperationError("a power of a complex quantity to a non-integer exponent (exp(c log F)) is not "
                                         "supported in this version; integer powers are")
     if k is False:
         return NotImplemented
-    m = _model(pa, pb)
     if k == 1 and pa[1] is not None:
         return a
     return _power(m, (pa[0], pa[1]), k)
@@ -628,6 +644,9 @@ def arith(op: str, a, b):
     m = _model(pa, pb)
     ar, ai, _ = pa
     br, bi, _ = pb
+    for p in (ar, ai, br, bi):
+        if p is not None and not isinstance(p, Quantity) and not _isfinite(p):
+            raise NonFiniteError(f"an operand is not finite ({p!r})")
     if op == "add":
         re = ar + br
         im = bi if ai is None else (ai if bi is None else ai + bi)
@@ -637,7 +656,7 @@ def arith(op: str, a, b):
     elif op == "mul":
         re, im = _mul_parts(ar, ai, br, bi)
     elif bi is None:                                       # by a real: part by part (the real engine's division)
-        re, im = ar / br, ai / br
+        re, im = _quot(ar, br), _quot(ai, br)
     else:
         re, im = _divide(m, ar, ai, br, bi)
     return _pair(_part(m, re), _part(m, im))
@@ -731,7 +750,7 @@ class ComplexErrorSummary:
     """The error of a complex quantity at a given scale s = ε² (a record, not a computation).
 
     ``hermitian_variance`` = s·G, ``pseudo_variance`` = s·P, with ``pseudo_modulus`` = abs(s·P) ≤ s·G and ``pseudo_phase``
-    = arg P in (−π, π] (0 for P = 0); ``bias`` = s·A and ``corrected_value`` = F + s·A (``None`` at order 1);
+    = arg(s·P) in (−π, π] (0 where s·P is 0, also for s = 0); ``bias`` = s·A and ``corrected_value`` = F + s·A (``None`` at order 1);
     ``real`` and ``imag`` are the summaries of the two parts (:class:`ErrorSummary`), at the same scale;
     ``assumed_zero_bias`` lists the groups on which the quantity depends and whose bias was assumed to be zero.
     """
@@ -767,7 +786,7 @@ def _scaled_form(parts, s: float) -> float:
     try:
         r = _form(parts)
         v = s * r
-        if _isfinite(v) and (r == 0.0 or abs(v) >= 2.0 ** -1022):
+        if _isfinite(v) and abs(v) >= 2.0 ** -1022:        # a zero or subnormal one: exactly, below
             return v
     except NonFiniteError:
         pass

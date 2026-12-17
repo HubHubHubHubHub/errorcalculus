@@ -19,16 +19,17 @@ signatures, and says so below.
   comparisons of a complex quantity are refused by name (`UnsupportedOperationError`), as are `gamma`,
   `gamma_via_bias`, `covariance_matrix` and `contributions` of one.
 - **Complex quantities, second part: arithmetic, summary, equality.** `+`, `-`, `*`, `/`, `-F`, `+F`, integer powers
-  (`F ** k`, iterated squaring; negative powers as 1/F^|k|; `F ** 0` = 1), `F.conjugate()`, `abs(F)` (a real quantity,
+  (`F ** k`, iterated squaring; negative powers as (1/F)^|k|; `F ** 0` = 1), `F.conjugate()`, `abs(F)` (a real quantity,
   `hypot(U, V)`) and `abs2(F)` (a real quantity, U² + V²), between complex quantities, real quantities, real and
-  complex numbers, also through the NumPy functions `add`, `subtract`, `multiply`, `true_divide`, `power`,
-  `negative`, `positive`, `conjugate`, `absolute`, `square`, `reciprocal`, `equal`, `not_equal`; `x + 1j * y` builds
+  complex numbers; a complex quantity, or a real quantity with a complex number, also through the NumPy functions
+  `add`, `subtract`, `multiply`, `true_divide`, `power`, `negative`, `positive`, `conjugate`, `absolute`,
+  `square`, `reciprocal`, `equal`, `not_equal`; `x + 1j * y` builds
   a complex quantity. Each part is computed by the real engine. A real operand is not promoted to a complex number
-  (C99, Annex G). The value of a quotient by a complex divisor comes from the robust division of Baudin and Smith
-  (2012). `F.summary(scale=)` returns a `ComplexErrorSummary` (s·G, s·P with its modulus and phase, s·A, the corrected
+  (C99, Annex G); a divisor of constant imaginary part 0 divides part by part. The value of a quotient by another
+  complex divisor comes from the robust division of Baudin and Smith (2012). `F.summary(scale=)` returns a `ComplexErrorSummary` (s·G, s·P with its modulus and phase, s·A, the corrected
   value, the summaries of the two parts, the groups of an assumed zero bias). Equality compares the propagated data
   of each part, in both directions, with numbers and real quantities. Refused by name in this version: non-integer
-  exponents, quantity exponents, powers of a number to a complex quantity, the elementary functions of a complex
+  exponents, quantity exponents, powers of a number to a quantity (one of them complex), the elementary functions of a complex
   quantity, arrays of complex quantities (named refusal), the certified mode (`x * 1j` with `x` of a certified model:
   `UncertifiedError`). The functions of complex quantities, complex arrays and `compare_methods` with a complex
   output come next.

@@ -44,9 +44,13 @@ are those of the real map x ↦ (U, V). A real operand is not turned into a comp
 (the rule of C99, Annex G): `x * F = xU + i xV`, `F + r = (U + r) + iV`, `r - F = (r - U) - iV`. A product of two
 complex operands follows the order of Python's complex product. The value of a quotient by a complex number or
 quantity is computed by the robust division of Baudin and Smith (2012), which scales both operands by powers of two;
-its sharp and bias come from the real engine on scaled operands. A division by a nominal value 0 raises `DomainError`;
+its sharp and bias come from the real engine on operands scaled by powers of two (a divisor of constant imaginary
+part 0 divides part by part, as the real engine). A negative power is a power of 1/F. As in the real engine, a term
+of a sharp or of a bias that falls below the smallest float in an intermediate result (a partial product, 1/H) is
+lost, even where the final term would be in the range. A division by a nominal value 0 raises `DomainError`;
 `F ** 0` is the constant 1 (also at 0); a negative power of a nominal value 0 raises `DomainError`. Not in this
-version, refused by name: a non-integer exponent, a quantity as exponent, a power of a number to a complex quantity,
+version, refused by name: a non-integer exponent, a quantity as exponent, a power of a number to a quantity (one of
+them complex),
 the elementary functions of a complex quantity, arrays of complex quantities, and the certified mode
 (`UncertifiedError`, also for `x * 1j` with `x` of a certified model).
 
