@@ -4,6 +4,7 @@ The expected numbers are closed forms: with sharps S_U, S_V on the sources, G = 
 2i <S_U, S_V>, and the real covariance of (U, V) is ½ [[G + Re P, Im P], [Im P, G − Re P]].
 """
 import math
+import sys
 import pickle
 import warnings
 
@@ -403,7 +404,8 @@ def test_a_finite_reading_beyond_finite_parts():
 def test_more_refusals_and_names():
     m, x, y = pair_inputs()
     F = ec.complex_quantity(x, y)
-    for op in (lambda: F // 2, lambda: F % 2, lambda: divmod(F, 2), lambda: format(F, "")):
+    for op in (lambda: F // 2, lambda: F % 2, lambda: divmod(F, 2), lambda: format(F, ".3f"),
+               lambda: F << 1, lambda: F & 1, lambda: ~F):
         with pytest.raises(ec.UnsupportedOperationError):
             op()
     with pytest.raises(ec.InputError):
@@ -415,3 +417,63 @@ def test_more_refusals_and_names():
     other = pair_inputs()[1]
     with pytest.raises(ec.ModelMismatchError):                  # models before arrays
         ec.complex_quantity(x, other)
+
+
+def test_second_review_two_ways_of_a_reading_agree():
+    """The exact way of a reading sums the same rounded products as math.fsum: across the threshold where a product
+    leaves the range, the reading does not jump; a subnormal result is rounded once."""
+    from fractions import Fraction
+    for a in (1e150, 1e152, 1e154, 1e155, 1e156):
+        m = ec.Model(order=2)
+        x = m.input(0.0, std=a, bias=0.0)
+        y = m.input(0.0, std=a * (1 + 2.0 ** -52), bias=0.0)
+        F = ec.complex_quantity(x, y)
+        P = F.pseudo_gamma
+        cx = next(iter(x.sharp.values()))
+        cy = next(iter(y.sharp.values()))
+
+        def rp(c):                                     # the product rounded to 53 bits, exponent unbounded
+            if math.isfinite(c * c):
+                return Fraction(c * c)
+            mm, e = math.frexp(c)
+            m2, e2 = math.frexp(mm * mm)
+            return Fraction(m2) * Fraction(2) ** (2 * e + e2)
+
+        exact = rp(cx) - rp(cy)
+        if abs(exact) <= Fraction(sys.float_info.max):
+            assert P.real == float(exact)
+    x, y = 1.4874136344444004e-155, 8.33042945575198e-154       # A² + xy − A², A² beyond the range
+    m = ec.Model(order=2)
+    a = m.input(0.0, std=1e200, bias=0.0)
+    a2 = m.input(0.0, std=1e200, bias=0.0)
+    s = m.input(0.0, std=1.0, bias=0.0)
+    F = ec.complex_quantity(a + x * s, a2)
+    H = ec.complex_quantity(a + y * s, a2)
+    assert ec.pseudo_gamma(F, H).real == float(Fraction(x) * Fraction(y)) == x * y
+
+
+def test_second_review_covariances_are_the_readings():
+    m = ec.Model(order=2)
+    x = m.input(0.3, std=0.1, bias=0.0)
+    y = m.input(0.7, std=0.2, bias=0.0)
+    z = m.input(1.1, std=1e200, bias=0.0)
+    w = m.input(1.3, std=1e200, bias=0.0)
+    items = [ec.complex_quantity(x, y), ec.complex_quantity(z, w), ec.complex_quantity(y * x, x), 2.0, 1j, x]
+    Hm, Pm = ec.hermitian_covariance(items[:1] + items[2:]), ec.pseudo_covariance(items)
+    sel = items[:1] + items[2:]
+    for i, a in enumerate(sel):
+        for j, b in enumerate(sel):
+            if isinstance(a, ec.ComplexQuantity) or isinstance(b, ec.ComplexQuantity):
+                assert Hm[i, j] == ec.hermitian_gamma(a, b)
+    for i, a in enumerate(items):
+        for j, b in enumerate(items):
+            if isinstance(a, ec.ComplexQuantity) or isinstance(b, ec.ComplexQuantity):
+                assert Pm[i, j] == ec.pseudo_gamma(a, b)
+    assert Pm[1, 1] == items[1].pseudo_gamma
+    assert np.array_equal(Hm, Hm.conj().T) and np.array_equal(Pm, Pm.T)
+
+
+def test_second_review_format_without_specification():
+    m, x, y = pair_inputs()
+    F = ec.complex_quantity(x, y)
+    assert f"{F}" == str(F) == "{}".format(F)

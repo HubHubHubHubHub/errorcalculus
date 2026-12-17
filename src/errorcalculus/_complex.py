@@ -79,8 +79,10 @@ def _form(parts) -> float:
     """Σ over ``parts`` = [(w, da, db), ...] (w = ±1 or ±2) of w·<da, db>.
 
     As the real engine (``_dot``): one ``math.fsum`` of the rounded products, so that a reading of a part equals the
-    real reading bit for bit. Where a product or a partial sum leaves the range, the sum is computed again exactly, on
-    integers, and rounded once: a reading that is finite (Γ[U] − Γ[V] with Γ[U] = Γ[V] beyond the largest float) is
+    real reading bit for bit. Where a product or a partial sum leaves the range, the same sum is computed again
+    exactly, on integers, and rounded once (to the float nearest, subnormals included): the terms are the same rounded
+    products (a product beyond the largest float is its 53-bit rounding with an unbounded exponent), so the two ways
+    agree wherever both exist. A reading that is finite (Γ[U] − Γ[V] with Γ[U] = Γ[V] beyond the largest float) is
     returned; one that is not raises :class:`NonFiniteError`."""
     terms = []
     for w, da, db in parts:
@@ -97,10 +99,21 @@ def _form(parts) -> float:
         a, b = (da, db) if len(da) <= len(db) else (db, da)
         for k, v in a.items():
             if k in b:
-                n1, e1 = _ext._int53(v, 0)
-                n2, e2 = _ext._int53(b[k], 0)
-                exact.append((w * n1 * n2, e1 + e2))
-    r = _ext.xval(_ext._exact_sum(exact))
+                p = v * b[k]
+                if _isfinite(p):
+                    if p:
+                        n, e = _ext._int53(p, 0)
+                        exact.append((w * n, e))
+                else:                                   # the product rounded to 53 bits, its exponent unbounded
+                    mm, e = _ext.xmul(_ext.xf(v), _ext.xf(b[k]))
+                    if mm:
+                        n, e2 = _ext._int53(mm, e)
+                        exact.append((w * n, e2))
+    exact = [(n, e) for n, e in exact if n]
+    if not exact:
+        return 0.0
+    lo = min(e for _, e in exact)
+    r = _ext.xval(_ext.xdiv(sum(n << (e - lo) for n, e in exact), 1, lo))   # rounded once, subnormals included
     if not _isfinite(r):
         raise NonFiniteError("Γ is not finite (overflow)")
     return r
@@ -274,7 +287,15 @@ class ComplexQuantity:
     __floordiv__ = __rfloordiv__ = _refused("//")
     __mod__ = __rmod__ = _refused("%")
     __divmod__ = __rdivmod__ = _refused("divmod()")
-    __format__ = _refused("format()")
+    def __format__(self, spec: str) -> str:
+        if spec:
+            raise UnsupportedOperationError("format() with a format specification is not supported for complex "
+                                            "quantities: format .value, or .real and .imag")
+        return str(self)
+
+    __lshift__ = __rlshift__ = __rshift__ = __rrshift__ = _refused("a shift")
+    __and__ = __rand__ = __or__ = __ror__ = __xor__ = __rxor__ = _refused("a bitwise operator")
+    __invert__ = _refused("~")
 
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
         raise UnsupportedOperationError(f"the NumPy function {ufunc.__name__} is not supported for complex "
@@ -538,8 +559,9 @@ def _is_real_thing(o) -> bool:
 
 def hermitian_gamma(f, g=None):
     """G = Γ(F, F̄) (``g`` omitted), a float ≥ 0, or the hermitian covariance Γ(F, Ḡ) of two quantities (linear in F,
-    hermitian: Γ(G, F̄) is its conjugate), a complex number. For real quantities it is :func:`gamma`; a number (real
-    or complex) is exact (0)."""
+    hermitian: Γ(G, F̄) is its conjugate), a complex number. For real quantities it is :func:`gamma` (with its
+    refusals: a partial sum beyond the largest float is refused there, while a complex reading computes such a sum
+    exactly); a number (real or complex) is exact (0)."""
     from ._core import gamma
 
     if not isinstance(f, ComplexQuantity) and not isinstance(g, ComplexQuantity):
@@ -561,8 +583,8 @@ def hermitian_gamma(f, g=None):
 
 def pseudo_gamma(f, g=None):
     """P = Γ(F, F) (``g`` omitted), a complex number with abs(P) ≤ G, or the pseudo-covariance Γ(F, G) of two quantities
-    (bilinear, symmetric). For real quantities it is :func:`gamma`; a number is exact (0, and 0j for a complex
-    number)."""
+    (bilinear, symmetric). For real quantities it is :func:`gamma` (with its refusals, as for :func:`hermitian_gamma`);
+    a number is exact (0, and 0j for a complex number)."""
     from ._core import gamma
 
     if not isinstance(f, ComplexQuantity) and not isinstance(g, ComplexQuantity):
@@ -580,7 +602,7 @@ def pseudo_gamma(f, g=None):
     return _pseudo(u, v, x, y)
 
 
-def _sharp_matrices(seq) -> tuple:
+def _pairs_of(seq) -> list:
     box = [None]
     if isinstance(seq, (Quantity, ComplexQuantity)) or _is_number(seq):
         raise InputError("expected a sequence of quantities, complex quantities or numbers")
@@ -588,50 +610,37 @@ def _sharp_matrices(seq) -> tuple:
         items = list(seq)
     except TypeError as exc:
         raise InputError("expected a sequence of quantities, complex quantities or numbers") from exc
-    pairs = [_parts(o, box)[:2] for o in items]
-    support = sorted(set().union(*(set(u) | set(v) for u, v in pairs))) if pairs else []
-    col = {k: j for j, k in enumerate(support)}
-    SU = np.zeros((len(pairs), len(support)))
-    SV = np.zeros((len(pairs), len(support)))
-    for i, (u, v) in enumerate(pairs):
-        for k, c in u.items():
-            SU[i, col[k]] = c
-        for k, c in v.items():
-            SV[i, col[k]] = c
-    return SU, SV
-
-
-def _finite_matrix(M: np.ndarray) -> np.ndarray:
-    if not np.all(np.isfinite(M)):
-        raise NonFiniteError("the covariance matrix is not finite (overflow)")
-    return M
+    return [_parts(o, box)[:2] for o in items]
 
 
 def hermitian_covariance(seq) -> np.ndarray:
-    """The hermitian matrix of Γ(F_i, F̄_j) of a sequence of (complex) quantities and numbers: S S*, S = S_U + i S_V the
-    sharps on the union of the sources (its real part symmetric and its imaginary part antisymmetric, exactly)."""
-    from ._core import _symmetrise
-
-    SU, SV = _sharp_matrices(seq)
-    with np.errstate(all="ignore"):
-        re = _symmetrise(SU @ SU.T + SV @ SV.T)
-        im = SV @ SU.T - SU @ SV.T
-        im = 0.5 * im - 0.5 * im.T
-    out = np.empty(re.shape, dtype=complex)
-    out.real, out.imag = _finite_matrix(re), _finite_matrix(im)
+    """The hermitian matrix of Γ(F_i, F̄_j) of a sequence of (complex) quantities and numbers. Each entry is the
+    reading :func:`hermitian_gamma` (F_i, F_j), bit for bit (its diagonal is G); the matrix is hermitian exactly."""
+    pairs = _pairs_of(seq)
+    n = len(pairs)
+    out = np.zeros((n, n), dtype=complex)
+    for i in range(n):
+        u, v = pairs[i]
+        out[i, i] = _form([(1, u, u), (1, v, v)])
+        for j in range(i + 1, n):
+            x, y = pairs[j]
+            h = _hermitian(u, v, x, y)
+            out[i, j] = h
+            out[j, i] = h.conjugate()
     return out
 
 
 def pseudo_covariance(seq) -> np.ndarray:
-    """The symmetric matrix of Γ(F_i, F_j) of a sequence of (complex) quantities and numbers: S Sᵀ."""
-    from ._core import _symmetrise
-
-    SU, SV = _sharp_matrices(seq)
-    with np.errstate(all="ignore"):
-        re = _symmetrise(SU @ SU.T - SV @ SV.T)
-        im = _symmetrise(SU @ SV.T + SV @ SU.T)
-    out = np.empty(re.shape, dtype=complex)
-    out.real, out.imag = _finite_matrix(re), _finite_matrix(im)
+    """The symmetric matrix of Γ(F_i, F_j) of a sequence of (complex) quantities and numbers. Each entry is the
+    reading :func:`pseudo_gamma` (F_i, F_j), bit for bit (its diagonal is P)."""
+    pairs = _pairs_of(seq)
+    n = len(pairs)
+    out = np.zeros((n, n), dtype=complex)
+    for i in range(n):
+        u, v = pairs[i]
+        for j in range(i, n):
+            x, y = pairs[j]
+            out[i, j] = out[j, i] = _pseudo(u, v, x, y)
     return out
 
 
