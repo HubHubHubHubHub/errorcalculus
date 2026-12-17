@@ -171,7 +171,7 @@ def _w_both_orders():
     return m1, m2, w1, w2
 
 
-@pytest.mark.parametrize("op", [ec.sqrt, lambda w: w ** 0.5, lambda w: ec.atan2(w, 0.0)])
+@pytest.mark.parametrize("op", [ec.sqrt, lambda w: w ** 0.5, lambda w: w ** 1.5, lambda w: ec.atan2(w, 0.0)])
 def test_g17_refusal_same_at_both_orders(op):
     """Identical at both orders. w = (x − 1)² at x = 1 has an empty sharp but depends on x, and its null jet does not
     decide √w = |x − 1| (Γ = 0.01): refused by NonDifferentiableError at both orders (0.3.3, R1; up to 0.3.2 order 1
@@ -186,11 +186,11 @@ def test_g17_refusal_same_at_both_orders(op):
     assert op(z2).value == op(z1).value
 
 
-@pytest.mark.parametrize("op", [abs, lambda w: ec.hypot(w, 0.0), lambda w: w ** 1.5])
+@pytest.mark.parametrize("op", [abs, lambda w: ec.hypot(w, 0.0)])
 def test_g17_a_null_jet_that_decides(op):
-    """|w|, hypot(w, 0) and w ** 1.5 with w = (x − 1)² = O(|x − 1|²): at order 1 the jet is null exactly (Γ = 0) and
-    the result still depends on x; at order 2 the bias of w is not zero and cannot be propagated there
-    (NonFiniteError, as up to 0.3.2)."""
+    """|w| and hypot(w, 0) with w = (x − 1)² = O(|x − 1|²): at order 1 the jet is null exactly (Γ = 0) and the result
+    still depends on x; at order 2 the bias of w is not zero and cannot be propagated there (NonFiniteError, as up to
+    0.3.2)."""
     m1, m2, w1, w2 = _w_both_orders()
     r = op(w1)
     assert r.value == 0.0 and r.sharp == {} and r._d

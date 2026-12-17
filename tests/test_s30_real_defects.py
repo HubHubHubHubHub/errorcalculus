@@ -59,13 +59,13 @@ def test_r1_a_null_jet_is_not_a_constant_scalar(name, f, order):
 
 @pytest.mark.parametrize("order", [1, 2])
 def test_r1_a_null_jet_that_decides_with_one_source(order):
-    """With a single source, a null jet of order 2 gives g = O(|x|³): |x³|, hypot(x³, 0) and |x³| ** 1.5 have a null
-    jet exactly, scalars, arrays and certified alike; the result still depends on x. sqrt(x⁴) = x² (bias 1) and
-    sqrt(x⁶) = |x|³ (bias 0) have the same null argument: still refused."""
+    """With a single input and a single source, a null jet of order 2 gives g = O(|x|³): |x³| and hypot(x³, 0) have a
+    null jet exactly, scalars, arrays and certified alike; the result still depends on x. sqrt(x⁴) = x² (bias 1) and
+    sqrt(x⁶) = |x|³ (bias 0) have the same null argument: still refused, as are the fractional powers."""
     for cert in (False, True):
         m = ec.Model(order=order, certified=cert)
         X = m.input(0.0, std=1.0, **({"bias": 0.0} if order == 2 else {}))
-        for r in (abs(X ** 3), ec.hypot(X ** 3, 0.0), abs(X ** 3) ** 1.5):
+        for r in (abs(X ** 3), ec.hypot(X ** 3, 0.0), abs(abs(X ** 3))):
             assert r.value == 0.0 and r.sharp == {} and r._d
             if order == 2:
                 assert r.bias == 0.0
@@ -74,6 +74,8 @@ def test_r1_a_null_jet_that_decides_with_one_source(order):
         for g in (X ** 4, X ** 6):
             with pytest.raises(ec.NonDifferentiableError):
                 ec.sqrt(g)
+        with pytest.raises(ec.NonDifferentiableError):
+            abs(X ** 3) ** 1.5
     m = ec.Model(order=order)
     Xa = m.input_array([0.0], std=1.0, **({"bias": 0.0} if order == 2 else {}))
     r = abs(Xa ** 3)
@@ -81,12 +83,35 @@ def test_r1_a_null_jet_that_decides_with_one_source(order):
 
 
 def test_r1_layer2_structures_keep_their_smooth_gammas():
-    """Γ(x) = 1 + |x³| and 1 + (x²) ** 1.5 are C² at the node 0: the structure is built as up to 0.3.2."""
+    """Γ(x) = 1 + |x³| is C² at the node 0: the structure is built as up to 0.3.2. Written (x²) ** 1.5, the same Γ is
+    refused (a null jet does not give the sign of the base of a power)."""
     from errorcalculus import structures as st
-    for g in (lambda x: 1.0 + abs(x ** 3), lambda x: 1.0 + (x ** 2) ** 1.5):
-        S = st.ErrorStructure.from_density(lambda x: 1.0 + 0.0 * x, g, support=(-1.0, 1.0))
-        assert S.drift(at=0.0).tolist() == [0.0]
-        assert S.drift(at=0.5).tolist() == pytest.approx([0.375], rel=1e-12)
+    S = st.ErrorStructure.from_density(lambda x: 1.0 + 0.0 * x, lambda x: 1.0 + abs(x ** 3), support=(-1.0, 1.0))
+    assert S.drift(at=0.0).tolist() == [0.0]
+    assert S.drift(at=0.5).tolist() == pytest.approx([0.375], rel=1e-12)
+    with pytest.raises(ec.NonDifferentiableError):
+        st.ErrorStructure.from_density(lambda x: 1.0 + 0.0 * x, lambda x: 1.0 + (x ** 2) ** 1.5, support=(-1.0, 1.0))
+
+
+def test_r1_the_second_review():
+    """Accepted by a looser rule, wrong in 0.3.2 without an error, refused in 0.3.3: a second input of std=0 with a
+    bias (|s − x²| has the bias E|1 − ξ²| ≈ 0.968), a correlated group of rank 1 whose bias leaves its factor, powers
+    that lower the order of vanishing ((|x³| ** 0.7) ** 0.7 = |x|^1.47, infinite bias), a base whose sign the null jet
+    does not give ((−(x − 1)²) ** 1.5 is defined on no side)."""
+    m = ec.Model(order=2)
+    x = m.input(0.0, std=1.0, bias=0.0)
+    s = m.input(0.0, std=0.0, bias=1.0)
+    m2 = ec.Model(order=2)
+    u, v = m2.correlated([0.0, 0.0], cov=[[1.0, 1.0], [1.0, 1.0]], bias=[1.0, 0.0])
+    m3 = ec.Model(order=2)
+    t = m3.input(0.0, std=1.0, bias=0.0)
+    m4 = ec.Model(order=1)
+    w = m4.input(1.0, std=1.0)
+    for f in (lambda: abs(s - x * x), lambda: ec.hypot(s - x * x, 0.0), lambda: abs((u - v) - u * u),
+              lambda: (abs(t ** 3) ** 0.7) ** 0.7, lambda: (t ** 3) ** 0.75, lambda: (-((w - 1.0) ** 2)) ** 1.5,
+              lambda: ((w - 1.0) ** 2) ** 0.75):
+        with pytest.raises(ec.NonDifferentiableError, match="depends on a source of error"):
+            f()
 
 
 @pytest.mark.parametrize("name, f", NULL_JET, ids=[n for n, _ in NULL_JET])

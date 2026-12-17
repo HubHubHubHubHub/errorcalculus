@@ -758,25 +758,26 @@ def _singular_exact(name: str, m: Model, value, z: frozenset, *operands, p=None)
     return r
 
 
-_HOLDER = {"abs": 1.0, "hypot": 1.0, "sqrt": 0.5}
+def _null_jet_determined(name: str, m: Model, p=None) -> bool:
+    """Whether a null jet that depends on a source of error determines the jet of ``name`` at its singular point (R1).
 
+    A null jet means g′ = 0, so g = O(|x|²); at order 2 in a model with a single input and a single source it means
+    g″ = 0 as well (A[g] = ½ g″ Γ), so g = O(|x|³); write k for this order. |g| and hypot(g, h) (h of the same kind)
+    are then O(|x|^k) as well, so their jet of the model's order is null when k exceeds that order: at order 1 always,
+    at order 2 in a model with a single input and a single source (|x**3| at 0). The result is again O(|x|^k): the
+    invariant that every quantity depending on a source is a smooth function plus O(|x|^k) holds after the step, as a
+    later step assumes.
 
-def _null_jet_determined(name: str, m: Model, p=None):
-    """Whether a null jet that depends on a source determines the jet of ``name`` at its singular point (R1); for
-    ``pow``, element by element of the exponents p.
-
-    A null jet means g′ = 0, so g = O(|x|²) (g of class C², every operation before it being smooth at the point); at
-    order 2 with a single source of error it means g″ = 0 as well, so g = O(|x|³) (g of class C³); write k for this
-    order. The function is Hölder of exponent h at its singular point (|g|, hypot(g, h) with h of the same kind: 1;
-    sqrt: ½; |g| ** p: p), so f(g) − f(0) = O(|x|^(kh)), and its jet of the model's order is null exactly when kh is
-    larger than that order: |x**3| at order 2, (x**2) ** 1.5 at order 1. Otherwise the null jet does not decide:
-    sqrt(x**4) = x**2 has a bias, sqrt(x**6) = |x|**3 none; |x² − y²| with two sources of equal variance has a bias.
-    atan2 is discontinuous on its cut and at the origin: never."""
-    h = p if name == "pow" else _HOLDER.get(name)
-    if h is None:
+    Refused otherwise. At order 2 a second input, even of std=0 with a bias, or a correlated group whose biases leave
+    the span of its factor, opens a direction of perturbation that a single source does not see (s − x**2 with s of
+    bias 1 has a null jet, and |s − x²| the bias E|1 − ξ²| ≈ 0.968); with two sources, x² − y² of equal variances has
+    a null jet and |x² − y²| a bias. sqrt and the fractional powers lower the order of vanishing (sqrt(x**4) = x**2
+    has a bias; |x|**2.4 ** 0.6 an infinite one), and a null jet does not give the sign of the base of a power. atan2
+    is discontinuous on its cut and at the origin; asin, acos, acosh are at an end of their domains. ``p`` is unused
+    (the signature is shared with the arrays)."""
+    if name not in ("abs", "hypot"):
         return False
-    k = 3.0 if (m._order == 2 and len(m._src_names) == 1) else 2.0
-    return np.asarray(k * np.asarray(h, dtype=float) > m._order)
+    return m._order == 1 or (len(m._src_names) == 1 and len(m._inputs) == 1)
 
 
 def _null_jet_message(name: str) -> str:
