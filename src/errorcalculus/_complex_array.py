@@ -317,7 +317,16 @@ class ComplexQuantityArray:
     def mean(self, axis=None):
         """Mean (linear, exact rule) over the given axes (all by default), part by part; the sign of a zero value as
         for ``sum``."""
-        return self._wrap(*(_signed_zeros(p.mean(axis=axis), p._v, axis) for p in (self._u, self._v)))
+        out = []
+        for p in (self._u, self._v):
+            s = _signed_zeros(p.sum(axis=axis), p._v, axis)
+            r = p.mean(axis=axis)
+            rv = np.array(r._v, dtype=float)
+            zero = rv == 0
+            if np.any(zero):                           # s/n: the sign of the signed sum (an underflow keeps it)
+                r = _with_values(r, np.where(zero, np.where(np.signbit(np.asarray(s._v)), -0.0, 0.0), rv))
+            out.append(r)
+        return self._wrap(*out)
 
     # --- arithmetic: element by element, by the scalar calculus -------------------------------------------------
     def __add__(self, o):
@@ -691,12 +700,26 @@ def _shape(o):
 # Matrix product, combinations
 # ======================================================================================================================
 def _split(o, m):
-    """(re, im) of a matrix operand: two QuantityArray, a QuantityArray and None (real), or two float arrays (a complex
-    numerical matrix; im None for a real one)."""
+    """(re, im, absent) of a matrix operand: two QuantityArray, a QuantityArray and None (real), or two float arrays
+    (a complex numerical matrix; im None for a real one). ``absent``: for a sequence of numbers that mixes real and
+    complex ones (read without promotion), the mask of its real elements, whose imaginary part is absent (0 in the
+    products, no term for the sign of a zero); None otherwise."""
     if isinstance(o, ComplexQuantityArray):
-        return o._u, o._v
+        return o._u, o._v, None
     if isinstance(o, QuantityArray):
-        return o, None
+        return o, None, None
+    if isinstance(o, (list, tuple)) or (isinstance(o, np.ndarray) and o.dtype == object):
+        if not _holds_quantity(o):
+            shape, leaves = _walk(o)
+            if not shape:
+                raise UnsupportedOperationError("matmul: scalar operands are not allowed (use *)")
+            vals = [_leaf_number(e) for e in leaves]
+            cx = np.array([isinstance(v, complex) for v in vals], dtype=bool).reshape(shape)
+            re = np.array([v.real if isinstance(v, complex) else v for v in vals], dtype=float).reshape(shape)
+            if not cx.any():
+                return re, None, None
+            im = np.array([v.imag if isinstance(v, complex) else 0.0 for v in vals], dtype=float).reshape(shape)
+            return re, im, (None if cx.all() else ~cx)
     if isinstance(o, (Quantity, ComplexQuantity)) or _is_number(o) or isinstance(o, (complex, np.complexfloating)):
         raise UnsupportedOperationError("matmul: scalar operands are not allowed (use *)")
     if isinstance(o, (list, tuple)) or (isinstance(o, np.ndarray) and o.dtype == object):
@@ -708,8 +731,8 @@ def _split(o, m):
     if raw.ndim == 0:
         raise UnsupportedOperationError("matmul: scalar operands are not allowed (use *)")
     if raw.dtype.kind == "c":
-        return np.ascontiguousarray(raw.real, dtype=float), np.ascontiguousarray(raw.imag, dtype=float)
-    return raw.astype(float), None
+        return np.ascontiguousarray(raw.real, dtype=float), np.ascontiguousarray(raw.imag, dtype=float), None
+    return raw.astype(float), None, None
 
 
 def _mm(a, b):
@@ -747,13 +770,13 @@ def matmul(a, b):
     if m._cert:
         raise UncertifiedError("certified mode: complex quantities are not supported in a certified model; declare "
                                "the model without certified=True")
-    ar, ai = _split(a, m)
-    br, bi = _split(b, m)
+    ar, ai, am = _split(a, m)
+    br, bi, bm = _split(b, m)
     re = _add(_mm(ar, br), _mm(ai, bi), -1.0)
     im = _add(_mm(ar, bi), _mm(ai, br))
     shape = np.shape(re.values if isinstance(re, QuantityArray) else (re._v if isinstance(re, Quantity) else re))
     re, im = _as_part(re, m, shape), _as_part(im, m, shape)
-    re, im = _matmul_zero_signs(re, im, *(_values_of(p) for p in (ar, ai, br, bi)))
+    re, im = _matmul_zero_signs(re, im, *(_values_of(p) for p in (ar, ai, br, bi)), am, bm)
     if isinstance(re, Quantity):
         return _pair(re, im)
     return _cpair(re, im)
@@ -785,6 +808,8 @@ def _signed_zeros(r, terms: np.ndarray, axis):
     """A reduction r of the values ``terms`` over ``axis``: where its value is zero, the sign of the sum in order of
     the terms (IEEE: −0 only when every term is −0)."""
     neg = np.all(np.signbit(terms) & (terms == 0), axis=axis)
+    count = terms.size if axis is None else np.sum(np.ones_like(terms, dtype=np.intp), axis=axis)
+    neg = neg & (np.asarray(count) > 0)                # an empty sum is +0
     rv = np.array(r._v, dtype=float)
     zero = rv == 0
     if not np.any(zero):
@@ -793,30 +818,35 @@ def _signed_zeros(r, terms: np.ndarray, axis):
     return _with_values(r, rv)
 
 
-def _matmul_zero_signs(re, im, ar, ai, br, bi):
+def _matmul_zero_signs(re, im, ar, ai, br, bi, am=None, bm=None):
     """The signs of the zero values of a product (A + iB)(C + iD): those of the sum in order of the terms
-    a_k·c_k (− b_k·d_k), a_k·d_k (+ b_k·c_k) that the scalar calculus forms (a real operand is not promoted)."""
+    a_k·c_k (− b_k·d_k), a_k·d_k (+ b_k·c_k) that the scalar calculus forms (a real operand is not promoted: a real
+    element, marked in ``am`` or ``bm``, has no imaginary part, and a product of two real elements no imaginary
+    term)."""
     rv = np.array(re._v, dtype=float)
     iv = np.array(im._v, dtype=float)
     if not (np.any(rv == 0) or np.any(iv == 0)):
         return re, im
     a2, b2 = (ar[None, :], None if ai is None else ai[None, :]) if ar.ndim == 1 else (ar, ai)
     c2, d2 = (br[:, None], None if bi is None else bi[:, None]) if br.ndim == 1 else (br, bi)
+    ma = None if am is None else (am[None, :] if am.ndim == 1 else am)
+    mc = None if bm is None else (bm[:, None] if bm.ndim == 1 else bm)
     R, I = rv.reshape(a2.shape[0], c2.shape[1]), iv.reshape(a2.shape[0], c2.shape[1])
     with np.errstate(all="ignore"):
         for i, j in zip(*np.nonzero((R == 0) | (I == 0))):
             a, c = a2[i], c2[:, j]
-            b = None if b2 is None else b2[i]
-            d = None if d2 is None else d2[:, j]
-            if b is None:
-                tr, ti = a * c, a * d
-            elif d is None:
-                tr, ti = a * c, b * c
-            else:
-                tr, ti = a * c - b * d, a * d + b * c
-            for M, t in ((R, tr), (I, ti)):
-                if M[i, j] == 0:
-                    M[i, j] = -0.0 if np.all(np.signbit(t) & (t == 0)) else 0.0
+            ra = np.ones(a.shape, bool) if b2 is None else (np.zeros(a.shape, bool) if ma is None else ma[i])
+            rc = np.ones(c.shape, bool) if d2 is None else (np.zeros(c.shape, bool) if mc is None else mc[:, j])
+            b = np.zeros(a.shape) if b2 is None else b2[i]
+            d = np.zeros(c.shape) if d2 is None else d2[:, j]
+            tr = np.where(ra | rc, a * c, a * c - b * d)
+            ti = np.where(ra, a * d, np.where(rc, b * c, a * d + b * c))
+            present = ~(ra & rc)
+            if R[i, j] == 0:
+                R[i, j] = -0.0 if np.all(np.signbit(tr) & (tr == 0)) else 0.0
+            if I[i, j] == 0:
+                t = ti[present]
+                I[i, j] = -0.0 if (t.size and np.all(np.signbit(t) & (t == 0))) else 0.0
     return _with_values(re, R.reshape(rv.shape)), _with_values(im, I.reshape(iv.shape))
 
 

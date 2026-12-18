@@ -54,10 +54,10 @@ signatures, and says so below.
   of its terms). Readings `.values`, `.bias`, `.hermitian_gamma`, `.pseudo_gamma` (each that of the element alone),
   and the matrices `hermitian_cov()` and `pseudo_cov()` of the flattened array; `hermitian_gamma`, `pseudo_gamma`,
   `hermitian_covariance` and `pseudo_covariance` accept these arrays.
-- The bias of a part of a holomorphic function is computed at a power-of-two scale, Γ[U] − Γ[V] in one exact sum:
-  a term beyond the largest float that the other term compensates no longer refuses a finite bias, with or without
-  `bias_breakdown`, and a difference Γ[U] − Γ[V] below the rounding of Γ[U] is kept; where the coefficients of the
-  sharps are more than 2^400 apart, the bias is computed exactly and rounded once.
+- The curvature term of the bias of a part of a holomorphic function is computed within 2^-44 of its exact value from
+  φ″ and the sharps (in floats where a bound of the error proves it, exactly otherwise): a term beyond the largest float that the other term compensates no longer refuses a finite bias, with
+  or without `bias_breakdown`, and a difference Γ[U] − Γ[V] below the rounding of Γ[U], or a term Γ[U, V] far below
+  the others, is kept.
 
 ### Changed
 

@@ -1222,9 +1222,9 @@ def _unary(x: Quantity, f, f1, f2) -> Quantity:
 
 
 def _half_curvature(m: Model, x: Quantity, y: Quantity, fxx: float, fxy: float) -> float:
-    """½fxx·(Γ[x] − Γ[y]) + fxy·Γ[x, y] = ½ Re(φ″P) for a part of a holomorphic φ (fyy = −fxx): the difference
-    Γ[x] − Γ[y] is formed first and no term is doubled, so that nothing overflows before the bias does
-    (``_binary`` with ``wide``)."""
+    """½fxx·(Γ[x] − Γ[y]) + fxy·Γ[x, y] = ½ Re(φ″P) for a part of a holomorphic φ (fyy = −fxx), within 2^-44 of the
+    exact value (``_scaled_half``), so that nothing overflows or underflows before the bias does (``_binary`` with
+    ``wide``)."""
     if m._pair is not None:                 # the private paired mode (two sources, indefinite form): as before
         d = (_form_sq(m, x._s) if x._s else 0.0) - (_form_sq(m, y._s) if y._s else 0.0)
         h = 0.5 * fxx * d if fxx and d else 0.0
@@ -1235,51 +1235,92 @@ def _half_curvature(m: Model, x: Quantity, y: Quantity, fxx: float, fxy: float) 
 
 
 def _scaled_half(fxx: float, fxy: float, sx: dict, sy: dict) -> float:
-    """½fxx·Σ(x♯_k² − y♯_k²) + fxy·Σ x♯_k y♯_k (k over the sources of sx, sy), without an intermediate overflow or
-    underflow (±inf where the result exceeds the floats). When the coefficients of the sharps lie within 2^400 of one
-    another (and fxx, fxy too, where both are non-zero), at a power-of-two scale: the sharps scaled by their largest
-    coefficient, fxx and fxy by the larger of the two, the difference of the squares formed in one ``math.fsum`` (as
-    ``pseudo_gamma`` forms Γ[U] − Γ[V]), the result scaled back once (no scaled product is below the normal floats).
-    Otherwise exactly, in rationals, rounded once (``_exact_half``)."""
-    fb = max(abs(fxx), abs(fxy))
-    coeffs = [abs(c) for c in sx.values() if c] + [abs(c) for c in sy.values() if c]
-    if fb == 0.0 or not coeffs:
-        return 0.0
-    big = max(coeffs)
-    e = math.frexp(big)[1]
-    ef = math.frexp(fb)[1]
-    wide = e - math.frexp(min(coeffs))[1] > 400 or (
-        fxx and fxy and abs(math.frexp(fxx)[1] - math.frexp(fxy)[1]) > 400)
-    if wide and _isfinite(fxx) and _isfinite(fxy):
-        return _exact_half(fxx, fxy, sx, sy)
-    ux = {k: math.ldexp(c, -e) for k, c in sx.items()}
-    uy = {k: math.ldexp(c, -e) for k, c in sy.items()}
-    d = math.fsum([c * c for c in ux.values()] + [-(c * c) for c in uy.values()]) if fxx else 0.0
+    """½fxx·Σ(x♯_k² − y♯_k²) + fxy·Σ x♯_k y♯_k (k over the sources of sx, sy), within 2^-44 of the exact value
+    (relative): in floats (the squares and products rounded, their sums exact by ``fsum``) where a bound of the error
+    proves it and nothing leaves the normal floats, exactly otherwise (``_exact_half``), so that nothing overflows or
+    underflows before the result does (±inf where it exceeds the floats)."""
+    if not (_isfinite(fxx) and _isfinite(fxy)):            # not reached (φ″ is checked before): no term at d = 0
+        d = math.fsum([c * c for c in sx.values()] + [-(c * c) for c in sy.values()])
+        c = math.fsum([v * sy[k] for k, v in sx.items() if k in sy])
+        return (0.5 * fxx * d if fxx and d else 0.0) + (fxy * c if fxy and c else 0.0)
+    h = _float_half(fxx, fxy, sx, sy)
+    return _exact_half(fxx, fxy, sx, sy) if h is None else h
+
+
+_LO, _HI = 2.0 ** -480, 2.0 ** 480
+
+
+def _float_half(fxx: float, fxy: float, sx: dict, sy: dict):
+    """The half curvature in floats, or None where the bound of its error exceeds 2^-44 of it (cancellation) or a
+    square, a product or a term may leave the normal floats."""
+    for f in (fxx, fxy):
+        if f and not _LO <= abs(f) <= _HI:
+            return None
+    sq, pr = [], []
+    for sgn, s in ((1.0, sx), (-1.0, sy)):
+        for c in s.values():
+            if c:
+                if not _LO <= abs(c) <= _HI:
+                    return None
+                sq.append(sgn * (c * c))
     if fxy:
-        a, b = (ux, uy) if len(ux) <= len(uy) else (uy, ux)
-        c = math.fsum([v * b[k] for k, v in a.items() if k in b])
-    else:
-        c = 0.0
-    hs = (0.5 * math.ldexp(fxx, -ef) * d if d else 0.0) + (math.ldexp(fxy, -ef) * c if c else 0.0)
-    try:
-        return math.ldexp(hs, 2 * e + ef)
-    except OverflowError:
-        return math.copysign(math.inf, hs)
+        pr = [v * sy[k] for k, v in sx.items() if v and sy.get(k)]
+    d = math.fsum(sq) if fxx else 0.0
+    c = math.fsum(pr) if fxy else 0.0
+    t1 = 0.5 * fxx * d if d else 0.0
+    t2 = fxy * c if c else 0.0
+    h = t1 + t2
+    err = (2.0 ** -52 * (abs(0.5 * fxx) * math.fsum(map(abs, sq)) + abs(fxy) * math.fsum(map(abs, pr)))
+           + 2.0 ** -53 * (abs(t1) + abs(t2)))
+    if err == 0.0 and h == 0.0:
+        return 0.0
+    if not _isfinite(h) or err > 2.0 ** -44 * abs(h):
+        return None
+    for t in (t1, t2, h):
+        if t and abs(t) < 2.0 ** -960:
+            return None
+    return h
 
 
 def _exact_half(fxx: float, fxy: float, sx: dict, sy: dict) -> float:
-    """``_scaled_half`` exactly: the squares, the products and the combination in rationals (every float is one),
-    rounded once to the nearest float (subnormals included); ±inf beyond the floats."""
+    """The half curvature computed exactly (every float is an integer times a power of two: the squares, the products
+    and their sum are exact integers) and rounded once to the nearest float, subnormals included; ±inf where it exceeds
+    the floats."""
+    terms = []
+    if fxx:
+        mf, ef = _mant(fxx)
+        for sgn, s in ((1, sx), (-1, sy)):
+            for c in s.values():
+                if c:
+                    mc, ec = _mant(c)
+                    terms.append((sgn * mf * mc * mc, ef + 2 * ec - 1))
+    if fxy:
+        mg, eg = _mant(fxy)
+        for k, v in sx.items():
+            w = sy.get(k, 0.0)
+            if v and w:
+                mv, ev = _mant(v)
+                mw, ew = _mant(w)
+                terms.append((mg * mv * mw, eg + ev + ew))
+    if not terms:
+        return 0.0
+    e0 = min(e for _, e in terms)
+    n = sum(t << (e - e0) for t, e in terms)
+    if n == 0:
+        return 0.0
     from fractions import Fraction
 
-    d = (sum(Fraction(c) * Fraction(c) for c in sx.values()) - sum(Fraction(c) * Fraction(c) for c in sy.values())
-         if fxx else 0)
-    c = sum(Fraction(v) * Fraction(sy[k]) for k, v in sx.items() if k in sy) if fxy else 0
-    h = Fraction(fxx) / 2 * d + Fraction(fxy) * c
+    q = Fraction(n << e0) if e0 >= 0 else Fraction(n, 1 << -e0)
     try:
-        return float(h)
+        return float(q)
     except OverflowError:
-        return math.copysign(math.inf, h)
+        return math.inf if n > 0 else -math.inf
+
+
+def _mant(x: float) -> tuple:
+    """x = m·2^e exactly, m an integer of at most 53 bits."""
+    f, e = math.frexp(x)
+    return int(f * 9007199254740992.0), e - 53
 
 
 def _add_half_curvature(kappa: dict, sx: dict, sy: dict, fxx: float, fxy: float) -> dict:

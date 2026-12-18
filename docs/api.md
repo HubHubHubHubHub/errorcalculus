@@ -69,10 +69,10 @@ exception is a pole of `tan`: a real part within one ulp of (k + ½)π is refuse
 real `tan` computes (at the float of π/2, and at its neighbour on the other side of the pole). As in the real engine,
 a derivative φ′, or at order 2 φ″, beyond the largest float raises `NonFiniteError`, even where the final reading
 would be in the range (sqrt near 1e-208 at order 2, where φ″ ≈ z^(−3/2) overflows). The bias is ½ Re(φ″P) and
-½ Im(φ″P) for the two parts (plus φ′A), computed at a power-of-two scale (Γ[U] − Γ[V] in one exact sum, as
-`pseudo_gamma`), or exactly, rounded once, where the coefficients of the sharps are more than 2^400 apart, so that it
-is refused only where it is itself beyond the floats; the terms of `bias_breakdown` are computed source by source in
-the same way. Γ[U] and Γ[V] themselves may then exceed the floats while the bias does not.
+½ Im(φ″P) for the two parts (plus φ′A), the curvature term within 2^-44 of its exact value from φ″ and the sharps
+(in floats where a bound of the error proves it, exactly otherwise), so that it is refused only where it is itself
+beyond the floats, and a difference Γ[U] − Γ[V] or a term Γ[U, V] far below the other terms is kept; it may differ in
+the last bits from ½ Re(φ″·`pseudo_gamma`), whose products are rounded. The terms of `bias_breakdown` are computed source by source in the same way. Γ[U] and Γ[V] themselves may then exceed the floats while the bias does not.
 `angle(F)` is atan2(V, U) of the real engine, a real quantity in (−π, π]. Powers that are not integers are
 exp(· log ·): `F ** c` (c a constant, real or complex), `F ** H` (H a real or complex quantity, with its term in
 dH·log F even where H has an integer value), `c ** H` (a number to a quantity, one of them complex; log c is the

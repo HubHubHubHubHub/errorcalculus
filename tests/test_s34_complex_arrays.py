@@ -379,3 +379,34 @@ def test_readings_of_an_array_are_those_of_each_element():
     assert A.pseudo_cov()[0, 0] == F.pseudo_gamma and A.hermitian_cov()[1, 1] == (F * 2).hermitian_gamma
     m.input(0.0, std=1.0, name="z0[0]")
     assert m.complex_input_array([0j], variance=1.0, pseudo_variance=0.0).shape == (1,)
+
+
+# --- review of ba7a2f2 ----------------------------------------------------------------------------------------------
+
+def test_the_curvature_term_is_exact_across_scales():
+    """A part of sin: Γ[U] − Γ[V] ≈ 1.6e60 times φ″ and a term of 2^-300 coefficients; overflow named."""
+    m = ec.Model(order=2)
+    a, b, c = (m.input(0.0, std=1.0, bias=0.0) for _ in range(3))
+    U = 2.0 ** -300 + 2.0 ** 500 * a + 2.0 ** 100 * c
+    S = ec.sin(ec.complex_quantity(U, 1 + 2.0 ** 500 * b))
+    with mp.workdps(80):
+        z = mp.mpc(2.0 ** -300, 1)
+        P = mp.mpc(mp.mpf(2) ** 200, 0)                      # Γ[U] − Γ[V] = 2^200 exactly, Γ[U, V] = 0
+        ref = complex(-mp.sin(z) * P / 2)
+    assert S.bias.real == pytest.approx(ref.real, rel=1e-15) and S.bias.real != 0.0
+    with pytest.raises(ec.NonFiniteError):
+        ec.exp(ec.complex_quantity(2.0 ** 600 * a, 2.0 ** 100 * c))
+
+
+def test_signs_of_zeros_of_mean_and_of_a_product_with_a_mixed_list():
+    m = ec.Model(order=2)
+    a = m.input(0.0, std=1.0, bias=0.0)
+    F = ec.complex_quantity(-2 + 0 * a, -5e-324)
+    H = ec.complex_quantity(-2 + 0 * a, -0.0)
+    assert np.signbit(ec.array([F, H]).mean().value.imag) == np.signbit(((F + H) / 2).value.imag)
+    assert not np.signbit(ec.array([F, H])[:0].sum().value.imag)          # an empty sum is +0
+    F1 = ec.complex_quantity(1 + a, -0.0)
+    A = ec.array([[1 - 0j, -3 - 0j], [F1, F1]])
+    ref = A[0, 0] * 1.0 + A[0, 1] * (1 + 0j)
+    r = (A @ [1.0, 1 + 0j])[0]
+    assert np.signbit(r.value.imag) == np.signbit(ref.value.imag) and ec.log(r).value == ec.log(ref).value
