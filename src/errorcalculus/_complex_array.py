@@ -1237,20 +1237,29 @@ def _wide_engine(x: QuantityArray, y: QuantityArray, f, fx, fy, fxx, fxy) -> Qua
         redo = live & (loose | small) & ((fxx != 0.0) | (fxy != 0.0))
         K = None
         if m._bb:
-            K = q._K + (np.where(dd != 0.0, 0.5 * fxx[..., None] * dd, 0.0)
-                        + np.where(cc != 0.0, fxy[..., None] * cc, 0.0))
+            k1 = np.where(dd != 0.0, 0.5 * fxx[..., None] * dd, 0.0)
+            k2 = np.where(cc != 0.0, fxy[..., None] * cc, 0.0)
+            kt = k1 + k2
+            # a term by source as the scalar computes it (within 2^-44): where the float form may lose bits
+            kerr = (2.0 ** -52 * (np.abs(0.5 * fxx[..., None]) * (Sx * Sx + Sy * Sy) + np.abs(fxy[..., None] * cc))
+                    + 2.0 ** -53 * (np.abs(k1) + np.abs(k2)))
+            ksmall = ((np.abs(Sx) < 2.0 ** -480) & (Sx != 0.0)) | ((np.abs(Sy) < 2.0 ** -480) & (Sy != 0.0)) | (
+                (np.abs(kt) < 2.0 ** -960) | (np.abs(k1) < 2.0 ** -960) | (np.abs(k2) < 2.0 ** -960)) | (
+                (np.abs(Sx) > 2.0 ** 480) | (np.abs(Sy) > 2.0 ** 480))
+            kredo = ((Sx != 0.0) | (Sy != 0.0)) & ((kerr > 2.0 ** -44 * np.abs(kt)) | ksmall) & (
+                (fxx[..., None] != 0.0) | (fxy[..., None] != 0.0))
+            K = q._K + kt
     if np.any(redo):
         hc = np.array(hc)
-        if K is not None:
-            K = np.array(K)
         for i in zip(*np.nonzero(redo)):
             sx = {j: float(Sx[i][j]) for j in np.nonzero(Sx[i])[0]}
             sy = {j: float(Sy[i][j]) for j in np.nonzero(Sy[i])[0]}
             hc[i] = _scaled_half(float(fxx[i]), float(fxy[i]), sx, sy)
-            if K is not None:
-                for j in set(sx) | set(sy):
-                    K[i + (j,)] = q._K[i + (j,)] + _scaled_half(float(fxx[i]), float(fxy[i]),
-                                                                {j: sx.get(j, 0.0)}, {j: sy.get(j, 0.0)})
+    if K is not None and np.any(kredo):
+        K = np.array(K)
+        for ij in zip(*np.nonzero(kredo)):
+            i = ij[:-1]
+            K[ij] = q._K[ij] + _scaled_half(float(fxx[i]), float(fxy[i]), {0: float(Sx[ij])}, {0: float(Sy[ij])})
     with np.errstate(all="ignore"):
         A = q._A + hc
     if not np.all(np.isfinite(A)) or (K is not None and not np.all(np.isfinite(K))):
