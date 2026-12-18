@@ -616,6 +616,27 @@ def _integer_exponent(e):
     return False
 
 
+def _inexact_integer(e) -> bool:
+    """An integer exponent (a Python or NumPy integer, a 0-d integer array; not a boolean) that the floats do not
+    represent exactly (|k| > 2^53): read as a float, it would lose its parity."""
+    if isinstance(e, np.ndarray) and e.ndim == 0:
+        e = e[()]
+    if isinstance(e, (bool, np.bool_)) or not isinstance(e, (int, np.integer)):
+        return False
+    k = int(e)
+    try:
+        return float(k) != k
+    except OverflowError:                                  # beyond the floats: refused by name elsewhere
+        return False
+
+
+def _inexact_exponent_refusal(e) -> UnsupportedOperationError:
+    k = int(e[()] if isinstance(e, np.ndarray) else e)
+    return UnsupportedOperationError(
+        f"an integer exponent of {k.bit_length()} bits that the floats do not represent exactly (|k| > 2**53) is "
+        "refused for a complex quantity: read as a float, it would lose its parity ((-1) ** (2**53 + 1) would give +1)")
+
+
 def _power(m: Model, base, k: int) -> ComplexQuantity:
     """base ** k, k an integer: iterated squaring (products of the real engine); for k < 0, (1/base)^|k| (value and
     jets; the values of its intermediates lie between 1/base and the result; Python's complex power is not used: it
@@ -657,7 +678,9 @@ def _pow(pa, pb, a, b):
     k = _integer_exponent(b)
     if k is False:
         return NotImplemented
-    if k is None:                                          # F ** c, c constant, not an integer: exp(c log F)
+    if _inexact_integer(b):                                # k exact or not at all (its parity): refused by name
+        raise _inexact_exponent_refusal(b)
+    if k is None:                                         # F ** c, c constant, not an integer: exp(c log F)
         return _constant_power(m, pa, complex(b[()] if isinstance(b, np.ndarray) else b))
     if k == 1 and pa[1] is not None:
         return a
@@ -878,7 +901,8 @@ def angle(f):
     float range), after the table of the cut (design § 3.4): angle(0) is refused (:class:`DomainError`), as F = 0 with
     an error; on the cut, a constant imaginary part gives ±π (its sign of zero), a part that carries an error is
     refused. A real quantity x is x + 0i (0 for x > 0, π for x < 0, without error); a number or an array of numbers
-    gives ``np.angle``."""
+    gives ``np.angle`` (a real number of Python that NumPy keeps as an object, an integer beyond int64 or a
+    ``Fraction``, as its float)."""
     from ._array import QuantityArray
 
     if isinstance(f, Quantity):
@@ -892,9 +916,40 @@ def angle(f):
         from ._complex_array import _elementwise
 
         return _elementwise(angle, (f,), complex_result=False)
-    if _is_number(f) or isinstance(f, (complex, np.complexfloating, np.ndarray, list, tuple)):
+    if _is_number(f):
+        return np.angle(_float_of_object(f))
+    if isinstance(f, (list, tuple)) or (isinstance(f, np.ndarray) and f.dtype == object):
+        try:
+            raw = np.asarray(f)
+            kept = raw.dtype == object and raw.size > 0
+        except ValueError:                                 # a ragged sequence: NumPy's refusal, as before
+            kept = False
+        if kept:                                           # numbers that NumPy keeps as objects: each as an operand
+            from ._complex_array import _leaf_number, _walk
+
+            shape, leaves = _walk(f)
+            return np.angle(np.array([_leaf_number(e) for e in leaves]).reshape(shape))
+    if isinstance(f, (complex, np.complexfloating, np.ndarray, list, tuple)):
         return np.angle(f)
+    _no_other_number(f)
     raise InputError("angle expects a complex quantity, a quantity, a number or an array of numbers")
+
+
+def _float_of_object(x):
+    """A real number of Python that NumPy keeps as an object (an integer beyond int64, a ``Fraction``): its float, as
+    an operand takes it (one beyond the floats refused by name); any other real number as it is."""
+    if np.asarray(x).dtype != object:
+        return x
+    try:
+        return float(x)
+    except OverflowError:
+        raise UnsupportedOperationError(_beyond_floats(x)) from None
+
+
+def _no_other_number(x) -> None:
+    """A number that is neither real nor complex (a ``Decimal``) is refused by a message that names its type."""
+    if isinstance(x, numbers.Number):
+        raise UnsupportedOperationError(f"unsupported operand of type {type(x).__name__} (numbers only)")
 
 
 def _base(m: Model, pa) -> tuple:
@@ -958,13 +1013,15 @@ def abs2(f):
 
         return _elementwise(abs2, (f,), complex_result=False)
     if _is_number(f):
-        x = float(f)
+        x = _float_of_object(f)
+        x = float(x)
         return x * x
     if isinstance(f, (complex, np.complexfloating)):
         c = complex(f)
         return c.real * c.real + c.imag * c.imag
     if isinstance(f, np.ndarray) and f.dtype.kind in "biufc" and f.dtype != object:
         return f.real * f.real + f.imag * f.imag if f.dtype.kind == "c" else f * f
+    _no_other_number(f)
     raise InputError("abs2 expects a quantity, a complex quantity, a number or an array of numbers")
 
 

@@ -600,3 +600,106 @@ def test_a_decimal_stays_refused_and_named():
             fn()
     with pytest.raises(ec.UnsupportedOperationError, match="of type Decimal"):
         S["ca"] * [d, 1]                                                 # the list form
+
+
+# --- 6. integer exponents that the floats do not represent; angle and abs2 of a number kept as an object -------------
+def _parity_scope():
+    m = ec.Model(order=2)
+    W = m.complex_input(1 + 0j, std=1e-3, pseudo_variance=0.0, bias=0.0, name="W")
+    G = m.complex_input(1j, std=1e-3, pseudo_variance=0.0, bias=0.0, name="G")
+    x = m.input(-1.0, std=1e-3, bias=0.0, name="x")
+    arr = ec.array([W, -1 + 0j])
+    return {"arr": arr, "c": arr[1], "G": G, "U": ec.complex_quantity(x, 0.0), "x": x,
+            "ca": m.complex_input_array([1 + 1j, -1 + 0j], std=1.0, pseudo_variance=0.0, bias=0.0, name="ca")}
+
+
+INEXACT = [2 ** 64 + 1, -(2 ** 64 + 1), 2 ** 53 + 1, -(2 ** 53 + 1), np.uint64(2 ** 63 + 1), np.int64(2 ** 62 + 1),
+           np.array(2 ** 62 + 1)]
+POWER_FORMS = [
+    ("c ** k (constant on the real axis)", lambda S, k: S["c"] ** k),
+    ("U ** k (real axis, real part with an error)", lambda S, k: S["U"] ** k),
+    ("G ** k", lambda S, k: S["G"] ** k),
+    ("pow(G, k)", lambda S, k: pow(S["G"], k)),
+    ("np.power(G, k)", lambda S, k: np.power(S["G"], k)),
+    ("arr ** k", lambda S, k: S["arr"] ** k),
+    ("np.power(arr, k)", lambda S, k: np.power(S["arr"], k)),
+    ("arr ** [k, k]", lambda S, k: S["arr"] ** [k, k]),
+    ("arr ** (k, 3)", lambda S, k: S["arr"] ** (k, 3)),
+    ("arr ** object array", lambda S, k: S["arr"] ** np.array([k, 2], dtype=object)),
+    ("G ** [k, 1]", lambda S, k: S["G"] ** [k, 1]),
+    ("[G, x] ** k", lambda S, k: ec.array([S["G"], S["x"]]) ** k),
+    ("ca ** [x, k]", lambda S, k: S["ca"] ** [S["x"], k]),
+]
+
+
+@pytest.mark.parametrize("k", INEXACT, ids=[repr(k) for k in INEXACT])
+@pytest.mark.parametrize("label, fn", POWER_FORMS, ids=[f[0] for f in POWER_FORMS])
+def test_an_integer_exponent_that_the_floats_do_not_represent_is_refused_by_name(label, fn, k):
+    """(-1 + 0j) ** (2**64 + 1) gave +1 (the exponent read as the float 2**64, its parity lost), in the scalar
+    calculus on the real axis and in every array form; the exponent is now refused before any reading as a float."""
+    S = _parity_scope()
+    with pytest.raises(ec.UnsupportedOperationError, match="do not represent exactly"):
+        fn(S, k)
+
+
+@pytest.mark.parametrize("label, k", [
+    ("int64 array", np.array([2 ** 62 + 1, 3], dtype=np.int64)),
+    ("uint64 array", np.array([2 ** 63 + 1, 3], dtype=np.uint64)),
+])
+def test_an_integer_array_exponent_that_the_floats_do_not_represent_is_refused_by_name(label, k):
+    S = _parity_scope()
+    for fn in (lambda: S["ca"] ** k, lambda: np.power(S["arr"], k)):
+        with pytest.raises(ec.UnsupportedOperationError, match="do not represent exactly"):
+            fn()
+
+
+EXACT = [3, -3, 101, -101, 1001, 2 ** 53 - 1, -(2 ** 53 - 1), 2 ** 53, 2 ** 60, np.int64(2 ** 62), float(2 ** 64 + 1),
+         complex(2 ** 64 + 1), np.array([2 ** 62, 7], dtype=np.int64)]
+
+
+@pytest.mark.parametrize("k", EXACT, ids=[repr(k) for k in EXACT])
+def test_an_exponent_that_the_floats_represent_is_computed_as_before(k):
+    """|k| ≤ 2^53 (the path of S32 beyond 100 included) and exponents that are floats: computed, element by element
+    as the scalar calculus computes the element; the parity of an odd k ≤ 2^53 is kept."""
+    S = _parity_scope()
+    r = S["arr"] ** k
+    ks = k if np.ndim(k) else [k, k]
+    assert all(same_c(r[i], S["arr"][i] ** ks[i]) for i in range(2))
+    if isinstance(k, int) and abs(k) <= 2 ** 53:
+        assert (S["c"] ** k).value == (-1) ** (k % 2)
+
+
+def test_beyond_the_floats_an_integer_exponent_keeps_its_refusal():
+    S = _parity_scope()
+    for fn in (lambda: S["G"] ** BIG, lambda: S["arr"] ** [1, BIG], lambda: S["arr"] ** [2 ** 64, BIG]):
+        with pytest.raises(ec.UnsupportedOperationError, match="beyond the range of the floats"):
+            fn()
+
+
+@pytest.mark.parametrize("n", [2 ** 64, -2 ** 64, fractions.Fraction(1, 3), fractions.Fraction(-1, 3)],
+                         ids=["2**64", "-2**64", "1/3", "-1/3"])
+def test_angle_and_abs2_of_a_number_kept_as_an_object_take_its_float(n):
+    """``angle(2**64)`` and ``angle(Fraction(1, 3))`` raised a bare AttributeError (``np.angle`` of an object array)."""
+    for v in (n, [n], [n, -1.5], np.array([n, 2], dtype=object)):
+        r = ec.angle(v)
+        f = np.array([float(e) for e in np.ravel(np.array(v, dtype=object))]).reshape(np.shape(v))
+        assert type(r) is type(np.angle(f if np.ndim(v) else float(n)))
+        assert np.array_equal(r, np.angle(f if np.ndim(v) else float(n)))
+    assert ec.abs2(n) == float(n) * float(n)
+
+
+def test_angle_and_abs2_of_a_number_beyond_the_floats_or_a_decimal_are_refused_by_name():
+    for fn in (lambda: ec.angle(BIG), lambda: ec.abs2(BIG), lambda: ec.angle([BIG])):
+        with pytest.raises(ec.UnsupportedOperationError, match="beyond the range of the floats"):
+            fn()
+    d = decimal.Decimal("1.5")
+    for fn in (lambda: ec.angle(d), lambda: ec.abs2(d), lambda: ec.angle([d, 1.0])):
+        with pytest.raises(ec.UnsupportedOperationError, match="of type Decimal"):
+            fn()
+
+
+def test_angle_and_abs2_of_floats_and_real_arrays_are_unchanged():
+    for v in (2.0, -2.0, 3, -3, -0.0, np.float64(-2.0), np.int64(-5), 1j, [1.0, -2.0], np.array([-1.0, 2.0])):
+        r = ec.angle(v)
+        assert type(r) is type(np.angle(v)) and np.array_equal(r, np.angle(v))
+    assert ec.abs2(-3) == 9.0 and ec.abs2(np.array([-1.0, 2.0])).tolist() == [1.0, 4.0]

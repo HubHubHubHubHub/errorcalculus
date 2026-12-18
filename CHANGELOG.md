@@ -83,9 +83,21 @@ signatures, and says so below.
   `OverflowError` before), and is equal to nothing. Another real number of Python that NumPy keeps as an object (an
   integer beyond int64, a `Fraction`) is an operand of a complex array as its float, alone as in a sequence
   (`ca * 2**64`, `ca * Fraction(1, 3)`: refused before by `UnsupportedOperationError`; the real arrays keep their
-  refusal); a `Decimal` stays refused, by a message that names its type. A NumPy array in a sequence is read as NumPy
+  refusal), and `==` compares each element with that float (`ec.array([F, 2+0j]) == Fraction(2)` gave
+  `[False, False]`, and gives `[False, True]`, as the scalar `==` and the list form); a `Decimal` stays refused, by a
+  message that names its type. `angle` and `abs2` of such a number take its float too (`angle(2**64)` and
+  `angle(Fraction(1, 3))` raised a bare `AttributeError`; `abs2(2**2000)` raised a bare `OverflowError` and is now
+  refused by name); `angle` and `abs2` of a `Decimal` raise `UnsupportedOperationError`, whose message names its type
+  (an `InputError` without the type before).
+  An integer exponent that the floats do not represent exactly (|k| > 2^53) of a complex quantity or array is refused
+  by name (`UnsupportedOperationError`): read as a float it lost its parity, so that `(-1 + 0j) ** (2**64 + 1)` gave
+  +1 on the real axis and in every array form, without an error (a complex quantity off the real axis, `G ** (2**64 + 1)` at
+  G = 1j, was computed with the exact exponent; it is refused too, one rule for every form); exponents up to 2^53 and floats
+  are computed as before. A NumPy array in a sequence is read as NumPy
   reads it, without its subclass, as the real `array` does: a `np.matrix` (refused before, "nested too deeply") and
-  the data of a masked array under its mask (a masked element gave `NonFiniteError`). `==` with a sequence compares element by element, each element
+  the data of a masked array under its mask (a masked element gave `NonFiniteError`); their booleans gave wrong values
+  before, without an error (a matrix `[[False]]` read as 1, a masked `True` as 0, a masked 0-d `True` alone as 0, now
+  refused as by the real `array`). `==` with a sequence compares element by element, each element
   as the scalar `==` compares it: an unsupported element (`ca == [F, None]`; it raised `InputError`), a number that is not finite
   (`ca == [F, nan]`; it raised `NonFiniteError`) or a complex number beside a quantity of a certified model (it raised
   `UncertifiedError`) gives False there; a quantity of another model gives False there and no longer makes the whole

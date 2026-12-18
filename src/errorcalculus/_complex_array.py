@@ -654,6 +654,10 @@ def arith_array(op: str, a, b):
             if o.model._cert if not isinstance(o, Quantity) else o._m._cert:
                 raise UncertifiedError("certified mode: complex quantities are not supported in a certified model; "
                                        "declare the model without certified=True")
+    if op == "pow":
+        e = _inexact_exponent(b)
+        if e is not None:                              # before any reading as a float, which would lose its parity
+            raise _c._inexact_exponent_refusal(e)
     if VECTORISED and op in ("add", "sub", "mul"):
         r = _fast_arith(op, a, b)
         if r is not None:
@@ -666,6 +670,26 @@ def arith_array(op: str, a, b):
         return real_op(x, y)                           # two real elements: the real engine (a real result)
 
     return _elementwise(one, (a, b), keep0d=True)
+
+
+def _inexact_exponent(o, depth: int = 0):
+    """The first integer of an exponent (a number, a sequence, an array of integers or of objects) that the floats do
+    not represent exactly (|k| > 2^53), read before any conversion; None if there is none."""
+    if depth > 64 or isinstance(o, (Quantity, ComplexQuantity, QuantityArray, ComplexQuantityArray)):
+        return None
+    if isinstance(o, (list, tuple)):
+        items = o
+    elif isinstance(o, np.ndarray) and o.ndim > 0 and (o.dtype == object or o.dtype.kind in "iu"):
+        if o.dtype.kind in "iu" and o.dtype.itemsize < 8:
+            return None                                # at most 32 bits: every element is a float
+        items = np.asarray(o).reshape(-1).tolist() if o.dtype.kind in "iu" else np.asarray(o).reshape(-1)
+    else:
+        return o if _c._inexact_integer(o) else None
+    for x in items:
+        e = _inexact_exponent(x, depth + 1)
+        if e is not None:
+            return e
+    return None
 
 
 _REAL_OPS = {"add": operator.add, "sub": operator.sub, "mul": operator.mul, "div": operator.truediv,
