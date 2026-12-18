@@ -30,7 +30,7 @@ from ._complex import (
     pseudo_gamma,
 )
 from ._complex_array import ComplexQuantityArray, array
-from .compare import Comparison, MethodResult, compare_methods
+from .compare import ComplexMethodResult, Comparison, MethodResult, compare_methods
 from ._functions import (
     acos,
     acosh,
@@ -88,6 +88,7 @@ from .operators import BiasOperator
 __all__ = [
     # classes
     "Model", "Quantity", "QuantityArray", "ErrorSummary", "BiasOperator", "Comparison", "MethodResult",
+    "ComplexMethodResult",
     "ComplexQuantity", "ComplexQuantityArray", "ComplexErrorSummary",
     # readings and tools
     "gamma", "gamma_via_bias", "covariance_matrix", "correlation_matrix", "contributions", "sensitivities", "array",

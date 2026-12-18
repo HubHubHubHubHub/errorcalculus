@@ -16,6 +16,10 @@ The finite-scale methods perturb the inputs as x̃ = x + s·b + √s·L z, where
 biases (0 at order 1), L the sharps of the inputs (n × k, on the k sources they carry), s = ε² the scale (Bouleau's
 gauge, see :meth:`Quantity.summary`) and z has independent, centred, reduced components. Their variances and biases
 are at scale s; ``gamma_estimate`` and ``bias_estimate`` divide them by s, for comparison with Γ and A.
+
+With ``complex_output=True``, func may return a complex scalar F = U + iV (its inputs stay real): each method then
+gives a :class:`ComplexMethodResult`, the 2 × 2 covariance C of (U, V), the hermitian variance G = C₁₁ + C₂₂, the
+pseudo-variance P = C₁₁ − C₂₂ + 2iC₁₂ and the complex bias, at scale s and divided by s.
 """
 
 from __future__ import annotations
@@ -42,7 +46,8 @@ from .errors import (
     UnsupportedDistributionError,
 )
 
-__all__ = ["compare_methods", "Comparison", "MethodResult", "sigma_points", "monte_carlo", "taylor2_variance"]
+__all__ = ["compare_methods", "Comparison", "MethodResult", "ComplexMethodResult", "sigma_points", "monte_carlo",
+           "taylor2_variance"]
 
 METHODS = ("calculus", "gauss", "sensitivity", "sigma_points", "monte_carlo", "taylor2")
 _BATCHES = 20
@@ -72,6 +77,36 @@ class MethodResult:
     notes: tuple = ()
 
 
+@dataclass(frozen=True)
+class ComplexMethodResult:
+    """The result of one method for a complex output F = U + iV (``complex_output=True``), at scale s.
+
+    ``real_cov`` is the 2 × 2 covariance C of (U, V) (read-only), ``hermitian_variance`` G = C₁₁ + C₂₂,
+    ``pseudo_variance`` P = C₁₁ − C₂₂ + 2iC₁₂, ``bias`` the complex bias; the ``*_estimate`` fields divide them by s.
+    A field that the method does not give is None (the bias of ``gauss``, of ``calculus`` at order 1; the covariance
+    of ``sensitivity``). Monte Carlo gives standard errors at scale s: of G, of Re P and Im P (as the real and
+    imaginary parts of ``pseudo_variance_stderr``), and of Re B and Im B (``bias_stderr``), the five computed on the
+    same batches. ``gradient`` (``sensitivity``): ∂U/∂x_i + i ∂V/∂x_i, for the distinct real inputs in the order of
+    the arguments (for conj(x + iy): 1 and −i)."""
+
+    method: str
+    scale: float
+    value: complex                          # F(x), at the nominal values
+    real_cov: np.ndarray | None             # C, at scale s
+    hermitian_variance: float | None        # G, at scale s
+    pseudo_variance: complex | None         # P, at scale s
+    bias: complex | None                    # at scale s
+    hermitian_gamma_estimate: float | None  # G / s
+    pseudo_gamma_estimate: complex | None   # P / s
+    bias_estimate: complex | None           # bias / s
+    hermitian_variance_stderr: float | None
+    pseudo_variance_stderr: complex | None
+    bias_stderr: complex | None
+    gradient: np.ndarray | None
+    n_evaluations: int
+    notes: tuple = ()
+
+
 class Comparison:
     """Results of :func:`compare_methods`, by method name (in the order requested)."""
 
@@ -91,6 +126,8 @@ class Comparison:
         def fmt(v):
             return "-" if v is None else f"{v:.6g}"
 
+        if any(isinstance(r, ComplexMethodResult) for r in self._results.values()):
+            return self._complex_table(fmt)
         head = f"{'method':<13} {'value':>13} {'variance':>13} {'std':>13} {'bias':>13} {'evaluations':>11}"
         lines = [head, "-" * len(head)]
         for name, r in self._results.items():
@@ -99,17 +136,59 @@ class Comparison:
                          f"{r.n_evaluations:>11}")
         return "\n".join(lines)
 
+    def _complex_table(self, fmt) -> str:
+        """One line per method for complex results: value, G, |P| and arg P (P and −P have the same modulus and
+        opposite effects), bias, at scale s, and the evaluations."""
+
+        def cfmt(z):
+            return "-" if z is None else f"{z.real:.6g}{z.imag:+.6g}j"
+
+        s = next(iter(self._results.values())).scale
+        head = (f"{'method':<13} {'value':>25} {'G':>13} {'|P|':>13} {'arg P':>10} {'bias':>25} "
+                f"{'evaluations':>11}")
+        lines = [f"complex output, scale s = {s:.6g} (G, P, bias at scale s)", head, "-" * len(head)]
+        for name, r in self._results.items():
+            P = r.pseudo_variance
+            lines.append(f"{name:<13} {cfmt(r.value):>25} {fmt(r.hermitian_variance):>13} "
+                         f"{fmt(None if P is None else abs(P)):>13} "
+                         f"{fmt(None if P is None or P == 0 else math.atan2(P.imag, P.real)):>10} "
+                         f"{cfmt(r.bias):>25} {r.n_evaluations:>11}")
+        return "\n".join(lines)
+
+    def _complex_discrepancy(self, ref) -> dict:
+        out = {}
+        for name, r in self._results.items():
+            if r is ref or r.hermitian_gamma_estimate is None:
+                continue
+            d = {}
+            if ref.hermitian_gamma_estimate is not None:
+                g0 = ref.hermitian_gamma_estimate
+                dg = abs(r.hermitian_gamma_estimate - g0)
+                dp = abs(r.pseudo_gamma_estimate - ref.pseudo_gamma_estimate)
+                d["hermitian"], d["hermitian_abs"] = _ratio(dg, abs(g0)), dg
+                d["pseudo"], d["pseudo_abs"] = _ratio(dp, abs(g0)), dp
+            if ref.bias_estimate is not None and r.bias_estimate is not None:
+                db = abs(r.bias_estimate - ref.bias_estimate)
+                d["bias"], d["bias_abs"] = _ratio(db, abs(ref.bias_estimate)), db
+            out[name] = d
+        return out
+
     def discrepancy(self, *, reference: str = "calculus") -> dict:
         """Relative gaps ``(est − ref)/|ref|`` of Γ and A estimates, method by method, against ``reference``.
 
         A key is omitted when the reference or the method does not give that quantity (never nan); a zero reference
         gives 0 for an equal estimate and ±inf otherwise. The reference itself and the methods without variance
-        (``"sensitivity"``) are omitted.
+        (``"sensitivity"``) are omitted. For complex results: ``"hermitian"`` abs(ΔG)/G_ref, ``"pseudo"``
+        abs(ΔP)/G_ref and ``"bias"`` abs(ΔA)/abs(A_ref) (non-negative: 0 for 0/0, +inf for a non-zero gap to a zero
+        reference), with the absolute gaps ``"hermitian_abs"``, ``"pseudo_abs"``, ``"bias_abs"``; indicators, not
+        bounds.
         """
         if reference not in self._results:
             raise ComparisonError(f"the reference method {reference!r} is not among the results "
                                   f"({', '.join(self._results)})")
         ref = self._results[reference]
+        if isinstance(ref, ComplexMethodResult):
+            return self._complex_discrepancy(ref)
         out = {}
         for name, r in self._results.items():
             if name == reference or r.gamma_estimate is None:
@@ -121,6 +200,12 @@ class Comparison:
                 d["bias"] = _rel(r.bias_estimate, ref.bias_estimate)
             out[name] = d
         return out
+
+
+def _ratio(num: float, den: float) -> float:
+    if den == 0.0:
+        return 0.0 if num == 0.0 else math.inf
+    return num / den
 
 
 def _rel(est: float, ref: float) -> float:
@@ -226,8 +311,11 @@ def _check_scale(scale) -> float:
     return s
 
 
+_FLAG = " (for a complex output, pass complex_output=True)"
+
+
 def _scalar_output(F, method: str, model: Model | None = None):
-    _no_complex(F, f"{method}: func", ComparisonError)
+    _no_complex(F, f"{method}: func{_FLAG}", ComparisonError)
     if isinstance(F, QuantityArray) or (isinstance(F, np.ndarray) and F.ndim > 0):
         raise ComparisonError(f"{method}: func must return a scalar (a vector output is not supported in version 0.1)")
     if isinstance(F, Quantity):
@@ -241,29 +329,33 @@ def _scalar_output(F, method: str, model: Model | None = None):
     raise ComparisonError(f"{method}: func must return a scalar, got {type(F).__name__}")
 
 
-def _eval_points(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method: str) -> np.ndarray:
+def _eval_points(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method: str, cplx: bool = False) -> np.ndarray:
     """F at the points X (n, N): one vectorised call per chunk, or a Python loop. NumPy's floating-point warnings
-    are silenced: a non-finite value raises NonFiniteError below, with an explicit message."""
+    are silenced: a non-finite value raises NonFiniteError below, with an explicit message. With ``cplx`` (the flag
+    ``complex_output``) the values are complex (a real one promoted)."""
     with np.errstate(all="ignore"):
-        return _eval_points_raw(func, inp, X, vectorized, method)
+        return _eval_points_raw(func, inp, X, vectorized, method, cplx)
 
 
-def _eval_points_raw(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method: str) -> np.ndarray:
+def _eval_points_raw(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method: str,
+                     cplx: bool = False) -> np.ndarray:
     N = X.shape[1]
-    out = np.empty(N)
+    out = np.empty(N, dtype=complex if cplx else float)
     if vectorized:
         for start in range(0, N, _CHUNK):
             stop = min(start + _CHUNK, N)
             r = func(*inp.args_from_values(X[:, start:stop]))
-            if isinstance(r, (Quantity, QuantityArray)):
+            if isinstance(r, (Quantity, QuantityArray)) or _is_complex_quantity_like(r):
                 raise ComparisonError(f"{method}: func returned a quantity on plain numbers (it must be written "
                                       "with the functions of errorcalculus, which return plain NumPy results on "
                                       "numbers)")
-            _no_complex(r, f"{method}: func", ComparisonError)
+            if not cplx:
+                _no_complex(r, f"{method}: func{_FLAG}", ComparisonError)
             try:
-                r = np.asarray(r, dtype=float)
+                r = np.asarray(r, dtype=complex if cplx else float)
             except (TypeError, ValueError) as exc:
-                raise ComparisonError(f"{method}: func must return real numbers") from exc
+                raise ComparisonError(f"{method}: func must return {'complex or real' if cplx else 'real'} "
+                                      "numbers") from exc
             if r.ndim == 0 and stop - start == 1:
                 r = r.reshape(1)
             elif r.ndim == 0:
@@ -280,6 +372,9 @@ def _eval_points_raw(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method
     else:
         for t in range(N):
             r = func(*[(float(a) if np.ndim(a) == 0 else a) for a in inp.args_from_values(X[:, t])])
+            if cplx:
+                out[t] = _complex_point(r, method)
+                continue
             r = _scalar_output(r, method)
             if isinstance(r, Quantity):
                 raise ComparisonError(f"{method}: func returned a quantity on plain numbers")
@@ -521,44 +616,363 @@ def _taylor2(func, inp: _Inputs, s: float) -> MethodResult:
 
 
 # ======================================================================================================================
+# Complex output (complex_output=True): the same methods on Y = (Re F, Im F)
+# ======================================================================================================================
+def _flag(complex_output) -> bool:
+    if not isinstance(complex_output, (bool, np.bool_)):
+        raise InputError("complex_output must be True or False")
+    return bool(complex_output)
+
+
+def _is_complex_quantity_like(r) -> bool:
+    from ._complex import ComplexQuantity
+    from ._complex_array import ComplexQuantityArray
+
+    return isinstance(r, (ComplexQuantity, ComplexQuantityArray))
+
+
+def _complex_point(r, method: str) -> complex:
+    """A complex output at a numerical point (a real one promoted)."""
+    if isinstance(r, (Quantity, QuantityArray)) or _is_complex_quantity_like(r):
+        raise ComparisonError(f"{method}: func returned a quantity on plain numbers")
+    if isinstance(r, np.ndarray):
+        if r.ndim > 0:
+            raise ComparisonError(f"{method}: func must return a scalar (a vector output is not supported)")
+        r = r[()]
+    if isinstance(r, (bool, np.bool_)) or not isinstance(r, (numbers.Number, np.number)):
+        raise ComparisonError(f"{method}: func must return a complex or real scalar, got {type(r).__name__}")
+    return complex(r)
+
+
+def _complex_parts(F, method: str, model: Model | None):
+    """(U, V) of an analytic output: two quantities or numbers (a real output promoted, V = 0), the model of each
+    part checked (a quantity captured from outside the arguments belongs to another model)."""
+    from ._complex import ComplexQuantity
+    from ._complex_array import ComplexQuantityArray
+
+    if isinstance(F, (QuantityArray, ComplexQuantityArray)) or (isinstance(F, np.ndarray) and F.ndim > 0):
+        raise ComparisonError(f"{method}: func must return a scalar (a vector output is not supported)")
+    if isinstance(F, np.ndarray):
+        F = F[()]
+    if isinstance(F, ComplexQuantity):
+        parts = (F.real, F.imag)
+    elif isinstance(F, Quantity):
+        parts = (F, 0.0)
+    elif isinstance(F, (bool, np.bool_)) or not isinstance(F, (numbers.Number, np.number)):
+        raise ComparisonError(f"{method}: func must return a complex or real scalar, got {type(F).__name__}")
+    else:
+        z = complex(F)
+        parts = (z.real, z.imag)
+    for q in parts:
+        if isinstance(q, Quantity) and model is not None and q._m is not model:
+            raise ModelMismatchError(f"{method}: func returned a quantity of another model (computed from "
+                                     "quantities outside its arguments)")
+    return parts
+
+
+def _val(q) -> float:
+    return q._v if isinstance(q, Quantity) else float(q)
+
+
+def _sharp_of(q, ids) -> np.ndarray:
+    return np.array([q._s.get(i, 0.0) for i in ids]) if isinstance(q, Quantity) else np.zeros(len(ids))
+
+
+def _local_cov(U, V) -> np.ndarray:
+    """[[Γ[U], Γ[U, V]], [Γ[U, V], Γ[V]]] (numbers: 0)."""
+    from ._core import gamma
+
+    gu = gamma(U) if isinstance(U, Quantity) else 0.0
+    gv = gamma(V) if isinstance(V, Quantity) else 0.0
+    guv = gamma(U, V) if isinstance(U, Quantity) and isinstance(V, Quantity) else 0.0
+    return np.array([[gu, guv], [guv, gv]], dtype=float)
+
+
+def _cpart_bias(q) -> float:
+    return q._a if isinstance(q, Quantity) else 0.0
+
+
+_C_FIELDS = ("hermitian_variance", "pseudo_variance", "bias", "hermitian_gamma_estimate", "pseudo_gamma_estimate",
+             "bias_estimate", "hermitian_variance_stderr", "pseudo_variance_stderr", "bias_stderr")
+
+
+def _cresult(method, s, value, C=None, B=None, *, se=None, gradient=None, n_eval=1, notes=()) -> ComplexMethodResult:
+    """A ComplexMethodResult from the covariance C (2 × 2) and the bias B (complex) at scale s; every number finite
+    (an overflow raises NonFiniteError, never an inf returned silently). ``se`` = (se of G, of Re P, of Im P, of Re B,
+    of Im B) for Monte Carlo."""
+    f = dict.fromkeys(_C_FIELDS)
+    with np.errstate(all="ignore"):
+        if C is not None:
+            C = np.array(C, dtype=float)
+            C[1, 0] = C[0, 1]
+            G = float(C[0, 0] + C[1, 1])
+            P = complex(float(C[0, 0] - C[1, 1]), float(2.0 * C[0, 1]))
+            f.update(hermitian_variance=G, pseudo_variance=P, hermitian_gamma_estimate=G / s,
+                     pseudo_gamma_estimate=complex(P.real / s, P.imag / s))
+        if B is not None:
+            B = complex(B)
+            f.update(bias=B, bias_estimate=complex(B.real / s, B.imag / s))
+        if se is not None:
+            f.update(hermitian_variance_stderr=float(se[0]), pseudo_variance_stderr=complex(se[1], se[2]),
+                     bias_stderr=complex(se[3], se[4]))
+    value = complex(value)
+    checks = [("value", value)] + [(k, v) for k, v in f.items() if v is not None]
+    for name, v in checks:
+        if not (math.isfinite(v.real) and math.isfinite(v.imag) if isinstance(v, complex) else math.isfinite(v)):
+            raise NonFiniteError(f"{method}: the {name.replace('_', ' ')} is not finite (overflow); reduce the "
+                                 "scale, or rescale the problem")
+    if C is not None:
+        if not np.all(np.isfinite(C)):
+            raise NonFiniteError(f"{method}: the covariance is not finite (overflow)")
+        C.setflags(write=False)
+    if gradient is not None:
+        if not np.all(np.isfinite(gradient)):
+            raise NonFiniteError(f"{method}: the gradient is not finite (overflow)")
+        gradient = np.array(gradient, dtype=complex)
+        gradient.setflags(write=False)
+    return ComplexMethodResult(method=method, scale=s, value=value, real_cov=C, gradient=gradient,
+                               n_evaluations=int(n_eval), notes=tuple(notes), **f)
+
+
+def _c_calculus(func, inp: _Inputs, s: float) -> ComplexMethodResult:
+    U, V = _complex_parts(func(*inp.args_from_quantities(inp.quantities)), "calculus", inp.model)
+    with np.errstate(all="ignore"):
+        C = s * _local_cov(U, V)
+        B = None if inp.model._order == 1 else complex(s * _cpart_bias(U), s * _cpart_bias(V))
+    return _cresult("calculus", s, complex(_val(U), _val(V)), C, B, notes=inp.notes())
+
+
+def _c_gauss(func, inp: _Inputs, s: float) -> ComplexMethodResult:
+    m1 = Model(order=1)
+    qs = m1._from_factor(inp.x, inp.L, None)
+    U, V = _complex_parts(func(*inp.args_from_quantities(qs)), "gauss", m1)
+    with np.errstate(all="ignore"):
+        C = s * _local_cov(U, V)
+    return _cresult("gauss", s, complex(_val(U), _val(V)), C, None,
+                    notes=("first-order calculus (Gauss): error covariances only",))
+
+
+def _c_sensitivity(func, inp: _Inputs, s: float) -> ComplexMethodResult:
+    m1 = Model(order=1)
+    qs = m1._from_factor(inp.x, np.eye(inp.n), None)
+    ids = m1._grp_sources[-1]
+    U, V = _complex_parts(func(*inp.args_from_quantities(qs)), "sensitivity", m1)
+    grad = np.empty(inp.n, dtype=complex)
+    grad.real = _sharp_of(U, ids)
+    grad.imag = _sharp_of(V, ids)
+    return _cresult("sensitivity", s, complex(_val(U), _val(V)), gradient=grad,
+                    notes=("gradient ∂U/∂x_i + i ∂V/∂x_i with respect to the distinct real inputs, in the order of "
+                           "the arguments",))
+
+
+def _cov2(a: np.ndarray, b: np.ndarray, den) -> np.ndarray:
+    """[[a·a, a·b], [a·b, b·b]] / den (the off-diagonal entry computed once)."""
+    return np.array([[np.dot(a, a), np.dot(a, b)], [np.dot(a, b), np.dot(b, b)]]) / den
+
+
+def _c_sigma_points(func, inp: _Inputs, s: float, vectorized: bool) -> ComplexMethodResult:
+    x, b, L, k = inp.x, inp.b, inp.L, inp.k
+    c = x + s * b
+    if k == 0:
+        X = np.stack([x, c], axis=1)
+    else:
+        D = math.sqrt(k * s) * L
+        X = np.concatenate([x[:, None], c[:, None] + D, c[:, None] - D], axis=1)
+    Y = _eval_points(func, inp, X, vectorized, "sigma_points", cplx=True)
+    Y0 = Y[0]
+    notes = list(inp.notes())
+    if k == 0:
+        with np.errstate(all="ignore"):
+            B = complex(Y[1].real - Y0.real, Y[1].imag - Y0.imag)
+        return _cresult("sigma_points", s, Y0, np.zeros((2, 2)), B, n_eval=2, notes=notes)
+    Yp, Ym = Y[1:k + 1], Y[k + 1:]
+    with np.errstate(all="ignore"):
+        dr, di = 0.5 * (Yp.real - Ym.real), 0.5 * (Yp.imag - Ym.imag)
+        crr, cri, cii = _fsum(dr * dr) / k, _fsum(dr * di) / k, _fsum(di * di) / k
+        C = np.array([[crr, cri], [cri, cii]])
+        B = complex(_fsum(0.5 * (Yp.real + Ym.real) - Y0.real) / k, _fsum(0.5 * (Yp.imag + Ym.imag) - Y0.imag) / k)
+    notes.append("deterministic sigma points x + s·b ± √(k s)·L e_j: C = mean_j d_j d_jᵀ, d_j the half difference of "
+                 "(Re F, Im F) at a pair of points, not the centred covariance of the 2k + 1 outputs; error O(s)")
+    return _cresult("sigma_points", s, Y0, C, B, n_eval=2 * k + 1, notes=notes)
+
+
+def _c_monte_carlo(func, inp: _Inputs, s: float, distribution, n_samples, seed, vectorized: bool):
+    n_min = 2 * _BATCHES * _MIN_PAIRS
+    if isinstance(n_samples, bool) or not isinstance(n_samples, numbers.Integral) or n_samples < n_min:
+        raise InputError(f"n_samples must be an integer ≥ {n_min} ({_BATCHES} batches of {_MIN_PAIRS} pairs at "
+                         "least, for the standard error of the variance)")
+    if not (callable(distribution) or distribution in ("normal", "uniform")):
+        _draw(None, distribution, (0,))
+    x, b, L, k = inp.x, inp.b, inp.L, inp.k
+    c = x + s * b
+    notes = list(inp.notes())
+    F0 = _eval_points(func, inp, x[:, None], vectorized, "monte_carlo", cplx=True)[0]
+    if k == 0:
+        F1 = _eval_points(func, inp, c[:, None], vectorized, "monte_carlo", cplx=True)[0]
+        notes.append("no error source: deterministic shift by s·b (n_samples ignored)")
+        with np.errstate(all="ignore"):
+            B = complex(F1.real - F0.real, F1.imag - F0.imag)
+        return _cresult("monte_carlo", s, F0, np.zeros((2, 2)), B, se=(0.0,) * 5, n_eval=2, notes=notes)
+    rng = np.random.default_rng(seed)
+    P = int(n_samples) // 2
+    antithetic = not callable(distribution)
+    with np.errstate(all="ignore"):
+        if antithetic:
+            z = _draw(rng, distribution, (k, P))
+            D = math.sqrt(s) * (L @ z)
+            Dp, Dm = c[:, None] + D, c[:, None] - D
+        else:
+            z = _draw(rng, distribution, (k, 2 * P))
+            D = c[:, None] + math.sqrt(s) * (L @ z)
+            Dp, Dm = D[:, :P], D[:, P:]
+    Fp = _eval_points(func, inp, Dp, vectorized, "monte_carlo", cplx=True)
+    Fm = _eval_points(func, inp, Dm, vectorized, "monte_carlo", cplx=True)
+
+    def cov_of(fp, fm):
+        """Covariance of Y = (Re F, Im F): from antithetic pairs Σ(m − m̄)(m − m̄)ᵀ/(P − 1) + Σ d dᵀ/P (the
+        extension of _paired_variance; never the covariance of the 2P outputs, which the pairs correlate), or the
+        sample covariance of independent draws."""
+        if antithetic:
+            p = fp.size
+            mr, mi = 0.5 * (fp.real + fm.real), 0.5 * (fp.imag + fm.imag)
+            dr, di = 0.5 * (fp.real - fm.real), 0.5 * (fp.imag - fm.imag)
+            return _cov2(mr - np.mean(mr), mi - np.mean(mi), p - 1) + _cov2(dr, di, p)
+        a = np.concatenate([fp, fm])
+        return _cov2(a.real - np.mean(a.real), a.imag - np.mean(a.imag), a.size - 1)
+
+    with np.errstate(all="ignore"):
+        allv = np.concatenate([Fp, Fm])
+        mean_r, mean_i = float(np.mean(allv.real)), float(np.mean(allv.imag))
+        C = cov_of(Fp, Fm)
+        B = complex(mean_r - F0.real, mean_i - F0.imag)
+        units = 0.5 * (Fp + Fm) if antithetic else allv
+        se_br = float(np.std(units.real, ddof=1) / math.sqrt(units.size))
+        se_bi = float(np.std(units.imag, ddof=1) / math.sqrt(units.size))
+        edges = np.linspace(0, P, _BATCHES + 1).astype(int)
+        stats = []
+        for lo, hi in zip(edges[:-1], edges[1:]):
+            Cb = cov_of(Fp[lo:hi], Fm[lo:hi])
+            stats.append((Cb[0, 0] + Cb[1, 1], Cb[0, 0] - Cb[1, 1], 2.0 * Cb[0, 1]))
+        se_v = np.std(np.array(stats), axis=0, ddof=1) / math.sqrt(_BATCHES)
+    dname = distribution if isinstance(distribution, str) else "user callable"
+    kind = f"{P} antithetic pairs" if antithetic else "independent draws, no antithetic pairs (user law)"
+    notes.append(f"Monte Carlo: {2 * P} samples ({kind}), distribution {dname}; covariance of (Re F, Im F) estimated "
+                 f"without bias{' (correlation within pairs accounted for)' if antithetic else ''}; standard errors "
+                 f"of G, Re P, Im P from {_BATCHES} batches, of the bias from the "
+                 f"{'pair means' if antithetic else 'draws'}")
+    return _cresult("monte_carlo", s, F0, C, B, se=(se_v[0], se_v[1], se_v[2], se_br, se_bi), n_eval=2 * P + 1,
+                    notes=notes)
+
+
+def _paired_forms(call, x: np.ndarray, D: np.ndarray, method: str):
+    """Dᵀ ∇²U D and Dᵀ ∇²V D for a complex output U + iV, from the same p(p+1)/2 passes of the paired mode (the A of
+    each part read in the same pass; see _functions._paired_form)."""
+    n, p = D.shape
+    MU, MV = np.zeros((p, p)), np.zeros((p, p))
+    for a in range(p):
+        for b in range(a, p):
+            m2 = Model(order=2)
+            ys = m2._from_factor(x, D[:, [a, b]], np.zeros(n))
+            ids = m2._grp_sources[-1]
+            m2._pair = (ids[0], ids[1])
+            U, V = _complex_parts(call(ys), f"{method} (the Hessian, paired mode)", m2)
+            MU[a, b] = MU[b, a] = _cpart_bias(U)
+            MV[a, b] = MV[b, a] = _cpart_bias(V)
+    return MU, MV
+
+
+def _c_taylor2(func, inp: _Inputs, s: float) -> ComplexMethodResult:
+    x, b, L, k = inp.x, inp.b, inp.L, inp.k
+    with_b = bool(np.any(b != 0.0))
+    D = np.concatenate([L, b[:, None]], axis=1) if with_b else L
+    p = D.shape[1]
+    if p > _TAYLOR2_WARN:
+        warnings.warn(f"taylor2: {p} directions, hence {p * (p + 1) // 2} evaluations of func (cost O(p³))",
+                      RuntimeWarning, stacklevel=3)
+    call = lambda qs: func(*inp.args_from_quantities(qs))  # noqa: E731
+    m1 = Model(order=1)
+    qs = m1._from_factor(x, D, None)
+    ids = m1._grp_sources[-1]
+    U, V = _complex_parts(call(qs), "taylor2", m1)
+    value = complex(_val(U), _val(V))
+    gDs = (_sharp_of(U, ids), _sharp_of(V, ids))
+    Ms = _paired_forms(call, x, D, "taylor2") if p else (np.zeros((0, 0)), np.zeros((0, 0)))
+    us, Mks, Bs = [], [], []
+    with np.errstate(all="ignore"):
+        for gD, M in zip(gDs, Ms):
+            g, Mk = gD[:k], M[:k, :k]
+            gb = gD[k] if with_b else 0.0
+            w = M[:k, k] if with_b else np.zeros(k)
+            beta = M[k, k] if with_b else 0.0
+            us.append(g + s * w if with_b else g)
+            Mks.append(Mk)
+            Bs.append(s * (gb + 0.5 * _fsum(np.diag(Mk))) + 0.5 * s * s * beta)
+        # the covariance as a Gram matrix of the grouped coefficients (√s d, s M/√2): no cancellation between terms
+        C = np.empty((2, 2))
+        for i in range(2):
+            for j in range(i, 2):
+                C[i, j] = C[j, i] = s * _fsum(us[i] * us[j]) + s * s * (0.5 * _fsum(Mks[i] * Mks[j]))
+    notes = list(inp.notes())
+    notes.append("mean and covariance of the quadratic Taylor polynomial of (Re F, Im F) under normal inputs, as a "
+                 "Gram matrix; not the s² term of the true covariance, which needs third derivatives (GUM 5.1.2)")
+    return _cresult("taylor2", s, value, C, complex(Bs[0], Bs[1]), n_eval=1 + p * (p + 1) // 2, notes=notes)
+
+
+# ======================================================================================================================
 # Public functions
 # ======================================================================================================================
-def sigma_points(func, inputs, *, scale=1.0, vectorized=True) -> MethodResult:
+def sigma_points(func, inputs, *, scale=1.0, vectorized=True, complex_output=False):
     """Deterministic sigma points at scale s: x_j^± = x + s·b ± √(k s)·L e_j, j = 1…k (2k + 1 evaluations).
 
     Â = mean_j[(F(x_j⁺) + F(x_j⁻))/2 − F(x)] / s and Γ̂ = mean_j[((F(x_j⁺) − F(x_j⁻))/2)²] / s. For a quadratic F of
     Hessian H: Â − A = ½ s bᵀHb and Γ̂ − Γ = 2s ∇FᵀCHb + s² bᵀHCHb, so the estimates are exact only if b = 0; for a
     general F the error is O(s). A relative of the unscented transform
-    (Julier and Uhlmann 2004), without a weight on the central point.
+    (Julier and Uhlmann 2004), without a weight on the central point. With ``complex_output=True`` (a complex
+    output, see :func:`~errorcalculus.compare_methods`): C = mean_j d_j d_jᵀ with d_j = (Y(x_j⁺) − Y(x_j⁻))/2,
+    Y = (Re F, Im F), and the bias mean_j[(Y(x_j⁺) + Y(x_j⁻))/2] − Y(x); not the centred covariance of the 2k + 1
+    outputs.
     """
+    if _flag(complex_output):
+        return _c_sigma_points(func, _Inputs(inputs), _check_scale(scale), vectorized)
     return _sigma_points(func, _Inputs(inputs), _check_scale(scale), vectorized)
 
 
 def monte_carlo(func, inputs, *, scale=1.0, distribution="normal", n_samples=1_000_000, seed=None,
-                vectorized=True) -> MethodResult:
+                vectorized=True, complex_output=False):
     """Monte Carlo at scale s: x̃ = x + s·b + √s·L z; centred variance Var F(x̃) (JCGM 101) and bias mean F(x̃) − F(x).
 
     ``distribution``: ``"normal"`` or ``"uniform"`` (on [−√3, √3]), sampled in antithetic pairs (z, −z), or a callable
     ``(rng, shape) -> z`` of centred, reduced values, sampled by independent draws (pairs would symmetrise an
     asymmetric law). Standard error of the bias from the pair means (or the draws), of the variance from 20 batches
     of pairs; ``n_samples`` ≥ 400. ``seed`` goes to :func:`numpy.random.default_rng`. With ``vectorized=True`` func
-    receives arrays with the axis of samples last and must keep it (a total reduction raises ComparisonError)."""
+    receives arrays with the axis of samples last and must keep it (a total reduction raises ComparisonError).
+    With ``complex_output=True`` (see :func:`~errorcalculus.compare_methods`), the covariance of Y = (Re F, Im F)
+    from the P antithetic pairs is Σ(m_j − m̄)(m_j − m̄)ᵀ/(P − 1) + Σ d_j d_jᵀ/P (m_j, d_j the half sum and half
+    difference of a pair), the sample covariance of the draws for a user law."""
+    if _flag(complex_output):
+        return _c_monte_carlo(func, _Inputs(inputs), _check_scale(scale), distribution, n_samples, seed, vectorized)
     return _monte_carlo(func, _Inputs(inputs), _check_scale(scale), distribution, n_samples, seed, vectorized)
 
 
-def taylor2_variance(func, inputs, *, scale=1.0) -> MethodResult:
+def taylor2_variance(func, inputs, *, scale=1.0, complex_output=False):
     """Exact mean and variance of the quadratic Taylor polynomial of F under normal inputs x̃ = x + s·b + √s·L z.
 
     variance = s Γ + s² [½ tr((HC)²) + 2 ∇Fᵀ C H b] + s³ bᵀHCHb, bias = s A + ½ s² bᵀHb (C = L Lᵀ). With b = 0 this
     is the "second-order variance" of soerp and R propagate, s Γ + ½ s² tr((HC)²); it is not the s² term of the true
     variance, which needs the third derivatives (GUM 5.1.2). The Hessian is computed by the paired mode of the engine
     in the basis of the directions {L e_1, …, L e_k} (and b if b ≠ 0): 1 + p(p+1)/2 evaluations, p = k or k + 1.
+    With ``complex_output=True`` (see :func:`~errorcalculus.compare_methods`), the covariance of (Re F, Im F) is the
+    Gram matrix C_ij = d_iᵀd_j + ½⟨M_i, M_j⟩_F, d_i = √s Lᵀ(∇F_i + s H_i b), M_i = s Lᵀ H_i L, and the bias of part
+    i is s ∇F_iᵀb + ½ s² bᵀH_i b + ½ tr M_i (both parts from the same evaluations).
     """
+    if _flag(complex_output):
+        return _c_taylor2(func, _Inputs(inputs), _check_scale(scale))
     return _taylor2(func, _Inputs(inputs), _check_scale(scale))
 
 
 def compare_methods(func, inputs, *, methods=("calculus", "sigma_points", "monte_carlo"), scale=1.0,
-                    distribution="normal", n_samples=1_000_000, seed=None, vectorized=True) -> Comparison:
+                    distribution="normal", n_samples=1_000_000, seed=None, vectorized=True,
+                    complex_output=False) -> Comparison:
     """Evaluate ``func`` of the same inputs by several methods (the cells of Bouleau's table) and compare them.
 
     ``inputs`` is a list of arguments, each an input of the model or an array of inputs (as declared: a derived
@@ -567,7 +981,14 @@ def compare_methods(func, inputs, *, methods=("calculus", "sigma_points", "monte
     (numerical methods), and returns a scalar. ``methods`` is an ordered subset of ``"calculus"``, ``"gauss"``,
     ``"sensitivity"``, ``"sigma_points"``, ``"monte_carlo"``, ``"taylor2"``. In a first-order model, ``"calculus"``
     gives no bias, and the bias given by the other methods is the curvature only (b = 0), which their notes say.
+
+    ``complex_output=True``: func may return a complex scalar F = U + iV of the real inputs (written ``re + 1j*im``,
+    which works on quantities and numbers alike; a real output is promoted, with imaginary part 0); every method
+    then gives a :class:`ComplexMethodResult`. Without the flag, a complex value returned at any point, even a single
+    perturbed one, raises :class:`ComparisonError`. The flag disables no check on the real data. Complex inputs
+    are not supported: pass the parts ``Z.real`` and ``Z.imag`` of a complex input as two inputs.
     """
+    cplx = _flag(complex_output)
     if isinstance(methods, str):
         methods = (methods,)
     methods = tuple(methods)
@@ -584,6 +1005,21 @@ def compare_methods(func, inputs, *, methods=("calculus", "sigma_points", "monte
     inp = _Inputs(inputs)
     s = _check_scale(scale)
     out = {}
+    if cplx:
+        for name in methods:
+            if name == "calculus":
+                out[name] = _c_calculus(func, inp, s)
+            elif name == "gauss":
+                out[name] = _c_gauss(func, inp, s)
+            elif name == "sensitivity":
+                out[name] = _c_sensitivity(func, inp, s)
+            elif name == "sigma_points":
+                out[name] = _c_sigma_points(func, inp, s, vectorized)
+            elif name == "monte_carlo":
+                out[name] = _c_monte_carlo(func, inp, s, distribution, n_samples, seed, vectorized)
+            else:
+                out[name] = _c_taylor2(func, inp, s)
+        return Comparison(out)
     for name in methods:
         if name == "calculus":
             out[name] = _calculus(func, inp, s)

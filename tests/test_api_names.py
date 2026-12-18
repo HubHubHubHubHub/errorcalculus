@@ -12,7 +12,7 @@ import errorcalculus.compare as cmp
 import errorcalculus.errors as errs
 
 CLASSES = ["Model", "Quantity", "QuantityArray", "ErrorSummary", "BiasOperator", "Comparison", "MethodResult",
-           "ComplexQuantity"]
+           "ComplexQuantity", "ComplexMethodResult"]
 TOOLS = ["gamma", "gamma_via_bias", "covariance_matrix", "correlation_matrix", "contributions", "sensitivities",
          "array", "complex_quantity", "hermitian_gamma", "pseudo_gamma", "hermitian_covariance", "pseudo_covariance"]
 FUNCTIONS = ["exp", "expm1", "log", "log1p", "log2", "log10", "sqrt", "sin", "cos", "tan", "asin", "acos", "atan",
@@ -31,11 +31,11 @@ LAYER_EXCEPTIONS = LIMITS_EXCEPTIONS + STRUCTURES_EXCEPTIONS
 
 def test_names():
     assert len(FUNCTIONS) == 23 and len(EXCEPTIONS) == 23
-    assert len(CLASSES) == 8
+    assert len(CLASSES) == 9
     for n in CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS:
         assert hasattr(ec, n), n
         assert getattr(calc, n) is getattr(ec, n)
-    assert len(CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS) + 1 == 69  # + __version__
+    assert len(CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS) + 1 == 70  # + __version__
     for n in EXCEPTIONS + LAYER_EXCEPTIONS:
         assert getattr(errs, n) is getattr(ec, n)
     assert set(errs.__all__) == set(EXCEPTIONS + LAYER_EXCEPTIONS)
@@ -46,10 +46,10 @@ def test_names():
     for n in STRUCTURES_EXCEPTIONS[:2] + STRUCTURES_EXCEPTIONS[3:]:
         assert getattr(ec.structures, n) is getattr(ec, n)
     assert set(ec.linalg.__all__) == {"solve", "inv", "det"}
-    # errorcalculus.compare: the three names of the root, plus three elementary functions
-    assert set(cmp.__all__) == {"compare_methods", "Comparison", "MethodResult", "sigma_points", "monte_carlo",
-                                "taylor2_variance"}
-    for n in ("compare_methods", "Comparison", "MethodResult"):
+    # errorcalculus.compare: the four names of the root, plus three elementary functions
+    assert set(cmp.__all__) == {"compare_methods", "Comparison", "MethodResult", "ComplexMethodResult",
+                                "sigma_points", "monte_carlo", "taylor2_variance"}
+    for n in ("compare_methods", "Comparison", "MethodResult", "ComplexMethodResult"):
         assert getattr(cmp, n) is getattr(ec, n)
     assert ec.compare is cmp
     assert isinstance(ec.__version__, str)

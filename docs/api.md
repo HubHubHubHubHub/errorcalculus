@@ -239,6 +239,9 @@ boolean by `np.concatenate`. Arrays whose shapes do not combine raise `InputErro
 .. autoclass:: errorcalculus.MethodResult
    :no-members:
 
+.. autoclass:: errorcalculus.ComplexMethodResult
+   :no-members:
+
 .. autofunction:: errorcalculus.compare.sigma_points
 .. autofunction:: errorcalculus.compare.monte_carlo
 .. autofunction:: errorcalculus.compare.taylor2_variance

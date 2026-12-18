@@ -54,6 +54,13 @@ signatures, and says so below.
   of its terms). Readings `.values`, `.bias`, `.hermitian_gamma`, `.pseudo_gamma` (each that of the element alone),
   and the matrices `hermitian_cov()` and `pseudo_cov()` of the flattened array; `hermitian_gamma`, `pseudo_gamma`,
   `hermitian_covariance` and `pseudo_covariance` accept these arrays.
+- **`compare_methods` with a complex output.** `complex_output=True` (also for `sigma_points`, `monte_carlo` and
+  `taylor2_variance`): func may return a complex scalar of the real inputs; each method gives a `ComplexMethodResult`
+  (covariance of the real and imaginary parts, hermitian variance, pseudo-variance, complex bias, at scale s and
+  divided by s; standard errors for Monte Carlo; a complex gradient for `sensitivity`). Sigma points, Monte Carlo
+  (antithetic pairs, independent draws for a user law) and `taylor2` (a Gram matrix) use the estimators of the real
+  methods on the pair of parts; `table()` and `discrepancy()` read them. Without the flag a complex output is refused,
+  and the message names the flag.
 - **Arrays of complex quantities, vectorised.** The holomorphic functions of an array with no element on the real
   axis nor at a pole of `tan` or `tanh`, and `+`, `-`, `*` between arrays, quantities and finite numbers, are computed on the
   whole array, part by part, by the rules of the scalar calculus: the values are those of the elements alone, bit for
