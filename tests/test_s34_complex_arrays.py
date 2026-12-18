@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 import errorcalculus as ec
+from errorcalculus import _complex_array as CA
 
 
 def shared_pair(order=2):
@@ -102,7 +103,11 @@ def test_every_element_is_the_scalar_result_bit_for_bit(op):
          "tan": lambda p, q: ec.tan(p), "tanh": lambda p, q: np.tanh(p), "abs": lambda p, q: abs(p),
          "abs2": lambda p, q: ec.abs2(p), "angle": lambda p, q: ec.angle(p), "conj": lambda p, q: np.conj(p),
          "neg": lambda p, q: -p, "rpow": lambda p, q: (1 + 1j) ** p}[op]
-    R = f(A, B)
+    CA.VECTORISED = False                     # the element-by-element path: bit for bit (the vectorised one: S35)
+    try:
+        R = f(A, B)
+    finally:
+        CA.VECTORISED = True
     for k, (p, q) in enumerate(zip(E, B.tolist())):
         ref = f(p, q)
         if isinstance(ref, ec.ComplexQuantity):

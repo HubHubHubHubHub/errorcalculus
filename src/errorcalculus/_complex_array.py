@@ -5,7 +5,9 @@ F = U + iV, element by element. Its structure (indexing, reshaping, transpositio
 reductions (``sum``, ``mean``) and the matrix product (four real products) are those of the two parts. Its arithmetic,
 powers and functions are computed element by element by the scalar complex calculus (``_complex``), so that every
 element of a computed array is the :class:`ComplexQuantity` computed alone (parity G68): the same value, sharps and bias,
-bit for bit, and the same refusals (cuts, poles, singular points), element by element.
+bit for bit, and the same refusals (cuts, poles, singular points), element by element. When every element is ordinary,
+the holomorphic functions and ``+``, ``-``, ``*`` take a vectorised path (end of this module), by the same rules: the
+same values, the sharps and biases up to the roundings.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from ._array import (
     _ro,
     _union,
 )
+from ._array import _dep_mask, _engine
 from ._array import array as _real_array
 from ._array import matmul as _real_matmul
 from ._core import Quantity, _EMPTY, _const, _is_number, _new, _symmetrise
@@ -603,6 +606,10 @@ def arith_array(op: str, a, b):
             if o.model._cert if not isinstance(o, Quantity) else o._m._cert:
                 raise UncertifiedError("certified mode: complex quantities are not supported in a certified model; "
                                        "declare the model without certified=True")
+    if VECTORISED and op in ("add", "sub", "mul"):
+        r = _fast_arith(op, a, b)
+        if r is not None:
+            return r
     real_op = _REAL_OPS[op]
 
     def one(x, y):
@@ -642,6 +649,11 @@ def apply_ufunc_array(ufunc, operands):
             return x
         if ufunc is np.conjugate and isinstance(x, ComplexQuantityArray):
             return x.conjugate()
+        if VECTORISED and ufunc.__name__ in _c._UFUNC_HOLOMORPHIC:
+            X = _as_complex(x)
+            r = _fast_function(_c._UFUNC_HOLOMORPHIC[ufunc.__name__], X)
+            if r is not None:
+                return r
         if ufunc in _UNARY_OK or ufunc.__name__ in _c._UFUNC_HOLOMORPHIC:
             return _elementwise(lambda q: _c.apply_ufunc_scalar(ufunc, (q,)), (_as_complex(x),),
                                 complex_result=ufunc is not np.absolute)
@@ -1161,3 +1173,209 @@ def _numbers(o, what: str, real: bool = False) -> np.ndarray:
 
 
 _real.COMPLEX_CLASSES = (ComplexQuantity, ComplexQuantityArray)
+
+
+# ======================================================================================================================
+# Vectorised paths (S35): the same rules as the scalar calculus, computed on the whole array; parity G68 up to the
+# roundings (values bit for bit, sharps and biases to the last bits). Taken only when every element is ordinary; any
+# other call goes element by element (the scalar calculus, which stays the reference).
+# ======================================================================================================================
+VECTORISED = True
+
+
+class _Fallback(Exception):
+    """An element that the vectorised path does not treat: the call goes element by element."""
+
+
+def _const_mask(x: QuantityArray) -> np.ndarray:
+    """The elements that depend on no source (the scalar ``_is_const``: no dependency, empty sharp, no bias)."""
+    c = ~_dep_mask(x) & ~np.any(x._S != 0.0, axis=-1)
+    if x._A is not None:
+        c = c & (x._A == 0.0)
+    return c
+
+
+def _remake(q: QuantityArray, A=None, K=None, D=None) -> QuantityArray:
+    """q with its bias, its curvature terms by source or its dependency replaced (finiteness checked)."""
+    return QuantityArray._make(q._m, q._v, q._S, q._sup, q._A if A is None else A, q._Z, q._zg, q._B, q._bg,
+                               q._K if K is None else K, D=q._D if D is None else D)
+
+
+def _wide_engine(x: QuantityArray, y: QuantityArray, f, fx, fy, fxx, fxy) -> QuantityArray:
+    """A part of a holomorphic function of x + iy, element by element (the scalar ``_binary`` with ``wide``): the
+    linear terms by the real engine, then the half curvature ½fxx(Γ[x] − Γ[y]) + fxy·Γ[x, y] on the bias, and its
+    terms by source under ``bias_breakdown``."""
+    q = _engine(x, y, f, fx, fy, 0.0, 0.0, 0.0, linear=True)
+    m = q._m
+    if m._order == 1:
+        return q
+    shape = q.shape
+    sup = q._sup
+    k = len(sup)
+    Sx = np.broadcast_to(_expand(x._S, x._sup, sup), shape + (k,))
+    Sy = np.broadcast_to(_expand(y._S, y._sup, sup), shape + (k,))
+    with np.errstate(all="ignore"):
+        dd = Sx * Sx - Sy * Sy
+        cc = Sx * Sy
+        d = np.sum(dd, axis=-1)
+        c = np.sum(cc, axis=-1)
+        hc = np.where(d != 0.0, 0.5 * fxx * d, 0.0) + np.where(c != 0.0, fxy * c, 0.0)
+        A = q._A + hc
+        K = None
+        if m._bb:
+            K = q._K + (np.where(dd != 0.0, 0.5 * fxx[..., None] * dd, 0.0)
+                        + np.where(cc != 0.0, fxy[..., None] * cc, 0.0))
+    if not np.all(np.isfinite(A)) or (K is not None and not np.all(np.isfinite(K))):
+        raise _Fallback
+    return _remake(q, A=A, K=K)
+
+
+def _fast_function(name: str, A: ComplexQuantityArray):
+    """φ(A), φ holomorphic, when no element lies on the real axis (a non-zero imaginary part: off the cuts and the
+    rule of the real axis) nor at a pole of tan or tanh, with φ, φ′, φ″ finite; None otherwise."""
+    m = A._u._m
+    if m._pair is not None or m._cert or A.ndim == 0 or A.size == 0:
+        return None
+    u, v = A._u._v.reshape(-1), A._v._v.reshape(-1)
+    if not (np.all(np.isfinite(u)) and np.all(np.isfinite(v)) and np.all(v != 0.0)):
+        return None
+    n = A.size
+    f = np.empty(n, dtype=np.complex128)
+    f1 = np.empty(n, dtype=np.complex128)
+    f2 = np.empty(n, dtype=np.complex128)
+    for i in range(n):
+        z = complex(float(u[i]), float(v[i]))
+        if name in ("tan", "tanh"):
+            yy, xx = (z.real, -z.imag) if name == "tan" else (z.imag, z.real)
+            if _c._near_pole(yy, xx):
+                return None
+        try:
+            f[i], f1[i], f2[i] = _c._finite_derivs(name, z, m._order)
+        except NonFiniteError:
+            return None
+    s = A.shape
+    f, f1, f2 = f.reshape(s), f1.reshape(s), f2.reshape(s)
+    if m._order == 2 and not (np.all(np.isfinite(f2.real)) and np.all(np.isfinite(f2.imag))):
+        return None
+    if m._order == 1:
+        f2 = np.zeros(s, dtype=np.complex128)
+    try:
+        re = _wide_engine(A._u, A._v, f.real, f1.real, -f1.imag, f2.real, -f2.imag)
+        im = _wide_engine(A._u, A._v, f.imag, f1.imag, f1.real, f2.imag, f2.real)
+    except (_Fallback, NonFiniteError):
+        return None
+    return _cpair(re, im)
+
+
+def _fast_parts(o, m):
+    """(re, im) of an operand of the vectorised arithmetic: QuantityArray or float ndarray; im None for a real operand;
+    _Fallback for an operand that goes element by element (a sequence, an object array, a non-finite number)."""
+    if isinstance(o, ComplexQuantityArray):
+        return o._u, o._v
+    if isinstance(o, QuantityArray):
+        return o, None
+    if isinstance(o, ComplexQuantity):
+        return _as_qa_scalar(o._u, m), _as_qa_scalar(o._v, m)
+    if isinstance(o, Quantity):
+        return _as_qa_scalar(o, m), None
+    if isinstance(o, (complex, np.complexfloating)):
+        c = complex(o)
+        if not (math.isfinite(c.real) and math.isfinite(c.imag)):
+            raise _Fallback
+        return np.array(c.real), np.array(c.imag)
+    if isinstance(o, (bool, np.bool_)):
+        raise _Fallback
+    if _is_number(o):
+        x = float(o)
+        if not math.isfinite(x):
+            raise _Fallback
+        return np.array(x), None
+    if isinstance(o, np.ndarray) and o.dtype.kind in "iufc":
+        if not np.all(np.isfinite(o)):
+            raise _Fallback
+        if o.dtype.kind == "c":
+            return np.ascontiguousarray(o.real, dtype=float), np.ascontiguousarray(o.imag, dtype=float)
+        return o.astype(float), None
+    raise _Fallback
+
+
+def _qa_scale(x: QuantityArray, c: np.ndarray) -> QuantityArray:
+    """c·x element by element, c numbers (the scalar ``_times``): exact; 0·x is the constant 0."""
+    with np.errstate(all="ignore"):
+        f = x._v * c
+    q = _engine(x, None, f, np.broadcast_to(c, f.shape), 0.0, 0.0, 0.0, 0.0, linear=True)
+    zero = np.broadcast_to(c == 0.0, q.shape)
+    if np.any(zero):
+        q = _remake(q, D=q._D & ~zero)
+    return q
+
+
+def _qa_mul(x: QuantityArray, y: QuantityArray) -> QuantityArray:
+    """x·y element by element (the scalar ``_prod``: a constant factor multiplies as a number, 0·x is the constant 0)."""
+    q = x * y
+    zero = np.broadcast_to((_const_mask(x) & (x._v == 0.0)), q.shape) | np.broadcast_to(
+        (_const_mask(y) & (y._v == 0.0)), q.shape)
+    if np.any(zero):
+        q = _remake(q, D=q._D & ~zero)
+    return q
+
+
+def _P(p, q):
+    if isinstance(p, QuantityArray) and isinstance(q, QuantityArray):
+        return _qa_mul(p, q)
+    if isinstance(p, QuantityArray):
+        return _qa_scale(p, q)
+    if isinstance(q, QuantityArray):
+        return _qa_scale(q, p)
+    raise _Fallback                                    # a product of two numbers: element by element
+
+
+def _lin(p, q, sign: float):
+    """p ± q for parts (QuantityArray or numbers): the scalar ``_linear`` / ``_shift``."""
+    if isinstance(p, QuantityArray) and isinstance(q, QuantityArray):
+        return p + q if sign > 0 else p - q
+    if isinstance(p, QuantityArray):
+        return p + q if sign > 0 else p - q
+    if isinstance(q, QuantityArray):
+        return p + q if sign > 0 else p - q
+    raise _Fallback
+
+
+def _fast_arith(op: str, a, b):
+    """a op b (add, sub, mul) part by part on whole arrays; None when an operand or an element is not ordinary."""
+    try:
+        m = _model_of_all((a, b))
+        if m is None or m._pair is not None or m._cert:
+            return None
+        ar, ai = _fast_parts(a, m)
+        br, bi = _fast_parts(b, m)
+        shape = np.broadcast_shapes(np.shape(ar.values if isinstance(ar, QuantityArray) else ar),
+                                    np.shape(br.values if isinstance(br, QuantityArray) else br))
+        if not shape:
+            return None
+        if op == "mul":
+            if ai is None:
+                re, im = _P(ar, br), (None if bi is None else _P(ar, bi))
+            elif bi is None:
+                re, im = _P(ar, br), _P(ai, br)
+            else:
+                re, im = _P(ar, br) - _P(ai, bi), _P(ar, bi) + _P(ai, br)
+        else:
+            sign = 1.0 if op == "add" else -1.0
+            re = _lin(ar, br, sign)
+            if ai is None:
+                im = bi if sign > 0 else (None if bi is None else -bi)
+            elif bi is None:
+                im = ai
+            else:
+                im = _lin(ai, bi, sign)
+        if im is None:
+            return None
+        parts = []
+        for p in (re, im):
+            if not isinstance(p, QuantityArray):
+                p = _as_qa(np.array(np.broadcast_to(p, shape), dtype=float), m)
+            parts.append(_broadcast_qa(p, shape))
+        return _cpair(*parts)
+    except (_Fallback, ValueError, NonFiniteError, DomainError):
+        return None

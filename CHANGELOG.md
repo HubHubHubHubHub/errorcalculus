@@ -54,9 +54,13 @@ signatures, and says so below.
   of its terms). Readings `.values`, `.bias`, `.hermitian_gamma`, `.pseudo_gamma` (each that of the element alone),
   and the matrices `hermitian_cov()` and `pseudo_cov()` of the flattened array; `hermitian_gamma`, `pseudo_gamma`,
   `hermitian_covariance` and `pseudo_covariance` accept these arrays.
+- **Arrays of complex quantities, vectorised.** The holomorphic functions of an array with no element on the real
+  axis nor at a pole of `tan` or `tanh`, and `+`, `-`, `*` between arrays, quantities and numbers, are computed on the
+  whole array, part by part, by the rules of the scalar calculus: the values are those of the elements alone, bit for
+  bit, the sharps and biases agree with them up to the roundings; other calls go element by element.
 - The curvature term of the bias of a part of a holomorphic function is computed within 2^-44 of its exact value from
-  φ″ and the sharps (in floats where a bound of the error proves it, exactly otherwise): a term beyond the largest float that the other term compensates no longer refuses a finite bias, with
-  or without `bias_breakdown`, and a difference Γ[U] − Γ[V] below the rounding of Γ[U], or a term Γ[U, V] far below
+  φ″ and the sharps (in floats where a bound of the error proves it, exactly otherwise): a term beyond the largest float
+  that the other term compensates no longer refuses a finite bias, with or without `bias_breakdown`, and a difference Γ[U] − Γ[V] below the rounding of Γ[U], or a term Γ[U, V] far below
   the others, is kept.
 
 ### Changed
