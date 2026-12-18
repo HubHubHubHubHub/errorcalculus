@@ -57,6 +57,7 @@ boundary part ({doc}`three-biases`).
 getting-started
 concepts
 comparison
+complex-quantities
 notebook-day1
 tutorial-limits
 four-biases

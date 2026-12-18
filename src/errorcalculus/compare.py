@@ -77,17 +77,19 @@ class MethodResult:
     notes: tuple = ()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class ComplexMethodResult:
     """The result of one method for a complex output F = U + iV (``complex_output=True``), at scale s.
 
     ``real_cov`` is the 2 × 2 covariance C of (U, V) (read-only), ``hermitian_variance`` G = C₁₁ + C₂₂,
-    ``pseudo_variance`` P = C₁₁ − C₂₂ + 2iC₁₂, ``bias`` the complex bias; the ``*_estimate`` fields divide them by s.
-    A field that the method does not give is None (the bias of ``gauss``, of ``calculus`` at order 1; the covariance
-    of ``sensitivity``). Monte Carlo gives standard errors at scale s: of G, of Re P and Im P (as the real and
-    imaginary parts of ``pseudo_variance_stderr``), and of Re B and Im B (``bias_stderr``), the five computed on the
-    same batches. ``gradient`` (``sensitivity``): ∂U/∂x_i + i ∂V/∂x_i, for the distinct real inputs in the order of
-    the arguments (for conj(x + iy): 1 and −i)."""
+    ``pseudo_variance`` P = C₁₁ − C₂₂ + 2iC₁₂, ``bias`` the complex bias; the ``*_estimate`` fields divide them by s
+    (for ``calculus`` and ``gauss``, they are the local readings Γ and A themselves, and the fields at scale s
+    multiply them by s). A field that the method does not give is None (the bias of ``gauss``, of ``calculus`` at
+    order 1; the covariance of ``sensitivity``). Monte Carlo gives standard errors at scale s: of G, of Re P and Im P
+    (as the real and imaginary parts of ``pseudo_variance_stderr``), from the same 20 batches, and of Re B and Im B
+    (``bias_stderr``), from the pair means (from the draws for a user law). ``gradient`` (``sensitivity``):
+    ∂U/∂x_i + i ∂V/∂x_i, for the distinct real inputs in the order of the arguments (for conj(x + iy): 1 and −i).
+    Results are compared by identity (``==`` is ``is``): their fields hold arrays."""
 
     method: str
     scale: float
@@ -114,7 +116,7 @@ class Comparison:
         self._results = dict(results)
 
     @property
-    def results(self) -> Mapping[str, MethodResult]:
+    def results(self) -> Mapping[str, MethodResult | ComplexMethodResult]:
         return MappingProxyType(self._results)
 
     def __repr__(self) -> str:
@@ -351,6 +353,9 @@ def _eval_points_raw(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method
                                       "numbers)")
             if not cplx:
                 _no_complex(r, f"{method}: func{_FLAG}", ComparisonError)
+            elif _is_bool_output(r):
+                # as the loop (_complex_point): a boolean is not promoted to a complex number
+                raise ComparisonError(f"{method}: func must return complex or real numbers, got booleans")
             try:
                 r = np.asarray(r, dtype=complex if cplx else float)
             except (TypeError, ValueError) as exc:
@@ -631,17 +636,35 @@ def _is_complex_quantity_like(r) -> bool:
     return isinstance(r, (ComplexQuantity, ComplexQuantityArray))
 
 
+def _is_bool_output(r) -> bool:
+    """A boolean output of a vectorised call (a bool, or an array of dtype bool)."""
+    if isinstance(r, (bool, np.bool_)):
+        return True
+    try:
+        return np.asarray(r).dtype == np.bool_
+    except (TypeError, ValueError):
+        return False  # not an array of numbers: refused by the conversion that follows
+
+
+def _is_cnumber(o) -> bool:
+    """A number that the flag accepts as an output: one that the real path accepts (``_core._is_number``: a real
+    number, a 0-d array of numbers), or a complex one; neither a boolean nor any other numbers.Number (Decimal)."""
+    if isinstance(o, np.ndarray):
+        return o.ndim == 0 and o.dtype.kind in "iufc"
+    if isinstance(o, (bool, np.bool_, Quantity)):
+        return False
+    return isinstance(o, numbers.Complex)
+
+
 def _complex_point(r, method: str) -> complex:
     """A complex output at a numerical point (a real one promoted)."""
     if isinstance(r, (Quantity, QuantityArray)) or _is_complex_quantity_like(r):
         raise ComparisonError(f"{method}: func returned a quantity on plain numbers")
-    if isinstance(r, np.ndarray):
-        if r.ndim > 0:
-            raise ComparisonError(f"{method}: func must return a scalar (a vector output is not supported)")
-        r = r[()]
-    if isinstance(r, (bool, np.bool_)) or not isinstance(r, (numbers.Number, np.number)):
+    if isinstance(r, np.ndarray) and r.ndim > 0:
+        raise ComparisonError(f"{method}: func must return a scalar (a vector output is not supported)")
+    if not _is_cnumber(r):
         raise ComparisonError(f"{method}: func must return a complex or real scalar, got {type(r).__name__}")
-    return complex(r)
+    return complex(r[()] if isinstance(r, np.ndarray) else r)
 
 
 def _complex_parts(F, method: str, model: Model | None):
@@ -652,16 +675,14 @@ def _complex_parts(F, method: str, model: Model | None):
 
     if isinstance(F, (QuantityArray, ComplexQuantityArray)) or (isinstance(F, np.ndarray) and F.ndim > 0):
         raise ComparisonError(f"{method}: func must return a scalar (a vector output is not supported)")
-    if isinstance(F, np.ndarray):
-        F = F[()]
     if isinstance(F, ComplexQuantity):
         parts = (F.real, F.imag)
     elif isinstance(F, Quantity):
         parts = (F, 0.0)
-    elif isinstance(F, (bool, np.bool_)) or not isinstance(F, (numbers.Number, np.number)):
+    elif not _is_cnumber(F):
         raise ComparisonError(f"{method}: func must return a complex or real scalar, got {type(F).__name__}")
     else:
-        z = complex(F)
+        z = complex(F[()] if isinstance(F, np.ndarray) else F)
         parts = (z.real, z.imag)
     for q in parts:
         if isinstance(q, Quantity) and model is not None and q._m is not model:
@@ -696,9 +717,13 @@ _C_FIELDS = ("hermitian_variance", "pseudo_variance", "bias", "hermitian_gamma_e
              "bias_estimate", "hermitian_variance_stderr", "pseudo_variance_stderr", "bias_stderr")
 
 
-def _cresult(method, s, value, C=None, B=None, *, se=None, gradient=None, n_eval=1, notes=()) -> ComplexMethodResult:
-    """A ComplexMethodResult from the covariance C (2 × 2) and the bias B (complex) at scale s; every number finite
-    (an overflow raises NonFiniteError, never an inf returned silently). ``se`` = (se of G, of Re P, of Im P, of Re B,
+def _cresult(method, s, value, C=None, B=None, *, local=False, se=None, gradient=None, n_eval=1,
+             notes=()) -> ComplexMethodResult:
+    """A ComplexMethodResult from the covariance C (2 × 2) and the bias B (complex) at scale s, divided by s for the
+    estimates; with ``local`` (calculus, gauss), from the local readings C = [[Γ[U], Γ[U, V]], [Γ[U, V], Γ[V]]] and
+    B = A[U] + iA[V] (gauge 1), which are the estimates themselves, multiplied by s for the fields at scale s (as
+    _result in the real path: no division of s·Γ by s, which would lose Γ to an underflow). Every number finite (an
+    overflow raises NonFiniteError, never an inf returned silently). ``se`` = (se of G, of Re P, of Im P, of Re B,
     of Im B) for Monte Carlo."""
     f = dict.fromkeys(_C_FIELDS)
     with np.errstate(all="ignore"):
@@ -707,11 +732,19 @@ def _cresult(method, s, value, C=None, B=None, *, se=None, gradient=None, n_eval
             C[1, 0] = C[0, 1]
             G = float(C[0, 0] + C[1, 1])
             P = complex(float(C[0, 0] - C[1, 1]), float(2.0 * C[0, 1]))
-            f.update(hermitian_variance=G, pseudo_variance=P, hermitian_gamma_estimate=G / s,
-                     pseudo_gamma_estimate=complex(P.real / s, P.imag / s))
+            if local:
+                C = s * C
+                f.update(hermitian_variance=s * G, pseudo_variance=complex(s * P.real, s * P.imag),
+                         hermitian_gamma_estimate=G, pseudo_gamma_estimate=P)
+            else:
+                f.update(hermitian_variance=G, pseudo_variance=P, hermitian_gamma_estimate=G / s,
+                         pseudo_gamma_estimate=complex(P.real / s, P.imag / s))
         if B is not None:
             B = complex(B)
-            f.update(bias=B, bias_estimate=complex(B.real / s, B.imag / s))
+            if local:
+                f.update(bias=complex(s * B.real, s * B.imag), bias_estimate=B)
+            else:
+                f.update(bias=B, bias_estimate=complex(B.real / s, B.imag / s))
         if se is not None:
             f.update(hermitian_variance_stderr=float(se[0]), pseudo_variance_stderr=complex(se[1], se[2]),
                      bias_stderr=complex(se[3], se[4]))
@@ -736,19 +769,15 @@ def _cresult(method, s, value, C=None, B=None, *, se=None, gradient=None, n_eval
 
 def _c_calculus(func, inp: _Inputs, s: float) -> ComplexMethodResult:
     U, V = _complex_parts(func(*inp.args_from_quantities(inp.quantities)), "calculus", inp.model)
-    with np.errstate(all="ignore"):
-        C = s * _local_cov(U, V)
-        B = None if inp.model._order == 1 else complex(s * _cpart_bias(U), s * _cpart_bias(V))
-    return _cresult("calculus", s, complex(_val(U), _val(V)), C, B, notes=inp.notes())
+    B = None if inp.model._order == 1 else complex(_cpart_bias(U), _cpart_bias(V))
+    return _cresult("calculus", s, complex(_val(U), _val(V)), _local_cov(U, V), B, local=True, notes=inp.notes())
 
 
 def _c_gauss(func, inp: _Inputs, s: float) -> ComplexMethodResult:
     m1 = Model(order=1)
     qs = m1._from_factor(inp.x, inp.L, None)
     U, V = _complex_parts(func(*inp.args_from_quantities(qs)), "gauss", m1)
-    with np.errstate(all="ignore"):
-        C = s * _local_cov(U, V)
-    return _cresult("gauss", s, complex(_val(U), _val(V)), C, None,
+    return _cresult("gauss", s, complex(_val(U), _val(V)), _local_cov(U, V), None, local=True,
                     notes=("first-order calculus (Gauss): error covariances only",))
 
 

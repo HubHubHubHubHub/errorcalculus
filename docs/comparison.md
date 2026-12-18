@@ -61,19 +61,20 @@ variance G = C₁₁ + C₂₂, the pseudo-variance P = C₁₁ − C₂₂ + 2i
 divided by s. The estimators are those above, applied to the vector (U, V):
 
 - `"sigma_points"`: C = mean_j d_j d_jᵀ, d_j the half difference of (U, V) at the pair of points j; this is not the
-  centred covariance of the 2k + 1 outputs (for x² + iy² at (0, 0), with two unit sources: 0 by the method, 1 by the
-  centred covariance);
+  centred covariance of the 2k + 1 outputs (for x² + iy² at (0, 0), with two unit sources and s = 1, C₁₁ is 0 by the
+  method, 0.96 for the centred covariance of the five outputs with divisor 5, and the variance of U under normal
+  inputs is 2);
 - `"monte_carlo"`: Σ(m_j − m̄)(m_j − m̄)ᵀ/(P − 1) + Σ d_j d_jᵀ/P over the P antithetic pairs (m_j, d_j the half sum
   and half difference of a pair), the extension of the paired variance above; the covariance of the 2P outputs taken
   as independent would be wrong. A user law, possibly asymmetric, is sampled by independent draws: antithetic pairs
-  would cancel its odd moments, hence Im P for F = Z + iZ². Standard errors of G, Re P, Im P (from the same batches)
-  and of the bias;
+  would cancel its odd moments, hence Im P for F = Z + iZ². Standard errors of G, Re P, Im P (from the same 20
+  batches) and of the bias (from the pair means, or the draws for a user law);
 - `"taylor2"`: C_ij = d_iᵀd_j + ½⟨M_i, M_j⟩_F with d_i = √s Lᵀ(∇F_i + s H_i b) and M_i = s LᵀH_iL, computed as a
   Gram matrix of these coefficients (no cancellation between terms), the bias of part i
   s ∇F_iᵀb + ½ s² bᵀH_i b + ½ tr M_i; both parts come from the same evaluations;
-- `"calculus"` and `"gauss"`: s times the local covariance [[Γ[U], Γ[U, V]], [Γ[U, V], Γ[V]]], and s A for the bias
-  (absent for `"gauss"` and at order 1); `"sensitivity"`: the complex gradient ∂U/∂x_i + i ∂V/∂x_i with respect to
-  the distinct real inputs (for conj(x + iy): 1 and −i).
+- `"calculus"` and `"gauss"`: the local covariance [[Γ[U], Γ[U, V]], [Γ[U, V], Γ[V]]] and A for the bias (absent for
+  `"gauss"` and at order 1) are the estimates, s times them the fields at scale s; `"sensitivity"`: the complex
+  gradient ∂U/∂x_i + i ∂V/∂x_i with respect to the distinct real inputs (for conj(x + iy): 1 and −i).
 
 `table()` shows G, the modulus and the argument of P (P and −P have the same modulus and opposite effects) and the
 bias; `discrepancy()` gives abs(ΔG)/G_ref, abs(ΔP)/G_ref and abs(ΔA)/abs(A_ref), with the absolute gaps. Without the
