@@ -156,6 +156,29 @@ def _add_curvature(kappa: dict, sx: dict, sy: dict | None, hxx: float, hxy: floa
 # ======================================================================================================================
 # Validation helpers
 # ======================================================================================================================
+def _beyond_floats(e=None) -> str:
+    """The message for a number of the user that lies beyond the range of the floats (``e`` None: an element of an
+    array or of a sequence)."""
+    if isinstance(e, np.ndarray) and e.ndim == 0:
+        e = e[()]
+    if isinstance(e, numbers.Integral) and not isinstance(e, bool):
+        return (f"an integer of {int(e).bit_length()} bits lies beyond the range of the floats (about 1.8e308): it "
+                "cannot be converted to a float")
+    if e is None:
+        return ("an element lies beyond the range of the floats (about 1.8e308): it cannot be converted to a float")
+    return (f"a number of type {type(e).__name__} lies beyond the range of the floats (about 1.8e308): it cannot be "
+            "converted to a float")
+
+
+def _float_array(o, what: str, error: type = InputError) -> np.ndarray:
+    """``np.asarray(o, dtype=float)``; an element beyond the range of the floats is refused by ``error`` (never a bare
+    OverflowError)."""
+    try:
+        return np.asarray(o, dtype=float)
+    except OverflowError:
+        raise error(f"{what}: {_beyond_floats()}") from None
+
+
 def _finite_real(x, what: str) -> float:
     _no_complex(x, what)
     if isinstance(x, (Quantity, bool)) or not (isinstance(x, numbers.Real) or (isinstance(x, np.ndarray)
@@ -163,6 +186,8 @@ def _finite_real(x, what: str) -> float:
         raise InputError(f"{what} must be a real number, got {type(x).__name__}")
     try:
         v = float(x)
+    except OverflowError:                 # an integer beyond the floats: refused as a non-finite number is
+        raise InputError(f"{what} must be finite: {_beyond_floats(x)}") from None
     except (TypeError, ValueError) as exc:
         raise InputError(f"{what} must be a real number") from exc
     if not _isfinite(v):
@@ -371,7 +396,7 @@ class Model:
             return (0.0 if n is None else [0.0] * n), False
         if n is None:
             return _finite_real(bias, "bias"), True
-        b = np.asarray(_no_complex(bias, "bias"), dtype=float)
+        b = _float_array(_no_complex(bias, "bias"), "bias must be finite")
         if b.ndim == 0:
             b = np.full(n, float(b))
         if b.shape != (n,):
@@ -471,7 +496,7 @@ class Model:
             raise UncertifiedError("certified mode: the sharps of correlated inputs come from a floating-point "
                                    "factorisation of the covariance and are not certified; declare independent inputs "
                                    "(input, input_array), or the model without certified=True")
-        vals = np.asarray(_no_complex(values, "values"), dtype=float)
+        vals = _float_array(_no_complex(values, "values"), "values must be finite")
         if vals.ndim != 1:
             raise InputError("values must be one-dimensional")
         n = vals.shape[0]
@@ -480,14 +505,15 @@ class Model:
         if cov is not None:
             if std is not None or corr is not None:
                 raise InputError("give either cov=, or std= and corr=, not both")
-            C = np.array(_no_complex(cov, "cov"), dtype=float)
+            C = np.array(_float_array(_no_complex(cov, "cov"), "the covariance matrix must be finite",
+                                      CovarianceError))
             if C.shape != (n, n):
                 raise CovarianceError(f"cov must have shape ({n}, {n}), got {C.shape}")
         else:
             if std is None or corr is None:
                 raise InputError("give either cov=, or std= and corr=")
-            sd = np.asarray(_no_complex(std, "std"), dtype=float)
-            R = np.asarray(_no_complex(corr, "corr"), dtype=float)
+            sd = _float_array(_no_complex(std, "std"), "std must be finite and non-negative")
+            R = _float_array(_no_complex(corr, "corr"), "corr must be finite", CovarianceError)
             if sd.shape != (n,):
                 raise InputError(f"std must have {n} elements")
             if not np.all(np.isfinite(sd)) or np.any(sd < 0):
@@ -653,16 +679,96 @@ _UNCERTIFIED = ("certified mode: the accuracy of this operation is not certified
 
 def _num(m: Model, o) -> float:
     """A number operand as a float; in the certified mode only if the conversion is exact (an integer beyond 2^53 or a
-    fraction would be rounded before the operation, which rounds again)."""
-    f = float(o)
+    fraction would be rounded before the operation, which rounds again). An integer beyond the floats:
+    UnsupportedOperationError (never a bare OverflowError)."""
+    try:
+        f = float(o)
+    except OverflowError:
+        raise UnsupportedOperationError(_beyond_floats(o)) from None
     if m._cert:
         if not _isfinite(f):
             raise NonFiniteError(f"certified mode: the operand {o!r} is not finite")
-        v = o.item() if isinstance(o, np.generic) else o
+        # the number itself (a 0-d array too: compared as an array, its integer would be rounded to a float first)
+        v = o.item() if isinstance(o, (np.generic, np.ndarray)) else o
         if f != v:
             raise UncertifiedError(f"certified mode: the operand {o!r} is not a floating-point number; it would be "
                                    "rounded twice")
     return f
+
+
+# --- exponents of a power: the rules of 0.3.4 (not in the certified mode, which reads its operands exactly) ----------
+_P53 = 2.0 ** 53
+
+
+def _integer_of(e):
+    """The integer of an exponent ``e`` (a Python or NumPy integer, a rational number of denominator 1 such as
+    ``Fraction(2**64 + 1)``, a 0-d array of one of them), read before any conversion; None otherwise. A boolean is not
+    an integer exponent here (it stays accepted as before)."""
+    if isinstance(e, np.ndarray) and e.ndim == 0:
+        e = e[()]
+    if isinstance(e, (bool, np.bool_)):
+        return None
+    if isinstance(e, (int, np.integer)):
+        return int(e)
+    if isinstance(e, numbers.Rational) and not isinstance(e, Quantity) and e.denominator == 1:
+        return int(e.numerator)
+    return None
+
+
+def _inexact_exponent_refusal(k: int) -> UnsupportedOperationError:
+    return UnsupportedOperationError(
+        f"an integer exponent of {k.bit_length()} bits that the floats do not represent exactly (float(k) != k, as for "
+        "2**53 + 1; 2**60 is held) is refused: read as a float, it would lose its parity ((-1.0) ** (2**53 + 1) would "
+        "give +1)")
+
+
+def _check_exponent_integer(e) -> None:
+    k = _integer_of(e)
+    if k is None:
+        return
+    try:
+        f = float(k)
+    except OverflowError:
+        raise UnsupportedOperationError(_beyond_floats(k)) from None
+    if not _isfinite(f) or int(f) != k:
+        raise _inexact_exponent_refusal(k)
+
+
+def _check_integer_exponents(o) -> None:
+    """UnsupportedOperationError for an integer exponent that the floats do not hold exactly, or beyond their range: a
+    number, or an element of a list, a tuple or an array (integer arrays: only the elements of modulus ≥ 2^53 are read
+    one by one). Read before any conversion of the exponent; floats and booleans pass."""
+    if isinstance(o, np.ndarray) and o.ndim > 0:
+        if o.dtype.kind in "iu":
+            if o.size:
+                far = np.abs(o.astype(float)) >= _P53       # int64 / uint64: no overflow
+                if np.any(far):
+                    for k in o[far].tolist():
+                        _check_exponent_integer(k)
+        elif o.dtype.kind == "O":
+            for e in o.reshape(-1).tolist():
+                _check_integer_exponents(e)
+        return
+    if isinstance(o, (list, tuple)):
+        for e in o:
+            _check_integer_exponents(e)
+        return
+    _check_exponent_integer(o)
+
+
+def _refuse_far_negative_power(x, p) -> None:
+    """UnsupportedOperationError where x < 0 (−0.0 is not) and the integer exponent p lies outside [2 − 2^53, 2^53]
+    (broadcast): there p − 1 or p − 2 is rounded to a float of the other parity, which gives the first or the second
+    derivative the wrong sign."""
+    bad = _rules.pow_far_negative(x, p)
+    if np.any(bad):
+        i = int(np.flatnonzero(np.ravel(bad))[0])
+        xv = float(np.ravel(np.broadcast_to(x, np.shape(bad)))[i])
+        pv = float(np.ravel(np.broadcast_to(p, np.shape(bad)))[i])
+        raise UnsupportedOperationError(
+            f"x ** p with x < 0 and an integer exponent outside [2 - 2**53, 2**53] is refused ({xv!r} ** {pv!r}): "
+            "p - 1 and p - 2 are not all floats there, and rounded to the other parity they would give the derivatives "
+            "x ** (p - 1) and x ** (p - 2) the wrong sign")
 
 
 def _new(m: Model, v, s: dict, a, z: frozenset, beta, kappa, exact: bool = False, d=None) -> Quantity:
@@ -922,8 +1028,11 @@ def _apply_binary(name: str, x, y) -> Quantity:
         raise ModelMismatchError("these quantities belong to two different models")
     if (x if xq else y)._m._cert:
         return _cert_array("binary", name, x, y)
-    xv = x._v if xq else float(x)
-    yv = y._v if yq else float(y)
+    try:
+        xv = x._v if xq else float(x)
+        yv = y._v if yq else float(y)
+    except OverflowError:
+        raise UnsupportedOperationError(_beyond_floats(y if xq else x)) from None
     ex = _errorless(x)
     ey = _errorless(y)
     if name == "atan2":  # x is the ordinate, y the abscissa
@@ -996,6 +1105,7 @@ def _pow_number(x: Quantity, p: float) -> Quantity:
             raise DomainError(f"0 ** {p!r} is not defined")
         raise NonDifferentiableError(f"x ** {p!r} is not differentiable at x = 0 (boundary of the domain [0, ∞)) and "
                                      "the argument carries an error there")
+    _refuse_far_negative_power(x._v, p)          # after the refusals of 0.3.3, before the computation
     with np.errstate(all="ignore"):
         f, f1, f2 = _rules.pow_number(x._v, p)
     return _unary(x, f, f1, f2)
@@ -1267,6 +1377,8 @@ class Quantity:
                 d = _rules.pow_qq(self._v, o._v)
             return _binary(self, o, *d)
         if _is_number(o):
+            if not self._m._cert:
+                _check_integer_exponents(o)      # the integer itself, before its conversion to a float
             return _pow_number(self, _num(self._m, o))
         if _is_arraylike(o):
             return self._delegate(np.power, self, o)
@@ -1274,7 +1386,7 @@ class Quantity:
 
     def __rpow__(self, o):
         if _is_number(o):
-            b = _num(self._m, o) if self._m._cert else float(o)
+            b = _num(self._m, o)
             if not b > 0.0 or not _isfinite(b):
                 raise DomainError("b ** y with an exponent carrying errors requires b > 0")
             if self._m._cert:
@@ -1308,7 +1420,10 @@ class Quantity:
             except NonFiniteError:
                 return False
         elif _is_number(o):
-            c = float(o)
+            try:
+                c = float(o)
+            except OverflowError:                # beyond the floats: unequal to every value, as an infinity is
+                return False
             if not _isfinite(c) or c != self._v:
                 return False
             return _is_exact(self)
@@ -1337,7 +1452,10 @@ class Quantity:
                 _tie(self._m, self._v)
             return op(self._v, o._v)
         if _is_number(o):
-            c = float(o)
+            try:
+                c = float(o)
+            except OverflowError:
+                raise UnsupportedOperationError(_beyond_floats(o)) from None
             if self._v == c and not _is_exact(self):
                 _tie(self._m, self._v)
             return op(self._v, c)

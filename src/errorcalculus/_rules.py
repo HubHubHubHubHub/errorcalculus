@@ -257,6 +257,19 @@ def pow_number(x, p):
     return f, f1, f2
 
 
+_P53 = 2.0 ** 53
+
+
+def pow_far_negative(x, p):
+    """Where x ** p (p an integer) is refused (0.3.4): x < 0 (−0.0 is not) and p < 2 − 2^53 or p > 2^53. There p − 1
+    or p − 2, formed by pow_number, is rounded to a float of the other parity (every float of modulus ≥ 2^53 is even),
+    and x^(p−1) or x^(p−2) takes the wrong sign. Within the interval both are exact."""
+    p = np.asarray(p, dtype=float)
+    x = np.asarray(x, dtype=float)
+    with np.errstate(invalid="ignore"):
+        return (x < 0.0) & (p == np.floor(p)) & ((p < 2.0 - _P53) | (p > _P53))
+
+
 def pow_number_masks(x, p):
     """Classification of x ** p.
 

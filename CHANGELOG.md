@@ -3,6 +3,47 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## 0.3.4 — unreleased
+
+Three defects of the real engine: a power by a large integer exponent returned a wrong number, and an axis out of
+bounds, a number beyond the floats or shapes that do not broadcast gave a wrong result or a bare exception. Results on
+ordinary data are those of 0.3.3, bit for bit; the cases below change, from a wrong number or a bare exception to a
+named refusal. No new value is computed.
+
+### Fixed
+
+- **An integer exponent that the floats do not hold exactly** lost its parity when converted: with `x` an input of
+  value −1, `x ** (2**53 + 1)` returned the value +1 and the derivative −2^53 instead of −1 and 2^53 + 1;
+  `x ** np.uint64(2**64 - 1)` and `x ** Fraction(2**64 + 1)` returned the value +1 instead of −1, and so did the
+  first element of `xs ** [2**53 + 1, 2]` on an array of values [−1, 1].
+  Such an exponent is now read before its conversion and refused by `UnsupportedOperationError`, whatever the base
+  (`Quantity`, `QuantityArray`, `pow`, `np.power`, lists, tuples and arrays of exponents). `2**60`, `2**53`,
+  `Fraction(4)`, `np.int64(3)` and `True` are held exactly and give the results of 0.3.3.
+- **Certified mode: a 0-d integer array that the floats do not hold exactly** was rounded in silence (the check
+  compared a float with an array): `x ** np.array(2**53 + 1)` at x = −1 returned +1, and `x * np.array(2**53 + 1)`,
+  `x + …`, `x / …` the rounded result. It is now read exactly and raises `UncertifiedError`, as the same Python
+  integer did (`np.array(2**53 + 1) - x` and `np.array(2**53 + 1) ** x` already did).
+- **A negative base with an integer exponent outside [2 − 2^53, 2^53]**: p − 1 and p − 2 are rounded there to the
+  other parity, and the derivatives took the wrong sign (`x ** 2.0**64` at x = −1 returned the derivative +2^64
+  instead of −2^64; `x ** (2.0**53 + 2)` the derivative +(2^53 + 2)). This is now refused by
+  `UnsupportedOperationError`, for quantities, constants and each element of an array, after the refusals of 0.3.3
+  (domain, non-finite) and before the computation (an array whose other elements overflowed raised
+  `NonFiniteError`). x > 0, x = −0.0, p = 2^53, p = 2 − 2^53 and the certified mode give the results of 0.3.3.
+- **`np.stack` and `np.concatenate` with an axis out of bounds** brought it back by a modulo: on arrays of shape (2,),
+  `np.stack([a, b], axis=3)` returned the result of `axis=1`, and `np.concatenate([a, b], axis=1)` that of `axis=0`.
+  An axis outside [−(n + 1), n] for `np.stack`, or [−n, n − 1] for `np.concatenate` (n the dimension of the arrays),
+  now raises `InputError`; so does an axis that is not an integer (`axis=1.5` raised a bare `TypeError`), and a
+  boolean axis of `np.concatenate`, as NumPy refuses it. Arrays whose shapes do not combine raised a bare
+  `ValueError`; they raise `InputError`.
+- **A number beyond the floats** (`x * 10**400`, `x ** 10**400`, `x < 10**400`, `ec.array([x, 10**400])`,
+  `m.input(10**400, std=1.0)`) raised a bare `OverflowError`, also in a certified model. An operand now raises
+  `UnsupportedOperationError`, and a value, standard deviation, variance or bias given to a model `InputError`
+  (`CovarianceError` for a covariance or correlation matrix), as a non-finite one does. `x == 10**400` gives False
+  and `x != 10**400` True, as for any other number.
+- **Operands whose shapes cannot be broadcast** (`xs + ys` or `xs * ys` with shapes (2,) and (3,), `xs ** [1, 2, 3]`,
+  `np.arctan2(xs, ys)`, `ec.gamma(xs, ys)`, `xs < [1, 2, 3]`, `xs == np.array(["a", "b", "c"])`) raised a bare
+  `ValueError`; they raise `InputError` (a `ValueError`), as `xs == ys` already did.
+
 ## 0.3.3 — 2026-12-18
 
 Six silent defects of the real engine, present since 0.1 or 0.2: each returned a wrong number without an error.

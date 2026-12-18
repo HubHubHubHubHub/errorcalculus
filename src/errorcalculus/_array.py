@@ -23,11 +23,14 @@ from ._core import (
     Quantity,
     _apply_binary,
     _apply_unary,
+    _beyond_floats,
+    _check_integer_exponents,
     _is_number,
     _isfinite,
     _new,
     _null_jet_determined,
     _null_jet_error,
+    _refuse_far_negative_power,
     _symmetrise,
     _tie,
     contributions,
@@ -534,6 +537,15 @@ def _model_of(operands) -> Model:
     return m
 
 
+def _broadcast_shape(*shapes) -> tuple:
+    """``np.broadcast_shapes``; InputError (never a bare ValueError) for operands whose shapes do not broadcast."""
+    try:
+        return np.broadcast_shapes(*shapes)
+    except ValueError:
+        raise InputError(f"operands of shapes {' and '.join(str(tuple(s)) for s in shapes)} cannot be broadcast "
+                         "together") from None
+
+
 def _as_qa(o, m: Model) -> QuantityArray:
     """Any operand as a QuantityArray of model m (numbers and ndarray: exact, no source)."""
     if isinstance(o, QuantityArray):
@@ -866,13 +878,16 @@ def _exact_exponents(m: Model, yo) -> np.ndarray:
     """The exponents of a power as floats; in the certified mode only numbers that are floats exactly (otherwise
     UncertifiedError: the exponent would be rounded before the power)."""
     _no_complex(yo, "an exponent", UnsupportedOperationError)
-    if not m._cert:
-        return np.asarray(yo, dtype=float)
-    if isinstance(yo, numbers.Real) or (isinstance(yo, np.ndarray) and yo.dtype.kind in "biuf"):
-        raw = np.asarray(yo)
-    else:
-        raw = np.asarray(yo, dtype=object)
-    p = raw.astype(float)
+    try:
+        if not m._cert:
+            return np.asarray(yo, dtype=float)
+        if isinstance(yo, numbers.Real) or (isinstance(yo, np.ndarray) and yo.dtype.kind in "biuf"):
+            raw = np.asarray(yo)
+        else:
+            raw = np.asarray(yo, dtype=object)
+        p = raw.astype(float)
+    except OverflowError:                 # a number beyond the floats: refused by name, never a bare OverflowError
+        raise UnsupportedOperationError(f"an exponent: {_beyond_floats()}") from None
     for f, i in zip(p.ravel().tolist(), raw.ravel().tolist()):
         if not np.isfinite(f):
             raise DomainError("the exponent must be finite")
@@ -989,6 +1004,7 @@ def _unary_array(name: str, x: QuantityArray) -> QuantityArray:
 
 def _binary_fn_array(name: str, x: QuantityArray, y: QuantityArray) -> QuantityArray:
     """atan2 / hypot element by element (x: first argument)."""
+    _broadcast_shape(x._v.shape, y._v.shape)
     xv, yv = np.broadcast_arrays(x._v, y._v)
     ex = np.broadcast_to(_errorless_mask(x), xv.shape)
     ey = np.broadcast_to(_errorless_mask(y), xv.shape)
@@ -1036,6 +1052,7 @@ def _pow_array(xo, yo, m: Model) -> QuantityArray:
         p = _exact_exponents(m, yo)
         if not np.all(np.isfinite(p)):
             raise DomainError("the exponent must be finite")
+        _broadcast_shape(x._v.shape, p.shape)
         xv, pv = np.broadcast_arrays(x._v, p)
         domain, nondiff, zero_ok = _rules.pow_number_masks(xv, pv)
         if np.any(domain):
@@ -1050,6 +1067,7 @@ def _pow_array(xo, yo, m: Model) -> QuantityArray:
         _check_bias_at("pow", nondiff, x)
         if m._cert:
             return _cert_pow(x, pv, nondiff)
+        _refuse_far_negative_power(xv, pv)      # after the refusals of 0.3.3, before the computation
         with np.errstate(all="ignore"):
             f, f1, f2 = _rules.pow_number(xv, pv)
         f1 = np.where(nondiff, 0.0, f1)
@@ -1060,6 +1078,7 @@ def _pow_array(xo, yo, m: Model) -> QuantityArray:
     y = _as_qa(yo, m)
     if not np.all(x._v > 0.0):
         raise DomainError("x ** y with an exponent carrying errors requires x > 0")
+    _broadcast_shape(x._v.shape, y._v.shape)
     xv, yv = np.broadcast_arrays(x._v, y._v)
     if m._cert:
         from . import _certmath
@@ -1099,15 +1118,21 @@ def array_ufunc(ufunc, method, inputs, kwargs):
     return apply_ufunc(ufunc, inputs)
 
 
-def _scalar_operand(o, cert: bool = False):
+def _scalar_operand(o, cert: bool = False, equality: bool = False):
     """A scalar operand of a ufunc: a Quantity, or a number as a float. When ``cert`` (an arithmetic ufunc of a
     certified model), the number must be a floating-point number already (no rounding before the operation), and
-    finite."""
+    finite. A number beyond the range of the floats: UnsupportedOperationError, or, for ``==`` and ``!=``
+    (``equality``), the number itself, which the scalar ``==`` finds unequal to every value."""
     if isinstance(o, Quantity):
         return o
     if _is_number(o):
         v = o.item() if isinstance(o, (np.ndarray, np.generic)) else o
-        f = float(v)
+        try:
+            f = float(v)
+        except OverflowError:
+            if equality:
+                return v
+            raise UnsupportedOperationError(_beyond_floats(v)) from None
         if cert:
             if not _isfinite(f):
                 raise NonFiniteError(f"certified mode: the operand {o!r} is not finite")
@@ -1116,7 +1141,7 @@ def _scalar_operand(o, cert: bool = False):
                                        "be rounded twice")
         return f
     if isinstance(o, np.ndarray) and o.ndim == 0 and o.dtype == object and _is_number(o.item()):
-        return _scalar_operand(o.item(), cert)
+        return _scalar_operand(o.item(), cert, equality)
     return None
 
 
@@ -1124,9 +1149,13 @@ def apply_ufunc(ufunc, operands):
     """Apply a supported ufunc to operands among quantities, quantity arrays, ndarray and numbers."""
     if ufunc is np.matmul:
         return matmul(*operands)
-    cert = ufunc not in _CMP and ufunc not in (np.equal, np.not_equal) and any(
+    equality = ufunc in (np.equal, np.not_equal)
+    cert = ufunc not in _CMP and not equality and any(
         isinstance(o, (Quantity, QuantityArray)) and o._m._cert for o in operands)
-    scal = [_scalar_operand(o, cert) for o in operands]
+    if (ufunc is np.power and len(operands) == 2 and not isinstance(operands[1], (Quantity, QuantityArray))
+            and not cert):
+        _check_integer_exponents(operands[1])    # the exponent as given, before any conversion to floats
+    scal = [_scalar_operand(o, cert, equality) for o in operands]
     if all(s is not None for s in scal):
         return _apply_scalar(ufunc, scal)
     if ufunc in (np.equal, np.not_equal):
@@ -1148,12 +1177,14 @@ def apply_ufunc(ufunc, operands):
     if ufunc in (np.add, np.subtract):
         x, y = (_as_qa(o, m) for o in operands)
         sign = 1.0 if ufunc is np.add else -1.0
+        _broadcast_shape(x._v.shape, y._v.shape)
         with np.errstate(all="ignore"):
             f = x._v + y._v if sign > 0 else x._v - y._v
         # every output is one sum of two floats (the factors ±1 are exact): certified
         return _engine(x, y, f, 1.0, sign, 0.0, 0.0, 0.0, linear=True, exact=True)
     if ufunc is np.multiply:
         x, y = (_as_qa(o, m) for o in operands)
+        _broadcast_shape(x._v.shape, y._v.shape)
         xv, yv = np.broadcast_arrays(x._v, y._v)
         with np.errstate(all="ignore"):
             f, fx, fy, fxx, fxy, fyy = _rules.mul(xv, yv)
@@ -1168,6 +1199,7 @@ def apply_ufunc(ufunc, operands):
         x, y = (_as_qa(o, m) for o in operands)
         if np.any(y._v == 0.0):
             raise DomainError("division by an element of nominal value 0")
+        _broadcast_shape(x._v.shape, y._v.shape)
         if m._cert:
             return _cert_engine("div", x, y)
         xv, yv = np.broadcast_arrays(x._v, y._v)
@@ -1182,6 +1214,7 @@ def apply_ufunc(ufunc, operands):
         bv = b.values if isinstance(b, QuantityArray) else (b._v if isinstance(b, Quantity) else np.asarray(b))
         _no_complex(av, "an operand of a comparison", UnsupportedOperationError)
         _no_complex(bv, "an operand of a comparison", UnsupportedOperationError)
+        _broadcast_shape(np.shape(av), np.shape(bv))
         warn_ties(a, b, av, bv)
         return _CMP[ufunc](av, bv)
     raise UnsupportedOperationError(f"the NumPy function {ufunc.__name__} is not supported on quantities with "
@@ -1273,7 +1306,7 @@ def _equal(ufunc, a, b):
         if m._order == 2:
             eq = eq & (np.broadcast_to(qa_._A, shape) == np.broadcast_to(qb_._A, shape))
     except (_Unequal, UnsupportedOperationError):
-        shape = np.broadcast_shapes(np.shape(_shape_probe(a)), np.shape(_shape_probe(b)))
+        shape = _broadcast_shape(np.shape(_shape_probe(a)), np.shape(_shape_probe(b)))
         eq = np.zeros(shape, dtype=bool)
     return eq if ufunc is np.equal else ~eq
 
@@ -1409,6 +1442,7 @@ def elementwise_gamma(f, g=None):
     if g is None:
         return x.gamma
     y = _as_qa(g, m)
+    _broadcast_shape(x._v.shape, y._v.shape)
     sup = _union(x._sup, y._sup)
     with np.errstate(all="ignore"):
         g = np.sum(_expand(x._S, x._sup, sup) * _expand(y._S, y._sup, sup), axis=-1)
@@ -1480,12 +1514,25 @@ def _combine(arrays, how: str, axis: int):
     if not qs:
         raise InputError(f"np.{how} needs at least one array")
     nd = qs[0].ndim
+    if how == "concatenate" and nd == 0:
+        raise InputError("zero-dimensional arrays cannot be concatenated")
+    # the axis is checked before it is reduced (an axis out of bounds was brought back into them by the modulo in
+    # 0.3.3): an integer (a boolean only where NumPy takes one: np.stack), within the bounds of NumPy
+    if isinstance(axis, (bool, np.bool_)) and how == "concatenate":
+        raise InputError("np.concatenate: the axis must be an integer, not a boolean")
+    try:
+        axis = operator.index(axis)
+    except TypeError:
+        raise InputError(f"np.{how}: the axis must be an integer, got {type(axis).__name__}") from None
     if how == "stack":
+        if not -(nd + 1) <= axis <= nd:
+            raise InputError(f"np.stack: axis {axis} is out of bounds for arrays of dimension {nd} (the result has "
+                             f"dimension {nd + 1})")
         ax = axis % (nd + 1)
         op = np.stack
     else:
-        if nd == 0:
-            raise InputError("zero-dimensional arrays cannot be concatenated")
+        if not -nd <= axis <= nd - 1:
+            raise InputError(f"np.concatenate: axis {axis} is out of bounds for arrays of dimension {nd}")
         ax = axis % nd
         op = np.concatenate
     sup = qs[0]._sup
@@ -1493,7 +1540,11 @@ def _combine(arrays, how: str, axis: int):
     bg = qs[0]._bg
     for q in qs[1:]:
         sup, zg, bg = _union(sup, q._sup), _union(zg, q._zg), _union(bg, q._bg)
-    v = op([q._v for q in qs], axis=ax)
+    try:
+        v = op([q._v for q in qs], axis=ax)
+    except ValueError as exc:             # shapes that do not combine: refused by name, never a bare ValueError
+        raise InputError(f"np.{how}: the arrays have shapes {', '.join(str(q._v.shape) for q in qs)}, which do not "
+                         f"combine along axis {axis} ({exc})") from None
     S = op([_expand(q._S, q._sup, sup) for q in qs], axis=ax)
     A = None if m._order == 1 else op([q._A for q in qs], axis=ax)
     Z = op([_expand(q._Z, q._zg, zg, bool) for q in qs], axis=ax)

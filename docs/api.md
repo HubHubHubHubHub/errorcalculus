@@ -42,6 +42,24 @@ ufuncs (`np.exp`, …, `np.arctan2`, `np.hypot`, and the arithmetic ufuncs) are 
 .. autofunction:: errorcalculus.hypot
 ```
 
+**Powers.** `x ** p`, `pow(x, p)` and `np.power(x, p)` follow the same rules. An integer exponent is read before it
+is converted to a float. An integer that the floats do not hold exactly (`2**53 + 1`, `Fraction(2**64 + 1)`,
+`np.uint64(2**64 - 1)`, or such an element of a list or an array) raises `UnsupportedOperationError`, whatever the
+base: its float would lose its parity. `2**60` and `2**53` are held exactly, and are accepted. Where x < 0 (−0.0 is
+not), an integer exponent outside [2 − 2^53, 2^53] raises `UnsupportedOperationError`: p − 1 and p − 2 are not all
+floats there, and the derivatives would take the wrong sign. The refusals of the domain (`0 ** p` with p < 0, …) come
+first. In a certified model, an exponent is read exactly, and one that is not held exactly raises `UncertifiedError`,
+as before.
+
+**Numbers beyond the floats.** An operand that cannot be converted to a float (`10**400`) raises
+`UnsupportedOperationError`; a value, standard deviation, variance or bias given to a model raises `InputError`
+(`CovarianceError` for a covariance or correlation matrix), as a non-finite one does. `==` gives False and `!=` gives
+True. Operands whose shapes cannot be broadcast together raise `InputError`.
+
+**Stacking.** `np.stack` accepts an axis from −(n + 1) to n, and `np.concatenate` one from −n to n − 1, for arrays of
+dimension n. Another axis, or an axis that is not an integer, raises `InputError`; as in NumPy, a boolean axis is
+accepted by `np.stack` and refused by `np.concatenate`. Arrays whose shapes do not combine raise `InputError`.
+
 ## User functions
 
 ```{eval-rst}
