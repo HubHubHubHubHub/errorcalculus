@@ -1272,8 +1272,10 @@ def _float_half(fxx: float, fxy: float, sx: dict, sy: dict):
     h = t1 + t2
     err = (2.0 ** -52 * (abs(0.5 * fxx) * math.fsum(map(abs, sq)) + abs(fxy) * math.fsum(map(abs, pr)))
            + 2.0 ** -53 * (abs(t1) + abs(t2)))
-    if err == 0.0 and h == 0.0:
-        return 0.0
+    if not ((fxx and sq) or (fxy and pr)):
+        return 0.0                                         # no term: exactly zero
+    if h == 0.0:
+        return None                                        # cancellation or underflow: the sign of a zero, exactly
     if not _isfinite(h) or err > 2.0 ** -44 * abs(h):
         return None
     for t in (t1, t2, h):

@@ -1228,13 +1228,29 @@ def _wide_engine(x: QuantityArray, y: QuantityArray, f, fx, fy, fxx, fxy) -> Qua
         # the exact computation of the scalar (``_core._scaled_half``) for them
         tol = 2.0 ** -44
         e = (k + 2) * 2.0 ** -53
-        loose = ((e * np.sum(np.abs(dd), axis=-1) * np.abs(0.5 * fxx) + e * np.sum(np.abs(cc), axis=-1) * np.abs(fxy)
+        # the error of each dd_k is that of two rounded squares, of the order of u(Sx_k² + Sy_k²), not of |dd_k|
+        loose = ((e * np.sum(Sx * Sx + Sy * Sy, axis=-1) * np.abs(0.5 * fxx)
+                  + e * np.sum(np.abs(cc), axis=-1) * np.abs(fxy)
                   + 2.0 ** -53 * (np.abs(t1) + np.abs(t2))) > tol * np.abs(hc))
         small = np.any((np.abs(Sx) < 2.0 ** -480) & (Sx != 0.0), axis=-1) | np.any(
             (np.abs(Sy) < 2.0 ** -480) & (Sy != 0.0), axis=-1)
-        small |= (np.abs(hc) < 2.0 ** -960) | (np.abs(t1) < 2.0 ** -960) | (np.abs(t2) < 2.0 ** -960)
+        for tt in (hc, t1, t2):                        # a term exactly zero is not an underflow
+            small |= (tt != 0.0) & (np.abs(tt) < 2.0 ** -960)
+        # φ″ outside [2^-480, 2^480] (½φ″ of a subnormal loses bits), as the scalar ``_float_half``
+        fbad = np.zeros(shape, dtype=bool)
+        for ff in (fxx, fxy):
+            fbad |= (ff != 0.0) & ((np.abs(ff) < 2.0 ** -480) | (np.abs(ff) > 2.0 ** 480))
+        small |= fbad
         live = np.any(Sx != 0.0, axis=-1) | np.any(Sy != 0.0, axis=-1)
         redo = live & (loose | small) & ((fxx != 0.0) | (fxy != 0.0))
+        # an exact zero (circular inputs): no shared source and the same moduli of the sharps in x and y, so that
+        # Γ[x] − Γ[y] and Γ[x, y] are exactly 0, as the scalar computes them
+        cand = redo & (hc == 0.0) & ~small & np.all(cc == 0.0, axis=-1)
+        if np.any(cand):
+            same = np.all(np.sort(np.abs(Sx[cand]), axis=-1) == np.sort(np.abs(Sy[cand]), axis=-1), axis=-1)
+            exact0 = np.zeros(redo.shape, dtype=bool)
+            exact0[cand] = same
+            redo = redo & ~exact0
         K = None
         if m._bb:
             k1 = np.where(dd != 0.0, 0.5 * fxx[..., None] * dd, 0.0)
@@ -1244,8 +1260,10 @@ def _wide_engine(x: QuantityArray, y: QuantityArray, f, fx, fy, fxx, fxy) -> Qua
             kerr = (2.0 ** -52 * (np.abs(0.5 * fxx[..., None]) * (Sx * Sx + Sy * Sy) + np.abs(fxy[..., None] * cc))
                     + 2.0 ** -53 * (np.abs(k1) + np.abs(k2)))
             ksmall = ((np.abs(Sx) < 2.0 ** -480) & (Sx != 0.0)) | ((np.abs(Sy) < 2.0 ** -480) & (Sy != 0.0)) | (
-                (np.abs(kt) < 2.0 ** -960) | (np.abs(k1) < 2.0 ** -960) | (np.abs(k2) < 2.0 ** -960)) | (
                 (np.abs(Sx) > 2.0 ** 480) | (np.abs(Sy) > 2.0 ** 480))
+            for tt in (kt, k1, k2):
+                ksmall |= (tt != 0.0) & (np.abs(tt) < 2.0 ** -960)
+            ksmall |= fbad[..., None]
             kredo = ((Sx != 0.0) | (Sy != 0.0)) & ((kerr > 2.0 ** -44 * np.abs(kt)) | ksmall) & (
                 (fxx[..., None] != 0.0) | (fxy[..., None] != 0.0))
             K = q._K + kt
@@ -1270,7 +1288,7 @@ def _wide_engine(x: QuantityArray, y: QuantityArray, f, fx, fy, fxx, fxy) -> Qua
 def _dense_enough(*parts) -> bool:
     """The vectorised path pays every source of the support for every element: it is taken when the supports are
     small (at most 256 sources) or the sharps dense (a quarter of non-zero coefficients at least)."""
-    k = sum(len(p._sup) for p in parts if isinstance(p, QuantityArray))
+    k = len(set().union(*(p._sup for p in parts if isinstance(p, QuantityArray))))
     if k <= 256:
         return True
     nnz = sum(int(np.count_nonzero(p._S)) for p in parts if isinstance(p, QuantityArray))

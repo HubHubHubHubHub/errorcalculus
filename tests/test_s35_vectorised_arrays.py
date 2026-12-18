@@ -159,3 +159,24 @@ def test_independent_inputs_take_the_element_path():
     m = ec.Model(order=2)
     Z = m.complex_input_array(np.full(300, 1 + 1j), std=0.1, pseudo_variance=0)
     assert CA._fast_function("exp", Z) is None and CA._fast_arith("mul", Z, Z) is None
+
+
+def test_a_sharp_close_to_its_conjugate_part_is_recomputed():
+    """x♯ ≈ y♯ on one source: Γ[U] − Γ[V] cancels; the bound of its error uses Sx² + Sy², not |Sx² − Sy²|."""
+    import cmath
+    m = ec.Model(order=2)
+    e = m.input(0.0, std=1.0)
+    w = cmath.exp(1j * math.pi / 4)
+    fast, slow = _both(lambda: np.exp(ec.array([complex(0.25, math.pi / 2) + e * w])))
+    assert fast.imag.bias[0] == pytest.approx(slow.imag.bias[0], rel=1e-13)
+
+
+def test_zero_terms_are_not_recomputed(monkeypatch):
+    """Circular inputs (no shared source, Γ[U] = Γ[V]): the exact zeros of the half curvature are not underflows."""
+    calls = []
+    real = CA._scaled_half
+    monkeypatch.setattr(CA, "_scaled_half", lambda *a: calls.append(1) or real(*a))
+    m = ec.Model(order=2)
+    Z = m.complex_input_array(np.full(50, 1 + 1j), std=0.1, pseudo_variance=0)
+    np.exp(Z)
+    assert len(calls) < 5
