@@ -48,7 +48,8 @@ its sharp and bias come from the real engine on both operands scaled by one powe
 near 1 (a divisor of constant imaginary part 0 divides part by part, as the real engine). A negative power
 `F ** -k` is `(1/F) ** k` (value, sharp and bias); a base of constant imaginary part 0 gives the real power, with a
 constant zero imaginary part of the sign of the limit (x ± i0)^k, that is of k·x^(k−1)·(±0). An integer exponent
-that the floats do not represent exactly (|k| > 2^53: `2**53 + 1`, `np.int64(2**62 + 1)`) is refused by name
+that the floats do not hold exactly (`2**53 + 1`, `np.int64(2**62 + 1)`, `Fraction(2**64 + 1)`; `2**60` is held and
+computed) is refused by name
 (`UnsupportedOperationError`), alone, in a sequence or in an array: read as a float, it would lose its parity. As in
 the real engine, a term of a sharp or of a bias that falls below the smallest float in an intermediate result (a
 partial product, 1/H on the scaled divisor, the square of a small sharp in a curvature term) is lost, even where
@@ -140,7 +141,7 @@ name of the argument; a list given to `exp` and the other elementary functions, 
 `pseudo_gamma` with one argument, is converted by `array`), and is equal to nothing; another real number of Python
 (an integer beyond int64, a `Fraction`) is an operand as its float, alone as in a sequence, and so is the argument
 of `angle` and `abs2` (a number, or a list of numbers given to `angle`; a `Decimal` is refused by name), except an
-integer exponent that the floats do not represent exactly (see *Arithmetic*). *Equality*: `==` with a
+integer exponent that the floats do not hold exactly, a `Fraction` of integer value included (see *Arithmetic*). *Equality*: `==` with a
 sequence compares element by element, each element as the scalar `==` compares it, so that an element that the
 calculus does not take (`None`, a string, a number that is not finite, a quantity of another model) gives False
 (`ca == [F, None]`, `ca == [F, nan]`); an array of strings gives False for every element; a ragged sequence, or a

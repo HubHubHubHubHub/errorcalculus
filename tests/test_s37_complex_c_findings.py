@@ -614,7 +614,9 @@ def _parity_scope():
 
 
 INEXACT = [2 ** 64 + 1, -(2 ** 64 + 1), 2 ** 53 + 1, -(2 ** 53 + 1), np.uint64(2 ** 63 + 1), np.int64(2 ** 62 + 1),
-           np.array(2 ** 62 + 1)]
+           np.array(2 ** 62 + 1),
+           # a Fraction of integer value is that integer (S37, review 4, A1): it gave (-1) ** Fraction(2**64 + 1) = +1
+           fractions.Fraction(2 ** 64 + 1), fractions.Fraction(2 ** 53 + 1, 1), fractions.Fraction(-(2 ** 53 + 1))]
 POWER_FORMS = [
     ("c ** k (constant on the real axis)", lambda S, k: S["c"] ** k),
     ("U ** k (real axis, real part with an error)", lambda S, k: S["U"] ** k),
@@ -667,6 +669,48 @@ def test_an_exponent_that_the_floats_represent_is_computed_as_before(k):
     assert all(same_c(r[i], S["arr"][i] ** ks[i]) for i in range(2))
     if isinstance(k, int) and abs(k) <= 2 ** 53:
         assert (S["c"] ** k).value == (-1) ** (k % 2)
+
+
+FRACTION_TWINS = [(fractions.Fraction(2 ** 53 + 1), 2 ** 53 + 1), (fractions.Fraction(2 ** 64 + 1), 2 ** 64 + 1),
+                  (np.array(fractions.Fraction(2 ** 53 + 1), dtype=object), np.array(2 ** 53 + 1, dtype=object)),
+                  (np.array([fractions.Fraction(2 ** 53 + 1), 3], dtype=object),
+                   np.array([2 ** 53 + 1, 3], dtype=object))]
+
+
+@pytest.mark.parametrize("q, k", FRACTION_TWINS, ids=[repr(q) for q, _ in FRACTION_TWINS])
+@pytest.mark.parametrize("label, fn", POWER_FORMS, ids=[f[0] for f in POWER_FORMS])
+def test_a_fraction_of_inexact_integer_value_is_refused_as_its_integer(label, fn, q, k):
+    """A Fraction of integer value that the floats do not hold is refused as the integer it stands for, with the same
+    error and message, in every form (alone, in a 0-d object array, in an object array); it was read as its float."""
+    S = _parity_scope()
+    with pytest.raises(ec.UnsupportedOperationError) as twin:
+        fn(S, k)
+    with pytest.raises(ec.UnsupportedOperationError) as err:
+        fn(S, q)
+    assert str(err.value) == str(twin.value)
+
+
+FRACTIONS_KEPT = [(fractions.Fraction(3), 3), (fractions.Fraction(-3), -3), (fractions.Fraction(2 ** 60), 2 ** 60),
+                  (fractions.Fraction(1, 3), 1 / 3)]
+
+
+@pytest.mark.parametrize("q, k", FRACTIONS_KEPT, ids=[repr(q) for q, _ in FRACTIONS_KEPT])
+@pytest.mark.parametrize("label, fn", POWER_FORMS, ids=[f[0] for f in POWER_FORMS])
+def test_a_fraction_that_the_floats_represent_is_computed_as_its_number(label, fn, q, k):
+    """A Fraction of integer value exact in the floats, or not of integer value, is an exponent as before: the result
+    of the integer (or of the float) it stands for, in every form."""
+    S = _parity_scope()
+    try:
+        w = fn(S, k)
+    except ec.ErrorCalculusError as err:                 # ca ** [x, k]: x ** on the cut, whatever k; the same refusal
+        with pytest.raises(type(err)):
+            fn(S, q)
+        return
+    r = fn(S, q)
+    if isinstance(w, ec.ComplexQuantityArray):
+        assert r.shape == w.shape == (2,) and all(same_c(r[i], w[i]) for i in range(2))
+    else:
+        assert same_c(r, w)
 
 
 def test_beyond_the_floats_an_integer_exponent_keeps_its_refusal():

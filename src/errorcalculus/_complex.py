@@ -617,13 +617,19 @@ def _integer_exponent(e):
 
 
 def _inexact_integer(e) -> bool:
-    """An integer exponent (a Python or NumPy integer, a 0-d integer array; not a boolean) that the floats do not
-    represent exactly (|k| > 2^53): read as a float, it would lose its parity."""
+    """An integer exponent (a Python or NumPy integer, a rational number of denominator 1 such as ``Fraction(2**64 + 1)``,
+    a 0-d array of one of them; not a boolean) that the floats do not hold exactly (2**53 + 1, for example; 2**60 is
+    held): read as a float, it would lose its parity."""
     if isinstance(e, np.ndarray) and e.ndim == 0:
         e = e[()]
-    if isinstance(e, (bool, np.bool_)) or not isinstance(e, (int, np.integer)):
+    if isinstance(e, (bool, np.bool_)):
         return False
-    k = int(e)
+    if isinstance(e, (int, np.integer)):
+        k = int(e)
+    elif isinstance(e, numbers.Rational) and e.denominator == 1:  # Fraction(2**53 + 1) is the integer 2**53 + 1
+        k = int(e.numerator)
+    else:
+        return False
     try:
         return float(k) != k
     except OverflowError:                                  # beyond the floats: refused by name elsewhere
@@ -633,7 +639,8 @@ def _inexact_integer(e) -> bool:
 def _inexact_exponent_refusal(e) -> UnsupportedOperationError:
     k = int(e[()] if isinstance(e, np.ndarray) else e)
     return UnsupportedOperationError(
-        f"an integer exponent of {k.bit_length()} bits that the floats do not represent exactly (|k| > 2**53) is "
+        f"an integer exponent of {k.bit_length()} bits that the floats do not represent exactly (float(k) != k, as for "
+        "2**53 + 1; 2**60 is held) is "
         "refused for a complex quantity: read as a float, it would lose its parity ((-1) ** (2**53 + 1) would give +1)")
 
 

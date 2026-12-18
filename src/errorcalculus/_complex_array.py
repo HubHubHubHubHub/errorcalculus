@@ -674,7 +674,8 @@ def arith_array(op: str, a, b):
 
 def _inexact_exponent(o, depth: int = 0):
     """The first integer of an exponent (a number, a sequence, an array of integers or of objects) that the floats do
-    not represent exactly (|k| > 2^53), read before any conversion; None if there is none."""
+    not represent exactly (2**53 + 1, a Fraction of that value; 2**60 is held), read before any conversion; None if
+    there is none."""
     if depth > 64 or isinstance(o, (Quantity, ComplexQuantity, QuantityArray, ComplexQuantityArray)):
         return None
     if isinstance(o, (list, tuple)):
