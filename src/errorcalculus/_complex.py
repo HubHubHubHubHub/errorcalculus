@@ -879,7 +879,7 @@ def angle(f):
     if _holds_quantities(f):
         from ._complex_array import _elementwise
 
-        return _elementwise(angle, (f,))
+        return _elementwise(angle, (f,), complex_result=False)
     if _is_number(f) or isinstance(f, (complex, np.complexfloating, np.ndarray, list, tuple)):
         return np.angle(f)
     raise InputError("angle expects a complex quantity, a quantity, a number or an array of numbers")
@@ -944,7 +944,7 @@ def abs2(f):
     if isinstance(f, QuantityArray) or _holds_quantities(f):
         from ._complex_array import _elementwise
 
-        return _elementwise(abs2, (f,))
+        return _elementwise(abs2, (f,), complex_result=False)
     if _is_number(f):
         x = float(f)
         return x * x

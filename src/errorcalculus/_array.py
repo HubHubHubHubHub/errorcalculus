@@ -523,6 +523,13 @@ class QuantityArray:
     def __array_function__(self, func, types, args, kwargs):
         if any(getattr(t, "_ec_complex_array", False) is True for t in types):
             return NotImplemented                   # an array of complex quantities takes the call
+        if func in (np.stack, np.concatenate, np.dot):
+            from ._complex_array import _HANDLED as _COMPLEX_HANDLED
+            from ._real import has_complex
+
+            held = list(args[0]) if func is not np.dot and args and isinstance(args[0], (list, tuple)) else args[:2]
+            if any(has_complex(o) for o in held):
+                return _COMPLEX_HANDLED[func](*args, **kwargs)
         impl = _HANDLED.get(func)
         if impl is None:
             raise UnsupportedOperationError(f"the NumPy function {getattr(func, '__name__', func)} is not supported "

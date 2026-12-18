@@ -112,9 +112,11 @@ def test_a_structured_dtype_with_titles_is_read_once_per_field():
 
 def test_operands_that_are_not_lists_are_refused_by_name():
     q = ec.Model(order=2).input(1.0, std=0.1)
-    for other in (collections.UserList([1j]), collections.deque([1j]), memoryview(np.array([1j])), Indexed([Z]),
-                  np.array([1j]), np.array([Z], dtype=object)):
+    for other in (collections.UserList([1j]), collections.deque([1j]), memoryview(np.array([1j])), Indexed([Z])):
         _refused(lambda other=other: q + other, ec.UnsupportedOperationError)
+        _refused(lambda other=other: q < other, ec.UnsupportedOperationError)
+    for other in (np.array([1j]), np.array([Z], dtype=object)):     # arrays of complex quantities (S34)
+        assert type(q + other).__name__ == "ComplexQuantityArray"
         _refused(lambda other=other: q < other, ec.UnsupportedOperationError)
     for other in (collections.UserList([1.0]), "x", None, {0: 1.0}):   # real or foreign operands: as in 0.3.1
         with pytest.raises(TypeError):

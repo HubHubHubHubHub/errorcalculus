@@ -308,3 +308,74 @@ def test_the_real_engine_is_unchanged_by_the_scaled_half_curvature():
     p, q = y + x, x * y
     r2 = p.value ** 2 + q.value ** 2
     assert T.gamma == pytest.approx(ec.gamma((q.value / r2) * p - (p.value / r2) * q), rel=1e-12)
+
+
+# --- review of debe0ec --------------------------------------------------------------------------------------------
+
+def test_dot_with_a_sequence_of_complex_quantities_is_a_product():
+    m, a, b, F, H = shared_pair()
+    ca = ec.array([F, H])
+    ref = ca @ ec.array([F, H])
+    for r in (np.dot(ca, [F, H]), np.dot([F, H], ca)):
+        assert type(r).__name__ == "ComplexQuantity" and same_c(r, ref)
+    assert np.dot(ca, [[F], [H]]).shape == (1,)
+    q = m.input_array([1.0, 2.0], std=0.1, bias=0.0)
+    assert np.dot(q, [F, H]).value == (q @ ec.array([F, H])).value
+
+
+def test_a_cross_term_far_below_the_largest_coefficient_is_kept():
+    """Γ[U, V] = 2^-600 with coefficients 2^500 (the scaled path would lose it): exact, and the bias by source sums to
+    the bias."""
+    m = ec.Model(order=2, bias_breakdown=True)
+    a, b, c = (m.input(0.0, std=1.0, bias=0.0, name=n) for n in "abc")
+    E = ec.exp(ec.complex_quantity(2.0 ** 500 * a + 2.0 ** -300 * c, 2.0 ** 500 * b + 2.0 ** -300 * c))
+    assert E.bias == complex(0.0, 2.0 ** -600)
+    assert sum(ec.contributions(E.imag, by="source", kind="bias").values()) == 2.0 ** -600
+
+
+def test_reductions_and_products_keep_the_sign_of_a_zero():
+    m = ec.Model(order=2)
+    u = m.input_array([-1.0, -2.0], std=0.1, bias=0.0)
+    F, H = ec.complex_quantity(u[0], -0.0), ec.complex_quantity(u[1], -0.0)
+    ca = ec.array([F, H])
+    assert same_c(ca.sum(), F + H) and ec.log(ca.sum()).value == ec.log(F + H).value
+    assert np.signbit(ca.mean().value.imag) and np.signbit(ca.reshape(2, 1).sum(axis=1).values.imag).all()
+    assert np.signbit((ca @ [1.0, 0.0]).value.imag) and np.signbit((ca @ [1.0, 1.0]).value.imag)
+    G = ec.complex_quantity(u[0], 0.0)
+    assert not np.signbit(ec.array([F, G]).sum().value.imag)          # one +0 term: +0, as F + G
+
+
+def test_sequences_are_routed_and_not_promoted():
+    m, a, b, F, H = shared_pair()
+    q = m.input_array([1.0, 2.0], std=0.1, bias=0.0)
+    assert same_c((a * [1j, 2])[0], a * 1j) and same((a * [1j, 2])[1].real, a * 2)
+    assert type(a + [1j, 2]).__name__ == "ComplexQuantityArray"
+    assert np.concatenate([q, [1j]]).shape == (3,) and np.stack([q, [1j, 2]]).shape == (2, 2)
+    assert same_c(ec.exp([a, 1j])[0], ec.exp(ec.complex_quantity(a, 0.0)))
+    assert same_c(ec.exp([a, F])[1], ec.exp(F))
+    G = ec.complex_quantity(a - 1, -0.0)
+    assert ec.log(ec.array([G, G]) + [-0.0, 1j])[0].value == ec.log(G + (-0.0)).value
+    assert same_c((ec.array([F, H]) * [1.5, 2j])[0], F * 1.5)
+
+
+def test_empty_results_of_real_readings_are_real_and_axes_are_checked():
+    m, a, b, F, H = shared_pair()
+    E = ec.array([F, H])[:0]
+    for r in (abs(E), ec.abs2(E), ec.angle(E), np.absolute(E)):
+        assert type(r).__name__ == "QuantityArray"
+    ca = ec.array([F, H])
+    for bad in (lambda: np.stack([ca, ca], axis=5), lambda: np.concatenate([ca, ca], axis=3)):
+        with pytest.raises(ec.InputError):
+            bad()
+
+
+def test_readings_of_an_array_are_those_of_each_element():
+    m = ec.Model(order=2)
+    x, y, z = (m.input(0.0, std=1.0, bias=0.0) for _ in range(3))
+    F = ec.complex_quantity(x + 1e-9 * y, z)
+    A = ec.array([F, F * 2])
+    assert A.pseudo_gamma.tolist() == [F.pseudo_gamma, (F * 2).pseudo_gamma]
+    assert A.hermitian_gamma.tolist() == [F.hermitian_gamma, (F * 2).hermitian_gamma]
+    assert A.pseudo_cov()[0, 0] == F.pseudo_gamma and A.hermitian_cov()[1, 1] == (F * 2).hermitian_gamma
+    m.input(0.0, std=1.0, name="z0[0]")
+    assert m.complex_input_array([0j], variance=1.0, pseudo_variance=0.0).shape == (1,)

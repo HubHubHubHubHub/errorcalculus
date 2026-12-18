@@ -50,6 +50,12 @@ def _make_unary(name: str, doc: str):
             return _apply_unary(name, x)
         if isinstance(x, QuantityArray):
             return _unary_array(name, x)
+        if isinstance(x, (list, tuple)) or (isinstance(x, np.ndarray) and x.dtype == object):
+            from . import _complex_array as _ca
+            from ._real import has_complex
+
+            if _ca._holds_quantity(x) and has_complex(x):     # quantities with a complex element: a complex array
+                return _rules.VALUE[name](_ca.array(x))
         if (isinstance(x, np.ndarray) and x.dtype == object) or (isinstance(x, (list, tuple))
                                                                 and _contains_quantity(x)):
             return _unary_array(name, array(x))

@@ -50,12 +50,14 @@ signatures, and says so below.
   iteration, `tolist`, `np.stack`, `np.concatenate`), `sum` and `mean` part by part; `@` and `np.dot` as four real
   matrix products. Arithmetic, powers, functions, `abs`, `abs2`, `angle`, `conjugate` and `==` element by element by
   the scalar calculus, with broadcasting: every element is the complex quantity computed alone, bit for bit, with the
-  same refusals. Readings `.values`, `.bias`, `.hermitian_gamma`, `.pseudo_gamma`, and the matrices
-  `hermitian_cov()` and `pseudo_cov()` of the flattened array; `hermitian_gamma`, `pseudo_gamma`,
+  same refusals (the numbers of a sequence keep their kind; a zero of `sum`, `mean` and `@` keeps the sign of the sum
+  of its terms). Readings `.values`, `.bias`, `.hermitian_gamma`, `.pseudo_gamma` (each that of the element alone),
+  and the matrices `hermitian_cov()` and `pseudo_cov()` of the flattened array; `hermitian_gamma`, `pseudo_gamma`,
   `hermitian_covariance` and `pseudo_covariance` accept these arrays.
 - The bias of a part of a holomorphic function is computed at a power-of-two scale, Γ[U] − Γ[V] in one exact sum:
   a term beyond the largest float that the other term compensates no longer refuses a finite bias, with or without
-  `bias_breakdown`, and a difference Γ[U] − Γ[V] below the rounding of Γ[U] is kept.
+  `bias_breakdown`, and a difference Γ[U] − Γ[V] below the rounding of Γ[U] is kept; where the coefficients of the
+  sharps are more than 2^400 apart, the bias is computed exactly and rounded once.
 
 ### Changed
 

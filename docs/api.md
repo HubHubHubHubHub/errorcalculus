@@ -70,8 +70,9 @@ real `tan` computes (at the float of π/2, and at its neighbour on the other sid
 a derivative φ′, or at order 2 φ″, beyond the largest float raises `NonFiniteError`, even where the final reading
 would be in the range (sqrt near 1e-208 at order 2, where φ″ ≈ z^(−3/2) overflows). The bias is ½ Re(φ″P) and
 ½ Im(φ″P) for the two parts (plus φ′A), computed at a power-of-two scale (Γ[U] − Γ[V] in one exact sum, as
-`pseudo_gamma`), so that it is refused only where it is itself beyond the floats; the terms of `bias_breakdown` are
-computed source by source in the same way. Γ[U] and Γ[V] themselves may then exceed the floats while the bias does not.
+`pseudo_gamma`), or exactly, rounded once, where the coefficients of the sharps are more than 2^400 apart, so that it
+is refused only where it is itself beyond the floats; the terms of `bias_breakdown` are computed source by source in
+the same way. Γ[U] and Γ[V] themselves may then exceed the floats while the bias does not.
 `angle(F)` is atan2(V, U) of the real engine, a real quantity in (−π, π]. Powers that are not integers are
 exp(· log ·): `F ** c` (c a constant, real or complex), `F ** H` (H a real or complex quantity, with its term in
 dH·log F even where H has an integer value), `c ** H` (a number to a quantity, one of them complex; log c is the
@@ -100,15 +101,18 @@ before any NumPy conversion; a real quantity or number has the imaginary part +0
 array part (the two parts broadcast together), by `Model.complex_input_array` (independent complex inputs, one group
 per element, every element checked before anything is registered), or by an operation between an array and something
 complex (`np.array([1j, 2]) * x`). Its structure (`[]`, `reshape`, `T` and `transpose` without conjugation, `ravel`,
-`len`, iteration, `tolist`, `np.stack`, `np.concatenate`), `sum` and `mean` are those of its two parts. Its arithmetic,
+`len`, iteration, `tolist`, `np.stack`, `np.concatenate`), `sum` and `mean` are those of its two parts (a zero value
+of a part has the sign that the sum of the terms in order gives: −0 only when every term is −0). Its arithmetic,
 powers, functions (`exp`, …, `abs`, `abs2`, `angle`, `conjugate`) and `==` are computed element by element by the
 scalar calculus above, with broadcasting: every element of the result is the complex quantity that the same
 computation gives on the elements alone, with the same refusals (cuts, poles, singular points), which raise for the
-whole array. `@` and `np.dot` (dimensions 1 and 2, as the real arrays, without conjugation) are four real matrix
-products, with their covariance and bias terms. The readings are element by element: `.values` (read-only complex128,
-assembled part by part), `.bias`, `.hermitian_gamma`, `.pseudo_gamma` (summed as the real arrays sum Γ; an element
-whose sum leaves the range is the exact scalar reading), and the matrices of the flattened array (C order)
-`hermitian_cov()` and `pseudo_cov()`; the full real covariance is
+whole array. The numbers of a sequence keep their kind (a real one is not promoted to a complex number, as in the
+scalar calculus); two real elements give a real result, whose imaginary part is +0. `@` and `np.dot` (dimensions 1
+and 2, as the real arrays, without conjugation) are four real matrix products, with their covariance and bias terms
+(a zero value with the sign of the sum of the products in order). The readings are element by element, each that of
+the element alone, bit for bit: `.values` (read-only complex128, assembled part by part), `.bias`,
+`.hermitian_gamma`, `.pseudo_gamma`; the matrices of the flattened array (C order) `hermitian_cov()` and
+`pseudo_cov()` come from one matrix product, with these readings on their diagonal; the full real covariance is
 `covariance_matrix(np.concatenate([F.real.ravel(), F.imag.ravel()]))`. Refused by name: `gamma`, `std`, `sharp`,
 `cov()`, the order comparisons, `bool`, the conversions, `np.asarray`, `np.linalg` and `errorcalculus.linalg`, the
 arguments `out`, `where` and `dtype` of a ufunc, and the methods `reduce` and `accumulate`. The element-by-element

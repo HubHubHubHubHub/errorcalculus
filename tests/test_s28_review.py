@@ -98,8 +98,8 @@ def test_ordering_comparisons_refuse_a_complex_operand_on_both_sides(op, other):
 def test_equality_with_a_complex_number_and_lists_of_complex_operands():
     q = ec.Model(order=2).input(1.0, std=0.1)
     assert not (q == 1 + 2j) and (q != 1 + 2j)
-    _refused(lambda: q + [1j], ec.UnsupportedOperationError)
-    _refused(lambda: q ** [Z], ec.UnsupportedOperationError)
+    assert type(q + [1j]).__name__ == "ComplexQuantityArray"           # an array of complex quantities (S34)
+    assert type(q ** [Z]).__name__ == "ComplexQuantityArray"
     _refused(lambda: q < [Z], ec.UnsupportedOperationError)
     with pytest.raises(TypeError):                                     # a list of reals: as in 0.3.1
         q + [1.0]

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import numbers
+import operator
 
 import numpy as np
 
@@ -29,7 +30,7 @@ from ._array import (
 )
 from ._array import array as _real_array
 from ._array import matmul as _real_matmul
-from ._core import Quantity, _EMPTY, _const, _is_number, _symmetrise
+from ._core import Quantity, _EMPTY, _const, _is_number, _new, _symmetrise
 from .errors import (
     DomainError,
     FirstOrderError,
@@ -150,35 +151,44 @@ class ComplexQuantityArray:
         F = self._element(i)
         return getattr(F, which)
 
+    def _readings(self, pseudo: bool) -> np.ndarray:
+        """G or P of each element as the scalar forms it: one ``math.fsum`` of the rounded products (the same value,
+        bit for bit, as the reading of the element alone); an element whose sum leaves the range is the exact
+        reading of the scalar, refused only when that reading is not finite."""
+        SU, SV, _ = self._sharps()
+        n = self.size
+        k = SU.shape[-1] if SU.ndim else 0
+        SU, SV = SU.reshape(n, k), SV.reshape(n, k)
+        with np.errstate(all="ignore"):
+            uu, vv = SU * SU, SV * SV
+            uv2 = 2.0 * (SU * SV)
+        out = np.empty(n, dtype=np.complex128 if pseudo else float)
+        for i in range(n):
+            ok = bool(np.all(np.isfinite(uu[i])) and np.all(np.isfinite(vv[i])))
+            r = 0.0
+            if ok:
+                try:
+                    if pseudo:
+                        ok = bool(np.all(np.isfinite(uv2[i])))
+                        r = complex(math.fsum(uu[i].tolist() + (-vv[i]).tolist()), math.fsum(uv2[i].tolist()))
+                        ok = ok and math.isfinite(r.real) and math.isfinite(r.imag)
+                    else:
+                        r = math.fsum(uu[i].tolist() + vv[i].tolist())
+                        ok = math.isfinite(r)
+                except (OverflowError, ValueError):
+                    ok = False
+            out[i] = r if ok else self._exact(i, "pseudo_gamma" if pseudo else "hermitian_gamma")
+        return _ro(out.reshape(self.shape))
+
     @property
     def hermitian_gamma(self) -> np.ndarray:
-        """G = Γ[U] + Γ[V] element by element (summed as the real arrays sum Γ; an element whose sum leaves the
-        range is the exact reading of the scalar, refused only when that reading is not finite)."""
-        SU, SV, _ = self._sharps()
-        with np.errstate(all="ignore"):
-            g = np.sum(SU * SU, axis=-1) + np.sum(SV * SV, axis=-1)
-        bad = ~np.isfinite(g)
-        if bad.any():
-            g = np.array(g)
-            for i in np.flatnonzero(bad.ravel()):
-                g.ravel()[i] = self._exact(int(i), "hermitian_gamma")
-        return _ro(g)
+        """G = Γ[U] + Γ[V] element by element, the reading of each element alone, bit for bit."""
+        return self._readings(False)
 
     @property
     def pseudo_gamma(self) -> np.ndarray:
-        """P = Γ[U] − Γ[V] + 2iΓ[U, V] element by element (as ``hermitian_gamma``)."""
-        SU, SV, _ = self._sharps()
-        with np.errstate(all="ignore"):
-            re = np.sum(SU * SU, axis=-1) - np.sum(SV * SV, axis=-1)
-            im = 2.0 * np.sum(SU * SV, axis=-1)
-        out = np.empty(self.shape, dtype=np.complex128)
-        out.real = re
-        out.imag = im
-        bad = ~(np.isfinite(re) & np.isfinite(im))
-        if bad.any():
-            for i in np.flatnonzero(bad.ravel()):
-                out.ravel()[i] = self._exact(int(i), "pseudo_gamma")
-        return _ro(out)
+        """P = Γ[U] − Γ[V] + 2iΓ[U, V] element by element, the reading of each element alone, bit for bit."""
+        return self._readings(True)
 
     def _flat_sharps(self) -> np.ndarray:
         SU, SV, sup = self._sharps()
@@ -190,24 +200,26 @@ class ComplexQuantityArray:
 
     def hermitian_cov(self) -> np.ndarray:
         """The hermitian matrix Γ(F_i, F̄_j) of the flattened array (C order), N × N: S S*, with S = S_U + iS_V on the
-        union of the sources; hermitian exactly (real diagonal)."""
+        union of the sources (one matrix product); hermitian exactly, its diagonal the readings ``hermitian_gamma``."""
         S = self._flat_sharps()
         with np.errstate(all="ignore"):
             M = S @ S.conj().T
             M = np.where(np.isfinite(M + M.conj().T), 0.5 * (M + M.conj().T), 0.5 * M + 0.5 * M.conj().T)
-        M[np.diag_indices_from(M)] = M.diagonal().real
         if not np.all(np.isfinite(M)):
             raise NonFiniteError("the hermitian covariance matrix is not finite (overflow)")
+        M[np.diag_indices_from(M)] = self.hermitian_gamma.reshape(-1)
         return M
 
     def pseudo_cov(self) -> np.ndarray:
-        """The symmetric matrix Γ(F_i, F_j) of the flattened array (C order), N × N: S Sᵀ."""
+        """The symmetric matrix Γ(F_i, F_j) of the flattened array (C order), N × N: S Sᵀ (one matrix product), its
+        diagonal the readings ``pseudo_gamma``."""
         S = self._flat_sharps()
         with np.errstate(all="ignore"):
             M = S @ S.T
             M = _symmetrise(M)
         if not np.all(np.isfinite(M)):
             raise NonFiniteError("the pseudo-covariance matrix is not finite (overflow)")
+        M[np.diag_indices_from(M)] = self.pseudo_gamma.reshape(-1)
         return M
 
     def summary(self, *, scale: float = 1.0) -> list:
@@ -298,12 +310,14 @@ class ComplexQuantityArray:
     conj = conjugate
 
     def sum(self, axis=None):
-        """Sum (linear, exact rule) over the given axes (all by default), part by part."""
-        return self._wrap(self._u.sum(axis=axis), self._v.sum(axis=axis))
+        """Sum (linear, exact rule) over the given axes (all by default), part by part; a zero value of a part has the
+        sign of the sum of the terms in order (−0 only when every term is −0), as F + H + … gives it."""
+        return self._wrap(*(_signed_zeros(p.sum(axis=axis), p._v, axis) for p in (self._u, self._v)))
 
     def mean(self, axis=None):
-        """Mean (linear, exact rule) over the given axes (all by default), part by part."""
-        return self._wrap(self._u.mean(axis=axis), self._v.mean(axis=axis))
+        """Mean (linear, exact rule) over the given axes (all by default), part by part; the sign of a zero value as
+        for ``sum``."""
+        return self._wrap(*(_signed_zeros(p.mean(axis=axis), p._v, axis) for p in (self._u, self._v)))
 
     # --- arithmetic: element by element, by the scalar calculus -------------------------------------------------
     def __add__(self, o):
@@ -346,7 +360,7 @@ class ComplexQuantityArray:
 
     def __abs__(self):
         """|F| element by element: a real :class:`QuantityArray` (the scalar hypot(U, V), with its rules at 0)."""
-        return _elementwise(abs, (self,))
+        return _elementwise(abs, (self,), complex_result=False)
 
     def __matmul__(self, o):
         return matmul(self, o)
@@ -439,7 +453,10 @@ def _objects(o) -> np.ndarray:
     if isinstance(o, (list, tuple)) or (isinstance(o, np.ndarray) and o.dtype == object):
         if _holds_quantity(o):
             return _objects(array(o))
-        o = np.asarray(o) if isinstance(o, (list, tuple)) else np.array(o.tolist())
+        shape, leaves = _walk(o)                       # each number kept as it is: a real one is not promoted
+        out = np.empty(shape, dtype=object)
+        out.reshape(-1)[:] = [_leaf_number(e) for e in leaves]
+        return out
     if o is None or isinstance(o, (str, bytes)):
         raise UnsupportedOperationError(f"unsupported operand of type {type(o).__name__}")
     raw = np.asarray(o)
@@ -449,6 +466,18 @@ def _objects(o) -> np.ndarray:
     out = np.empty(raw.shape, dtype=object)
     out.reshape(-1)[:] = list(raw.reshape(-1).tolist())    # Python floats and complex numbers (signs of zero kept)
     return out
+
+
+def _leaf_number(e):
+    """A number of a sequence, as an operand of the scalar calculus: a complex number stays complex, a real one (a
+    boolean included, as NumPy reads it) is a float."""
+    if isinstance(e, (complex, np.complexfloating)):
+        return complex(e)
+    if _is_number(e) or isinstance(e, (bool, np.bool_)):
+        return float(e)
+    if e is None or isinstance(e, (str, bytes)):
+        raise UnsupportedOperationError(f"unsupported operand of type {type(e).__name__}")
+    raise UnsupportedOperationError(f"unsupported element of type {type(e).__name__} (numbers only)")
 
 
 def _holds_quantity(o) -> bool:
@@ -495,12 +524,16 @@ def _assemble(res: np.ndarray, m, complex_result: bool):
         z = np.zeros(res.shape)
         e = _as_qa(z, m)
         return _cpair(e, e) if complex_result else e
-    if isinstance(flat[0], ComplexQuantity):
+    if isinstance(flat[0], ComplexQuantity) or (complex_result and any(isinstance(q, ComplexQuantity)
+                                                                       for q in flat)):
         U = np.empty(res.shape, dtype=object)
         V = np.empty(res.shape, dtype=object)
         uf, vf = U.reshape(-1), V.reshape(-1)
         for i, q in enumerate(flat):
-            uf[i], vf[i] = q._u, q._v
+            if isinstance(q, ComplexQuantity):
+                uf[i], vf[i] = q._u, q._v
+            else:                                      # a real result (two real elements): imaginary part +0
+                uf[i], vf[i] = q, 0.0
         return _cpair(QuantityArray._from_quantities(U, m), QuantityArray._from_quantities(V, m))
     if isinstance(flat[0], Quantity):
         return QuantityArray._from_quantities(res, m)
@@ -526,7 +559,7 @@ def _elementwise(fn, operands, complex_result=None):
             raise UnsupportedOperationError("unsupported operand for complex quantities")
         rf[i] = r
     if complex_result is None:
-        complex_result = True
+        complex_result = True                          # an empty result: complex unless the caller says it is real
     if m is None:  # pragma: no cover - a complex array always holds a quantity
         raise InputError("no quantity among the operands")
     return _assemble(res, m, complex_result)
@@ -561,7 +594,18 @@ def arith_array(op: str, a, b):
             if o.model._cert if not isinstance(o, Quantity) else o._m._cert:
                 raise UncertifiedError("certified mode: complex quantities are not supported in a certified model; "
                                        "declare the model without certified=True")
-    return _elementwise(lambda x, y: _c.arith(op, x, y), (a, b))
+    real_op = _REAL_OPS[op]
+
+    def one(x, y):
+        if isinstance(x, (ComplexQuantity, complex)) or isinstance(y, (ComplexQuantity, complex)):
+            return _c.arith(op, x, y)
+        return real_op(x, y)                           # two real elements: the real engine (a real result)
+
+    return _elementwise(one, (a, b))
+
+
+_REAL_OPS = {"add": operator.add, "sub": operator.sub, "mul": operator.mul, "div": operator.truediv,
+             "pow": operator.pow}
 
 
 # --- NumPy functions -------------------------------------------------------------------------------------------------
@@ -590,7 +634,8 @@ def apply_ufunc_array(ufunc, operands):
         if ufunc is np.conjugate and isinstance(x, ComplexQuantityArray):
             return x.conjugate()
         if ufunc in _UNARY_OK or ufunc.__name__ in _c._UFUNC_HOLOMORPHIC:
-            return _elementwise(lambda q: _c.apply_ufunc_scalar(ufunc, (q,)), (_as_complex(x),))
+            return _elementwise(lambda q: _c.apply_ufunc_scalar(ufunc, (q,)), (_as_complex(x),),
+                                complex_result=ufunc is not np.absolute)
     raise UnsupportedOperationError(f"the NumPy function {ufunc.__name__} is not supported for complex quantities "
                                     "in this version")
 
@@ -634,6 +679,8 @@ def _shape(o):
         return o.shape
     if isinstance(o, (Quantity, ComplexQuantity)):
         return ()
+    if isinstance(o, (list, tuple)) or (isinstance(o, np.ndarray) and o.dtype == object):
+        return _walk(o)[0]                             # read without converting (the conversions are refused)
     try:
         return np.shape(o)
     except Exception:  # noqa: BLE001
@@ -706,9 +753,71 @@ def matmul(a, b):
     im = _add(_mm(ar, bi), _mm(ai, br))
     shape = np.shape(re.values if isinstance(re, QuantityArray) else (re._v if isinstance(re, Quantity) else re))
     re, im = _as_part(re, m, shape), _as_part(im, m, shape)
+    re, im = _matmul_zero_signs(re, im, *(_values_of(p) for p in (ar, ai, br, bi)))
     if isinstance(re, Quantity):
         return _pair(re, im)
     return _cpair(re, im)
+
+
+def _values_of(p):
+    if p is None:
+        return None
+    if isinstance(p, QuantityArray):
+        return np.asarray(p._v)
+    if isinstance(p, Quantity):
+        return np.asarray(p._v, dtype=float)
+    return np.asarray(p, dtype=float)
+
+
+def _with_values(p, v):
+    """The part p (a Quantity or a QuantityArray) with the values v (the same up to the signs of zeros)."""
+    if isinstance(p, Quantity):
+        if math.copysign(1.0, p._v) == math.copysign(1.0, float(v)):
+            return p
+        return _new(p._m, float(v), p._s, p._a, p._z, p._beta, p._kappa, exact=True, d=p._d)
+    v = np.asarray(v, dtype=float).reshape(p.shape)
+    if np.array_equal(np.signbit(v), np.signbit(p._v)):
+        return p
+    return QuantityArray._make(p._m, v, p._S, p._sup, p._A, p._Z, p._zg, p._B, p._bg, p._K, exact=True, D=p._D)
+
+
+def _signed_zeros(r, terms: np.ndarray, axis):
+    """A reduction r of the values ``terms`` over ``axis``: where its value is zero, the sign of the sum in order of
+    the terms (IEEE: −0 only when every term is −0)."""
+    neg = np.all(np.signbit(terms) & (terms == 0), axis=axis)
+    rv = np.array(r._v, dtype=float)
+    zero = rv == 0
+    if not np.any(zero):
+        return r
+    rv = np.where(zero, np.where(neg, -0.0, 0.0), rv)
+    return _with_values(r, rv)
+
+
+def _matmul_zero_signs(re, im, ar, ai, br, bi):
+    """The signs of the zero values of a product (A + iB)(C + iD): those of the sum in order of the terms
+    a_k·c_k (− b_k·d_k), a_k·d_k (+ b_k·c_k) that the scalar calculus forms (a real operand is not promoted)."""
+    rv = np.array(re._v, dtype=float)
+    iv = np.array(im._v, dtype=float)
+    if not (np.any(rv == 0) or np.any(iv == 0)):
+        return re, im
+    a2, b2 = (ar[None, :], None if ai is None else ai[None, :]) if ar.ndim == 1 else (ar, ai)
+    c2, d2 = (br[:, None], None if bi is None else bi[:, None]) if br.ndim == 1 else (br, bi)
+    R, I = rv.reshape(a2.shape[0], c2.shape[1]), iv.reshape(a2.shape[0], c2.shape[1])
+    with np.errstate(all="ignore"):
+        for i, j in zip(*np.nonzero((R == 0) | (I == 0))):
+            a, c = a2[i], c2[:, j]
+            b = None if b2 is None else b2[i]
+            d = None if d2 is None else d2[:, j]
+            if b is None:
+                tr, ti = a * c, a * d
+            elif d is None:
+                tr, ti = a * c, b * c
+            else:
+                tr, ti = a * c - b * d, a * d + b * c
+            for M, t in ((R, tr), (I, ti)):
+                if M[i, j] == 0:
+                    M[i, j] = -0.0 if np.all(np.signbit(t) & (t == 0)) else 0.0
+    return _with_values(re, R.reshape(rv.shape)), _with_values(im, I.reshape(iv.shape))
 
 
 def _pair_parts(o, m):
@@ -747,6 +856,10 @@ def _combine_complex(arrays, how: str, axis: int):
         raise UncertifiedError("certified mode: complex quantities are not supported in a certified model; declare "
                                "the model without certified=True")
     parts = [_pair_parts(o, m) for o in arrays]
+    nd = parts[0][0].ndim
+    lim = nd + 1 if how == "stack" else nd
+    if isinstance(axis, bool) or not isinstance(axis, numbers.Integral) or not -lim <= axis < lim:
+        raise InputError(f"np.{how}: axis {axis!r} is out of bounds for arrays of dimension {nd}")
     return _cpair(_combine([p[0] for p in parts], how, axis), _combine([p[1] for p in parts], how, axis))
 
 
@@ -968,11 +1081,24 @@ def complex_input_array(m, values, *, std=None, variance=None, pseudo_variance, 
         _c._factor(gs, k, p)
         b = None if bias is None else _c._complex_number(bz[ix], "bias")
         plans.append((ix, z, b))
-    base = m._new_name("z") if name is None else _c._check_name(name)
-    names = [f"{base}[{','.join(str(i) for i in ix)}]" if ix else f"{base}[()]" for ix in idxs]
-    every = [base]
-    for nm in names:
-        every += [nm, f"{nm}.re", f"{nm}.im", f"{nm}[0]", f"{nm}[1]"]
+    def derived(base):
+        names = [f"{base}[{','.join(str(i) for i in ix)}]" if ix else f"{base}[()]" for ix in idxs]
+        every = [base]
+        for nm in names:
+            every += [nm, f"{nm}.re", f"{nm}.im", f"{nm}[0]", f"{nm}[1]"]
+        return names, every
+
+    if name is None:                                   # the first free z<i> whose derived names are free too
+        i = 0
+        while True:
+            names, every = derived(f"z{i}")
+            if not any(n in m._names for n in every):
+                break
+            i += 1
+        base = f"z{i}"
+    else:
+        base = _c._check_name(name)
+        names, every = derived(base)
     m._reserve(every)
     m._names.add(base)
     U = np.empty(shape, dtype=object)

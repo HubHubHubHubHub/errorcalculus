@@ -229,7 +229,12 @@ def _is_complex_quantity(o) -> bool:
 
 def _complex_operand(o) -> bool:
     """A complex number (Python or NumPy scalar) or a complex quantity: the operand of a real quantity that the
-    arithmetic of the complex quantities takes (tested only after the real operands, in the fallback branch)."""
+    arithmetic of the complex quantities takes (tested only after the real operands, in the fallback branch); a list
+    or a tuple that holds one goes to the arrays of complex quantities."""
+    if isinstance(o, (list, tuple)):
+        from ._real import has_complex
+
+        return has_complex(o)
     return isinstance(o, (complex, np.complexfloating)) or _is_complex_quantity(o)
 
 
@@ -1230,17 +1235,23 @@ def _half_curvature(m: Model, x: Quantity, y: Quantity, fxx: float, fxy: float) 
 
 
 def _scaled_half(fxx: float, fxy: float, sx: dict, sy: dict) -> float:
-    """½fxx·Σ(x♯_k² − y♯_k²) + fxy·Σ x♯_k y♯_k (k over the sources of sx, sy), computed at a power-of-two scale:
-    the sharps scaled by their largest coefficient, fxx and fxy by the larger of the two (exact, but for coefficients
-    more than 2^1074 below the largest), the difference of the squares formed in one ``math.fsum`` (as
-    ``pseudo_gamma`` forms Γ[U] − Γ[V]), the result scaled back once: nothing overflows or underflows before the
-    result does (±inf where it exceeds the floats)."""
+    """½fxx·Σ(x♯_k² − y♯_k²) + fxy·Σ x♯_k y♯_k (k over the sources of sx, sy), without an intermediate overflow or
+    underflow (±inf where the result exceeds the floats). When the coefficients of the sharps lie within 2^400 of one
+    another (and fxx, fxy too, where both are non-zero), at a power-of-two scale: the sharps scaled by their largest
+    coefficient, fxx and fxy by the larger of the two, the difference of the squares formed in one ``math.fsum`` (as
+    ``pseudo_gamma`` forms Γ[U] − Γ[V]), the result scaled back once (no scaled product is below the normal floats).
+    Otherwise exactly, in rationals, rounded once (``_exact_half``)."""
     fb = max(abs(fxx), abs(fxy))
-    big = max(max(map(abs, sx.values()), default=0.0), max(map(abs, sy.values()), default=0.0))
-    if fb == 0.0 or big == 0.0:
+    coeffs = [abs(c) for c in sx.values() if c] + [abs(c) for c in sy.values() if c]
+    if fb == 0.0 or not coeffs:
         return 0.0
+    big = max(coeffs)
     e = math.frexp(big)[1]
     ef = math.frexp(fb)[1]
+    wide = e - math.frexp(min(coeffs))[1] > 400 or (
+        fxx and fxy and abs(math.frexp(fxx)[1] - math.frexp(fxy)[1]) > 400)
+    if wide and _isfinite(fxx) and _isfinite(fxy):
+        return _exact_half(fxx, fxy, sx, sy)
     ux = {k: math.ldexp(c, -e) for k, c in sx.items()}
     uy = {k: math.ldexp(c, -e) for k, c in sy.items()}
     d = math.fsum([c * c for c in ux.values()] + [-(c * c) for c in uy.values()]) if fxx else 0.0
@@ -1249,11 +1260,26 @@ def _scaled_half(fxx: float, fxy: float, sx: dict, sy: dict) -> float:
         c = math.fsum([v * b[k] for k, v in a.items() if k in b])
     else:
         c = 0.0
-    hs = 0.5 * math.ldexp(fxx, -ef) * d + math.ldexp(fxy, -ef) * c
+    hs = (0.5 * math.ldexp(fxx, -ef) * d if d else 0.0) + (math.ldexp(fxy, -ef) * c if c else 0.0)
     try:
         return math.ldexp(hs, 2 * e + ef)
     except OverflowError:
         return math.copysign(math.inf, hs)
+
+
+def _exact_half(fxx: float, fxy: float, sx: dict, sy: dict) -> float:
+    """``_scaled_half`` exactly: the squares, the products and the combination in rationals (every float is one),
+    rounded once to the nearest float (subnormals included); ±inf beyond the floats."""
+    from fractions import Fraction
+
+    d = (sum(Fraction(c) * Fraction(c) for c in sx.values()) - sum(Fraction(c) * Fraction(c) for c in sy.values())
+         if fxx else 0)
+    c = sum(Fraction(v) * Fraction(sy[k]) for k, v in sx.items() if k in sy) if fxy else 0
+    h = Fraction(fxx) / 2 * d + Fraction(fxy) * c
+    try:
+        return float(h)
+    except OverflowError:
+        return math.copysign(math.inf, h)
 
 
 def _add_half_curvature(kappa: dict, sx: dict, sy: dict, fxx: float, fxy: float) -> dict:
