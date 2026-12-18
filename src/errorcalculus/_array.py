@@ -30,6 +30,8 @@ from ._core import (
     _new,
     _null_jet_determined,
     _null_jet_error,
+    _not_integer_mask,
+    _pow_number,
     _refuse_far_negative_power,
     _symmetrise,
     _tie,
@@ -1046,7 +1048,8 @@ def _is_constant(x: QuantityArray) -> bool:
             and (x._B is None or not np.any(x._B)) and (x._K is None or not np.any(x._K)))
 
 
-def _pow_array(xo, yo, m: Model) -> QuantityArray:
+def _pow_array(xo, yo, m: Model, marked: bool = False) -> QuantityArray:
+    """xo ** yo. ``marked``: an exponent as given (yo) is not an integer but its float is one (``_read_exponent``)."""
     x = _as_qa(xo, m)
     if _is_exact_operand(yo):
         p = _exact_exponents(m, yo)
@@ -1067,7 +1070,13 @@ def _pow_array(xo, yo, m: Model) -> QuantityArray:
         _check_bias_at("pow", nondiff, x)
         if m._cert:
             return _cert_pow(x, pv, nondiff)
-        _refuse_far_negative_power(xv, pv)      # after the refusals of 0.3.3, before the computation
+        # after the refusals of 0.3.3, before the computation: an exponent that is not an integer (its float is one)
+        # with a negative base is outside the domain; then a negative base with an integer exponent out of [2 − 2^53,
+        # 2^53]
+        if marked and np.any(np.broadcast_to(_not_integer_mask(yo, p.shape), xv.shape) & (xv < 0.0)):
+            raise DomainError("an element is outside the domain of the power function: its base is negative and its "
+                              "exponent is not an integer (only its float is one)")
+        _refuse_far_negative_power(xv, pv)
         with np.errstate(all="ignore"):
             f, f1, f2 = _rules.pow_number(xv, pv)
         f1 = np.where(nondiff, 0.0, f1)
@@ -1152,11 +1161,14 @@ def apply_ufunc(ufunc, operands):
     equality = ufunc in (np.equal, np.not_equal)
     cert = ufunc not in _CMP and not equality and any(
         isinstance(o, (Quantity, QuantityArray)) and o._m._cert for o in operands)
+    marked = False
     if (ufunc is np.power and len(operands) == 2 and not isinstance(operands[1], (Quantity, QuantityArray))
             and not cert):
-        _check_integer_exponents(operands[1])    # the exponent as given, before any conversion to floats
+        marked = _check_integer_exponents(operands[1])    # the exponent as given, before any conversion to floats
     scal = [_scalar_operand(o, cert, equality) for o in operands]
     if all(s is not None for s in scal):
+        if marked and isinstance(scal[0], Quantity):   # an exponent that is not an integer, whose float is one
+            return _pow_number(scal[0], scal[1], operands[1])
         return _apply_scalar(ufunc, scal)
     if ufunc in (np.equal, np.not_equal):
         return _equal(ufunc, *operands)
@@ -1207,7 +1219,7 @@ def apply_ufunc(ufunc, operands):
             d = _rules.div(xv, yv)
         return _engine(x, y, *d, linear=not _has_sources(y) and not _has_sources(x))
     if ufunc is np.power:
-        return _pow_array(operands[0], operands[1], m)
+        return _pow_array(operands[0], operands[1], m, marked)
     if ufunc in _CMP:
         a, b = operands
         av = a.values if isinstance(a, QuantityArray) else (a._v if isinstance(a, Quantity) else np.asarray(a))

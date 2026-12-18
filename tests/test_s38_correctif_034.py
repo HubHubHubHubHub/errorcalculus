@@ -3,12 +3,15 @@
 P6  powers by an integer exponent: (1) an integer that the floats do not hold exactly (2**53 + 1, Fraction(2**64 + 1),
     np.uint64(2**64 - 1), or such an element of a list or an array) is refused for every base, before its conversion
     (its float loses its parity); (2) a negative base with an integer exponent outside [2 − 2^53, 2^53] is refused
-    (p − 1 and p − 2 are rounded there, and the derivatives took the wrong sign). The certified mode keeps its rules.
+    (p − 1 and p − 2 are rounded there, and the derivatives took the wrong sign); (3) an exponent that is not an
+    integer but whose float is one (Fraction(2**53 + 1, 2)) is refused by DomainError where the base is negative.
+    Integral Decimals and np.matrix exponents are read as the others. The certified mode keeps its rules.
 P2  np.stack and np.concatenate: an axis out of bounds was brought back into them by a modulo; it is refused, and so is
     an axis that is not an integer.
 P5  a number beyond the range of the floats raised a bare OverflowError, and operands whose shapes do not broadcast a
     bare ValueError: both are named refusals (== and != keep their contract: unequal).
 """
+from decimal import Decimal
 from fractions import Fraction
 
 import numpy as np
@@ -192,6 +195,119 @@ def test_p6_integer_beyond_the_floats_as_exponent():
             f()
 
 
+class _Sub(np.ndarray):
+    pass
+
+
+@pytest.mark.filterwarnings("ignore::PendingDeprecationWarning")      # np.matrix
+@pytest.mark.parametrize("make", [lambda: np.matrix([[N + 1, 3]]),
+                                  lambda: np.array([N + 1, 2], dtype=np.int64).view(np.matrix),
+                                  lambda: np.array([N + 1, 2], dtype=np.int64).view(_Sub),
+                                  lambda: np.array([2, N + 1], dtype=object).view(_Sub)],
+                         ids=["matrix", "int64 view matrix", "int64 subclass", "object subclass"])
+def test_p6_subclass_of_ndarray_as_exponents(make):
+    """Review A1: a 2-d subclass (np.matrix) or any subclass of ndarray is read element by element too."""
+    ks = make()
+    m, neg, pos, arr = _model()
+    for f in (lambda: arr ** ks, lambda: np.power(arr, ks), lambda: neg ** ks, lambda: pos ** ks):
+        with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):
+            f()
+
+
+@pytest.mark.filterwarnings("ignore::PendingDeprecationWarning")      # np.matrix
+def test_p6_subclass_of_ndarray_exact_unchanged():
+    m, neg, pos, arr = _model()
+    assert _bits(arr ** np.matrix([[2, 3]])) == _bits(arr ** np.array([[2.0, 3.0]]))
+    assert _bits(arr ** np.array([2, 3]).view(_Sub)) == _bits(arr ** np.array([2.0, 3.0]))
+
+
+@pytest.mark.parametrize("ks", [[Decimal(N + 1), 2], (Decimal(N + 1), 2), np.array([Decimal(N + 1), 2], dtype=object),
+                                Decimal(N + 1), np.array(Decimal(N + 1), dtype=object), [Decimal(-(2 ** 64 + 1))]],
+                         ids=repr)
+def test_p6_integral_decimal_not_held_refused(ks):
+    """Review A2: an integral Decimal is an integer exponent (compared exactly with its float)."""
+    m, neg, pos, arr = _model()
+    for f in (lambda: arr ** ks, lambda: np.power(arr, ks), lambda: np.power(neg, ks), lambda: np.power(pos, ks)):
+        with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):
+            f()
+    with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):
+        neg ** np.array([Decimal(N + 1)], dtype=object)
+
+
+def test_p6_decimal_neighbours():
+    m, neg, pos, arr = _model()
+    assert _bits(arr ** [Decimal(4), Decimal(N)]) == _bits(arr ** [4.0, float(N)])      # held exactly
+    assert _bits(pos ** np.array([Decimal("0.5")], dtype=object)) == _bits(pos ** np.array([0.5]))
+    with pytest.raises(ec.DomainError, match="must be finite"):                         # NaN: as in 0.3.3
+        arr ** [Decimal("nan"), 2]
+    with pytest.raises(ec.UnsupportedOperationError, match="beyond the range of the floats"):
+        arr ** [Decimal("1e400"), 2]                    # integral, its float is not finite: rule 1 (was DomainError)
+    with pytest.raises(ec.UnsupportedOperationError, match="wrong sign"):
+        arr ** [Decimal(2 ** 60), 2]                    # held exactly, negative base: the rule of the far exponents
+
+
+NOT_INTEGER = [Fraction(N + 1, 2), Fraction(2 ** 60 + 1, 2), Decimal(N + 1) / 2, Fraction(1, 10 ** 400)]
+
+
+@pytest.mark.parametrize("e", NOT_INTEGER, ids=repr)
+def test_p6_not_integer_whose_float_is_one_negative_base(e):
+    """Review A3: at x < 0 its float was taken for an integer exponent (x ** Fraction(2**53 + 1, 2) gave +1)."""
+    m, neg, pos, arr = _model()
+    scalar = [lambda: np.power(neg, e), lambda: np.power(neg, np.array(e, dtype=object))]
+    if not isinstance(e, Decimal):
+        scalar += [lambda: neg ** e, lambda: pow(neg, e)]
+    for f in scalar:
+        with pytest.raises(ec.DomainError, match="is not an integer"):
+            f()
+    for f in (lambda: arr ** e, lambda: np.power(arr, e), lambda: arr ** [e, 2], lambda: arr ** (e, 2.0),
+              lambda: arr ** np.array([e, 2], dtype=object), lambda: neg ** np.array([e], dtype=object)):
+        with pytest.raises(ec.DomainError, match="is not an integer"):
+            f()
+    c = m.input(-2.0, std=0.0, name="c")                 # a constant too
+    with pytest.raises(ec.DomainError):
+        np.power(c, e)
+
+
+@pytest.mark.parametrize("e", NOT_INTEGER, ids=repr)
+def test_p6_not_integer_whose_float_is_one_other_bases_unchanged(e):
+    """A base ≥ 0 (and −0.0) reads it as a float, as in 0.3.3; the element of base ≥ 0 of an array too."""
+    m, neg, pos, arr = _model()
+    f = float(e)
+    ref = (lambda q: np.power(q, Decimal(f))) if isinstance(e, Decimal) else (lambda q: q ** f)   # same path
+    assert _bits(np.power(pos, e)) == _bits(ref(pos))
+    z = m.input(-0.0, std=0.0, name="z")
+    assert _bits(np.power(z, e)) == _bits(ref(z))
+    one = m.input_array([1.0, 0.5], std=0.1, name="one")
+    assert _bits(one ** [e, 2]) == _bits(one ** [f, 2.0])
+    assert _bits(one ** (2, e)) == _bits(one ** (2.0, f))
+
+
+def test_p6_not_integer_message_and_order():
+    m, neg, pos, arr = _model()
+    with pytest.raises(ec.DomainError) as info:          # review C4: not called an integer exponent
+        neg ** Fraction(2 ** 60 + 1, 2)
+    assert "integer exponent" not in str(info.value) and "outside the domain" in str(info.value)
+    with pytest.raises(ec.DomainError, match="outside the domain"):     # before the rule of the far exponents
+        arr ** [Fraction(N + 1, 2), 2.0 ** 64]
+    with pytest.raises(ec.DomainError, match=r"\*\* 0.3333333333333333 is outside the domain of the power function$"):
+        neg ** Fraction(1, 3)                            # a float that is not an integer: as in 0.3.3
+    mc, negc, posc, arrc = _model(certified=True)
+    for f in (lambda: negc ** Fraction(N + 1, 2), lambda: arrc ** [Fraction(N + 1, 2), 2],
+              lambda: arrc ** [Decimal(N + 1) / 2, 2]):
+        with pytest.raises(ec.UncertifiedError):         # the certified mode already refused it
+            f()
+
+
+def test_p6_rule_1_comes_first():
+    """Review B2: the integer is read before its conversion, before the refusals of the domain."""
+    m = ec.Model(order=2)
+    for z in (m.input(0.0, std=1.0, name="z"), m.input(0.0, std=0.0, name="z0")):
+        with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):
+            z ** -(N + 1)
+        with pytest.raises(ec.DomainError):              # held exactly: the refusal of the domain, as in 0.3.3
+            z ** -N
+
+
 # --- P2: the axis of np.stack and np.concatenate --------------------------------------------------------------------
 def _pair(shape=(2,)):
     m = ec.Model(order=2)
@@ -236,6 +352,21 @@ def test_p2_axis_not_an_integer_refused():
             np.concatenate([a, b], axis=ax)
     with pytest.raises(ec.UnsupportedOperationError):    # axis=None of concatenate: refused as in 0.3.3
         np.concatenate([a, b], axis=None)
+
+
+def test_p2_boolean_axes_as_in_numpy():
+    """Review C3: NumPy takes a Python bool as the axis of np.stack, and refuses a NumPy boolean there."""
+    a, b = _pair()
+    for ax in (True, False):
+        np.stack([a.values, b.values], axis=ax)
+        assert np.array_equal(np.stack([a, b], axis=ax).values, np.stack([a.values, b.values], axis=ax))
+    for ax in (np.True_, np.False_, np.array(True), np.array(False)):
+        with pytest.raises(TypeError):
+            np.stack([a.values, b.values], axis=ax)
+        with pytest.raises(ec.InputError, match="must be an integer"):
+            np.stack([a, b], axis=ax)
+        with pytest.raises(ec.InputError, match="must be an integer"):
+            np.concatenate([a, b], axis=ax)
 
 
 def test_p2_shapes_that_do_not_combine():

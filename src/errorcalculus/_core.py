@@ -17,6 +17,7 @@ is an element ĝ_s of L²(P̂) and these elements are orthonormal, so that q♯ 
 
 from __future__ import annotations
 
+import decimal
 import math
 import numbers
 import warnings
@@ -700,21 +701,6 @@ def _num(m: Model, o) -> float:
 _P53 = 2.0 ** 53
 
 
-def _integer_of(e):
-    """The integer of an exponent ``e`` (a Python or NumPy integer, a rational number of denominator 1 such as
-    ``Fraction(2**64 + 1)``, a 0-d array of one of them), read before any conversion; None otherwise. A boolean is not
-    an integer exponent here (it stays accepted as before)."""
-    if isinstance(e, np.ndarray) and e.ndim == 0:
-        e = e[()]
-    if isinstance(e, (bool, np.bool_)):
-        return None
-    if isinstance(e, (int, np.integer)):
-        return int(e)
-    if isinstance(e, numbers.Rational) and not isinstance(e, Quantity) and e.denominator == 1:
-        return int(e.numerator)
-    return None
-
-
 def _inexact_exponent_refusal(k: int) -> UnsupportedOperationError:
     return UnsupportedOperationError(
         f"an integer exponent of {k.bit_length()} bits that the floats do not represent exactly (float(k) != k, as for "
@@ -722,38 +708,120 @@ def _inexact_exponent_refusal(k: int) -> UnsupportedOperationError:
         "give +1)")
 
 
-def _check_exponent_integer(e) -> None:
-    k = _integer_of(e)
-    if k is None:
-        return
+def _float_is_integer(e) -> bool:
+    """The float of a number that is not an integer is an integer (|e| ≥ 2^52, or a tiny e read as 0.0)."""
     try:
-        f = float(k)
-    except OverflowError:
-        raise UnsupportedOperationError(_beyond_floats(k)) from None
-    if not _isfinite(f) or int(f) != k:
-        raise _inexact_exponent_refusal(k)
+        f = float(e)
+    except (OverflowError, TypeError, ValueError):     # refused, or not a number, by the conversion that follows
+        return False
+    return _isfinite(f) and f == math.floor(f)
 
 
-def _check_integer_exponents(o) -> None:
-    """UnsupportedOperationError for an integer exponent that the floats do not hold exactly, or beyond their range: a
-    number, or an element of a list, a tuple or an array (integer arrays: only the elements of modulus ≥ 2^53 are read
-    one by one). Read before any conversion of the exponent; floats and booleans pass."""
-    if isinstance(o, np.ndarray) and o.ndim > 0:
-        if o.dtype.kind in "iu":
-            if o.size:
-                far = np.abs(o.astype(float)) >= _P53       # int64 / uint64: no overflow
-                if np.any(far):
-                    for k in o[far].tolist():
-                        _check_exponent_integer(k)
-        elif o.dtype.kind == "O":
-            for e in o.reshape(-1).tolist():
-                _check_integer_exponents(e)
-        return
+def _read_exponent(e) -> bool:
+    """One exponent as given, read before its conversion to a float (not in the certified mode, which reads it
+    exactly). A number whose value is an integer and that is not a binary float already (``int``, a NumPy integer, a
+    rational number of denominator 1 such as ``Fraction(2**64 + 1)``, an integral ``Decimal``, a float of extended
+    precision; a 0-d array of one of them) is refused by UnsupportedOperationError if its float overflows, is not
+    finite or differs from it: read as a float, it would lose its parity. Returns True for a number that is not an
+    integer but whose float is one (``Fraction(2**53 + 1, 2)``): its power is refused where the base is negative. A
+    float, a NumPy float of 64 bits at most and a boolean pass (False)."""
+    if type(e) is float:
+        return False
+    if type(e) is int and -9007199254740992 <= e <= 9007199254740992:
+        return False
+    if isinstance(e, np.ndarray) and e.ndim == 0:
+        e = e[()]
+    if isinstance(e, (bool, np.bool_, float, Quantity)) or (isinstance(e, np.floating) and e.dtype.itemsize <= 8):
+        return False
+    k = None
+    if isinstance(e, (int, np.integer)):
+        k = int(e)
+    elif isinstance(e, numbers.Rational):
+        if e.denominator != 1:
+            return _float_is_integer(e)
+        k = int(e.numerator)
+    if k is not None:
+        try:
+            f = float(k)
+        except OverflowError:
+            raise UnsupportedOperationError(_beyond_floats(k)) from None
+        if not _isfinite(f) or int(f) != k:
+            raise _inexact_exponent_refusal(k)
+        return False
+    if isinstance(e, decimal.Decimal):
+        if not e.is_finite():                             # NaN, infinity: refused as in 0.3.3
+            return False
+        if e != e.to_integral_value():
+            return _float_is_integer(e)
+        f = float(e)                                      # an integral Decimal: compared exactly with its float
+        if not _isfinite(f):
+            raise UnsupportedOperationError(_beyond_floats(e))
+        if decimal.Decimal(f) != e:
+            raise _inexact_exponent_refusal(int(e))
+        return False
+    if isinstance(e, np.floating):                        # extended precision
+        if not np.isfinite(e):
+            return False
+        if e != np.floor(e):
+            return _float_is_integer(e)
+        with np.errstate(all="ignore"):
+            f = float(e)
+        if not _isfinite(f):
+            raise UnsupportedOperationError(_beyond_floats(e))
+        if type(e)(f) != e:
+            raise _inexact_exponent_refusal(int(e))
+        return False
+    return False
+
+
+def _check_integer_exponents(o) -> bool:
+    """The exponents of a power as given (a number, or the elements of a list, a tuple or an array, ``np.matrix`` and
+    other subclasses read as arrays), each read by ``_read_exponent`` before any conversion: integer arrays read one by
+    one only their elements of modulus ≥ 2^53. True if an element is not an integer but its float is one."""
+    if isinstance(o, np.ndarray):
+        o = np.asarray(o)                                 # a subclass of ndarray (np.matrix): its elements, flat
+        if o.ndim > 0:
+            kind = o.dtype.kind
+            if kind in "iu":
+                if o.size:
+                    far = np.abs(o.astype(float)) >= _P53       # int64 / uint64: no overflow
+                    if np.any(far):
+                        for k in o[far].tolist():
+                            _read_exponent(k)
+                return False
+            if kind == "O" or (kind == "f" and o.dtype.itemsize > 8):
+                marked = False
+                for e in (o.reshape(-1).tolist() if kind == "O" else o.reshape(-1)):
+                    marked = _check_integer_exponents(e) or marked
+                return marked
+            return False
     if isinstance(o, (list, tuple)):
+        marked = False
         for e in o:
-            _check_integer_exponents(e)
-        return
-    _check_exponent_integer(o)
+            marked = _check_integer_exponents(e) or marked
+        return marked
+    return _read_exponent(o)
+
+
+def _not_integer_mask(o, shape) -> np.ndarray:
+    """Where the exponent ``o`` as given is not an integer but its float is one (``_read_exponent``), broadcast to
+    ``shape`` (the shape of the exponents as floats); every element if the two readings do not align."""
+    obj = np.asarray(np.asarray(o) if isinstance(o, np.ndarray) else o, dtype=object)
+    flat = [_check_integer_exponents(e) for e in obj.reshape(-1).tolist()]
+    mask = np.array(flat, dtype=bool).reshape(obj.shape)
+    if mask.shape != tuple(shape):
+        try:
+            return np.broadcast_to(mask, shape)
+        except ValueError:
+            return np.ones(shape, dtype=bool)
+    return mask
+
+
+def _far_negative_refusal(xv: float, pv: float) -> UnsupportedOperationError:
+    return UnsupportedOperationError(
+        f"x ** p with x < 0 and an integer exponent outside [2 - 2**53, 2**53] is refused ({xv!r} ** {pv!r}): "
+        "p - 1 and p - 2 are not all floats there, and rounded to the other parity they would give the derivatives "
+        "x ** (p - 1) and x ** (p - 2) the wrong sign")
 
 
 def _refuse_far_negative_power(x, p) -> None:
@@ -765,10 +833,7 @@ def _refuse_far_negative_power(x, p) -> None:
         i = int(np.flatnonzero(np.ravel(bad))[0])
         xv = float(np.ravel(np.broadcast_to(x, np.shape(bad)))[i])
         pv = float(np.ravel(np.broadcast_to(p, np.shape(bad)))[i])
-        raise UnsupportedOperationError(
-            f"x ** p with x < 0 and an integer exponent outside [2 - 2**53, 2**53] is refused ({xv!r} ** {pv!r}): "
-            "p - 1 and p - 2 are not all floats there, and rounded to the other parity they would give the derivatives "
-            "x ** (p - 1) and x ** (p - 2) the wrong sign")
+        raise _far_negative_refusal(xv, pv)
 
 
 def _new(m: Model, v, s: dict, a, z: frozenset, beta, kappa, exact: bool = False, d=None) -> Quantity:
@@ -1082,9 +1147,15 @@ def _cert_array(kind: str, name, a, b=None) -> Quantity:
     return _array._pow_array(a, b, m)._element(0)
 
 
-def _pow_number(x: Quantity, p: float) -> Quantity:
+def _pow_number(x: Quantity, p: float, not_integer=None) -> Quantity:
+    """x ** p. ``not_integer``: the exponent as given, when it is not an integer but its float p is one (a negative
+    base is then outside the domain, as for any exponent that is not an integer)."""
     if not _isfinite(p):
         raise DomainError("the exponent must be finite")
+    if not_integer is not None and x._v < 0.0:
+        e = not_integer[()] if isinstance(not_integer, np.ndarray) else not_integer
+        raise DomainError(f"{x._v!r} ** {p!r} is outside the domain of the power function: the exponent, a "
+                          f"{type(e).__name__}, is not an integer (only its float is one)")
     if p == 0.0:
         return _const(x._m, 1.0, x._z, exact=True)
     if p == 1.0:
@@ -1105,7 +1176,8 @@ def _pow_number(x: Quantity, p: float) -> Quantity:
             raise DomainError(f"0 ** {p!r} is not defined")
         raise NonDifferentiableError(f"x ** {p!r} is not differentiable at x = 0 (boundary of the domain [0, ∞)) and "
                                      "the argument carries an error there")
-    _refuse_far_negative_power(x._v, p)          # after the refusals of 0.3.3, before the computation
+    if x._v < 0.0 and (p > _P53 or p < 2.0 - _P53):    # after the refusals of 0.3.3, before the computation
+        raise _far_negative_refusal(float(x._v), float(p))   # (every float of modulus ≥ 2^52 is an integer)
     with np.errstate(all="ignore"):
         f, f1, f2 = _rules.pow_number(x._v, p)
     return _unary(x, f, f1, f2)
@@ -1377,9 +1449,9 @@ class Quantity:
                 d = _rules.pow_qq(self._v, o._v)
             return _binary(self, o, *d)
         if _is_number(o):
-            if not self._m._cert:
-                _check_integer_exponents(o)      # the integer itself, before its conversion to a float
-            return _pow_number(self, _num(self._m, o))
+            # the exponent itself, before its conversion to a float (the certified mode reads it exactly)
+            marked = not self._m._cert and _check_integer_exponents(o)
+            return _pow_number(self, _num(self._m, o), o if marked else None)
         if _is_arraylike(o):
             return self._delegate(np.power, self, o)
         return _not_ours(o)

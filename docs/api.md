@@ -42,14 +42,18 @@ ufuncs (`np.exp`, …, `np.arctan2`, `np.hypot`, and the arithmetic ufuncs) are 
 .. autofunction:: errorcalculus.hypot
 ```
 
-**Powers.** `x ** p`, `pow(x, p)` and `np.power(x, p)` follow the same rules. An integer exponent is read before it
-is converted to a float. An integer that the floats do not hold exactly (`2**53 + 1`, `Fraction(2**64 + 1)`,
-`np.uint64(2**64 - 1)`, or such an element of a list or an array) raises `UnsupportedOperationError`, whatever the
-base: its float would lose its parity. `2**60` and `2**53` are held exactly, and are accepted. Where x < 0 (−0.0 is
-not), an integer exponent outside [2 − 2^53, 2^53] raises `UnsupportedOperationError`: p − 1 and p − 2 are not all
-floats there, and the derivatives would take the wrong sign. The refusals of the domain (`0 ** p` with p < 0, …) come
-first. In a certified model, an exponent is read exactly, and one that is not held exactly raises `UncertifiedError`,
-as before.
+**Powers.** `x ** p`, `pow(x, p)` and `np.power(x, p)` follow the same rules. An exponent that is not a float
+already is read before it is converted to a float. An integer that the floats do not hold exactly (`2**53 + 1`,
+`Fraction(2**64 + 1)`, `np.uint64(2**64 - 1)`, `Decimal(2**53 + 1)`, or such an element of a list, an array or a
+matrix) raises `UnsupportedOperationError`, whatever the base: its float would lose its parity. This check comes
+before every other refusal (`0 ** -(2**53 + 1)` raises it). `2**60` and `2**53` are held exactly, and pass it. Then
+come the refusals of the domain (`0 ** p` with p < 0, …), of the points where x ** p is not differentiable, and of
+the non-finite exponents. Where x < 0, an exponent that is not an integer but whose float is one
+(`Fraction(2**53 + 1, 2)`) raises `DomainError`, as any exponent that is not an integer does. Last, where x < 0
+(−0.0 is not), an integer exponent outside [2 − 2^53, 2^53] raises
+`UnsupportedOperationError`: p − 1 and p − 2 are not all floats there, and the derivatives would take the wrong sign.
+In a certified model, an exponent is read exactly, and one that is not held exactly raises `UncertifiedError`, as
+before.
 
 **Numbers beyond the floats.** An operand that cannot be converted to a float (`10**400`) raises
 `UnsupportedOperationError`; a value, standard deviation, variance or bias given to a model raises `InputError`
@@ -57,8 +61,9 @@ as before.
 True. Operands whose shapes cannot be broadcast together raise `InputError`.
 
 **Stacking.** `np.stack` accepts an axis from −(n + 1) to n, and `np.concatenate` one from −n to n − 1, for arrays of
-dimension n. Another axis, or an axis that is not an integer, raises `InputError`; as in NumPy, a boolean axis is
-accepted by `np.stack` and refused by `np.concatenate`. Arrays whose shapes do not combine raise `InputError`.
+dimension n. Another axis, or an axis that is not an integer, raises `InputError`. As in NumPy, a Python `bool`
+axis is accepted by `np.stack`; a NumPy boolean (`np.True_`, a 0-d boolean array) is refused by `np.stack`, and every
+boolean by `np.concatenate`. Arrays whose shapes do not combine raise `InputError`.
 
 ## User functions
 
