@@ -146,13 +146,21 @@ def test_squares_below_the_floats_in_the_vectorised_path():
         assert a.real == pytest.approx(b.real, rel=1e-13) and a.imag == pytest.approx(b.imag, rel=1e-13)
 
 
-@pytest.mark.parametrize("c", [2 ** 70, Fraction(1, 3), 10 ** 400])
+@pytest.mark.parametrize("c", [10 ** 400])
 def test_numbers_refused_element_by_element_are_refused(c):
     m = ec.Model(order=2)
     Z = m.complex_input_array([1 + 1j, 2 - 1j], std=0.1, pseudo_variance=0)
     for f in (lambda: Z * c, lambda: Z + c, lambda: c - Z):
         with pytest.raises(ec.UnsupportedOperationError):
             f()
+
+
+@pytest.mark.parametrize("c", [2 ** 70, Fraction(1, 3)])
+def test_python_numbers_kept_as_objects_go_element_by_element_as_their_float(c):
+    m = ec.Model(order=2)
+    Z = m.complex_input_array([1 + 1j, 2 - 1j], std=0.1, pseudo_variance=0)
+    for f in (lambda x: x * c, lambda x: x + c, lambda x: c - x):
+        assert f(Z).values.tolist() == [complex(f(Z[i]).value) for i in range(2)]
 
 
 def test_independent_inputs_take_the_element_path():

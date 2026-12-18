@@ -1,6 +1,8 @@
 """Arrays of complex quantities at the points where the review found them unlike the real arrays: 0-d arrays,
 booleans, integers beyond the floats, == with a sequence that holds an unsupported element. The rule: a complex array
 behaves as the real array at the same entry point; the real twins are tested too, and stay as they were."""
+import decimal
+import fractions
 import math
 
 import numpy as np
@@ -456,3 +458,145 @@ def test_the_real_equality_with_such_a_sequence_is_unchanged():
         qa == [qa[0], float("nan")]
     with pytest.raises(ValueError):
         qa == np.array(["a", "b", "c"])                                  # a bare ValueError of NumPy, as before
+
+
+# --- 5. subclasses of ndarray in a sequence; real numbers of Python kept as objects by NumPy -------------------------
+def _fill(shape, first, other):
+    """A nested list of the given shape: ``first`` in its first position, ``other`` elsewhere."""
+    if not shape:
+        return first
+    out = [_fill(shape[1:], other, other) for _ in range(shape[0])]
+    out[0] = _fill(shape[1:], first, other)
+    return out
+
+
+def _same_result(r, s):
+    """The same result, bit for bit, element by element (complex or real arrays, boolean arrays)."""
+    if isinstance(r, np.ndarray):
+        return isinstance(s, np.ndarray) and r.dtype == s.dtype and r.shape == s.shape and r.tolist() == s.tolist()
+    if type(r) is not type(s) or r.shape != s.shape:
+        return False
+    eq = same_c if isinstance(r, ec.ComplexQuantityArray) else same
+    return all(eq(r[ix], s[ix]) for ix in np.ndindex(r.shape))
+
+
+def _ro(x):
+    x = np.array(x)
+    x.setflags(write=False)
+    return x
+
+
+SUBCLASSES = [
+    ("matrix bool 1x1", lambda: np.matrix([[False]])),
+    ("matrix bool 1x2", lambda: np.matrix([[False, True]])),
+    ("matrix float 1x2", lambda: np.matrix([[2.0, 3.0]])),
+    ("matrix complex 1x2", lambda: np.matrix([[2j, 3.0]])),
+    ("matrix int 2x1", lambda: np.matrix([[4], [5]])),
+    ("masked bool", lambda: np.ma.array([True, True], mask=[False, True])),
+    ("masked float", lambda: np.ma.array([1.0, 5.0], mask=[False, True])),
+    ("masked complex", lambda: np.ma.array([1j, 5.0], mask=[False, True])),
+    ("masked without mask", lambda: np.ma.array([1.0, 5.0])),
+    ("read-only", lambda: _ro([2.0, 3.0])),
+    ("view with a step", lambda: np.array([True, False, False, True])[::-2]),
+    ("big-endian", lambda: np.array([2j, 3.0], dtype=">c16")),
+]
+ENTRIES = [
+    ("array", lambda x, C: ec.array([C, x])),
+    ("operand with quantities", lambda x, C: ec.array([C, C]) * [C, x]),
+    ("operand of numbers", lambda x, C: ec.array([C]) * [x]),
+    ("reflected operand", lambda x, C: [C, x] * ec.array([C, C])),
+    ("abs2", lambda x, C: ec.abs2([C, x])),
+    ("angle", lambda x, C: ec.angle([C, x])),
+    ("==", lambda x, C: ec.array([C, C]) == [C, x]),
+    ("concatenate", lambda x, C: np.concatenate([ec.array([C]), [x]])),
+]
+
+
+_NO_MATRIX_WARNING = pytest.mark.filterwarnings("ignore:the matrix subclass:PendingDeprecationWarning")
+
+
+@_NO_MATRIX_WARNING
+@pytest.mark.parametrize("entry, fn", ENTRIES, ids=[e[0] for e in ENTRIES])
+@pytest.mark.parametrize("label, make", SUBCLASSES, ids=[s[0] for s in SUBCLASSES])
+def test_a_subclass_of_ndarray_in_a_sequence_is_read_as_its_data(label, make, entry, fn):
+    """A np.matrix, a masked array (the data under the mask), a read-only array, a view, a big-endian array: read as
+    np.asarray reads them, as the real ``array`` does (the booleans of a matrix gave wrong values, a matrix of floats
+    was refused, a masked element gave NonFiniteError)."""
+    S = _scope()
+    x = make()
+    C = _fill(np.shape(np.asarray(x)), S["F"], 1j)
+    try:
+        want = fn(np.asarray(x), C)
+    except ec.DomainError:                                               # angle(0): refused alike
+        with pytest.raises(ec.DomainError):
+            fn(x, C)
+        return
+    assert _same_result(fn(x, C), want)
+
+
+@_NO_MATRIX_WARNING
+def test_the_cases_of_the_review_and_their_real_twins():
+    S = _scope()
+    a, qa, ca, F = S["a"], S["qa"], S["ca"], S["F"]
+    MF, MFT = np.matrix([[False]]), np.matrix([[False, True]])
+    MT = np.ma.array([True, True], mask=[False, True])                   # the data True under the mask
+    # the real twins, unchanged
+    assert ec.array([[[a]], MF]).values.tolist() == [[[2.0]], [[0.0]]]
+    assert ec.array([[[a, 1.0]], MFT]).values.tolist() == [[[2.0, 1.0]], [[0.0, 1.0]]]
+    assert (qa * [MT]).values.tolist() == [[1.0, 2.0]]
+    assert ec.array([[a, 1.0], MT]).values.tolist() == [[2.0, 1.0], [1.0, 1.0]]
+    assert ec.array([[[a]], np.matrix([[2.0]])]).values.tolist() == [[[2.0]], [[2.0]]]
+    # the complex arrays: the same numbers
+    assert ec.array([[[F]], MF]).values.tolist() == [[[1 + 1j]], [[0j]]]
+    assert (ca[:1] * [[[1j]], MF]).values.tolist() == [[[-1 + 1j]], [[0j]]]
+    assert ec.abs2([[[F]], MF]).values.tolist() == [[[2.0]], [[0.0]]]
+    assert (ca * [MT]).values.tolist() == [[1 + 1j, 2 - 1j]]
+    assert ec.array([[F, 1j], MT]).values.tolist() == [[1 + 1j, 1j], [1 + 0j, 1 + 0j]]
+    assert ec.array([[[F, 1j]], MFT]).values.tolist() == [[[1 + 1j, 1j]], [[0j, 1 + 0j]]]
+    assert (ca[:1] == [[[F]], MF]).tolist() == [[[True]], [[False]]]
+    assert ec.array([[[F]], np.matrix([[2.0]])]).values.tolist() == [[[1 + 1j]], [[2 + 0j]]]
+
+
+@pytest.mark.filterwarnings("ignore:Warning. converting a masked element to nan:UserWarning")
+def test_a_masked_element_alone_in_a_sequence_is_refused_as_by_the_real_array():
+    """A 0-d masked array whose element is masked: the masked constant, not finite (refused, as the real ``array``
+    refuses it); unmasked, its data."""
+    S = _scope()
+    for x in (np.ma.array(True, mask=True), np.ma.array(4.0, mask=True)):
+        with pytest.raises(ec.NonFiniteError):
+            ec.array([S["a"], x])
+        with pytest.raises(ec.NonFiniteError):
+            ec.array([S["F"], x])
+    assert ec.array([S["F"], np.ma.array(4.0)]).values.tolist() == [1 + 1j, 4 + 0j]
+
+
+NUMBERS = [2 ** 64, 2 ** 70, -2 ** 63 - 1, fractions.Fraction(1, 3), fractions.Fraction(-7, 2)]
+
+
+@pytest.mark.parametrize("n", NUMBERS, ids=[repr(n) for n in NUMBERS])
+def test_a_python_real_number_kept_as_an_object_by_numpy_is_an_operand_as_its_float(n):
+    """An integer beyond int64 or a Fraction beside a complex array: its float, as in a sequence and as the scalar
+    calculus reads it (``(q0 * 1j) * 2**64`` was refused, where 0.3.3 computed it on the element)."""
+    S = _scope()
+    q0, ca = S["q0"], S["ca"]
+    Z0 = q0 * 1j
+    for op in (lambda x: x * n, lambda x: n * x, lambda x: x + n, lambda x: x - n, lambda x: n - x,
+               lambda x: x / n, lambda x: n / x):
+        r = op(Z0)
+        assert r.shape == () and same_c(r[()], op(Z0[()]))               # the element: the scalar computation
+        full = op(ca)
+        assert all(same_c(full[i], op(ca[i])) for i in range(2))
+    assert _same_result(ca * n, ca * [n, n])                             # as the list form
+    for real in (lambda: q0 * n, lambda: S["qa"] * n):                   # the real arrays keep their refusal
+        with pytest.raises(ec.UnsupportedOperationError):
+            real()
+
+
+def test_a_decimal_stays_refused_and_named():
+    S = _scope()
+    d = decimal.Decimal("0.1")
+    for fn in (lambda: S["ca"] * d, lambda: S["q0"] * 1j * d, lambda: d - S["Z"]):
+        with pytest.raises(ec.UnsupportedOperationError, match="of type Decimal"):
+            fn()
+    with pytest.raises(ec.UnsupportedOperationError, match="of type Decimal"):
+        S["ca"] * [d, 1]                                                 # the list form

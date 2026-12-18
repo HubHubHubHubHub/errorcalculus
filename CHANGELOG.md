@@ -70,7 +70,8 @@ signatures, and says so below.
   φ″ and the sharps (in floats where a bound of the error proves it, exactly otherwise): a term beyond the largest float
   that the other term compensates no longer refuses a finite bias, with or without `bias_breakdown`, and a difference
   Γ[U] − Γ[V] below the rounding of Γ[U], or a term Γ[U, V] far below the others, is kept.
-- **Arrays of complex quantities behave as the real arrays at the same entry point.** An operation on a 0-d array
+- **Arrays of complex quantities behave as the real arrays at the same entry point, `==` and `!=` excepted (each
+  element compared as by the scalar `==`, below).** An operation on a 0-d array
   (the operators, the NumPy functions, `abs`; `q0 * 1j` for a 0-d real array) gives a 0-d array, as for a real one;
   a reduction, an index that selects one element and `tolist` give the element; `==` gives a NumPy boolean; a 0-d
   complex ndarray operand keeps its shape (it gave the shape (1,)), so that `np.concatenate([ca, np.array(1j)])` now
@@ -79,7 +80,12 @@ signatures, and says so below.
   array included, `complex_input_array`, the operands), and refused where the real scalar constructors refuse them.
   An integer beyond the range of the floats is refused by name (`UnsupportedOperationError` as an operand, a sequence
   that holds quantities included; `InputError` in a constructor, whose message names the argument; a bare
-  `OverflowError` before), and is equal to nothing. `==` with a sequence compares element by element, each element
+  `OverflowError` before), and is equal to nothing. Another real number of Python that NumPy keeps as an object (an
+  integer beyond int64, a `Fraction`) is an operand of a complex array as its float, alone as in a sequence
+  (`ca * 2**64`, `ca * Fraction(1, 3)`: refused before by `UnsupportedOperationError`; the real arrays keep their
+  refusal); a `Decimal` stays refused, by a message that names its type. A NumPy array in a sequence is read as NumPy
+  reads it, without its subclass, as the real `array` does: a `np.matrix` (refused before, "nested too deeply") and
+  the data of a masked array under its mask (a masked element gave `NonFiniteError`). `==` with a sequence compares element by element, each element
   as the scalar `==` compares it: an unsupported element (`ca == [F, None]`; it raised `InputError`), a number that is not finite
   (`ca == [F, nan]`; it raised `NonFiniteError`) or a complex number beside a quantity of a certified model (it raised
   `UncertifiedError`) gives False there; a quantity of another model gives False there and no longer makes the whole

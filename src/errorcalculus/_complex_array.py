@@ -477,6 +477,12 @@ def _objects(o, complex_call: bool = True) -> np.ndarray:
         raise UnsupportedOperationError(f"unsupported operand of type {type(o).__name__}")
     _check_range(o)                                    # an integer beyond the floats: refused by name
     raw = np.asarray(o)
+    if raw.dtype == object and not isinstance(o, np.ndarray):
+        if not isinstance(o, numbers.Real):            # a Decimal, say: refused, as in a sequence
+            raise UnsupportedOperationError(f"unsupported operand of type {type(o).__name__} (numbers only)")
+        # a Python real number that NumPy keeps as an object (an integer beyond int64, a Fraction): a float, as in a
+        # sequence and as the scalar calculus reads it
+        raw = np.asarray(_to_float(o))
     if raw.dtype.kind not in "biufc":
         raise UnsupportedOperationError(f"unsupported operand of dtype {raw.dtype} (numbers only)")
     raw = raw.astype(np.complex128 if raw.dtype.kind == "c" else float)
@@ -1068,6 +1074,13 @@ def _walk(seq, depth: int = 0):
     if isinstance(seq, (QuantityArray, ComplexQuantityArray)):
         raise InputError("errorcalculus.array expects quantities and numbers, not arrays of quantities (use np.stack "
                          "or np.concatenate)")
+    if isinstance(seq, np.ndarray) and type(seq) is not np.ndarray:
+        # a subclass (np.matrix, a masked array...): read as NumPy reads it in a sequence, as the real ``array`` does,
+        # without its subclass (a row of a matrix is a matrix again) and with the data under a mask; a 0-d masked array
+        # whose element is masked stays the masked constant, not finite (refused, as there)
+        if seq.ndim == 0 and np.ma.is_masked(seq):
+            return (), [seq[()]]
+        seq = np.asarray(seq)
     if isinstance(seq, np.ndarray) and seq.dtype.kind == "b":
         # the booleans of a boolean array: Python booleans, the numbers 1 and 0, as the real ``array`` reads them (a
         # NumPy boolean alone in a sequence stays refused, as there)
