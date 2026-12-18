@@ -356,6 +356,8 @@ def _eval_points_raw(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method
             elif _is_bool_output(r):
                 # as the loop (_complex_point): a boolean is not promoted to a complex number
                 raise ComparisonError(f"{method}: func must return complex or real numbers, got booleans")
+            else:
+                r = _complex_values(r, method)
             try:
                 r = np.asarray(r, dtype=complex if cplx else float)
             except (TypeError, ValueError) as exc:
@@ -667,6 +669,21 @@ def _complex_point(r, method: str) -> complex:
     return complex(r[()] if isinstance(r, np.ndarray) else r)
 
 
+def _complex_values(r, method: str):
+    """The output of a vectorised call under the flag, read by the rule of the loop: an array of dtype object is read
+    element by element (_complex_point: a bool, a Decimal, a str... refused, as at a single point); an array of any
+    other dtype than numbers (iufc) is refused; anything else is returned as is, for the conversion that follows."""
+    try:
+        a = np.asarray(r)
+    except (TypeError, ValueError):
+        return r  # not an array of numbers: refused by the conversion that follows
+    if a.dtype == object:
+        return np.array([_complex_point(e, method) for e in a.ravel()], dtype=complex).reshape(a.shape)
+    if a.dtype.kind not in "iufc":
+        raise ComparisonError(f"{method}: func must return complex or real numbers, got an array of dtype {a.dtype}")
+    return r
+
+
 def _complex_parts(F, method: str, model: Model | None):
     """(U, V) of an analytic output: two quantities or numbers (a real output promoted, V = 0), the model of each
     part checked (a quantity captured from outside the arguments belongs to another model)."""
@@ -713,16 +730,33 @@ def _cpart_bias(q) -> float:
     return q._a if isinstance(q, Quantity) else 0.0
 
 
+def _local_gp(U, V, method: str):
+    """(G, P) read as ComplexQuantity.hermitian_gamma and pseudo_gamma: each part one sum of all the products of the
+    sharps of U and V, rounded once (_complex._form), never recombined from the rounded Γ[U], Γ[V], Γ[U, V] (a
+    difference Γ[U] − Γ[V] below the rounding of Γ[U] is kept). Numbers have an empty sharp."""
+    from ._complex import _form
+
+    u = U._s if isinstance(U, Quantity) else {}
+    v = V._s if isinstance(V, Quantity) else {}
+    try:
+        G = _form([(1, u, u), (1, v, v)])
+    except NonFiniteError as exc:
+        raise NonFiniteError(f"{method}: the hermitian variance is not finite (overflow); reduce the scale, or "
+                             "rescale the problem") from exc
+    return G, complex(_form([(1, u, u), (-1, v, v)]), _form([(2, u, v)]))
+
+
 _C_FIELDS = ("hermitian_variance", "pseudo_variance", "bias", "hermitian_gamma_estimate", "pseudo_gamma_estimate",
              "bias_estimate", "hermitian_variance_stderr", "pseudo_variance_stderr", "bias_stderr")
 
 
-def _cresult(method, s, value, C=None, B=None, *, local=False, se=None, gradient=None, n_eval=1,
+def _cresult(method, s, value, C=None, B=None, *, local=False, gp=None, se=None, gradient=None, n_eval=1,
              notes=()) -> ComplexMethodResult:
     """A ComplexMethodResult from the covariance C (2 × 2) and the bias B (complex) at scale s, divided by s for the
-    estimates; with ``local`` (calculus, gauss), from the local readings C = [[Γ[U], Γ[U, V]], [Γ[U, V], Γ[V]]] and
-    B = A[U] + iA[V] (gauge 1), which are the estimates themselves, multiplied by s for the fields at scale s (as
-    _result in the real path: no division of s·Γ by s, which would lose Γ to an underflow). Every number finite (an
+    estimates; with ``local`` (calculus, gauss), from the local readings C = [[Γ[U], Γ[U, V]], [Γ[U, V], Γ[V]]],
+    (G, P) and B = A[U] + iA[V] (gauge 1), which are the estimates themselves, multiplied by s for the fields at scale
+    s (as _result in the real path: no division of s·Γ by s, which would lose Γ to an underflow). ``gp`` = (G, P)
+    computed by the method (each rounded once), else G = C₁₁ + C₂₂ and P = C₁₁ − C₂₂ + 2iC₁₂. Every number finite (an
     overflow raises NonFiniteError, never an inf returned silently). ``se`` = (se of G, of Re P, of Im P, of Re B,
     of Im B) for Monte Carlo."""
     f = dict.fromkeys(_C_FIELDS)
@@ -730,8 +764,11 @@ def _cresult(method, s, value, C=None, B=None, *, local=False, se=None, gradient
         if C is not None:
             C = np.array(C, dtype=float)
             C[1, 0] = C[0, 1]
-            G = float(C[0, 0] + C[1, 1])
-            P = complex(float(C[0, 0] - C[1, 1]), float(2.0 * C[0, 1]))
+            if gp is not None:
+                G, P = float(gp[0]), complex(gp[1])
+            else:
+                G = float(C[0, 0] + C[1, 1])
+                P = complex(float(C[0, 0] - C[1, 1]), float(2.0 * C[0, 1]))
             if local:
                 C = s * C
                 f.update(hermitian_variance=s * G, pseudo_variance=complex(s * P.real, s * P.imag),
@@ -770,14 +807,17 @@ def _cresult(method, s, value, C=None, B=None, *, local=False, se=None, gradient
 def _c_calculus(func, inp: _Inputs, s: float) -> ComplexMethodResult:
     U, V = _complex_parts(func(*inp.args_from_quantities(inp.quantities)), "calculus", inp.model)
     B = None if inp.model._order == 1 else complex(_cpart_bias(U), _cpart_bias(V))
-    return _cresult("calculus", s, complex(_val(U), _val(V)), _local_cov(U, V), B, local=True, notes=inp.notes())
+    C = _local_cov(U, V)
+    return _cresult("calculus", s, complex(_val(U), _val(V)), C, B, local=True, gp=_local_gp(U, V, "calculus"),
+                    notes=inp.notes())
 
 
 def _c_gauss(func, inp: _Inputs, s: float) -> ComplexMethodResult:
     m1 = Model(order=1)
     qs = m1._from_factor(inp.x, inp.L, None)
     U, V = _complex_parts(func(*inp.args_from_quantities(qs)), "gauss", m1)
-    return _cresult("gauss", s, complex(_val(U), _val(V)), _local_cov(U, V), None, local=True,
+    C = _local_cov(U, V)
+    return _cresult("gauss", s, complex(_val(U), _val(V)), C, None, local=True, gp=_local_gp(U, V, "gauss"),
                     notes=("first-order calculus (Gauss): error covariances only",))
 
 
@@ -941,10 +981,23 @@ def _c_taylor2(func, inp: _Inputs, s: float) -> ComplexMethodResult:
         for i in range(2):
             for j in range(i, 2):
                 C[i, j] = C[j, i] = s * _fsum(us[i] * us[j]) + s * s * (0.5 * _fsum(Mks[i] * Mks[j]))
+        # G and Re P as the same Gram form on the coefficients of both parts (each fsum over the products of U and of
+        # V together), not C₁₁ ± C₂₂: a difference Γ[U] − Γ[V] below the rounding of C₁₁ is kept; Im P = 2 C₁₂ exactly
+        lin = [us[i] * us[i] for i in range(2)]
+        quad = [np.ravel(Mks[i] * Mks[i]) for i in range(2)]
+
+        def gram(sign):
+            try:
+                return (s * _fsum(np.concatenate([lin[0], sign * lin[1]]))
+                        + s * s * (0.5 * _fsum(np.concatenate([quad[0], sign * quad[1]]))))
+            except ValueError:  # inf − inf (an overflowed product): refused below as not finite
+                return math.nan
+
+        gp = (gram(1.0), complex(gram(-1.0), 2.0 * C[0, 1]))
     notes = list(inp.notes())
     notes.append("mean and covariance of the quadratic Taylor polynomial of (Re F, Im F) under normal inputs, as a "
                  "Gram matrix; not the s² term of the true covariance, which needs third derivatives (GUM 5.1.2)")
-    return _cresult("taylor2", s, value, C, complex(Bs[0], Bs[1]), n_eval=1 + p * (p + 1) // 2, notes=notes)
+    return _cresult("taylor2", s, value, C, complex(Bs[0], Bs[1]), gp=gp, n_eval=1 + p * (p + 1) // 2, notes=notes)
 
 
 # ======================================================================================================================

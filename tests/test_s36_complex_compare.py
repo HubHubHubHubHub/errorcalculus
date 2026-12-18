@@ -192,6 +192,8 @@ def test_a_promoted_real_output_has_the_estimates_of_the_real_path_bit_for_bit(f
     m = ec.Model(order=2)
     x = m.input(1.2, std=0.3, bias=0.05)
     y = m.input(0.8, std=0.2, bias=-0.03)
+    # monte_carlo is left out, and so is the variance at scale s of sigma_points (below): the two paths compute them
+    # in a different order (formulas equal in algebra, not in floating point), hence 1 to 3 ulp apart
     meths = ("calculus", "gauss", "taylor2", "sigma_points")
     c = ec.compare_methods(f, [x, y], methods=meths, scale=scale, complex_output=True).results
     r = ec.compare_methods(f, [x, y], methods=meths, scale=scale).results
@@ -275,3 +277,76 @@ def test_complex_results_compare_by_identity_and_the_annotation_names_them():
     b = witness(("calculus",)).results["calculus"]
     assert a != b and a == a and hash(a) == hash(a)
     assert "ComplexMethodResult" in ec.Comparison.results.fget.__annotations__["return"]
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Second review: G and P of the local methods read as the complex quantity; object arrays read element by element
+# ----------------------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("scale", [1.0, 0.3])
+def test_local_g_and_p_are_the_readings_of_the_complex_quantity_bit_for_bit(scale):
+    """Γ[U] = 1 + 1e-16 rounds to 1 = Γ[V]: P recombined from the rounded Γ[U], Γ[V] gave 0j, P = 1e-8²."""
+    m = ec.Model(order=2)
+    a, b, c = (m.input(0.0, std=1.0, bias=0.0, name=n) for n in "abc")
+    f = lambda a, b, c: (a + 1e-8 * c) + 1j * b  # noqa: E731
+    F = f(a, b, c)
+    assert F.pseudo_gamma == complex(1e-8 * 1e-8, 0.0)
+    r = ec.compare_methods(f, [a, b, c], methods=("calculus", "gauss", "taylor2"), scale=scale,
+                           complex_output=True).results
+    for k in ("calculus", "gauss"):
+        assert r[k].pseudo_gamma_estimate == F.pseudo_gamma
+        assert r[k].hermitian_gamma_estimate == F.hermitian_gamma
+        assert r[k].pseudo_variance == complex(scale * F.pseudo_gamma.real, scale * F.pseudo_gamma.imag)
+        assert r[k].hermitian_variance == scale * F.hermitian_gamma
+    # taylor2 (the Gram form of both parts at once; no second derivative here): the same difference is kept
+    assert r["taylor2"].pseudo_gamma_estimate.real == pytest.approx(1e-8 * 1e-8, rel=1e-15)
+
+
+def test_local_g_and_p_are_the_readings_of_the_complex_quantity_on_random_functions():
+    rng = np.random.default_rng(36)
+    for _ in range(60):
+        order = int(rng.integers(1, 3))
+        m = ec.Model(order=order)
+        xs = [m.input(float(rng.normal()), std=float(rng.uniform(0.1, 2.0)), bias=0.0 if order == 2 else None)
+              for _ in range(3)]
+        w = rng.normal(size=6)
+        f = lambda a, b, c: (w[0] * a + w[1] * b * c + w[2] * ec.exp(0.3 * c)  # noqa: E731
+                             + 1j * (w[3] * a * b + w[4] * ec.sin(c) + w[5] * a))
+        F = f(*xs)
+        s = float(rng.uniform(0.01, 2.0))
+        r = ec.compare_methods(f, xs, methods=("calculus", "gauss"), scale=s, complex_output=True).results
+        # gauss: first-order inputs with the same sharps, hence the same sharps of U and V and the same readings
+        for k in ("calculus", "gauss"):
+            assert r[k].pseudo_gamma_estimate == F.pseudo_gamma
+            assert r[k].hermitian_gamma_estimate == F.hermitian_gamma
+            assert r[k].hermitian_variance == s * F.hermitian_gamma
+
+
+@pytest.mark.parametrize("meth", ["sigma_points", "monte_carlo"])
+def test_object_arrays_are_read_element_by_element_when_vectorised(meth):
+    import decimal
+
+    m = ec.Model(order=2)
+    x = m.input(1.0, std=0.1, bias=0.0)
+
+    def obj(conv):
+        return lambda t: np.array([conv(v) for v in np.ravel(t)], dtype=object).reshape(np.shape(t))
+
+    def run(out, vectorized=True, **kw):
+        return ec.compare_methods(out, [x], methods=(meth,), n_samples=400, seed=1, vectorized=vectorized, **kw)
+
+    # the same values, refused with the same message: in an object array (vectorised), or one by one (loop)
+    refused = {"bool": lambda v: v > 1.0, "Decimal": lambda v: decimal.Decimal(repr(float(v))),
+               "str": lambda v: repr(float(v))}
+    for name, conv in refused.items():
+        for out, vectorized in ((obj(conv), True), (conv, False)):
+            with pytest.raises(ec.ComparisonError, match=f"got {name}$"):
+                run(out, vectorized, complex_output=True)
+    with pytest.raises(ec.ComparisonError, match="dtype"):
+        run(lambda t: np.array([repr(float(v)) for v in np.ravel(t)]).reshape(np.shape(t)), complex_output=True)
+    # numbers in an object array are read as numbers, the same values as the loop
+    ok = lambda v: complex(v * v, v)  # noqa: E731
+    r = [run(out, v, complex_output=True).results[meth] for out, v in ((obj(ok), True), (ok, False))]
+    assert r[0].value == r[1].value and r[0].hermitian_gamma_estimate == r[1].hermitian_gamma_estimate
+    assert r[0].pseudo_gamma_estimate == r[1].pseudo_gamma_estimate
+    # the real path keeps its own decision (an object array of Decimal is converted, as before)
+    assert isinstance(run(obj(refused["Decimal"])).results[meth], ec.MethodResult)

@@ -56,8 +56,9 @@ print(E.pseudo_gamma)     # (-3.3053159625261976-26.435787047461716j) = e^(2 + 4
 print(E.bias)             # (-6.870731539461263+3.5817773404364193j) = e^(1 + 2i) (2.25 + 1.75i)
 ```
 
-The logarithm and the square root have a cut on the negative real axis and a singular point at 0. At 0 the function
-is not differentiable, and the calculus refuses a quantity of nominal value 0 that carries an error:
+The logarithm and the square root have a cut on the negative real axis and a singular point at 0. At 0 the logarithm
+is not defined and the square root is not differentiable; the calculus refuses a quantity of nominal value 0 that
+carries an error:
 
 ```python
 Z0 = ec.complex_quantity(a, b)       # the nominal value 0, with an error
@@ -108,14 +109,17 @@ print(X.pseudo_cov()[0, 1])         # (-2+16j) = 2F P
 
 The covariances of F and F² follow from (F²)♯ = 2F F♯: Σ F♯ conj(2F F♯) = conj(2F) Σ|F♯|² and
 Σ F♯ (2F F♯) = 2F Σ(F♯)². Arithmetic and functions on an array are computed element by element by the same calculus,
-with broadcasting. When the elements share few sources, the holomorphic functions and `+`, `-`, `*` take a
-vectorised path: the values are those of the elements alone, bit for bit, and the sharps and biases agree with them up
-to roundings ({doc}`api`).
+with broadcasting. The holomorphic functions and `+`, `-`, `*` take a vectorised path when the supports of the
+elements have at most 256 sources together, or their sharps are dense, and, for a function, when no element lies on
+the real axis or at a pole of `tan` or `tanh`; otherwise they go element by element. On the vectorised path the values
+are those of the elements alone, bit for bit, and the sharps and biases agree with them up to roundings ({doc}`api`).
 
 ## 5. Comparing methods
 
-`compare_methods` accepts a function of real inputs that returns a complex number when `complex_output=True`; each
-method then returns the covariance of (U, V), G, P and the bias at the scale s ({doc}`comparison`, § Complex output).
+`compare_methods` accepts a function of real inputs that returns a complex number when `complex_output=True`.
+`sigma_points`, `monte_carlo` and `taylor2` then return the covariance of (U, V), G, P and the bias at the scale s;
+`calculus` returns the same (the bias at order 2 only), `gauss` the same without the bias, and `sensitivity` only the
+complex gradient ({doc}`comparison`, § Complex output).
 For F = t² + it at t = 0, with variance 4 and bias 1, at the scale s = 1/4:
 
 ```python

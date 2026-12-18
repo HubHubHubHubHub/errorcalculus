@@ -119,7 +119,7 @@ def test_every_printed_value_is_the_one_written(page_run):
         assert _close(complex(out), complex(lit)), (src, out, lit)
 
 
-# --- oracles, without the library ---------------------------------------------------------------------------------------
+# --- oracles, without the library -------------------------------------------------------------------------------------
 def _calculus(sp, F, xs, at, C, A):
     """Bouleau's calculus at a point, from the definitions, for a complex expression F of the real variables xs: the
     sharp ∂F, P = Σ ∂_kF ∂_lF C_kl, G = Σ ∂_kF conj(∂_lF) C_kl, the bias Σ ∂_kF A_k + ½ Σ ∂_klF C_kl; also the
@@ -280,7 +280,10 @@ def test_the_statements_of_the_text():
                   "The bias of Z² is 2z A[Z] + P[Z]", "Σ F♯ conj(2F F♯) = conj(2F) Σ|F♯|²",
                   "Σ F♯ (2F F♯) = 2F Σ(F♯)²", "the sigma points the squared half difference d² = 0.25",
                   "the exact variance 2.25 of t² for t normal of mean s·1 and variance s·4",
-                  "½ s² bᵀHb = ½ s²·2", "`complex_output=True`", "{doc}`comparison`"):
+                  "½ s² bᵀHb = ½ s²·2", "`complex_output=True`", "{doc}`comparison`",
+                  "At 0 the logarithm is not defined and the square root is not differentiable",
+                  "`gauss` the same without the bias, and `sensitivity` only the complex gradient",
+                  "no element lies on the real axis or at a pole of `tan` or `tanh`"):
         assert right in text, right
 
 
@@ -301,3 +304,30 @@ def test_the_names_used_by_the_page_are_those_of_the_library():
     assert hasattr(ec.Model, "complex_input")
     fields = set(ec.ComplexMethodResult.__dataclass_fields__)
     assert {"hermitian_variance", "pseudo_variance", "bias", "real_cov"} <= fields
+
+
+def test_what_each_method_returns_as_section_5_says():
+    """§ 5: covariance, G, P and bias for sigma_points, monte_carlo, taylor2 and calculus (the bias at order 2 only);
+    gauss without the bias; sensitivity only the gradient. § 2: log and sqrt refused at 0."""
+    f = lambda t: t * t + 1j * t  # noqa: E731
+    for order in (1, 2):
+        m = ec.Model(order=order)
+        x = m.input(0.5, variance=4.0, bias=1.0 if order == 2 else None)
+        r = ec.compare_methods(f, [x], methods=("calculus", "gauss", "sensitivity", "sigma_points", "monte_carlo",
+                                                "taylor2"), scale=0.25, n_samples=400, seed=1,
+                               complex_output=True).results
+        for k in ("sigma_points", "monte_carlo", "taylor2", "calculus", "gauss"):
+            assert r[k].real_cov is not None and r[k].hermitian_variance is not None, k
+            assert r[k].pseudo_variance is not None, k
+        for k in ("sigma_points", "monte_carlo", "taylor2"):
+            assert r[k].bias is not None, k
+        assert (r["calculus"].bias is None) == (order == 1)
+        assert r["gauss"].bias is None and r["gauss"].bias_estimate is None
+        s = r["sensitivity"]
+        assert s.gradient is not None
+        assert s.real_cov is None and s.hermitian_variance is None and s.pseudo_variance is None and s.bias is None
+    m = ec.Model(order=2)
+    a, b = m.input(0.0, std=1.0, bias=0.0), m.input(0.0, std=1.0, bias=0.0)
+    for fn in (ec.log, ec.sqrt):
+        with pytest.raises(ec.DomainError):
+            fn(ec.complex_quantity(a, b))
