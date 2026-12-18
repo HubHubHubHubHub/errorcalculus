@@ -372,7 +372,7 @@ class ComplexQuantityArray:
 
     def __abs__(self):
         """|F| element by element: a real :class:`QuantityArray` (the scalar hypot(U, V), with its rules at 0)."""
-        return _elementwise(abs, (self,), complex_result=False)
+        return _elementwise(abs, (self,), complex_result=False, keep0d=True)
 
     def __matmul__(self, o):
         return matmul(self, o)
@@ -471,6 +471,7 @@ def _objects(o) -> np.ndarray:
         return out
     if o is None or isinstance(o, (str, bytes)):
         raise UnsupportedOperationError(f"unsupported operand of type {type(o).__name__}")
+    _check_range(o)                                    # an integer beyond the floats: refused by name
     raw = np.asarray(o)
     if raw.dtype.kind not in "biufc":
         raise UnsupportedOperationError(f"unsupported operand of dtype {raw.dtype} (numbers only)")
@@ -480,13 +481,37 @@ def _objects(o) -> np.ndarray:
     return out
 
 
+_beyond_floats = _c._beyond_floats
+
+
+def _to_float(e, exc=UnsupportedOperationError) -> float:
+    """float(e) for a real number of the user; one beyond the range of the floats (an integer of more than 1024 bits,
+    say) raises ``exc``, a class of the library, with a message that names the cause (never a bare OverflowError)."""
+    try:
+        return float(e)
+    except OverflowError:
+        raise exc(_beyond_floats(e)) from None
+
+
+def _check_range(o, exc=UnsupportedOperationError, depth: int = 0) -> None:
+    """Raise ``exc`` for an integer (or another real number) beyond the range of the floats in a number or a sequence
+    of numbers (read without conversion); anything else is left to the caller."""
+    if isinstance(o, (bool, np.bool_)) or depth > 64:
+        return
+    if isinstance(o, numbers.Real) and not isinstance(o, (float, np.floating, Quantity)):
+        _to_float(o, exc)
+    elif isinstance(o, (list, tuple)) or (isinstance(o, np.ndarray) and o.dtype == object):
+        for e in (o.reshape(-1) if isinstance(o, np.ndarray) else o):
+            _check_range(e, exc, depth + 1)
+
+
 def _leaf_number(e):
     """A number of a sequence, as an operand of the scalar calculus: a complex number stays complex, a real one (a
-    boolean included, as NumPy reads it) is a float."""
+    boolean included, as NumPy reads it) is a float; one beyond the range of the floats is refused by name."""
     if isinstance(e, (complex, np.complexfloating)):
         return complex(e)
     if _is_number(e) or isinstance(e, (bool, np.bool_)):
-        return float(e)
+        return _to_float(e)
     if e is None or isinstance(e, (str, bytes)):
         raise UnsupportedOperationError(f"unsupported operand of type {type(e).__name__}")
     raise UnsupportedOperationError(f"unsupported element of type {type(e).__name__} (numbers only)")
@@ -526,10 +551,11 @@ def _quantities(o):
     return []
 
 
-def _assemble(res: np.ndarray, m, complex_result: bool):
+def _assemble(res: np.ndarray, m, complex_result: bool, keep0d: bool = False):
     """An array of scalar results (all complex quantities, or all quantities) as an array of the library; a 0-d
-    array gives its element."""
-    if res.ndim == 0:
+    array gives its element, unless ``keep0d`` (an operation on a 0-d array, which stays a 0-d array as in the real
+    arrays)."""
+    if res.ndim == 0 and not keep0d:
         return res[()]
     flat = res.reshape(-1)
     if flat.size == 0:
@@ -552,8 +578,9 @@ def _assemble(res: np.ndarray, m, complex_result: bool):
     return np.array(flat.tolist(), dtype=bool).reshape(res.shape)
 
 
-def _elementwise(fn, operands, complex_result=None):
-    """fn applied to the elements of the broadcast operands (each a scalar operand of the complex calculus)."""
+def _elementwise(fn, operands, complex_result=None, keep0d: bool = False):
+    """fn applied to the elements of the broadcast operands (each a scalar operand of the complex calculus); a 0-d
+    result is a 0-d array when ``keep0d`` (the operators and the NumPy functions), its element otherwise."""
     m = _model_of_all(operands)
     objs = [_objects(o) for o in operands]
     try:
@@ -574,7 +601,7 @@ def _elementwise(fn, operands, complex_result=None):
         complex_result = True                          # an empty result: complex unless the caller says it is real
     if m is None:  # pragma: no cover - a complex array always holds a quantity
         raise InputError("no quantity among the operands")
-    return _assemble(res, m, complex_result)
+    return _assemble(res, m, complex_result, keep0d)
 
 
 def elementwise_reading(fn, f, g=None):
@@ -617,7 +644,7 @@ def arith_array(op: str, a, b):
             return _c.arith(op, x, y)
         return real_op(x, y)                           # two real elements: the real engine (a real result)
 
-    return _elementwise(one, (a, b))
+    return _elementwise(one, (a, b), keep0d=True)
 
 
 _REAL_OPS = {"add": operator.add, "sub": operator.sub, "mul": operator.mul, "div": operator.truediv,
@@ -656,7 +683,7 @@ def apply_ufunc_array(ufunc, operands):
                 return r
         if ufunc in _UNARY_OK or ufunc.__name__ in _c._UFUNC_HOLOMORPHIC:
             return _elementwise(lambda q: _c.apply_ufunc_scalar(ufunc, (q,)), (_as_complex(x),),
-                                complex_result=ufunc is not np.absolute)
+                                complex_result=ufunc is not np.absolute, keep0d=True)
     raise UnsupportedOperationError(f"the NumPy function {ufunc.__name__} is not supported for complex quantities "
                                     "in this version")
 
@@ -672,14 +699,54 @@ def _as_complex(o):
     raise UnsupportedOperationError("expected an array of complex quantities")
 
 
-def _equal_array(a, b):
-    """== element by element (the propagated data of each part, without subtraction); False between two models and
-    for an unsupported operand; a shape that does not broadcast raises :class:`InputError`."""
+def _equal_leaf(e):
+    """An element of a sequence compared by ==: a quantity or a number as an operand of the scalar calculus; anything
+    else (None, a string, an integer beyond the floats...) as it is, which compares False."""
+    if isinstance(e, (Quantity, ComplexQuantity)):
+        return e
     try:
-        objs = [_objects(o) for o in (a, b)]
+        return _leaf_number(e)
+    except (UnsupportedOperationError, InputError):
+        return e
+
+
+def _equal_objects(o):
+    """An operand of == as an array of scalar operands. A sequence whose elements the calculus does not all take (an
+    unsupported element, quantities of another model) is compared element by element, each element as it is; a
+    ragged sequence raises :class:`InputError` (it has no shape)."""
+    try:
+        return _objects(o)
+    except (UnsupportedOperationError, ModelMismatchError, InputError):
+        if not (isinstance(o, (list, tuple)) or (isinstance(o, np.ndarray) and o.dtype == object)):
+            raise
+    shape, leaves = _walk(o)
+    out = np.empty(shape, dtype=object)
+    flat = out.reshape(-1)
+    for i, e in enumerate(leaves):                     # one by one: a list would call the refused conversions
+        flat[i] = _equal_leaf(e)
+    return out
+
+
+def _equal_scalar(x, y) -> bool:
+    """x == y for two elements, by the scalar calculus; False for an element that it does not take."""
+    try:
+        r = _c.equal(x, y)
+        if r is NotImplemented:
+            r = _c._operand(x) is not None and _c._operand(y) is not None and x == y
+    except UnsupportedOperationError:              # an integer beyond the floats, say: never equal to a float
+        return False
+    return bool(r)
+
+
+def _equal_array(a, b):
+    """== element by element (the propagated data of each part, without subtraction), each element compared as the
+    scalar calculus compares it: False between two models and for an unsupported operand or element; a 0-d result is
+    a NumPy boolean, as for the real arrays; a shape that does not broadcast raises :class:`InputError`."""
+    try:
+        objs = [_equal_objects(o) for o in (a, b)]
     except (UnsupportedOperationError, ModelMismatchError):
-        shape = np.broadcast_shapes(_shape(a), _shape(b))
-        return np.zeros(shape, dtype=bool)
+        out = np.zeros(np.broadcast_shapes(_shape(a), _shape(b)), dtype=bool)
+        return out[()] if out.ndim == 0 else out
     try:
         x, y = np.broadcast_arrays(*objs)
     except ValueError:
@@ -688,11 +755,8 @@ def _equal_array(a, b):
     out = np.zeros(x.shape, dtype=bool)
     of, xf, yf = out.reshape(-1), np.asarray(x).reshape(-1), np.asarray(y).reshape(-1)
     for i in range(of.size):
-        r = _c.equal(xf[i], yf[i])
-        if r is NotImplemented:
-            r = _c._operand(xf[i]) is not None and _c._operand(yf[i]) is not None and xf[i] == yf[i]
-        of[i] = bool(r)
-    return out
+        of[i] = _equal_scalar(xf[i], yf[i])
+    return out[()] if out.ndim == 0 else out
 
 
 def _shape(o):
@@ -874,12 +938,12 @@ def _pair_parts(o, m):
         return _as_qa_scalar(o, m), _as_qa(np.zeros(()), m)
     if _holds_quantity(o):
         return _pair_parts(array(o), m)
+    _check_range(o)                                    # an integer beyond the floats: refused by name
     raw = np.asarray(o)
     if raw.dtype.kind not in "biufc":
         raise UnsupportedOperationError(f"unsupported operand of dtype {raw.dtype} (numbers only)")
-    if raw.dtype.kind == "c":
-        return _as_qa(np.ascontiguousarray(raw.real, dtype=float), m), _as_qa(
-            np.ascontiguousarray(raw.imag, dtype=float), m)
+    if raw.dtype.kind == "c":                          # np.array, not ascontiguousarray: a 0-d part stays 0-d
+        return _as_qa(np.array(raw.real, dtype=float), m), _as_qa(np.array(raw.imag, dtype=float), m)
     return _as_qa(raw.astype(float), m), _as_qa(np.zeros(raw.shape), m)
 
 
@@ -1022,8 +1086,8 @@ def _complex_array(seq) -> ComplexQuantityArray:
             if not (math.isfinite(c.real) and math.isfinite(c.imag)):
                 raise NonFiniteError(f"a number is not finite ({c!r})")
             U[i], V[i] = c.real, c.imag
-        elif _is_number(e) and not isinstance(e, (bool, np.bool_)):
-            x = float(e)
+        elif _is_number(e):                            # the numbers of the real ``array``: True and False are 1 and 0
+            x = _to_float(e, InputError)
             if not math.isfinite(x):
                 raise NonFiniteError(f"a number is not finite ({x!r})")
             U[i], V[i] = x, 0.0
@@ -1063,6 +1127,8 @@ def complex_quantity_array(re, im) -> ComplexQuantityArray:
     if m._cert:
         raise UncertifiedError("certified mode: complex quantities are not supported in a certified model; declare "
                                "the model without certified=True")
+    for p in (re, im):
+        _check_range(p, InputError)                    # an integer beyond the floats: refused by name
     u, v = (_as_qa(p if not isinstance(p, (list, tuple)) or _holds_quantity(p) else np.asarray(p, dtype=float), m)
             for p in (re, im))
     try:
@@ -1078,7 +1144,8 @@ def complex_quantity_array(re, im) -> ComplexQuantityArray:
 
 def complex_input_array(m, values, *, std=None, variance=None, pseudo_variance, bias=None, name=None):
     """n independent complex inputs (one group of rank ≤ 2 per element, named ``name[i,j]``), the parameters broadcast
-    to the shape of ``values``; every element is checked before anything is registered (atomic)."""
+    to the shape of ``values``; every element is checked before anything is registered (atomic). Booleans are the
+    numbers 1 and 0, as for the real ``input_array``."""
     if m._cert:
         raise UncertifiedError("certified mode: the sharps of a complex input come from a floating-point factor of its "
                                "covariance and are not certified; declare the model without certified=True")
@@ -1157,10 +1224,14 @@ def complex_input_array(m, values, *, std=None, variance=None, pseudo_variance, 
 
 
 def _numbers(o, what: str, real: bool = False) -> np.ndarray:
-    """An array of finite numbers (complex allowed unless ``real``); quantities and booleans refused."""
+    """An array of finite numbers (complex allowed unless ``real``); quantities refused; booleans are 1 and 0, as for
+    the real ``input_array``; an integer beyond the floats is refused by name."""
     if isinstance(o, (Quantity, QuantityArray, ComplexQuantity, ComplexQuantityArray)) or _holds_quantity(o):
         raise InputError(f"{what} must be numbers, not quantities")
+    _check_range(o, InputError)
     a = np.asarray(o)
+    if a.dtype.kind == "b":
+        a = a.astype(float)
     if a.dtype.kind not in ("iuf" if real else "iufc"):
         if real and a.dtype.kind == "c":
             raise InputError(f"{what} must be real numbers")
@@ -1361,8 +1432,8 @@ def _fast_parts(o, m):
     if isinstance(o, np.ndarray) and o.dtype.kind in "iufc":
         if not np.all(np.isfinite(o)):
             raise _Fallback
-        if o.dtype.kind == "c":
-            return np.ascontiguousarray(o.real, dtype=float), np.ascontiguousarray(o.imag, dtype=float)
+        if o.dtype.kind == "c":                        # np.array, not ascontiguousarray: a 0-d part stays 0-d
+            return np.array(o.real, dtype=float), np.array(o.imag, dtype=float)
         return o.astype(float), None
     raise _Fallback
 

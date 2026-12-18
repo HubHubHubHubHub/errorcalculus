@@ -70,6 +70,15 @@ signatures, and says so below.
   φ″ and the sharps (in floats where a bound of the error proves it, exactly otherwise): a term beyond the largest float
   that the other term compensates no longer refuses a finite bias, with or without `bias_breakdown`, and a difference
   Γ[U] − Γ[V] below the rounding of Γ[U], or a term Γ[U, V] far below the others, is kept.
+- **Arrays of complex quantities behave as the real arrays at the same entry point.** An operation on a 0-d array
+  (the operators, the NumPy functions, `abs`; `q0 * 1j` for a 0-d real array) gives a 0-d array, as for a real one;
+  a reduction, an index that selects one element and `tolist` give the element; `==` gives a NumPy boolean; a 0-d
+  complex ndarray operand keeps its shape (it gave the shape (1,)). True and False are the numbers 1 and 0 wherever
+  the real arrays take them (`array`, `complex_input_array`, the operands), and refused where the real scalar
+  constructors refuse them. An integer beyond the range of the floats is refused by name
+  (`UnsupportedOperationError` as an operand, `InputError` in a constructor; a bare `OverflowError` before), and is
+  equal to nothing. `==` with a sequence that holds an unsupported element (`ca == [F, None]`) compares element by
+  element (it raised `InputError`).
 
 ### Changed
 

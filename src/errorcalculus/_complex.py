@@ -395,12 +395,24 @@ def _operand(o):
     if isinstance(o, Quantity):
         return o, None, o._m
     if _is_number(o):
-        return float(o), None, None
+        try:
+            return float(o), None, None
+        except OverflowError:                              # an integer beyond the floats: refused by name
+            raise UnsupportedOperationError(_beyond_floats(o)) from None
     if isinstance(o, (complex, np.complexfloating)) or (isinstance(o, np.ndarray) and o.ndim == 0
                                                        and o.dtype.kind == "c"):
         c = complex(o[()] if isinstance(o, np.ndarray) else o)
         return c.real, c.imag, None
     return None
+
+
+def _beyond_floats(e) -> str:
+    """The message for a number of the user that lies beyond the range of the floats."""
+    if isinstance(e, numbers.Integral):
+        return (f"an integer of {int(e).bit_length()} bits lies beyond the range of the floats (about 1.8e308): it "
+                "cannot be converted to a float")
+    return (f"a number of type {type(e).__name__} lies beyond the range of the floats (about 1.8e308): it cannot be "
+            "converted to a float")
 
 
 def _model(pa, pb) -> Model:
@@ -982,8 +994,12 @@ def _same_part(p, q) -> bool:
 
 def equal(a, b):
     """a == b, one of them complex: the propagated data (value, sharp, bias) of each part, compared case by case,
-    without subtraction; False between two models; a real operand has an exact zero imaginary part."""
-    pa, pb = _operand(a), _operand(b)
+    without subtraction; False between two models and for a number beyond the floats; a real operand has an exact
+    zero imaginary part."""
+    try:
+        pa, pb = _operand(a), _operand(b)
+    except UnsupportedOperationError:                      # an integer beyond the floats: equal to no float
+        return False
     if pa is None or pb is None:
         return NotImplemented
     if pa[2] is not None and pb[2] is not None and pa[2] is not pb[2]:
@@ -1124,8 +1140,11 @@ def _summary(F: ComplexQuantity, scale) -> ComplexErrorSummary:
 # Construction
 # ======================================================================================================================
 def _real_number(o, what: str) -> float:
-    """A real number (bool and complex refused), finite."""
-    return _finite_real(o, what)
+    """A real number (bool and complex refused), finite; one beyond the range of the floats is refused by name."""
+    try:
+        return _finite_real(o, what)
+    except OverflowError:
+        raise InputError(f"{what}: {_beyond_floats(o)}") from None
 
 
 def complex_quantity(re, im) -> ComplexQuantity:
@@ -1173,7 +1192,9 @@ def _complex_number(o, what: str) -> complex:
         raise InputError(f"{what} must be a real or complex number, got {type(o).__name__}")
     try:
         c = complex(o) if isinstance(o, (complex, np.complexfloating)) else complex(float(o), 0.0)
-    except (TypeError, ValueError, OverflowError) as exc:
+    except OverflowError:
+        raise InputError(f"{what}: {_beyond_floats(o)}") from None
+    except (TypeError, ValueError) as exc:
         raise InputError(f"{what} must be a real or complex number") from exc
     if not (_isfinite(c.real) and _isfinite(c.imag)):
         raise InputError(f"{what} must be finite, got {c!r}")
@@ -1193,6 +1214,9 @@ def _spread(std, variance):
     exceed the largest float (as Γ of a real input of the same std): it is kept scaled."""
     if (std is None) == (variance is None):
         raise InputError("give exactly one of std= and variance=")
+    for x, what in ((std, "std"), (variance, "variance")):
+        if isinstance(x, numbers.Real) and not isinstance(x, (bool, float)):
+            _real_number(x, what)                          # an integer beyond the floats: refused by name
     if std is not None:
         s = _std_arg(std, None)
         if s == 0.0:

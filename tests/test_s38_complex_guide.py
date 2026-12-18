@@ -32,7 +32,7 @@ def _blocks():
 def _run_page():
     """Runs the blocks of the page in one namespace, one top-level statement at a time. Returns the printed numbers, in
     the order of the page, as (source, value before printing, printed text, literal of the comment, whole comment),
-    and the refusals checked, as (source, comment, message of the exception)."""
+    the refusals checked, as (source, comment, message of the exception), and the namespace."""
     ns, printed, refused = {}, [], []
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -63,7 +63,7 @@ def _run_page():
                     exec(code, ns)
                 assert buf.getvalue().count("\n") == 1, ("one line per print", src)
                 printed.append((src, complex(value), buf.getvalue().strip(), _literal(comment), comment))
-    return printed, refused
+    return printed, refused, ns
 
 
 @pytest.fixture(scope="module")
@@ -104,7 +104,7 @@ def test_a_refusal_is_the_last_statement_of_its_block():
 
 
 def test_the_refusal_at_the_singular_point_gives_its_reason(page_run):
-    _, refused = page_run
+    _, refused, _ = page_run
     assert len(refused) == 1
     src, comment, message = refused[0]
     assert src.startswith("ec.log(Z0)") and comment == "DomainError: log at 0"
@@ -113,7 +113,7 @@ def test_the_refusal_at_the_singular_point_gives_its_reason(page_run):
 
 def test_every_printed_value_is_the_one_written(page_run):
     """The literal of the comment is the printed number, to twelve significant digits (relative to its modulus)."""
-    printed, _ = page_run
+    printed, _, _ = page_run
     for src, value, out, lit, _ in printed:
         assert complex(out) == value, (src, out, value)
         assert _close(complex(out), complex(lit)), (src, out, lit)
@@ -202,7 +202,7 @@ def _exact_values():
 
 def test_every_printed_value_is_the_exact_value(page_run):
     sp = pytest.importorskip("sympy")
-    printed, _ = page_run
+    printed, _, _ = page_run
     ex = _exact_values()
     assert len(printed) == len(ex)
     for (src, value, out, lit, _), v in zip(printed, ex):
@@ -250,7 +250,7 @@ def test_the_comments_are_the_approved_ones_and_their_equalities_hold(page_run):
              27: (" = 2.25 − 1 + 2i·0.5", [R(9, 4) - 1 + 2 * I * R(1, 2)]),
              28: (" = s(4 + i)", [s * (4 + I)]),
              29: (" = s(4 + i) + ½ s²·2", [s * (4 + I) + R(1, 2) * s ** 2 * 2])}
-    printed, _ = page_run
+    printed, _, _ = page_run
     assert sorted(tails) == list(range(len(printed))) and len(ex) == len(printed)
     for k, (tail, values) in tails.items():
         lit, comment = printed[k][3], printed[k][4]
@@ -331,3 +331,467 @@ def test_what_each_method_returns_as_section_5_says():
     for fn in (ec.log, ec.sqrt):
         with pytest.raises(ec.DomainError):
             fn(ec.complex_quantity(a, b))
+
+
+# --- the prose: every number and formula of the text, computed again ------------------------------------------------
+# Each statement of the prose that holds a number or a formula is an item: a pattern read in the page, whose groups
+# are the numbers as the page writes them, and a check that computes them again (SymPy or exact arithmetic for a value
+# of the theory, the library for an output of the library) and confronts them with the page. A formula is read whole:
+# the item holds its text, and the check the identity, computed. Every number of the prose lies in an item, and every
+# mutation of one of them is caught (the last tests).
+_WORDS = {"two": 2, "three": 3, "four": 4, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13}
+_NUMBER = re.compile(r"\d+(?:[./]\d+)?|½|\b(?:two|three|four|ten|eleven|twelve|thirteen)\b")
+
+
+def _prose(page: str) -> str:
+    """The prose of the page: the code blocks and the titles removed, the white space normalised."""
+    text = re.sub(r"```python\n.*?```", " ", page, flags=re.S)
+    text = "\n".join(line for line in text.splitlines() if not line.startswith("#"))
+    return " ".join(text.split())
+
+
+def _value(s: str, **names):
+    """A number or an expression as the page writes it (−, ·, ½, ², i, e^…), as an exact SymPy expression."""
+    import sympy as sp
+
+    t = s.strip().replace("−", "-").replace("·", "*").replace("½", "(1/2)").replace("²", "**2").replace("^", "**")
+    t = re.sub(r"(\d)\s*i\b", r"\1*I", t)
+    t = re.sub(r"\bi(?=[a-zA-Z])", "I*", t)            # "it": i·t
+    t = re.sub(r"\bi\b", "I", t)
+    return sp.sympify(t, locals={"I": sp.I, "e": sp.E, **names}, rational=True)
+
+
+def _same(x, y) -> bool:
+    """Two exact values (SymPy, or a float read exactly) are equal."""
+    import sympy as sp
+
+    return sp.simplify(sp.expand_complex(sp.nsimplify(x, rational=True) - sp.nsimplify(y, rational=True))) == 0
+
+
+@functools.lru_cache(maxsize=None)
+def _vectorised(k: int):
+    """(taken, values bit for bit): whether exp of an array whose elements have k sources together (one each, sparse)
+    takes the vectorised path, and whether its values are those of the elements alone, bit for bit."""
+    import math
+
+    import numpy as np
+
+    from errorcalculus import _complex_array as CA
+
+    calls = []
+    original = CA._wide_engine
+
+    def spy(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    m = ec.Model(order=2)
+    A = ec.complex_quantity(1.0 + m.input_array(np.zeros(k), std=1.0, bias=0.0), 1.0)
+    CA._wide_engine = spy
+    try:
+        E = ec.exp(A)
+    finally:
+        CA._wide_engine = original
+    alone = [ec.exp(A[i]).value for i in range(k)]
+    bits = all(v == w and math.copysign(1.0, v.real) == math.copysign(1.0, w.real)
+               and math.copysign(1.0, v.imag) == math.copysign(1.0, w.imag) for v, w in zip(E.values.tolist(), alone))
+    return bool(calls), bits
+
+
+@functools.lru_cache(maxsize=None)
+def _normal_square_variance(mu, var):
+    """Var(t²) for t normal of mean mu and variance var, from the moment generating function (SymPy)."""
+    import sympy as sp
+
+    m = _normal_moments(sp, sp.nsimplify(mu), sp.nsimplify(var), 4)
+    return sp.simplify(m[4] - m[2] ** 2)
+
+
+def _facts(ns):
+    """The values and identities that the items confront with the page, computed once: the library on the objects of
+    the page (its namespace), SymPy from the definitions."""
+    import cmath
+    import inspect
+
+    import numpy as np
+    import sympy as sp
+
+    from errorcalculus import _complex as C
+
+    I = sp.I
+    ex = _exact_values()
+    f = {}
+    F, a, b = ns["F"], ns["a"], ns["b"]
+    G, P, A = F.hermitian_gamma, F.pseudo_gamma, F.bias
+    f["rel"] = inspect.signature(_close).parameters["rel"].default
+    f["api titles"] = re.findall(r"^## (.+)$", (PAGE.parent / "api.md").read_text(encoding="utf-8"), re.M)
+    f["test file"] = "tests/" + Path(__file__).name
+    f["F = U + iV"] = F.value == complex(F.real.value, F.imag.value)
+    f["inputs"] = (a, b)
+    # the sharps, by SymPy (the derivatives of F) and by the library (its two parts)
+    xa, xb = sp.symbols("a b", real=True)
+    Fs = (1 + 2 * xa + xb) + I * (2 + xa - xb)
+    at = {xa: 0, xb: 0}
+    grad = {"a": sp.diff(Fs, xa).subs(at), "b": sp.diff(Fs, xb).subs(at)}
+    f["grad"] = grad
+    f["sharp"] = {k: complex(F.real.sharp.get(k, 0.0), F.imag.sharp.get(k, 0.0)) for k in ("a", "b")}
+    sh = list(f["sharp"].values())
+    f["two parts refused"] = all(_raises(lambda w=w: getattr(F, w), ec.UnsupportedOperationError)
+                                 for w in ("sharp", "gamma", "std")) and len((F.real.sharp, F.imag.sharp)) == 2
+    gU, gV, gUV = ec.gamma(F.real), ec.gamma(F.imag), ec.gamma(F.real, F.imag)
+    f["G = Γ[U] + Γ[V] = Σ|F♯|²"] = (_close(G, gU + gV) and _close(G, sum(abs(z) ** 2 for z in sh))
+                                      and _same(ex[1], sum(sp.Abs(g) ** 2 for g in grad.values())))
+    f["P = Γ[U] − Γ[V] + 2iΓ[U, V] = Σ(F♯)²"] = (_close(P, gU - gV + 2j * gUV) and _close(P, sum(z * z for z in sh))
+                                                 and _same(ex[2], sum(g * g for g in grad.values())))
+    vU, vV, c = sp.symbols("vU vV c", real=True)
+    f["P = 0"] = sp.simplify((vU - vV + 2 * I * c).subs({vV: vU, c: 0})) == 0
+    r1, r2, th = sp.symbols("r1 r2 theta", real=True)
+    zs = [r1 * sp.exp(I * th), r2 * sp.exp(I * th)]
+    Pl, Gl = sum(z * z for z in zs), sum(z * sp.conjugate(z) for z in zs)
+    f["|P| = G on a line"] = sp.simplify(sp.expand_complex(Pl * sp.conjugate(Pl) - Gl ** 2)) == 0
+    u1, u2, v1, v2 = sp.symbols("u1 u2 v1 v2", real=True)
+    Gs = u1 ** 2 + u2 ** 2 + v1 ** 2 + v2 ** 2
+    Ps = (u1 ** 2 + u2 ** 2) - (v1 ** 2 + v2 ** 2) + 2 * I * (u1 * v1 + u2 * v2)
+    f["|P| ≤ G"] = (sp.expand(sp.expand_complex(Gs ** 2 - Ps * sp.conjugate(Ps)) - 4 * (u1 * v2 - u2 * v1) ** 2) == 0
+                    and abs(P) <= G)
+    f["real_cov shape"] = F.real_cov().shape
+    # the holomorphic functions: G, P and A of φ(F) against φ′ and φ″ (SymPy) at the value of F
+    f["holomorphic"] = tuple(C.HOLOMORPHIC)
+    w = sp.Symbol("w")
+    z0 = sp.nsimplify(F.value)
+    become, bias = True, True
+    for name in C.HOLOMORPHIC:
+        phi = getattr(sp, name)(w)
+        d1 = complex(sp.N(sp.diff(phi, w).subs(w, z0), 40))
+        d2 = complex(sp.N(sp.diff(phi, w, 2).subs(w, z0), 40))
+        for R in (getattr(ec, name)(F), getattr(np, name)(F)):
+            become = (become and _close(R.hermitian_gamma, abs(d1) ** 2 * G) and _close(R.pseudo_gamma, d1 * d1 * P))
+            bias = bias and _close(R.bias, d1 * A + 0.5 * d2 * P)
+    f["|φ′|² G and φ′² P"] = become
+    f["A[φ(F)]"] = bias
+    m3 = ec.Model(order=2)
+    f["P = 0, no curvature term"] = all(
+        abs(ec.exp(m3.complex_input(1 + 2j, variance=v, pseudo_variance=0.0, bias=0.0)).bias)
+        <= 1e-15 * v * abs(cmath.exp(1 + 2j)) for v in (0.5, 2.0, 13.0))
+    f["φ′ = φ″ = e^F"] = sp.diff(sp.exp(w), w) == sp.exp(w) and sp.diff(sp.exp(w), w, 2) == sp.exp(w)
+    f["A"], f["P/2"] = ex[3], ex[2] / 2
+    f["A, P/2 by the library"] = _close(A, complex(sp.N(ex[3]))) and _close(P / 2, complex(sp.N(ex[2] / 2)))
+    # the cut and the singular point
+    m5 = ec.Model(order=2)
+    u, v = m5.input(0.0, std=1.0, bias=0.0), m5.input(0.0, std=1.0, bias=0.0)
+    cut = True
+    for fn in (ec.log, ec.sqrt):
+        cut = (cut and _raises(lambda fn=fn: fn(ec.complex_quantity(-1.0 + u, v)), ec.NonDifferentiableError)
+               and not _raises(lambda fn=fn: fn(ec.complex_quantity(1.0 + u, v)), Exception)
+               and not _raises(lambda fn=fn: fn(ec.complex_quantity(-1.0 + u, -0.0)), Exception)
+               and _raises(lambda fn=fn: fn(ec.complex_quantity(u, v)), ec.DomainError))
+    f["cut"] = cut
+    # complex inputs
+    m, Z, W = ns["m"], ns["Z"], ns["W"]
+    f["z parts"] = (any(q is Z.real for q in m.inputs) and any(q is Z.imag for q in m.inputs)
+                    and m.factor("z").shape[0] == 2 and "z" in m.groups)
+    f["names"] = m._names
+    orders = []
+    for o in (1, 2):
+        if not _raises(lambda o=o: ec.Model(order=o).complex_input(1.0, variance=1.0, pseudo_variance=0.0,
+                                                                     bias=0.5j), ec.FirstOrderError):
+            orders.append(o)
+    f["bias orders"] = orders
+    f["φ″ of w²"] = sp.diff(w ** 2, w, 2)
+    f["Z² bias"] = _close(W.bias, 2 * Z.value * Z.bias + Z.pseudo_gamma)
+    m6 = ec.Model(order=2)
+    nc = True
+    for v6 in (2.0, 13.0, 1e6):
+        K = m6.complex_input(1 + 2j, variance=v6, pseudo_variance=0.0, bias=0.5j)
+        # no term of the order of G: the bias is 2z·A, up to the roundings of terms of the order of G
+        nc = nc and abs((K * K).bias - 2 * (1 + 2j) * 0.5j) <= 4 * 2.0 ** -52 * v6
+    f["no curvature, whatever G"] = nc
+    # the arrays: the matrices from the sharps, with the readings on their diagonals
+    X = ns["X"]
+    N = X.size
+    S = np.array([[complex(X[i].real.sharp.get(s, 0.0), X[i].imag.sharp.get(s, 0.0)) for s in m.sources]
+                  for i in range(N)])
+    H, Q = X.hermitian_cov(), X.pseudo_cov()
+    f["N × N matrices"] = (H.shape == (N, N) == Q.shape and np.allclose(H, S @ S.conj().T, rtol=1e-12, atol=0)
+                           and np.allclose(Q, S @ S.T, rtol=1e-12, atol=0)
+                           and np.array_equal(np.diag(H), X.hermitian_gamma)
+                           and np.array_equal(np.diag(Q), X.pseudo_gamma))
+    F0 = Fs.subs(at)
+    g2 = [sp.diff(Fs ** 2, x).subs(at) for x in (xa, xb)]
+    g1 = list(grad.values())
+    f["(F²)♯ = 2F F♯"] = all(_same(p, 2 * F0 * q) for p, q in zip(g2, g1))
+    f["Σ F♯ conj(2F F♯)"] = _same(sum(q * sp.conjugate(2 * F0 * q) for q in g1),
+                                  sp.conjugate(2 * F0) * sum(sp.Abs(q) ** 2 for q in g1))
+    f["Σ F♯ (2F F♯)"] = _same(sum(q * (2 * F0 * q) for q in g1), 2 * F0 * sum(q * q for q in g1))
+    # § 5
+    x, cm = ns["x"], ns["c"]
+    r = cm.results
+    f["x"] = (x.value, x.std ** 2, x.bias)
+    f["scale"] = r["calculus"].scale
+    f["methods"] = tuple(r)
+    f["real_cov"] = {k: np.asarray(r[k].real_cov) for k in r}
+    f["Im P"] = {k: r[k].pseudo_variance.imag for k in r}
+    f["bias difference"] = r["taylor2"].bias - r["calculus"].bias
+    code = re.search(r"lambda t: (.+?), \[x\]", "".join(_blocks())).group(1)
+    f["func"] = _value(code.replace("1j", "I"), t=sp.Symbol("t", real=True))
+    return f
+
+
+def _raises(fn, exc) -> bool:
+    try:
+        fn()
+    except exc:
+        return True
+    return False
+
+
+def _t():
+    import sympy as sp
+
+    return sp.Symbol("t", real=True)
+
+
+def _re_part(f):
+    import sympy as sp
+
+    return sp.re(f["func"])
+
+
+def _im_part(f):
+    import sympy as sp
+
+    return sp.im(f["func"])
+
+
+def _sigma(f, s):
+    """(d_U, d_V) of the sigma points of § 5 (k = 1): t± = s·b ± √s·σ, d = (F(t+) − F(t−))/2 (SymPy)."""
+    import sympy as sp
+
+    x0, var, b = (sp.nsimplify(q) for q in f["x"])
+    t = _t()
+    tp, tm = x0 + s * b + sp.sqrt(s * var), x0 + s * b - sp.sqrt(s * var)
+    d = (f["func"].subs(t, tp) - f["func"].subs(t, tm)) / 2
+    return sp.re(d), sp.im(d)
+
+
+def _check_s5_point(g, f):
+    t = _t()
+    s = _value(g["s"])
+    return (_same(_value(g["f"], t=t), f["func"]) and _same(_value(g["t0"]), f["x"][0])
+            and _same(_value(g["var"]), f["x"][1]) and _same(_value(g["b"]), f["x"][2]) and _same(s, f["scale"]))
+
+
+def _check_s5_covariance(g, f):
+    import sympy as sp
+
+    s = sp.nsimplify(f["scale"])
+    dU, dV = _sigma(f, s)
+    x0, var, b = (sp.nsimplify(q) for q in f["x"])
+    mo = _normal_moments(sp, x0 + s * b, s * var, 3)
+    cov_taylor = mo[3] - mo[2] * mo[1]                   # cov(t², t), t normal
+    c0, c1, rc = _value(g["c0"]), _value(g["c1"]), f["real_cov"]
+    return (_WORDS.get(g["n"]) == len(f["methods"]) - 1 and _same(c0, rc["calculus"][0, 1])
+            and _same(c1, rc["sigma_points"][0, 1]) and _same(c1, rc["taylor2"][0, 1]) and _same(c1, dU * dV)
+            and _same(c1, cov_taylor) and all(_same(f["Im P"][k], 2 * rc[k][0, 1]) for k in f["methods"]))
+
+
+def _check_s5_bias(g, f):
+    import sympy as sp
+
+    t = _t()
+    s = sp.nsimplify(f["scale"])
+    H, b, bhb = _value(g["H"]), _value(g["b"]), _value(g["bhb"])
+    return (_same(H, sp.diff(sp.re(f["func"]), t, 2)) and _same(b, f["x"][2]) and _same(bhb, b * H * b)
+            and _same(sp.nsimplify(f["bias difference"].real), sp.Rational(1, 2) * s ** 2 * bhb)
+            and f["bias difference"].imag == 0.0)
+
+
+# (name, pattern in the prose, check(groups, facts)); a pattern without groups is a formula, read whole
+_ITEMS = [
+    ("F = U + iV", r"a complex number F = U \+ iV computed", lambda g, f: f["F = U + iV"]),
+    ("api section", r"\{doc\}`api` \(§ (?P<sec>[^)]+)\)", lambda g, f: g["sec"] in f["api titles"]),
+    ("twelve digits", r"to (?P<w>\w+) significant digits",
+     lambda g, f: _WORDS.get(g["w"]) is not None and f["rel"] == 10.0 ** -_WORDS[g["w"]]),
+    ("the test file", r"the test suite \(`(?P<p>[^`]+)`\)", lambda g, f: g["p"] == f["test file"]),
+    ("two unit sources", r"With (?P<n>\w+) (?P<kind>\w+) sources a and b, of biases (?P<ba>\S+) and (?P<bb>[^:\s]+):",
+     lambda g, f: (_WORDS.get(g["n"]) == len(f["inputs"]) and g["kind"] == "unit"
+                   and all(q.std == 1.0 for q in f["inputs"])
+                   and _same(_value(g["ba"]), f["inputs"][0].bias) and _same(_value(g["bb"]), f["inputs"][1].bias))),
+    ("the sharps", r"here (?P<sa>[^;(]+?) on a and (?P<sb>[^;(]+?) on b \(",
+     lambda g, f: all(_same(_value(g[k]), f["grad"][s]) and _same(_value(g[k]), f["sharp"][s])
+                      for k, s in (("sa", "a"), ("sb", "b")))),
+    ("its two parts", r"give its (?P<n>\w+) parts; `F\.sharp`, `F\.gamma` and `F\.std` are refused, as ambiguous",
+     lambda g, f: _WORDS.get(g["n"]) == 2 and f["two parts refused"]),
+    ("G", r"G = Γ\[U\] \+ Γ\[V\] = Σ\|F♯\|² is the mean squared modulus", lambda g, f: f["G = Γ[U] + Γ[V] = Σ|F♯|²"]),
+    ("P", r"P = Γ\[U\] − Γ\[V\] \+ 2iΓ\[U, V\] = Σ\(F♯\)² measures",
+     lambda g, f: f["P = Γ[U] − Γ[V] + 2iΓ[U, V] = Σ(F♯)²"]),
+    ("P = 0", r"P = 0 when U and V have equal variances and no correlation", lambda g, f: f["P = 0"]),
+    ("|P| = G", r"\|P\| = G when the error lies on a line of the plane", lambda g, f: f["|P| = G on a line"]),
+    ("|P| ≤ G", r"\(\|P\| ≤ G always\)", lambda g, f: f["|P| ≤ G"]),
+    ("2 × 2", r"give the (?P<n1>\d+) × (?P<n2>\d+) covariance of the errors of \(U, V\)",
+     lambda g, f: (int(g["n1"]), int(g["n2"])) == f["real_cov shape"]),
+    ("the holomorphic functions", r"For a holomorphic φ \((?P<names>(?:`\w+`, )+)and the corresponding NumPy ufuncs\)",
+     lambda g, f: tuple(re.findall(r"`(\w+)`", g["names"])) == f["holomorphic"]),
+    ("G and P of φ(F)", r"the sharp of φ\(F\) is φ′\(F\) times the sharp of F, so that G and P become \|φ′\|² G and "
+                        r"φ′² P\.", lambda g, f: f["|φ′|² G and φ′² P"]),
+    ("A of φ(F)", r"A\[φ\(F\)\] = φ′\(F\) A\[F\] \+ ½ φ″\(F\) P\[F\]\.", lambda g, f: f["A[φ(F)]"]),
+    ("P = 0, no curvature", r"G does not enter it, and an error with P = 0 gives no curvature term\.",
+     lambda g, f: f["P = 0, no curvature term"]),
+    ("φ′ = φ″ = e^F", r"Here φ′ = φ″ = e\^F,", lambda g, f: f["φ′ = φ″ = e^F"]),
+    ("A + P/2", r"A\[F\] \+ ½ P\[F\] = \((?P<A>[^)]+)\) \+ \((?P<hP>[^)]+)\) = (?P<S>[\d.]+ \+ [\d.]+i)\.",
+     lambda g, f: (_same(_value(g["A"]), f["A"]) and _same(_value(g["hP"]), f["P/2"])
+                   and _same(_value(g["S"]), f["A"] + f["P/2"]) and f["A, P/2 by the library"])),
+    ("the cut", r"The logarithm and the square root have a cut on the negative real axis and a singular point at 0\. "
+                r"At 0 the logarithm is not defined and the square root is not differentiable; the calculus refuses a "
+                r"quantity of nominal value 0 that carries an error", lambda g, f: f["cut"]),
+    ("p = 0", r"its pseudo-variance \(mandatory; (?P<p>[\d.]+) means equal variances of U and V without correlation\)",
+     lambda g, f: _equal_variances(_value(g["p"]))),
+    ("bias at order 2", r"and, at order (?P<o>\d+), its bias\.", lambda g, f: [int(g["o"])] == f["bias orders"]),
+    ("z.re and z.im", r"Its (?P<n>\w+) parts are the inputs `(?P<re>[\w.]+)` and `(?P<im>[\w.]+)` of one group of "
+                      r"sources", lambda g, f: (_WORDS.get(g["n"]) == 2 and g["re"] == "z.re" and g["im"] == "z.im"
+                                                and {g["re"], g["im"]} <= f["names"] and f["z parts"])),
+    ("Z²", r"The bias of Z² is 2z A\[Z\] \+ P\[Z\]: the curvature term ½ φ″ P is P itself, since φ″ = (?P<f2>\d+)\.",
+     lambda g, f: _same(_value(g["f2"]), f["φ″ of w²"]) and f["Z² bias"]),
+    ("no curvature", r"With a pseudo- ?variance (?P<p>[\d.]+), the same function has no curvature term, whatever the "
+                     r"hermitian variance", lambda g, f: _same(_value(g["p"]), 0) and f["no curvature, whatever G"]),
+    ("N × N", r"give the N × N matrices Γ\(F_i, F̄_j\) = Σ F_i♯ conj\(F_j♯\) and Γ\(F_i, F_j\) = Σ F_i♯ F_j♯ of the "
+              r"flattened array, with G and P on their diagonals", lambda g, f: f["N × N matrices"]),
+    ("(F²)♯", r"\(F²\)♯ = 2F F♯:", lambda g, f: f["(F²)♯ = 2F F♯"]),
+    ("Σ conj", r"Σ F♯ conj\(2F F♯\) = conj\(2F\) Σ\|F♯\|² and", lambda g, f: f["Σ F♯ conj(2F F♯)"]),
+    ("Σ", r"and Σ F♯ \(2F F♯\) = 2F Σ\(F♯\)²\.", lambda g, f: f["Σ F♯ (2F F♯)"]),
+    ("256 sources", r"elements have at most (?P<k>\d+) sources together, or their sharps are dense",
+     lambda g, f: _vectorised(int(g["k"]))[0] and not _vectorised(int(g["k"]) + 1)[0]),
+    ("bit for bit", r"On the vectorised path the values are those of the elements alone, bit for bit",
+     lambda g, f: _vectorised(256) == (True, True)),
+    ("bias at order 2 only", r"`calculus` returns the same \(the bias at order (?P<o>\d+) only\)",
+     lambda g, f: _calculus_bias_orders() == [int(g["o"])]),
+    ("the point of § 5", r"For F = (?P<f>[^,]+?) at t = (?P<t0>[\d.]+), with variance (?P<var>[\d.]+) and bias "
+                         r"(?P<b>[\d.]+), at the scale s = (?P<s>[\d./]+):", _check_s5_point),
+    ("three methods", r"The (?P<n>\w+) methods agree on the imaginary part t, which is linear\.",
+     lambda g, f: (_WORDS.get(g["n"]) == len(f["methods"])
+                   and len({float(f["real_cov"][k][1, 1]) for k in f["methods"]}) == 1
+                   and _im_part(f).diff(_t(), 2) == 0)),
+    ("derivative 0", r"its derivative is (?P<d>[\d.]+) at t = (?P<t0>[\d.]+)\)",
+     lambda g, f: (_same(_value(g["d"]), _re_part(f).diff(_t()).subs(_t(), _value(g["t0"])))
+                   and _same(_value(g["t0"]), f["x"][0]))),
+    ("calculus 0", r"the local calculus gives (?P<c>[\d.]+),", lambda g, f: _same(_value(g["c"]),
+                                                                                    f["real_cov"]["calculus"][0, 0])),
+    ("d² = 0.25", r"the squared half difference d² = (?P<d2>[\d.]+),",
+     lambda g, f: (_same(_value(g["d2"]), _sigma(f, _value(str(f["scale"])))[0] ** 2)
+                   and _same(_value(g["d2"]), f["real_cov"]["sigma_points"][0, 0]))),
+    ("2.25", r"the exact variance (?P<v>[\d.]+) of t² for t normal of mean s·(?P<mu>[\d.]+) and variance "
+             r"s·(?P<var>[\d.]+)\.",
+     lambda g, f: (_same(_value(g["mu"]), f["x"][2]) and _same(_value(g["var"]), f["x"][1])
+                   and _same(_value(g["v"]), _normal_square_variance(_value(g["mu"]) * _value(str(f["scale"])),
+                                                                     _value(g["var"]) * _value(str(f["scale"]))))
+                   and _same(_value(g["v"]), f["real_cov"]["taylor2"][0, 0]))),
+    ("covariance 0.5", r"The covariance of U and V is (?P<c0>[\d.]+) for the calculus and (?P<c1>[\d.]+) for the "
+                       r"(?P<n>\w+) other methods, hence the imaginary part of P\.", _check_s5_covariance),
+    ("½ s² bᵀHb", r"the term ½ s² bᵀHb = ½ s²·(?P<bhb>\d+) of the input bias b = (?P<b>\d+) \(H = (?P<H>\d+), the "
+                  r"second derivative of t²\)", _check_s5_bias),
+]
+
+
+def _equal_variances(p) -> bool:
+    """Whether a complex input of pseudo-variance p has equal variances of U and V and no correlation (the library)."""
+    m = ec.Model(order=2)
+    try:
+        C = m.complex_input(1 + 2j, variance=2.0, pseudo_variance=complex(p)).real_cov()
+    except ec.ErrorCalculusError:
+        return False
+    return C[0, 0] == C[1, 1] and C[0, 1] == 0.0
+
+
+@functools.lru_cache(maxsize=1)
+def _calculus_bias_orders():
+    """The orders at which compare_methods(…, complex_output=True) gives the bias of `calculus`."""
+    out = []
+    for o in (1, 2):
+        m = ec.Model(order=o)
+        x = m.input(0.5, variance=4.0, **({"bias": 1.0} if o == 2 else {}))
+        r = ec.compare_methods(lambda t: t * t + 1j * t, [x], methods=("calculus",), complex_output=True)
+        if r.results["calculus"].bias is not None:
+            out.append(o)
+    return out
+
+
+def _failures(prose: str, f) -> list:
+    """The items that the prose does not satisfy: the pattern not found, or a check that fails."""
+    out = []
+    for name, pattern, check in _ITEMS:
+        found = re.search(pattern, prose)
+        try:
+            ok = bool(found) and bool(check(found.groupdict(), f))
+        except Exception:  # noqa: BLE001 - a number that does not parse is a failure of the item
+            ok = False
+        if not ok:
+            out.append(name)
+    return out
+
+
+@pytest.fixture(scope="module")
+def facts(page_run):
+    pytest.importorskip("sympy")
+    return _facts(page_run[2])
+
+
+def test_every_number_and_formula_of_the_prose_is_computed_again(facts):
+    assert _failures(_prose(PAGE.read_text(encoding="utf-8")), facts) == []
+
+
+def test_every_number_of_the_prose_lies_in_a_checked_statement():
+    """The inventory is complete: every number of the prose (a digit, ½, a number written as a word; not in inline
+    code) lies in the match of an item."""
+    prose = _prose(PAGE.read_text(encoding="utf-8"))
+    code = [m.span() for m in re.finditer(r"`[^`]*`", prose)]
+    covered = [m.span() for _, pattern, _ in _ITEMS for m in [re.search(pattern, prose)] if m]
+    numbers = [m for m in _NUMBER.finditer(prose) if not any(a <= m.start() < b for a, b in code)]
+    assert len(numbers) >= 50
+    for m in numbers:
+        assert any(a <= m.start() and m.end() <= b for a, b in covered), (m.group(0), prose[m.start() - 40:m.end() + 40])
+
+
+def _mutated(token: str) -> str:
+    """Another number in place of a number of the page (the first digit changed, ½ to ⅓, a word to the next one)."""
+    if token == "½":
+        return "⅓"
+    if token in _WORDS:
+        words = list(_WORDS)
+        return words[(words.index(token) + 1) % len(words)]
+    k = next(i for i, ch in enumerate(token) if ch.isdigit())
+    return token[:k] + str((int(token[k]) + 1) % 10) + token[k + 1:]
+
+
+def test_every_mutation_of_a_number_of_the_prose_is_caught(facts):
+    """Each number of the prose, changed alone on a copy of the text, makes an item fail (the page is not touched)."""
+    prose = _prose(PAGE.read_text(encoding="utf-8"))
+    code = [m.span() for m in re.finditer(r"`[^`]*`", prose)]
+    caught = 0
+    for m in _NUMBER.finditer(prose):
+        if any(a <= m.start() < b for a, b in code):
+            continue
+        copy = prose[:m.start()] + _mutated(m.group(0)) + prose[m.end():]
+        assert _failures(copy, facts), ("a mutation not caught", m.group(0), prose[m.start() - 40:m.end() + 40])
+        caught += 1
+    assert caught >= 50
+
+
+@pytest.mark.parametrize("old, new", [
+    ("0.5 for the two other methods", "0.7 for the two other methods"),
+    ("here 2 + i on a and 1 − i on b", "here 2 − i on a and 1 − i on b"),
+    ("here 2 + i on a and 1 − i on b", "here 2 + i on a and 1 + i on b"),
+    ("Here φ′ = φ″ = e^F", "Here φ′ = φ″ = e^(2F)"),
+    ("(H = 2, the second", "(H = 1, the second"),
+    ("|φ′|² G and φ′² P", "|φ′| G and φ′² P"),
+    ("= conj(2F) Σ|F♯|²", "= 2F Σ|F♯|²"),
+    ("(|P| ≤ G always)", "(|P| ≥ G always)"),
+    ("A[F] + ½ φ″(F) P[F]", "A[F] + φ″(F) P[F]"),
+    ("the curvature term ½ φ″ P is P itself", "the curvature term ½ φ″ P is 2P itself"),
+    ("For a holomorphic φ (`exp`, `log`,", "For a holomorphic φ (`exp`, `log10`,"),
+])
+def test_the_cases_of_the_review_and_some_formulas_are_caught(facts, old, new):
+    """The examples of the review (0.5 → 0.7, the sharps, φ′ = φ″ = e^F, H = 2) and some formulas, mutated on a copy of
+    the text."""
+    prose = _prose(PAGE.read_text(encoding="utf-8"))
+    assert old in prose
+    assert _failures(prose.replace(old, new, 1), facts)
