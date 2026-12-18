@@ -2,6 +2,7 @@
 element-by-element path (the scalar calculus), values bit for bit, sharps, biases and their terms by source to the last
 bits, the same groups of an assumed zero bias, the same dependency; the calls it does not take."""
 import math
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -108,3 +109,53 @@ def test_overflow_goes_element_by_element():
     A = ec.array([ec.complex_quantity(u0 + c * e, math.pi / 8 + s * e), ec.complex_quantity(1 + e, 1 - e)])
     fast, slow = both(lambda: ec.exp(A))
     close_parts(fast, slow, rtol=4e-16)
+
+
+# --- review of the vectorised path ----------------------------------------------------------------------------------
+
+def _both(f):
+    CA.VECTORISED = True
+    try:
+        fast = f()
+    finally:
+        CA.VECTORISED = False
+    try:
+        slow = f()
+    finally:
+        CA.VECTORISED = True
+    return fast, slow
+
+
+@pytest.mark.parametrize("std", [1e-8, 1e-9])
+def test_a_cancelling_curvature_is_exact_in_the_vectorised_path(std):
+    m = ec.Model(order=2)
+    x = m.input(0.0, std=std, bias=0.0)
+    Z = m.complex_input_array([1 + 1j, 2 - 1j], std=0.1, pseudo_variance=0)
+    fast, slow = _both(lambda: np.exp(Z + x))
+    for a, b in zip(np.ravel(fast.bias), np.ravel(slow.bias)):
+        assert a.real == pytest.approx(b.real, rel=1e-13) and a.imag == pytest.approx(b.imag, rel=1e-13)
+
+
+def test_squares_below_the_floats_in_the_vectorised_path():
+    m = ec.Model(order=2)
+    e = m.input(0.0, std=1e-170)
+    Z = ec.array([ec.complex_quantity(300.0 + e, 1.0), ec.complex_quantity(300.0 + e, 2.0)])
+    fast, slow = _both(lambda: np.exp(Z))
+    assert np.all(np.ravel(slow.bias) != 0)
+    for a, b in zip(np.ravel(fast.bias), np.ravel(slow.bias)):
+        assert a.real == pytest.approx(b.real, rel=1e-13) and a.imag == pytest.approx(b.imag, rel=1e-13)
+
+
+@pytest.mark.parametrize("c", [2 ** 70, Fraction(1, 3), 10 ** 400])
+def test_numbers_refused_element_by_element_are_refused(c):
+    m = ec.Model(order=2)
+    Z = m.complex_input_array([1 + 1j, 2 - 1j], std=0.1, pseudo_variance=0)
+    for f in (lambda: Z * c, lambda: Z + c, lambda: c - Z):
+        with pytest.raises(ec.UnsupportedOperationError):
+            f()
+
+
+def test_independent_inputs_take_the_element_path():
+    m = ec.Model(order=2)
+    Z = m.complex_input_array(np.full(300, 1 + 1j), std=0.1, pseudo_variance=0)
+    assert CA._fast_function("exp", Z) is None and CA._fast_arith("mul", Z, Z) is None

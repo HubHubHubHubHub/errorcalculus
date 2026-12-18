@@ -33,7 +33,7 @@ from ._array import (
 from ._array import _dep_mask, _engine
 from ._array import array as _real_array
 from ._array import matmul as _real_matmul
-from ._core import Quantity, _EMPTY, _const, _is_number, _new, _symmetrise
+from ._core import Quantity, _EMPTY, _const, _is_number, _new, _scaled_half, _symmetrise
 from .errors import (
     DomainError,
     FirstOrderError,
@@ -1214,27 +1214,66 @@ def _wide_engine(x: QuantityArray, y: QuantityArray, f, fx, fy, fxx, fxy) -> Qua
     k = len(sup)
     Sx = np.broadcast_to(_expand(x._S, x._sup, sup), shape + (k,))
     Sy = np.broadcast_to(_expand(y._S, y._sup, sup), shape + (k,))
+    fxx = np.broadcast_to(fxx, shape)
+    fxy = np.broadcast_to(fxy, shape)
     with np.errstate(all="ignore"):
         dd = Sx * Sx - Sy * Sy
         cc = Sx * Sy
         d = np.sum(dd, axis=-1)
         c = np.sum(cc, axis=-1)
-        hc = np.where(d != 0.0, 0.5 * fxx * d, 0.0) + np.where(c != 0.0, fxy * c, 0.0)
-        A = q._A + hc
+        t1 = np.where(d != 0.0, 0.5 * fxx * d, 0.0)
+        t2 = np.where(c != 0.0, fxy * c, 0.0)
+        hc = t1 + t2
+        # the elements where these sums may lose bits (cancellation, or squares, products below the normal floats):
+        # the exact computation of the scalar (``_core._scaled_half``) for them
+        tol = 2.0 ** -44
+        e = (k + 2) * 2.0 ** -53
+        loose = ((e * np.sum(np.abs(dd), axis=-1) * np.abs(0.5 * fxx) + e * np.sum(np.abs(cc), axis=-1) * np.abs(fxy)
+                  + 2.0 ** -53 * (np.abs(t1) + np.abs(t2))) > tol * np.abs(hc))
+        small = np.any((np.abs(Sx) < 2.0 ** -480) & (Sx != 0.0), axis=-1) | np.any(
+            (np.abs(Sy) < 2.0 ** -480) & (Sy != 0.0), axis=-1)
+        small |= (np.abs(hc) < 2.0 ** -960) | (np.abs(t1) < 2.0 ** -960) | (np.abs(t2) < 2.0 ** -960)
+        live = np.any(Sx != 0.0, axis=-1) | np.any(Sy != 0.0, axis=-1)
+        redo = live & (loose | small) & ((fxx != 0.0) | (fxy != 0.0))
         K = None
         if m._bb:
             K = q._K + (np.where(dd != 0.0, 0.5 * fxx[..., None] * dd, 0.0)
                         + np.where(cc != 0.0, fxy[..., None] * cc, 0.0))
+    if np.any(redo):
+        hc = np.array(hc)
+        if K is not None:
+            K = np.array(K)
+        for i in zip(*np.nonzero(redo)):
+            sx = {j: float(Sx[i][j]) for j in np.nonzero(Sx[i])[0]}
+            sy = {j: float(Sy[i][j]) for j in np.nonzero(Sy[i])[0]}
+            hc[i] = _scaled_half(float(fxx[i]), float(fxy[i]), sx, sy)
+            if K is not None:
+                for j in set(sx) | set(sy):
+                    K[i + (j,)] = q._K[i + (j,)] + _scaled_half(float(fxx[i]), float(fxy[i]),
+                                                                {j: sx.get(j, 0.0)}, {j: sy.get(j, 0.0)})
+    with np.errstate(all="ignore"):
+        A = q._A + hc
     if not np.all(np.isfinite(A)) or (K is not None and not np.all(np.isfinite(K))):
         raise _Fallback
     return _remake(q, A=A, K=K)
+
+
+def _dense_enough(*parts) -> bool:
+    """The vectorised path pays every source of the support for every element: it is taken when the supports are
+    small (at most 256 sources) or the sharps dense (a quarter of non-zero coefficients at least)."""
+    k = sum(len(p._sup) for p in parts if isinstance(p, QuantityArray))
+    if k <= 256:
+        return True
+    nnz = sum(int(np.count_nonzero(p._S)) for p in parts if isinstance(p, QuantityArray))
+    size = max((p.size for p in parts if isinstance(p, QuantityArray)), default=0)
+    return nnz >= 0.25 * size * k
 
 
 def _fast_function(name: str, A: ComplexQuantityArray):
     """φ(A), φ holomorphic, when no element lies on the real axis (a non-zero imaginary part: off the cuts and the
     rule of the real axis) nor at a pole of tan or tanh, with φ, φ′, φ″ finite; None otherwise."""
     m = A._u._m
-    if m._pair is not None or m._cert or A.ndim == 0 or A.size == 0:
+    if m._pair is not None or m._cert or A.ndim == 0 or A.size == 0 or not _dense_enough(A._u, A._v):
         return None
     u, v = A._u._v.reshape(-1), A._v._v.reshape(-1)
     if not (np.all(np.isfinite(u)) and np.all(np.isfinite(v)) and np.all(v != 0.0)):
@@ -1285,7 +1324,9 @@ def _fast_parts(o, m):
         return np.array(c.real), np.array(c.imag)
     if isinstance(o, (bool, np.bool_)):
         raise _Fallback
-    if _is_number(o):
+    if isinstance(o, int) and not -2 ** 63 <= o < 2 ** 63:
+        raise _Fallback                                # an object array element by element (refused there)
+    if isinstance(o, (float, int, np.floating, np.integer)):
         x = float(o)
         if not math.isfinite(x):
             raise _Fallback
@@ -1349,6 +1390,8 @@ def _fast_arith(op: str, a, b):
             return None
         ar, ai = _fast_parts(a, m)
         br, bi = _fast_parts(b, m)
+        if not _dense_enough(ar, ai, br, bi):
+            return None
         shape = np.broadcast_shapes(np.shape(ar.values if isinstance(ar, QuantityArray) else ar),
                                     np.shape(br.values if isinstance(br, QuantityArray) else br))
         if not shape:

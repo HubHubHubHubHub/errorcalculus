@@ -107,11 +107,12 @@ powers, functions (`exp`, …, `abs`, `abs2`, `angle`, `conjugate`) and `==` are
 scalar calculus above, with broadcasting: every element of the result is the complex quantity that the same
 computation gives on the elements alone, with the same refusals (cuts, poles, singular points), which raise for the
 whole array. When every element is ordinary, the holomorphic functions (no element on the real axis, none at a pole
-of `tan` or `tanh`) and `+`, `-`, `*` with arrays, quantities and numbers are computed on the whole array, part by
-part, by the same rules: the values are those of the elements alone, bit for bit, the sharps, biases and terms of
-`bias_breakdown` agree with them up to the roundings (a sum over the sources in another order), the groups of an
-assumed zero bias and the dependencies are the same (0·x is the constant 0); any other call goes element by
-element. The numbers of a sequence keep their kind (a real one is not promoted to a complex number, as in the
+of `tan` or `tanh`) and `+`, `-`, `*` with arrays, quantities and finite floats or integers are computed on the whole
+array, part by part, by the same rules, when the sources are few (at most 256) or the sharps dense: the values are
+those of the elements alone, bit for bit, the sharps, biases and terms of `bias_breakdown` agree with them up to the
+roundings (a sum over the sources in another order; an element where that sum may lose bits, by cancellation or below
+the normal floats, takes the exact curvature term of the scalar calculus), the groups of an assumed zero bias and the
+dependencies are the same (0·x is the constant 0); any other call goes element by element. The numbers of a sequence keep their kind (a real one is not promoted to a complex number, as in the
 scalar calculus); two real elements give a real result, whose imaginary part is +0. `@` and `np.dot` (dimensions 1
 and 2, as the real arrays, without conjugation) are four real matrix products, with their covariance and bias terms
 (a zero value with the sign of the sum of the products in order). The readings are element by element, each that of
@@ -121,9 +122,9 @@ the element alone, bit for bit: `.values` (read-only complex128, assembled part 
 `covariance_matrix(np.concatenate([F.real.ravel(), F.imag.ravel()]))`. Refused by name: `gamma`, `std`, `sharp`,
 `cov()`, the order comparisons, `bool`, the conversions, `np.asarray`, `np.linalg` and `errorcalculus.linalg`, the
 arguments `out`, `where` and `dtype` of a ufunc, and the methods `reduce` and `accumulate`. The element-by-element
-computation costs one scalar computation per element (tens of microseconds); the vectorised path, a few
-microseconds per element for a function (its value and derivatives are computed element by element), much less for
-`+`, `-`, `*`.
+computation costs one scalar computation per element (tens of microseconds); the vectorised path, with a few shared
+sources, a few microseconds per element for a function (its value and derivatives are computed element by element),
+less for `+`, `-`, `*`.
 
 ```{eval-rst}
 .. autoclass:: errorcalculus.ComplexQuantity
