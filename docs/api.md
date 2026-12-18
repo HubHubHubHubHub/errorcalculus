@@ -122,16 +122,20 @@ the element alone, bit for bit: `.values` (read-only complex128, assembled part 
 `covariance_matrix(np.concatenate([F.real.ravel(), F.imag.ravel()]))`. A complex array behaves as the real array at
 the same entry point. *0-d arrays*: an operation on a 0-d array (the operators, the NumPy functions, `abs`, and an
 operation of a 0-d real array with something complex, `q0 * 1j`) gives a 0-d array, whose element is the scalar
-result; a reduction (`sum`, `mean`, `@`, `np.dot`), an index that selects one element (`A[()]`, `A[0]` of a 1-d
-array, `reshape(())`) and `tolist` give the element, a `ComplexQuantity`; `==` and `!=` give a NumPy boolean; `abs2`
+result; a reduction (`sum`, `mean`, and `@` or `np.dot` of two 1-d arrays), an index that selects one element (`A[()]`,
+`A[0]` of a 1-d array, `reshape(())`) and `tolist` give the element, a `ComplexQuantity`; `np.dot` with a 0-d operand
+is the product `*`, a 0-d array for two 0-d operands, as for the real arrays; `==` and `!=` give a NumPy boolean; `abs2`
 and `angle` give the element of a 0-d array, real or complex. *Numbers*: True and False are the numbers 1 and 0
 wherever the real arrays take them (the operands, `array`, `complex_quantity` with an array part,
 `complex_input_array`), and refused where the real constructors refuse them (`complex_input` and `complex_quantity` of
-two scalars, as `Model.input`; a NumPy boolean in `array`); an integer beyond the range of the floats is refused by
-name, `UnsupportedOperationError` as an operand and `InputError` in a constructor, and is equal to nothing. *Equality*:
-`==` with a sequence compares element by element, each element as the scalar `==` compares it, so that an element that
-the calculus does not take (`None`, a string) gives False (`ca == [F, None]`); a ragged sequence, or a shape that does
-not broadcast, raises `InputError`. Refused by name: `gamma`, `std`, `sharp`,
+two scalars, as `Model.input`; a NumPy boolean alone in `array`, the booleans of a boolean array being numbers there);
+an integer beyond the range of the floats is refused by name, `UnsupportedOperationError` as an operand (a sequence
+that holds quantities included) and `InputError` in a constructor (with the name of the argument; a list given to
+`exp` and the other elementary functions is converted by `array`), and is equal to nothing. *Equality*: `==` with a
+sequence compares element by element, each element as the scalar `==` compares it, so that an element that the
+calculus does not take (`None`, a string, a number that is not finite, a quantity of another model) gives False
+(`ca == [F, None]`, `ca == [F, nan]`); an array of strings gives False for every element; a ragged sequence, or a
+shape that does not broadcast, raises `InputError`. Refused by name: `gamma`, `std`, `sharp`,
 `cov()`, the order comparisons, `bool`, the conversions, `np.asarray`, `np.linalg` and `errorcalculus.linalg`, the
 arguments `out`, `where` and `dtype` of a ufunc, and the methods `reduce` and `accumulate`. The element-by-element
 computation costs one scalar computation per element (tens of microseconds); the vectorised path, with a few shared

@@ -73,12 +73,19 @@ signatures, and says so below.
 - **Arrays of complex quantities behave as the real arrays at the same entry point.** An operation on a 0-d array
   (the operators, the NumPy functions, `abs`; `q0 * 1j` for a 0-d real array) gives a 0-d array, as for a real one;
   a reduction, an index that selects one element and `tolist` give the element; `==` gives a NumPy boolean; a 0-d
-  complex ndarray operand keeps its shape (it gave the shape (1,)). True and False are the numbers 1 and 0 wherever
-  the real arrays take them (`array`, `complex_input_array`, the operands), and refused where the real scalar
-  constructors refuse them. An integer beyond the range of the floats is refused by name
-  (`UnsupportedOperationError` as an operand, `InputError` in a constructor; a bare `OverflowError` before), and is
-  equal to nothing. `==` with a sequence that holds an unsupported element (`ca == [F, None]`) compares element by
-  element (it raised `InputError`).
+  complex ndarray operand keeps its shape (it gave the shape (1,)), so that `np.concatenate([ca, np.array(1j)])` now
+  raises the `ValueError` of NumPy, as for a real array (a 0-d array beside a 1-d one; it was accepted with the shape
+  (3,)). True and False are the numbers 1 and 0 wherever the real arrays take them (`array`, the booleans of a boolean
+  array included, `complex_input_array`, the operands), and refused where the real scalar constructors refuse them.
+  An integer beyond the range of the floats is refused by name (`UnsupportedOperationError` as an operand, a sequence
+  that holds quantities included; `InputError` in a constructor, whose message names the argument; a bare
+  `OverflowError` before), and is equal to nothing. `==` with a sequence compares element by element, each element
+  as the scalar `==` compares it: an unsupported element (`ca == [F, None]`; it raised `InputError`), a number that is not finite
+  (`ca == [F, nan]`; it raised `NonFiniteError`) or a complex number beside a quantity of a certified model (it raised
+  `UncertifiedError`) gives False there; a quantity of another model gives False there and no longer makes the whole
+  comparison False (`ca == [F, x]` with `x` of another model gave `[False, False]`, a wrong value for the first
+  element; it gives `[True, False]`). `==` with an array of strings of a shape that does not broadcast raises
+  `InputError` (a bare `ValueError` before).
 
 ### Changed
 

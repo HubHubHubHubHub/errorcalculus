@@ -340,7 +340,9 @@ def test_what_each_method_returns_as_section_5_says():
 # the item holds its text, and the check the identity, computed. Every number of the prose lies in an item, and every
 # mutation of one of them is caught (the last tests).
 _WORDS = {"two": 2, "three": 3, "four": 4, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13}
-_NUMBER = re.compile(r"\d+(?:[./]\d+)?|½|\b(?:two|three|four|ten|eleven|twelve|thirteen)\b")
+_ORDINALS = {"first": 1, "second": 2, "third": 3}
+_POWERS = {"²": 2, "³": 3}
+_NUMBER = re.compile(r"\d+(?:[./]\d+)?|½|[²³]|\b(?:two|three|four|ten|eleven|twelve|thirteen|first|second|third)\b")
 
 
 def _prose(page: str) -> str:
@@ -354,7 +356,8 @@ def _value(s: str, **names):
     """A number or an expression as the page writes it (−, ·, ½, ², i, e^…), as an exact SymPy expression."""
     import sympy as sp
 
-    t = s.strip().replace("−", "-").replace("·", "*").replace("½", "(1/2)").replace("²", "**2").replace("^", "**")
+    t = (s.strip().replace("−", "-").replace("·", "*").replace("½", "(1/2)").replace("²", "**2").replace("³", "**3")
+         .replace("^", "**"))
     t = re.sub(r"(\d)\s*i\b", r"\1*I", t)
     t = re.sub(r"\bi(?=[a-zA-Z])", "I*", t)            # "it": i·t
     t = re.sub(r"\bi\b", "I", t)
@@ -491,6 +494,7 @@ def _facts(ns):
     f["z parts"] = (any(q is Z.real for q in m.inputs) and any(q is Z.imag for q in m.inputs)
                     and m.factor("z").shape[0] == 2 and "z" in m.groups)
     f["names"] = m._names
+    f["page order"] = m.order                           # the model of the page: ec.Model(order=2)
     orders = []
     for o in (1, 2):
         if not _raises(lambda o=o: ec.Model(order=o).complex_input(1.0, variance=1.0, pseudo_variance=0.0,
@@ -520,6 +524,7 @@ def _facts(ns):
     g2 = [sp.diff(Fs ** 2, x).subs(at) for x in (xa, xb)]
     g1 = list(grad.values())
     f["(F²)♯ = 2F F♯"] = all(_same(p, 2 * F0 * q) for p, q in zip(g2, g1))
+    f["powers of X[1]"] = [k for k in (1, 2, 3, 4) if X.values[1] == F.value ** k]    # the code of the page: F * F
     f["Σ F♯ conj(2F F♯)"] = _same(sum(q * sp.conjugate(2 * F0 * q) for q in g1),
                                   sp.conjugate(2 * F0) * sum(sp.Abs(q) ** 2 for q in g1))
     f["Σ F♯ (2F F♯)"] = _same(sum(q * (2 * F0 * q) for q in g1), 2 * F0 * sum(q * q for q in g1))
@@ -601,7 +606,9 @@ def _check_s5_bias(g, f):
     t = _t()
     s = sp.nsimplify(f["scale"])
     H, b, bhb = _value(g["H"]), _value(g["b"]), _value(g["bhb"])
-    return (_same(H, sp.diff(sp.re(f["func"]), t, 2)) and _same(b, f["x"][2]) and _same(bhb, b * H * b)
+    n = _ORDINALS[g["o"]]                                # H: the derivative of this order of the real part, t^k
+    return (n == 2 and _same(t ** _POWERS[g["k"]], sp.re(f["func"])) and _same(H, sp.diff(sp.re(f["func"]), t, n))
+            and _same(b, f["x"][2]) and _same(bhb, b * H * b)
             and _same(sp.nsimplify(f["bias difference"].real), sp.Rational(1, 2) * s ** 2 * bhb)
             and f["bias difference"].imag == 0.0)
 
@@ -656,7 +663,9 @@ _ITEMS = [
                      r"hermitian variance", lambda g, f: _same(_value(g["p"]), 0) and f["no curvature, whatever G"]),
     ("N × N", r"give the N × N matrices Γ\(F_i, F̄_j\) = Σ F_i♯ conj\(F_j♯\) and Γ\(F_i, F_j\) = Σ F_i♯ F_j♯ of the "
               r"flattened array, with G and P on their diagonals", lambda g, f: f["N × N matrices"]),
-    ("(F²)♯", r"\(F²\)♯ = 2F F♯:", lambda g, f: f["(F²)♯ = 2F F♯"]),
+    ("(F²)♯", r"The covariances of F and F(?P<k>[²³]) follow from \(F(?P<k2>[²³])\)♯ = 2F F♯:",
+     lambda g, f: (f["powers of X[1]"] == [_POWERS[g["k"]]] == [_POWERS[g["k2"]]] == [2]
+                   and f["(F²)♯ = 2F F♯"])),
     ("Σ conj", r"Σ F♯ conj\(2F F♯\) = conj\(2F\) Σ\|F♯\|² and", lambda g, f: f["Σ F♯ conj(2F F♯)"]),
     ("Σ", r"and Σ F♯ \(2F F♯\) = 2F Σ\(F♯\)²\.", lambda g, f: f["Σ F♯ (2F F♯)"]),
     ("256 sources", r"elements have at most (?P<k>\d+) sources together, or their sharps are dense",
@@ -688,7 +697,16 @@ _ITEMS = [
     ("covariance 0.5", r"The covariance of U and V is (?P<c0>[\d.]+) for the calculus and (?P<c1>[\d.]+) for the "
                        r"(?P<n>\w+) other methods, hence the imaginary part of P\.", _check_s5_covariance),
     ("½ s² bᵀHb", r"the term ½ s² bᵀHb = ½ s²·(?P<bhb>\d+) of the input bias b = (?P<b>\d+) \(H = (?P<H>\d+), the "
-                  r"second derivative of t²\)", _check_s5_bias),
+                  r"(?P<o>\w+) derivative of t(?P<k>[²³])\)", _check_s5_bias),
+    # the orders and the exponents of the prose, confronted with the code of the page
+    ("the second-order calculus", r"how the (?P<o>\w+)-order calculus extends to the holomorphic functions",
+     lambda g, f: _ORDINALS.get(g["o"]) == f["page order"] and f["bias orders"] == [f["page order"]]),
+    ("the second-order bias", r"The (?P<o>\w+)-order bias gains a term in P only",
+     lambda g, f: [_ORDINALS.get(g["o"])] == f["bias orders"] and f["A[φ(F)]"]),
+    ("the second-order Taylor moments", r"and the (?P<o>\w+)-order Taylor moments the exact variance",
+     lambda g, f: _ORDINALS.get(g["o"]) is not None and f"taylor{_ORDINALS[g['o']]}" in f["methods"]),
+    ("the real part t²", r"They differ on the real part t(?P<k>[²³]), whose variance at a finite scale comes from the "
+                         r"curvature alone", lambda g, f: _same(_t() ** _POWERS[g["k"]], _re_part(f))),
 ]
 
 
@@ -740,8 +758,8 @@ def test_every_number_and_formula_of_the_prose_is_computed_again(facts):
 
 
 def test_every_number_of_the_prose_lies_in_a_checked_statement():
-    """The inventory is complete: every number of the prose (a digit, ½, a number written as a word; not in inline
-    code) lies in the match of an item."""
+    """The inventory is complete: every number of the prose (a digit, ½, an exponent ² or ³, a number written as a word,
+    an ordinal; not in inline code) lies in the match of an item."""
     prose = _prose(PAGE.read_text(encoding="utf-8"))
     code = [m.span() for m in re.finditer(r"`[^`]*`", prose)]
     covered = [m.span() for _, pattern, _ in _ITEMS for m in [re.search(pattern, prose)] if m]
@@ -752,12 +770,16 @@ def test_every_number_of_the_prose_lies_in_a_checked_statement():
 
 
 def _mutated(token: str) -> str:
-    """Another number in place of a number of the page (the first digit changed, ½ to ⅓, a word to the next one)."""
+    """Another number in place of a number of the page (the first digit changed, ½ to ⅓, ² to ³ and back, a word or
+    an ordinal to the next one)."""
     if token == "½":
         return "⅓"
-    if token in _WORDS:
-        words = list(_WORDS)
-        return words[(words.index(token) + 1) % len(words)]
+    if token in _POWERS:
+        return "³" if token == "²" else "²"
+    for table in (_WORDS, _ORDINALS):
+        if token in table:
+            words = list(table)
+            return words[(words.index(token) + 1) % len(words)]
     k = next(i for i, ch in enumerate(token) if ch.isdigit())
     return token[:k] + str((int(token[k]) + 1) % 10) + token[k + 1:]
 
@@ -788,6 +810,16 @@ def test_every_mutation_of_a_number_of_the_prose_is_caught(facts):
     ("A[F] + ½ φ″(F) P[F]", "A[F] + φ″(F) P[F]"),
     ("the curvature term ½ φ″ P is P itself", "the curvature term ½ φ″ P is 2P itself"),
     ("For a holomorphic φ (`exp`, `log`,", "For a holomorphic φ (`exp`, `log10`,"),
+    # the exponents and the orders that the inventory did not see (second review)
+    ("covariances of F and F²", "covariances of F and F³"),
+    ("follow from (F²)♯", "follow from (F³)♯"),
+    ("the real part t²", "the real part t³"),
+    ("how the second-order calculus", "how the third-order calculus"),
+    ("The second-order bias", "The third-order bias"),
+    ("and the second-order Taylor moments", "and the third-order Taylor moments"),
+    ("and the second-order Taylor moments", "and the first-order Taylor moments"),
+    ("the second derivative of t²", "the third derivative of t²"),
+    ("the second derivative of t²", "the second derivative of t³"),
 ])
 def test_the_cases_of_the_review_and_some_formulas_are_caught(facts, old, new):
     """The examples of the review (0.5 → 0.7, the sharps, φ′ = φ″ = e^F, H = 2) and some formulas, mutated on a copy of

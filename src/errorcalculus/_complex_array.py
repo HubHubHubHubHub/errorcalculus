@@ -447,9 +447,11 @@ def _is_complex_thing(o) -> bool:
             or (isinstance(o, np.ndarray) and o.ndim == 0 and o.dtype.kind == "c"))
 
 
-def _objects(o) -> np.ndarray:
+def _objects(o, complex_call: bool = True) -> np.ndarray:
     """An operand as an array of scalar operands of the complex calculus (complex quantities, quantities, floats,
-    complex numbers); a sequence that holds quantities or complex quantities goes through :func:`array` first."""
+    complex numbers); a sequence that holds quantities or complex quantities goes through :func:`array` first, after
+    the refusal by name of an integer beyond the floats when the call is complex (``complex_call``; a call without
+    anything complex, ``abs2`` of a list of real quantities say, keeps the conversion of the real arrays)."""
     if isinstance(o, ComplexQuantityArray):
         return o._objects()
     if isinstance(o, QuantityArray):
@@ -464,6 +466,8 @@ def _objects(o) -> np.ndarray:
         return out
     if isinstance(o, (list, tuple)) or (isinstance(o, np.ndarray) and o.dtype == object):
         if _holds_quantity(o):
+            if complex_call:
+                _check_range(o)                        # an integer beyond the floats: refused by name, as an operand
             return _objects(array(o))
         shape, leaves = _walk(o)                       # each number kept as it is: a real one is not promoted
         out = np.empty(shape, dtype=object)
@@ -503,6 +507,15 @@ def _check_range(o, exc=UnsupportedOperationError, depth: int = 0) -> None:
     elif isinstance(o, (list, tuple)) or (isinstance(o, np.ndarray) and o.dtype == object):
         for e in (o.reshape(-1) if isinstance(o, np.ndarray) else o):
             _check_range(e, exc, depth + 1)
+
+
+def _check_named(o, what: str) -> None:
+    """``_check_range`` for an argument of a constructor: :class:`InputError` whose message names the argument, as the
+    scalar constructors do (``im: an integer of ... bits ...``)."""
+    try:
+        _check_range(o, InputError)
+    except InputError as e:
+        raise InputError(f"{what}: {e}") from None
 
 
 def _leaf_number(e):
@@ -582,7 +595,8 @@ def _elementwise(fn, operands, complex_result=None, keep0d: bool = False):
     """fn applied to the elements of the broadcast operands (each a scalar operand of the complex calculus); a 0-d
     result is a 0-d array when ``keep0d`` (the operators and the NumPy functions), its element otherwise."""
     m = _model_of_all(operands)
-    objs = [_objects(o) for o in operands]
+    cx = any(_is_complex_thing(o) for o in operands)
+    objs = [_objects(o, cx) for o in operands]
     try:
         objs = np.broadcast_arrays(*objs)
     except ValueError:
@@ -613,7 +627,8 @@ def elementwise_reading(fn, f, g=None):
             return a.gamma
         return a.hermitian_gamma if fn.__name__ == "hermitian_gamma" else a.pseudo_gamma
     _model_of_all((f, g))
-    objs = [_objects(o) for o in (f, g)]
+    cx = _is_complex_thing(f) or _is_complex_thing(g)
+    objs = [_objects(o, cx) for o in (f, g)]
     try:
         x, y = np.broadcast_arrays(*objs)
     except ValueError:
@@ -712,11 +727,12 @@ def _equal_leaf(e):
 
 def _equal_objects(o):
     """An operand of == as an array of scalar operands. A sequence whose elements the calculus does not all take (an
-    unsupported element, quantities of another model) is compared element by element, each element as it is; a
+    unsupported element, quantities of another model, a number that is not finite, a complex number beside a quantity
+    of a certified model) is compared element by element, each element as it is, as the scalar == compares it; a
     ragged sequence raises :class:`InputError` (it has no shape)."""
     try:
         return _objects(o)
-    except (UnsupportedOperationError, ModelMismatchError, InputError):
+    except (UnsupportedOperationError, ModelMismatchError, InputError, NonFiniteError):   # UncertifiedError included
         if not (isinstance(o, (list, tuple)) or (isinstance(o, np.ndarray) and o.dtype == object)):
             raise
     shape, leaves = _walk(o)
@@ -745,7 +761,14 @@ def _equal_array(a, b):
     try:
         objs = [_equal_objects(o) for o in (a, b)]
     except (UnsupportedOperationError, ModelMismatchError):
-        out = np.zeros(np.broadcast_shapes(_shape(a), _shape(b)), dtype=bool)
+        # an operand that is not a number (an array of strings, say): False element by element, as the scalar ==
+        # compares it, when the shapes broadcast; InputError otherwise
+        sa, sb = _shape(a), _shape(b)
+        try:
+            shape = np.broadcast_shapes(sa, sb)
+        except ValueError:
+            raise InputError(f"operands of shapes {sa} and {sb} cannot be broadcast together") from None
+        out = np.zeros(shape, dtype=bool)
         return out[()] if out.ndim == 0 else out
     try:
         x, y = np.broadcast_arrays(*objs)
@@ -800,6 +823,7 @@ def _split(o, m):
         raise UnsupportedOperationError("matmul: scalar operands are not allowed (use *)")
     if isinstance(o, (list, tuple)) or (isinstance(o, np.ndarray) and o.dtype == object):
         if _holds_quantity(o):
+            _check_range(o)                            # an integer beyond the floats: refused by name, as an operand
             return _split(array(o), m)
     raw = np.asarray(o)
     if raw.dtype.kind not in "biufc":
@@ -936,9 +960,9 @@ def _pair_parts(o, m):
         return _as_qa_scalar(o._u, m), _as_qa_scalar(o._v, m)
     if isinstance(o, Quantity):
         return _as_qa_scalar(o, m), _as_qa(np.zeros(()), m)
+    _check_range(o)                                    # an integer beyond the floats: refused by name
     if _holds_quantity(o):
         return _pair_parts(array(o), m)
-    _check_range(o)                                    # an integer beyond the floats: refused by name
     raw = np.asarray(o)
     if raw.dtype.kind not in "biufc":
         raise UnsupportedOperationError(f"unsupported operand of dtype {raw.dtype} (numbers only)")
@@ -1044,6 +1068,10 @@ def _walk(seq, depth: int = 0):
     if isinstance(seq, (QuantityArray, ComplexQuantityArray)):
         raise InputError("errorcalculus.array expects quantities and numbers, not arrays of quantities (use np.stack "
                          "or np.concatenate)")
+    if isinstance(seq, np.ndarray) and seq.dtype.kind == "b":
+        # the booleans of a boolean array: Python booleans, the numbers 1 and 0, as the real ``array`` reads them (a
+        # NumPy boolean alone in a sequence stays refused, as there)
+        return seq.shape, [bool(x) for x in seq.reshape(-1).tolist()]
     if isinstance(seq, np.ndarray) and seq.ndim == 0:
         return (), [seq[()]]
     if isinstance(seq, (list, tuple, np.ndarray)):
@@ -1127,8 +1155,8 @@ def complex_quantity_array(re, im) -> ComplexQuantityArray:
     if m._cert:
         raise UncertifiedError("certified mode: complex quantities are not supported in a certified model; declare "
                                "the model without certified=True")
-    for p in (re, im):
-        _check_range(p, InputError)                    # an integer beyond the floats: refused by name
+    for p, what in ((re, "re"), (im, "im")):
+        _check_named(p, what)                          # an integer beyond the floats: refused by name
     u, v = (_as_qa(p if not isinstance(p, (list, tuple)) or _holds_quantity(p) else np.asarray(p, dtype=float), m)
             for p in (re, im))
     try:
@@ -1228,7 +1256,7 @@ def _numbers(o, what: str, real: bool = False) -> np.ndarray:
     the real ``input_array``; an integer beyond the floats is refused by name."""
     if isinstance(o, (Quantity, QuantityArray, ComplexQuantity, ComplexQuantityArray)) or _holds_quantity(o):
         raise InputError(f"{what} must be numbers, not quantities")
-    _check_range(o, InputError)
+    _check_named(o, what)
     a = np.asarray(o)
     if a.dtype.kind == "b":
         a = a.astype(float)

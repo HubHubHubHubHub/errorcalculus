@@ -204,6 +204,28 @@ def test_booleans_are_the_numbers_one_and_zero_where_the_real_arrays_take_them()
         ec.complex_quantity(a, True)                                     # two scalars: as Model.input
 
 
+def test_the_booleans_of_a_boolean_array_are_numbers_in_array_as_for_the_real_array():
+    S = _scope()
+    a, F = S["a"], S["F"]
+    # the real twins, unchanged
+    assert ec.array([a, np.array(True)]).values.tolist() == [2.0, 1.0]
+    assert ec.array([[a, 1.0], np.array([True, False])]).values.tolist() == [[2.0, 1.0], [1.0, 0.0]]
+    for bad in ([a, np.True_], [a, np.array([True, False])[0]]):
+        with pytest.raises(ec.InputError):
+            ec.array(bad)
+    # the complex arrays: the same numbers, each element that of 1.0 and 0.0
+    A = ec.array([F, np.array(True)])
+    assert A.values.tolist() == [1 + 1j, 1 + 0j] and same_c(A[1], ec.array([F, 1.0])[1])
+    B = ec.array([[F, 1j], np.array([True, False])])
+    assert B.shape == (2, 2) and B.values.tolist() == [[1 + 1j, 1j], [1 + 0j, 0j]]
+    C = ec.array([[F, 1j], [1.0, 0.0]])
+    assert same_c(B[1, 0], C[1, 0]) and same_c(B[1, 1], C[1, 1])
+    assert (S["ca"] * [F, np.array(False)]).values.tolist() == [2j, 0j]
+    for bad in ([F, np.True_], [F, np.array([True, False])[0]]):        # a NumPy boolean alone: refused, as there
+        with pytest.raises(ec.InputError):
+            ec.array(bad)
+
+
 def test_compare_methods_still_refuses_a_boolean_output():
     m = ec.Model(order=2)
     x = m.input(1.0, std=0.1, bias=0.0, name="x")
@@ -225,7 +247,34 @@ def test_compare_methods_still_refuses_a_boolean_output():
     ("ca @ [1j, BIG]", lambda S: S["ca"] @ [1j, BIG], ec.UnsupportedOperationError),
     ("stack", lambda S: np.stack([S["ca"], [1, BIG]]), ec.UnsupportedOperationError),
     ("object array", lambda S: S["ca"] * np.array([1j, BIG], dtype=object), ec.UnsupportedOperationError),
+    # an operand that holds quantities: refused as an operand too (it went through the constructor first)
+    ("ca * [a, BIG]", lambda S: S["ca"] * [S["a"], BIG], ec.UnsupportedOperationError),
+    ("ca + [F, BIG]", lambda S: S["ca"] + [S["F"], BIG], ec.UnsupportedOperationError),
+    ("ca - [a, BIG]", lambda S: S["ca"] - [S["a"], BIG], ec.UnsupportedOperationError),
+    ("ca / [F, BIG]", lambda S: S["ca"] / [S["F"], BIG], ec.UnsupportedOperationError),
+    ("ca ** [a, BIG]", lambda S: S["ca"] ** [S["a"], BIG], ec.UnsupportedOperationError),
+    ("[a, BIG] * ca", lambda S: [S["a"], BIG] * S["ca"], ec.UnsupportedOperationError),
+    ("[F, BIG] + ca", lambda S: [S["F"], BIG] + S["ca"], ec.UnsupportedOperationError),
+    ("[a, BIG] / ca", lambda S: [S["a"], BIG] / S["ca"], ec.UnsupportedOperationError),
+    ("np.multiply(ca, [a, BIG])", lambda S: np.multiply(S["ca"], [S["a"], BIG]), ec.UnsupportedOperationError),
+    ("np.add([F, BIG], ca)", lambda S: np.add([S["F"], BIG], S["ca"]), ec.UnsupportedOperationError),
+    ("ca @ [a, BIG]", lambda S: S["ca"] @ [S["a"], BIG], ec.UnsupportedOperationError),
+    ("[F, BIG] @ ca", lambda S: [S["F"], BIG] @ S["ca"], ec.UnsupportedOperationError),
+    ("np.dot(ca, [F, BIG])", lambda S: np.dot(S["ca"], [S["F"], BIG]), ec.UnsupportedOperationError),
+    ("np.dot([a, BIG], ca)", lambda S: np.dot([S["a"], BIG], S["ca"]), ec.UnsupportedOperationError),
+    ("ca * [[a], [BIG]]", lambda S: S["ca"] * [[S["a"]], [BIG]], ec.UnsupportedOperationError),
+    ("ca * [[F, BIG]]", lambda S: S["ca"] * [[S["F"], BIG]], ec.UnsupportedOperationError),
+    ("object array of a quantity", lambda S: S["ca"] * _objs(S["a"], BIG), ec.UnsupportedOperationError),
+    ("F * [a, BIG]", lambda S: S["F"] * [S["a"], BIG], ec.UnsupportedOperationError),
+    ("a * [F, BIG]", lambda S: S["a"] * [S["F"], BIG], ec.UnsupportedOperationError),
+    ("qa * [F, BIG]", lambda S: S["qa"] * [S["F"], BIG], ec.UnsupportedOperationError),
+    ("concatenate with a quantity", lambda S: np.concatenate([S["ca"], [S["a"], BIG]]), ec.UnsupportedOperationError),
+    ("stack with a complex quantity", lambda S: np.stack([S["ca"], [S["F"], BIG]]), ec.UnsupportedOperationError),
+    ("ec.abs2 of a list", lambda S: ec.abs2([S["F"], BIG]), ec.UnsupportedOperationError),
+    ("ec.angle of a list", lambda S: ec.angle([S["F"], BIG]), ec.UnsupportedOperationError),
+    ("hermitian_gamma of two", lambda S: ec.hermitian_gamma(S["ca"], [S["F"], BIG]), ec.UnsupportedOperationError),
     ("ec.array", lambda S: ec.array([S["F"], BIG]), ec.InputError),
+    # a list given to exp (and the other elementary functions) is converted by ``array``, a constructor
     ("ec.exp of a list", lambda S: ec.exp([S["a"], 1j, BIG]), ec.InputError),
     ("complex_quantity(BIG, a)", lambda S: ec.complex_quantity(BIG, S["a"]), ec.InputError),
     ("complex_quantity(a, BIG)", lambda S: ec.complex_quantity(S["a"], BIG), ec.InputError),
@@ -247,6 +296,39 @@ def test_an_integer_beyond_the_floats_is_refused_by_name(label, fn, exc):
     assert isinstance(info.value, ec.ErrorCalculusError)
 
 
+def _objs(*xs):
+    o = np.empty(len(xs), dtype=object)
+    for i, x in enumerate(xs):
+        o[i] = x
+    return o
+
+
+@pytest.mark.parametrize("label, fn, name", [
+    ("complex_input_array values", lambda S: S["m"].complex_input_array([1, BIG], std=1.0, pseudo_variance=0.0),
+     "values"),
+    ("complex_input_array std", lambda S: S["m"].complex_input_array([1, 2], std=[1, BIG], pseudo_variance=0.0),
+     "std"),
+    ("complex_input_array variance",
+     lambda S: S["m"].complex_input_array([1, 2], variance=[1, BIG], pseudo_variance=0.0), "variance"),
+    ("complex_input_array pseudo_variance",
+     lambda S: S["m"].complex_input_array([1, 2], std=1.0, pseudo_variance=[0, BIG]), "pseudo_variance"),
+    ("complex_input_array bias",
+     lambda S: S["m"].complex_input_array([1, 2], std=1.0, pseudo_variance=0.0, bias=[0, BIG]), "bias"),
+    ("complex_quantity(qa, BIG)", lambda S: ec.complex_quantity(S["qa"], BIG), "im"),
+    ("complex_quantity(BIG, qa)", lambda S: ec.complex_quantity(BIG, S["qa"]), "re"),
+    ("complex_quantity(qa, [1, BIG])", lambda S: ec.complex_quantity(S["qa"], [1, BIG]), "im"),
+    ("complex_quantity([a, BIG], 0.0)", lambda S: ec.complex_quantity([S["a"], BIG], 0.0), "re"),
+    # the scalar twins, unchanged
+    ("complex_input pseudo_variance", lambda S: S["m"].complex_input(1.0, std=1.0, pseudo_variance=BIG),
+     "pseudo_variance"),
+    ("complex_quantity(a, BIG)", lambda S: ec.complex_quantity(S["a"], BIG), "im"),
+])
+def test_a_constructor_names_the_argument_that_holds_an_integer_beyond_the_floats(label, fn, name):
+    S = _scope()
+    with pytest.raises(ec.InputError, match=f"^{name}: an integer of 1329 bits lies beyond the range of the floats"):
+        fn(S)
+
+
 def test_an_integer_beyond_the_floats_is_equal_to_nothing():
     S = _scope()
     ca, F = S["ca"], S["F"]
@@ -254,12 +336,16 @@ def test_an_integer_beyond_the_floats_is_equal_to_nothing():
     assert (ca != [1j, BIG]).tolist() == [True, True]
     assert (F == BIG) is False and (F != BIG) is True
     assert (ca == BIG).tolist() == [False, False]
+    assert (ca == [F, BIG]).tolist() == [True, False]                   # beside a quantity (a bare OverflowError for a
+    assert (ca == [S["a"], BIG]).tolist() == [False, False]             # real one before)
+    assert ([F, BIG] != ca).tolist() == [False, True]
 
 
 def test_the_real_engine_keeps_its_overflow_on_an_integer_beyond_the_floats():
     """The real engine is not touched by this lot: its scalar paths still raise a bare OverflowError."""
     S = _scope()
-    for fn in (lambda: S["a"] * BIG, lambda: S["qa"] * BIG, lambda: ec.array([S["a"], BIG])):
+    for fn in (lambda: S["a"] * BIG, lambda: S["qa"] * BIG, lambda: ec.array([S["a"], BIG]),
+               lambda: ec.abs2([S["a"], BIG]), lambda: ec.angle([S["a"], BIG]), lambda: ec.exp([S["a"], BIG])):
         with pytest.raises(OverflowError):
             fn()
 
@@ -298,6 +384,66 @@ def test_equality_with_a_sequence_of_another_shape_raises():
         ca == [F, None, None]                                            # does not broadcast
 
 
+def _scalar_eq(x, y):
+    return bool(x == y)
+
+
+def test_equality_with_a_sequence_gives_what_the_scalar_equality_gives_for_each_element():
+    """A number that is not finite, a complex number beside a quantity of a certified model: False there, as the scalar
+    == gives (they raised NonFiniteError, UncertifiedError for the whole array)."""
+    S = _scope()
+    ca, F = S["ca"], S["F"]
+    G = ca[1]
+    nan, inf = float("nan"), float("inf")
+    mc = ec.Model(order=2, certified=True)
+    xc = mc.input(1.0, std=0.5, bias=0.0, name="xc")
+    qc = mc.input_array([1.0, 2.0], std=0.5, bias=0.0, name="qc")
+    cases = [
+        (ca, [F, nan]), (ca, [nan, F]), (ca, [F, inf]), (ca, [F, complex(nan, 1.0)]), (ca, [F, np.float64(nan)]),
+        (ca, [1j, xc]), (ca, [xc, 1j]), (ca, [F, xc]), (ca, _objs(F, nan)), (qc, [qc[0], 1j]), (qc, [1j, 2.0]),
+        (qc, [qc[0], F]),
+    ]
+    for A, seq in cases:
+        want = [_scalar_eq(A[i], seq[i]) for i in range(2)]                # the scalar ==, element by element
+        assert (A == seq).tolist() == want, (A, seq)
+        assert (seq == A).tolist() == want                                   # reflected
+        assert (A != seq).tolist() == [not w for w in want]
+        assert np.equal(A, seq).tolist() == want
+    assert (ca == [F, nan]).tolist() == [True, False]
+    assert (ca == [[F, nan], [nan, G]]).tolist() == [[True, False], [False, True]]   # broadcast
+    assert (qc == [qc[0], 1j]).tolist() == [True, False]
+    assert (ca == [1j, xc]).tolist() == [False, False]
+
+
+@pytest.mark.parametrize("label, fn", [
+    ("U", lambda ca: ca == np.array(["a", "b", "c"])), ("S", lambda ca: ca == np.array([b"a", b"b", b"c"])),
+    ("object of strings", lambda ca: ca == _objs("a", "b", "c")),
+    ("reflected", lambda ca: np.array(["a", "b", "c"]) == ca),
+    ("reflected S", lambda ca: np.array([b"a", b"b", b"c"]) == ca),
+    ("reflected object", lambda ca: _objs("a", "b", "c") == ca),
+    ("!=", lambda ca: ca != np.array(["a", "b", "c"])),
+    ("np.equal", lambda ca: np.equal(ca, np.array(["a", "b", "c"]))),
+    ("2-d", lambda ca: ca == np.array([["a", "b", "c"]] * 2)),
+    ("list", lambda ca: ca == ["a", "b", "c"]),
+])
+def test_equality_with_an_array_of_strings_of_another_shape_raises_input_error(label, fn):
+    S = _scope()
+    with pytest.raises(ec.InputError, match="cannot be broadcast"):
+        fn(S["ca"])
+
+
+def test_equality_with_an_array_of_strings_that_broadcasts_is_false_element_by_element():
+    S = _scope()
+    ca, Z, F = S["ca"], S["Z"], S["F"]
+    assert not _scalar_eq(F, "a") and not _scalar_eq(F, b"a")             # the scalar ==
+    for r in (ca == np.array(["a", "b"]), ca == np.array([b"a", b"b"]), np.array(["a", "b"]) == ca,
+              ca == np.array("a"), ca == _objs("a", "b")):
+        assert isinstance(r, np.ndarray) and r.dtype == bool and r.tolist() == [False, False]
+    assert (ca != np.array(["a", "b"])).tolist() == [True, True]
+    assert (ca == np.array([["a", "b"], ["c", "d"]])).shape == (2, 2)
+    assert (Z == np.array(["a", "b", "c"])).tolist() == [False, False, False]
+
+
 def test_the_real_equality_with_such_a_sequence_is_unchanged():
     """The real arrays raise on a sequence with an unsupported element (the real engine, not touched here)."""
     S = _scope()
@@ -306,3 +452,7 @@ def test_the_real_equality_with_such_a_sequence_is_unchanged():
         qa == [a, None]
     assert (qa == ["x", None]).tolist() == [False, False]
     assert (qa == None).tolist() == [False, False]                      # noqa: E711
+    with pytest.raises(ec.NonFiniteError):
+        qa == [qa[0], float("nan")]
+    with pytest.raises(ValueError):
+        qa == np.array(["a", "b", "c"])                                  # a bare ValueError of NumPy, as before
