@@ -23,17 +23,16 @@ not an integer but whose float is one). No new value is computed.
   element of a list, a tuple, an array, an `np.matrix`, a `range`, a `collections.deque`, an `array.array` or a
   `memoryview`) is now read before its conversion and refused by `UnsupportedOperationError`, whatever the base
   (`Quantity`, `QuantityArray`, `pow`, `np.power`): with xs as above, `xs ** range(2**53 + 1, 2**53 + 3)` returned +1
-  for its first element. An exponent is read as its conversion reads it: a number, the elements of a list, a tuple,
-  a `deque`, an `array.array`, a NumPy array or one of its subclasses, and the elements of a `range` of modulus
-  above 2^53 (one after the other, without building its list). The check reads a `memoryview` through NumPy only for a
-  simple struct integer format, with or without a byte-order prefix, whose size agrees with `itemsize` and is at least
-  8 bytes. Other buffer formats (structured, inconsistent ctypes, floating, long double…) keep the conversion of
-  0.3.3, without an extra reading or warning. For subclasses of `list`, `tuple` and `deque`, protocols are looked up
-  on the instance, in NumPy's order (`__array_struct__`, `__array_interface__`, `__array__`); an `AttributeError`
-  means absence. If none is available, the elements are checked; otherwise they are not checked, and the conversion
-  keeps its calls to the protocol method (the lookup can evaluate descriptors). An `array.array` is read from its
-  buffer even if it exposes a protocol. Other objects (a `pandas.Series`, a generator…) are not checked. An integer
-  beyond 2^53 in an unchecked object or buffer is rounded as in 0.3.3. A `Decimal` is read wherever one is accepted:
+  for its first element. The check reads numbers, ordinary lists, tuples and deques, NumPy arrays (subclasses included),
+  and the elements of a `range` of modulus above 2^53 without building its list; `array.array` objects (including subclasses with
+  protocols) are read through `memoryview`, never their iterator, and buffers are checked only for simple struct
+  integer formats, with optional byte order, matching `itemsize` and at least 8 bytes.
+  For `list`, `tuple` and `deque` subclasses, `__array_struct__`, `__array_interface__` and `__array__` are inspected
+  statically on the instance and type, without evaluating descriptors; an object whose array protocol or attribute
+  lookup is customised is converted as in 0.3.3, without the check.
+  A declared protocol counts even if it would raise `AttributeError`; overridden `__iter__`, `__len__` or
+  `__getitem__`, other objects (a `pandas.Series`, a generator…) and other buffer formats also bypass the check,
+  so an integer beyond 2^53 can still be rounded as in 0.3.3. A `Decimal` is read wherever one is accepted:
   as an element of a list, a tuple or an array, by `np.power`, and with a `QuantityArray` base; `x ** Decimal(…)` and
   `pow(x, Decimal(…))` on a `Quantity` raise the `TypeError` of Python, as in 0.3.3 (a `Decimal` is not a real number
   for Python), and compute nothing. This check comes before every other refusal: `0 ** -(2**53 + 1)`, which raised

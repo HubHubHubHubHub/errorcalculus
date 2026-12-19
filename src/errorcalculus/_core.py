@@ -20,6 +20,7 @@ from __future__ import annotations
 import array as _pyarray
 import collections
 import decimal
+import inspect
 import math
 import numbers
 import struct
@@ -783,16 +784,35 @@ _ARRAY_PROTOCOLS = ("__array_struct__", "__array_interface__", "__array__")
 _P53_INT = 9007199254740992
 
 
-def _has_array_protocol(o) -> bool:
-    """Whether a sequence exposes an array protocol, rather than its elements, to NumPy.
+def _unchecked_exponent_sequence(o) -> bool:
+    """Inspect list, tuple and deque subclasses statically, without evaluating descriptors: an object whose array
+    protocol or attribute lookup is customised is converted as in 0.3.3, without the check.
+    A declared protocol counts even if its descriptor would raise AttributeError; overridden sequence methods
+    also disable the check, so no additional user method is called."""
+    t = type(o)
+    if t in (list, tuple, collections.deque):
+        return False
+    missing = object()
+    for name in _ARRAY_PROTOCOLS:
+        if (inspect.getattr_static(o, name, missing) is not missing
+                or inspect.getattr_static(t, name, missing) is not missing):
+            return True
+    base = next(b for b in (list, tuple, collections.deque) if issubclass(t, b))
+    for name in ("__getattr__", "__getattribute__", "__iter__", "__len__", "__getitem__"):
+        if inspect.getattr_static(t, name, missing) is not inspect.getattr_static(base, name, missing):
+            return True
+    return False
 
-    Measured with NumPy 2.4.6: list, tuple and deque subclasses, alone or nested, are queried on the instance in
-    this order: __array_struct__, __array_interface__, __array__. Instance attributes count; AttributeError from
-    the lookup means absence. None is present (NumPy refuses it). No lookup on the type was observed. An ndarray
-    or an array.array uses its array or buffer first, without these lookups, and does not use this helper.
-    This lookup can evaluate descriptors, but never calls the returned __array__ method.
-    """
-    return any(hasattr(o, a) for a in _ARRAY_PROTOCOLS)
+
+def _has_unchecked_exponent_sequence(o) -> bool:
+    """Whether a nested exponent contains a sequence whose user code must be left to the conversion."""
+    t = type(o)
+    if issubclass(t, (list, tuple, collections.deque)):
+        return _unchecked_exponent_sequence(o) or any(_has_unchecked_exponent_sequence(e) for e in o)
+    if issubclass(t, np.ndarray):
+        a = np.asarray(o)
+        return a.dtype.kind == "O" and any(_has_unchecked_exponent_sequence(e) for e in a.reshape(-1).tolist())
+    return False
 
 
 def _far_parts_of_range(r: range):
@@ -810,24 +830,20 @@ def _far_parts_of_range(r: range):
 
 def _other_exponent_container(o):
     """The elements of a container of exponents in a closed list, read as the conversion of 0.3.3 reads them, to be
-    checked as a list or an array is: those of a ``collections.deque`` or an ``array.array`` by ``list(o)``, those of a
-    ``memoryview`` by ``np.asarray(o)`` only for a simple struct integer format, with an optional byte-order prefix,
-    whose size agrees with itemsize and is at least 8 bytes. All other buffer formats (including structured,
-    inconsistent ctypes, floating and long-double formats) are left to the conversion of 0.3.3: pre-reading them
-    could add warnings. None for any other object (a ``range`` is read by ``_check_integer_exponents``), for a deque
-    with an available array protocol, for an ``array.array`` of floats or of integers of less than 64 bits, and for
-    one that cannot be read (a released memoryview). An array.array is read from its buffer by NumPy even if it
-    exposes an array protocol. Only a check: the exponent as given is then converted as in 0.3.3, without changing
-    warning filters or calling ``__array__``."""
-    if not isinstance(o, (collections.deque, _pyarray.array, memoryview)):
+    checked as a list or an array is: an uncustomised ``collections.deque`` by ``list(o)``; an ``array.array``
+    (subclasses and protocols included) through ``memoryview(o)``, never its iterator; a ``memoryview`` through
+    NumPy only for a simple struct integer format, with optional byte order, matching itemsize and at least 8 bytes.
+    Other formats and unreadable buffers are left to the conversion of 0.3.3 without extra warnings."""
+    t = type(o)
+    if not issubclass(t, (collections.deque, _pyarray.array, memoryview)):
         return None
-    if isinstance(o, collections.deque) and _has_array_protocol(o):
+    if issubclass(t, collections.deque) and _unchecked_exponent_sequence(o):
         return None
     try:
-        if isinstance(o, collections.deque):
+        if issubclass(t, collections.deque):
             return list(o)
-        if isinstance(o, _pyarray.array):
-            return list(o) if o.typecode in "qQlL" and o.itemsize == 8 else None
+        if issubclass(t, _pyarray.array):
+            o = memoryview(o)
         fmt = o.format
         code = fmt[1:] if fmt[:1] in ("@", "=", "<", ">", "!") else fmt
         if len(code) != 1 or code not in "bBhHiIlLqQnN" or o.itemsize < 8:
@@ -842,14 +858,17 @@ def _other_exponent_container(o):
 
 def _check_integer_exponents(o) -> bool:
     """The exponents of a power as given (a number, or the elements of a list, a tuple or an array, ``np.matrix`` and
-    other subclasses read as arrays, of a ``collections.deque`` or an ``array.array`` read by Python as a list, of a
-    ``memoryview`` of simple integers of at least 8 bytes read by NumPy as an array: ``_other_exponent_container``;
+    other subclasses read as arrays, of an uncustomised ``collections.deque`` read as a list, of an ``array.array``
+    or ``memoryview`` of simple integers of at least 8 bytes read from its buffer: ``_other_exponent_container``;
     of a ``range``, only its elements of modulus > 2^53, one after the other), each read by ``_read_exponent`` before
     any conversion: integer arrays read
-    one by one only their elements of modulus ≥ 2^53. A list or a tuple that NumPy converts by an array protocol
-    (available on the instance: ``_has_array_protocol``) is not read, as any other object that is not a number:
+    one by one only their elements of modulus ≥ 2^53. A customised list, tuple or deque
+    (``_unchecked_exponent_sequence``) is not read, as any other object that is not a number:
     ``_read_exponent`` passes it. True if an element is not an integer but its float is one (a range never is)."""
-    if isinstance(o, range):                   # Python integers: read as _read_exponent reads them, one by one
+    t = type(o)
+    if issubclass(t, (list, tuple, collections.deque)) and _unchecked_exponent_sequence(o):
+        return False
+    if t is range:                            # Python integers: read as _read_exponent reads them, one by one
         for part in _far_parts_of_range(o):
             for k in part:
                 try:
@@ -862,6 +881,8 @@ def _check_integer_exponents(o) -> bool:
     other = _other_exponent_container(o)
     if other is not None:
         o = other
+    elif issubclass(t, _pyarray.array):
+        return False
     if isinstance(o, np.ndarray):
         o = np.asarray(o)                                 # a subclass of ndarray (np.matrix): its elements, flat
         if o.ndim > 0:
@@ -879,7 +900,7 @@ def _check_integer_exponents(o) -> bool:
                     marked = _check_integer_exponents(e) or marked
                 return marked
             return False
-    if isinstance(o, (list, tuple)) and not _has_array_protocol(o):
+    if isinstance(o, (list, tuple)):
         marked = False
         for e in o:
             marked = _check_integer_exponents(e) or marked
@@ -890,6 +911,26 @@ def _check_integer_exponents(o) -> bool:
 def _not_integer_mask(o, shape) -> np.ndarray:
     """Where the exponent ``o`` as given is not an integer but its float is one (``_read_exponent``), broadcast to
     ``shape`` (the shape of the exponents as floats); every element if the two readings do not align."""
+    if _has_unchecked_exponent_sequence(o):
+        # The converted shape is already known. Mark ordinary elements in place without converting a protocol
+        # again, even when it shares a list with a fraction whose float is an integer.
+        mask = np.zeros(shape, dtype=bool)
+
+        def mark(e, index):
+            t = type(e)
+            if issubclass(t, (list, tuple, collections.deque)):
+                if not _unchecked_exponent_sequence(e):
+                    for i, v in enumerate(e):
+                        mark(v, index + (i,))
+            elif issubclass(t, np.ndarray):
+                a = np.asarray(e)
+                for i in np.ndindex(a.shape):
+                    mark(a[i], index + i)
+            else:
+                mask[index] = _check_integer_exponents(e)
+
+        mark(o, ())
+        return mask
     other = _other_exponent_container(o)
     if other is not None:                         # deque, array.array, memoryview: their elements, as checked
         o = other

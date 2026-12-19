@@ -45,18 +45,16 @@ ufuncs (`np.exp`, …, `np.arctan2`, `np.hypot`, and the arithmetic ufuncs) are 
 **Powers.** `x ** p`, `pow(x, p)` and `np.power(x, p)` follow the same rules, wherever the exponent is accepted: a
 `Decimal` is not a real number for Python, so that `x ** Decimal(…)` and `pow(x, Decimal(…))` on a `Quantity` raise
 the `TypeError` of Python, while `np.power`, a `QuantityArray` base and the elements of a list, a tuple or an array
-read it. An exponent that is not a float already is read before it is converted to a float, as its conversion reads
-it: a number, and the elements of a list, a tuple, a `collections.deque`, an `array.array`, a NumPy array or one of
-its subclasses (a matrix); of a `range`, only the elements of modulus above 2^53, one after the other, without
-building its list. The check reads a `memoryview` through NumPy only for a simple struct integer format, with or
-without a byte-order prefix, whose size agrees with `itemsize` and is at least 8 bytes. Other buffer formats (structured,
-inconsistent ctypes, floating, long double…) are left to the conversion of 0.3.3, without an extra reading or warning.
-For a subclass of `list`, `tuple` or `deque`, array protocols are looked up on the instance, in NumPy's order:
-`__array_struct__`, `__array_interface__`, `__array__`. An `AttributeError` means absence: if none is available, the
-elements are checked; otherwise they are not checked, and the conversion keeps its calls to the protocol method.
-This lookup can evaluate descriptors. NumPy reads an `array.array` from its buffer even if it exposes a protocol.
-Other objects (a `pandas.Series`, a generator…) are not checked. An integer beyond 2^53 in an unchecked object or
-buffer is rounded as in 0.3.3. The refusals come in this order:
+read it. The check reads numbers, ordinary lists, tuples and deques, NumPy arrays (subclasses included), and the elements
+of a `range` of modulus above 2^53 without building its list; `array.array` objects (including subclasses with
+protocols) are read through `memoryview`, never their iterator, and buffers are checked only for simple struct
+integer formats, with optional byte order, matching `itemsize` and at least 8 bytes.
+For `list`, `tuple` and `deque` subclasses, `__array_struct__`, `__array_interface__` and `__array__` are inspected
+statically on the instance and type, without evaluating descriptors; an object whose array protocol or attribute
+lookup is customised is converted as in 0.3.3, without the check.
+A declared protocol counts even if it would raise `AttributeError`; overridden `__iter__`, `__len__` or
+`__getitem__`, other objects (a `pandas.Series`, a generator…) and other buffer formats also bypass the check,
+so an integer beyond 2^53 can still be rounded as in 0.3.3. The refusals come in this order:
 
 1. an integer that the floats do not hold exactly (`2**53 + 1`, `Fraction(2**64 + 1)`, `np.uint64(2**64 - 1)`, an
    element `Decimal(2**53 + 1)`) raises `UnsupportedOperationError`, whatever the base: its float would lose its

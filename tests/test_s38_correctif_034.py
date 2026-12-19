@@ -560,8 +560,8 @@ def test_p6_sequences_with_an_array_protocol_as_in_0_3_3():
 @pytest.mark.parametrize("base", [list, tuple, collections.deque])
 @pytest.mark.parametrize("protocol", ["__array_struct__", "__array_interface__", "__array__"])
 @pytest.mark.parametrize("order", [1, 2])
-def test_p6_unavailable_array_protocol_reads_elements(base, protocol, order):
-    """An AttributeError from a descriptor means absence, including for a nested sequence."""
+def test_p6_unavailable_array_protocol_keeps_conversion(base, protocol, order):
+    """A declared descriptor bypasses the check even if it raises AttributeError: the limit of 0.3.3."""
     def unavailable(self):
         raise AttributeError("no array available")
 
@@ -573,14 +573,12 @@ def test_p6_unavailable_array_protocol_reads_elements(base, protocol, order):
     for apply in (lambda p: a ** p, lambda p: pow(a, p), lambda p: np.power(a, p), lambda p: np.power(q, p)):
         for nested in (False, True):
             wrap = (lambda p: [p]) if nested else (lambda p: p)
-            with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):
-                apply(wrap(cls([N + 1, 2])))
+            assert _bits(apply(wrap(cls([N + 1, 2])))) == _bits(apply(wrap([float(N), 2])))
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
                 assert _bits(apply(wrap(cls([3, 2])))) == _bits(apply(wrap([3, 2])))
             assert not caught
-    with pytest.raises(ec.DomainError, match="is not an integer"):
-        a ** cls([Fraction(N + 1, 2), 2])
+    assert _bits(a ** cls([Fraction(N + 1, 2), 2])) == _bits(a ** [float(Fraction(N + 1, 2)), 2])
 
 
 @pytest.mark.parametrize("base", [list, tuple, collections.deque])
@@ -678,6 +676,197 @@ def test_p6_unchecked_buffer_formats_keep_conversion():
     if np.finfo(np.longdouble).nmant > 52:
         p = memoryview(np.array([np.longdouble(N) + 1], dtype=np.longdouble))
         assert _bits(np.power(pos, p)) == _bits(np.power(pos, [float(N)]))
+
+
+@pytest.mark.parametrize("base", [list, tuple, collections.deque])
+@pytest.mark.parametrize("protocol", ["__array_struct__", "__array_interface__", "__array__"])
+@pytest.mark.parametrize("mode", ["alternating", "warning", "one_shot"])
+def test_p6_protocol_descriptors_are_read_once(base, protocol, mode):
+    """Stateful descriptors keep the value, sharp, bias and warnings of their first historical reading."""
+    for order in (1, 2):
+        m = ec.Model(order=order)
+        a = m.input_array([-1.0], std=1.0, name="a")
+        for nested in (False, True):
+            data = np.array([2.0])
+            reads, calls = [], []
+
+            def convert(dtype=None, copy=None):
+                calls.append("array")
+                return np.array(data, dtype=dtype)
+
+            def descriptor(self):
+                reads.append(protocol)
+                if mode == "warning":
+                    warnings.warn("protocol read", UserWarning)
+                if mode == "one_shot" and len(reads) > 1:
+                    raise AttributeError("already read")
+                data[0] = 2 if len(reads) % 2 else 3
+                return convert if protocol == "__array__" else getattr(data, protocol)
+
+            cls = type("Stateful", (base,), {protocol: property(descriptor)})
+            for apply in (lambda p: a ** p, lambda p: np.power(a, p)):
+                reads.clear()
+                calls.clear()
+                p = cls([2])
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    result = apply([p] if nested else p)
+                assert reads == [protocol]
+                assert calls == (["array"] if protocol == "__array__" else [])
+                assert [(w.category, str(w.message)) for w in caught] == (
+                    [(UserWarning, "protocol read")] if mode == "warning" else [])
+                assert _bits(result) == _bits(apply([[2.0]] if nested else [2.0]))
+
+
+@pytest.mark.parametrize("base", [list, tuple, collections.deque])
+@pytest.mark.parametrize("protocol", ["__array_struct__", "__array_interface__", "__array__"])
+@pytest.mark.parametrize("error", [ValueError, TypeError, RuntimeError, OverflowError])
+def test_p6_protocol_descriptor_errors_keep_conversion(base, protocol, error):
+    """A descriptor's own exception is not a numeric conversion overflow."""
+    reads = []
+
+    def descriptor(self):
+        reads.append(protocol)
+        raise error("protocol unavailable")
+
+    cls = type("Unavailable", (base,), {protocol: property(descriptor)})
+    m = ec.Model(order=2)
+    a = m.input_array([-1.0], std=1.0, name="a")
+    for nested in (False, True):
+        reads.clear()
+        p = cls([3])
+        with pytest.raises(error, match="^protocol unavailable$"):
+            a ** ([p] if nested else p)
+        assert reads == [protocol]
+
+
+@pytest.mark.parametrize("base", [list, tuple, collections.deque])
+def test_p6_mixed_fraction_and_protocol_reads_protocol_once(base):
+    """The fraction mask must not reconvert a neighbouring protocol or skip the ordinary fraction."""
+    reads = []
+
+    def descriptor(self):
+        reads.append("array")
+        exponent = 2 if len(reads) == 1 else 3
+        return lambda dtype=None, copy=None: np.array([exponent], dtype=dtype)
+
+    cls = type("Stateful", (base,), {"__array__": property(descriptor)})
+    for values in ([[1.0], [-1.0]], [[-1.0], [1.0]]):
+        m = ec.Model(order=2)
+        a = m.input_array(values, std=1.0, name="a")
+        reads.clear()
+        p = [[Fraction(10**17 + 1, 10**17)], cls([2])]
+        if values[0][0] < 0:
+            with pytest.raises(ec.DomainError, match="exponent is not an integer"):
+                a ** p
+        else:
+            result = a ** p
+            assert _bits(result) == _bits(a ** [[1.0], [2.0]])
+        assert reads == ["array"]
+
+
+@pytest.mark.parametrize("base", [list, tuple, collections.deque])
+@pytest.mark.parametrize("method", ["__iter__", "__len__", "__getitem__"])
+def test_p6_custom_sequence_methods_keep_historical_calls(base, method):
+    """No extra user method call, even when iteration supplies different data from the stored elements."""
+    calls = []
+
+    def read(self, *args):
+        calls.append(method)
+        if method == "__iter__":
+            return iter([3])
+        return getattr(base, method)(self, *args)
+
+    cls = type("CustomSequence", (base,), {method: read})
+    m = ec.Model(order=2)
+    a = m.input_array([-1.0], std=1.0, name="a")
+    for nested in (False, True):
+        p = cls([N + 1])
+        calls.clear()
+        result = a ** ([p] if nested else p)
+        count = 0 if method == "__getitem__" else (2 if base is collections.deque else 1)
+        assert calls == [method] * count
+        exponent = 3.0 if method == "__iter__" else float(N)
+        assert _bits(result) == _bits(a ** ([[exponent]] if nested else [exponent]))
+
+
+@pytest.mark.parametrize("base", [list, tuple, collections.deque])
+@pytest.mark.parametrize("method", ["__getattr__", "__getattribute__"])
+def test_p6_dynamic_protocol_lookup_keeps_historical_reads(base, method):
+    """Dynamic attribute lookup is left entirely to the historical conversion."""
+    reads = []
+    names = ("__array_struct__", "__array_interface__", "__array__")
+
+    def lookup(self, name):
+        if name in names:
+            reads.append(name)
+            if name == "__array__":
+                return lambda dtype=None, copy=None: np.array([3], dtype=dtype)
+        return base.__getattribute__(self, name)
+
+    cls = type("Dynamic", (base,), {method: lookup})
+    m = ec.Model(order=2)
+    a = m.input_array([-1.0], std=1.0, name="a")
+    assert _bits(a ** cls([N + 1])) == _bits(a ** [3.0])
+    assert reads == list(names)
+
+
+@pytest.mark.parametrize("protocol", [None, "__array_struct__", "__array_interface__", "__array__"])
+@pytest.mark.parametrize("code", ["q", "Q", "l", "L"])
+def test_p6_array_subclass_check_reads_buffer_not_iterator(protocol, code):
+    """The buffer wins over protocols and a disagreeing iterator, in both directions."""
+    calls = []
+
+    def unread(self):
+        raise AssertionError("the check must use the buffer")
+
+    def iterate(self):
+        calls.append("iter")
+        return iter([self.iter_value])
+
+    attrs = {"__iter__": iterate, "typecode": property(unread), "itemsize": property(unread)}
+    if protocol:
+        attrs[protocol] = property(unread)
+    cls = type("Buffered", (array.array,), attrs)
+    if array.array(code).itemsize < 8:
+        pytest.skip("needs a 64-bit buffer")
+    for order in (1, 2):
+        m = ec.Model(order=order)
+        a = m.input_array([-1.0], std=1.0, name="a")
+        for nested in (False, True):
+            for apply in (lambda p: a ** p, lambda p: np.power(a, p)):
+                p = cls(code, [3])
+                p.iter_value = N + 1
+                calls.clear()
+                result = apply([p] if nested else p)
+                assert calls == ["iter"]  # historical complex-number check
+                assert _bits(result) == _bits(apply([[3.0]] if nested else [3.0]))
+                p = cls(code, [N + 1])
+                p.iter_value = 3
+                calls.clear()
+                with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):
+                    apply([p] if nested else p)
+                assert calls == []
+
+
+@pytest.mark.parametrize("base, class_reads", [(list, 24), (tuple, 26), (collections.deque, 28)])
+def test_p6_attribute_lookup_keeps_all_historical_reads(base, class_reads):
+    """The preliminary type check must not add reads of a customised __class__, either."""
+    reads = []
+
+    def lookup(self, name):
+        reads.append(name)
+        return base.__getattribute__(self, name)
+
+    cls = type("Counted", (base,), {"__getattribute__": lookup})
+    m = ec.Model(order=2)
+    a = m.input_array([-1.0], std=1.0, name="a")
+    result = a ** cls([3])
+    assert _bits(result) == _bits(a ** [3.0])
+    assert reads.count("__class__") == class_reads
+    assert [name for name in reads if name != "__class__"] == (
+        (["dtype"] if base is collections.deque else [])
+        + ["__array_struct__", "__array_interface__", "__array__"])
 
 
 def test_p6_range_read_lazily():

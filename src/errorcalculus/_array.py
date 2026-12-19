@@ -25,6 +25,7 @@ from ._core import (
     _apply_unary,
     _beyond_floats,
     _check_integer_exponents,
+    _has_unchecked_exponent_sequence,
     _is_number,
     _isfinite,
     _new,
@@ -888,7 +889,9 @@ def _exact_exponents(m: Model, yo) -> np.ndarray:
         else:
             raw = np.asarray(yo, dtype=object)
         p = raw.astype(float)
-    except OverflowError:                 # a number beyond the floats: refused by name, never a bare OverflowError
+    except OverflowError:                 # distinguish numeric overflow from an unchecked user conversion
+        if _has_unchecked_exponent_sequence(yo):
+            raise                         # customised sequences keep their conversion exceptions from 0.3.3
         raise UnsupportedOperationError(f"an exponent: {_beyond_floats()}") from None
     for f, i in zip(p.ravel().tolist(), raw.ravel().tolist()):
         if not np.isfinite(f):
@@ -1162,7 +1165,7 @@ def apply_ufunc(ufunc, operands):
     cert = ufunc not in _CMP and not equality and any(
         isinstance(o, (Quantity, QuantityArray)) and o._m._cert for o in operands)
     marked = False
-    if (ufunc is np.power and len(operands) == 2 and not isinstance(operands[1], (Quantity, QuantityArray))
+    if (ufunc is np.power and len(operands) == 2 and not issubclass(type(operands[1]), (Quantity, QuantityArray))
             and not cert):
         marked = _check_integer_exponents(operands[1])    # the exponent as given, before any conversion to floats
     scal = [_scalar_operand(o, cert, equality) for o in operands]
