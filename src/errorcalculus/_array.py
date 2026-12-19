@@ -1409,7 +1409,10 @@ def _equal(ufunc, a, b):
     except (InputError, NonFiniteError, ModelMismatchError, UnsupportedOperationError) as exc:
         # A mixed sequence may contain an unsupported or non-finite leaf. Compare each leaf by scalar equality,
         # without requiring the whole sequence to be a valid array of quantities. Shape failures remain InputError.
-        if not any((isinstance(o, (list, tuple)) and _contains_quantity(o))
+        if not any(isinstance(o, numbers.Real)
+                   or (isinstance(exc, UnsupportedOperationError)
+                       and (isinstance(o, (list, tuple)) or (isinstance(o, np.ndarray) and o.dtype == object)))
+                   or (isinstance(o, (list, tuple)) and _contains_quantity(o))
                    or (isinstance(o, np.ndarray) and o.dtype == object
                        and any(isinstance(e, Quantity) for e in o.flat)) for o in (a, b)):
             if not isinstance(exc, UnsupportedOperationError):
