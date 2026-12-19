@@ -637,11 +637,11 @@ POWER_FORMS = [
 
 @pytest.mark.parametrize("k", INEXACT, ids=[repr(k) for k in INEXACT])
 @pytest.mark.parametrize("label, fn", POWER_FORMS, ids=[f[0] for f in POWER_FORMS])
-def test_an_integer_exponent_that_the_floats_do_not_represent_is_refused_by_name(label, fn, k):
+def test_an_integer_exponent_that_the_floats_do_not_hold_is_refused_by_name(label, fn, k):
     """(-1 + 0j) ** (2**64 + 1) gave +1 (the exponent read as the float 2**64, its parity lost), in the scalar
     calculus on the real axis and in every array form; the exponent is now refused before any reading as a float."""
     S = _parity_scope()
-    with pytest.raises(ec.UnsupportedOperationError, match="do not represent exactly"):
+    with pytest.raises(ec.UnsupportedOperationError, match="do not hold exactly"):
         fn(S, k)
 
 
@@ -649,10 +649,10 @@ def test_an_integer_exponent_that_the_floats_do_not_represent_is_refused_by_name
     ("int64 array", np.array([2 ** 62 + 1, 3], dtype=np.int64)),
     ("uint64 array", np.array([2 ** 63 + 1, 3], dtype=np.uint64)),
 ])
-def test_an_integer_array_exponent_that_the_floats_do_not_represent_is_refused_by_name(label, k):
+def test_an_integer_array_exponent_that_the_floats_do_not_hold_is_refused_by_name(label, k):
     S = _parity_scope()
     for fn in (lambda: S["ca"] ** k, lambda: np.power(S["arr"], k)):
-        with pytest.raises(ec.UnsupportedOperationError, match="do not represent exactly"):
+        with pytest.raises(ec.UnsupportedOperationError, match="do not hold exactly"):
             fn()
 
 
@@ -661,7 +661,7 @@ EXACT = [3, -3, 101, -101, 1001, 2 ** 53 - 1, -(2 ** 53 - 1), 2 ** 53, 2 ** 60, 
 
 
 @pytest.mark.parametrize("k", EXACT, ids=[repr(k) for k in EXACT])
-def test_an_exponent_that_the_floats_represent_is_computed_as_before(k):
+def test_an_exponent_that_the_floats_hold_is_computed_as_before(k):
     """Representable exponents are computed, except for the negative real base refusal inherited from 0.3.4."""
     S = _parity_scope()
     if np.ndim(k) == 0 and not 2 - 2 ** 53 <= complex(k).real <= 2 ** 53:
@@ -703,7 +703,7 @@ FRACTIONS_KEPT = [(fractions.Fraction(3), 3), (fractions.Fraction(-3), -3), (fra
 
 @pytest.mark.parametrize("q, k", FRACTIONS_KEPT, ids=[repr(q) for q, _ in FRACTIONS_KEPT])
 @pytest.mark.parametrize("label, fn", POWER_FORMS, ids=[f[0] for f in POWER_FORMS])
-def test_a_fraction_that_the_floats_represent_is_computed_as_its_number(label, fn, q, k):
+def test_a_fraction_that_the_floats_hold_is_computed_as_its_number(label, fn, q, k):
     """A Fraction of integer value exact in the floats, or not of integer value, is an exponent as before: the result
     of the integer (or of the float) it stands for, in every form."""
     S = _parity_scope()

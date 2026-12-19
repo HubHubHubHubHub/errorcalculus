@@ -771,9 +771,11 @@ def _num(m: Model, o) -> float:
 _P53 = 2.0 ** 53
 
 
-def _inexact_exponent_refusal(k: int) -> UnsupportedOperationError:
+def _inexact_exponent_refusal(k: int, *, complex_call=False) -> UnsupportedOperationError:
+    # Keep the public 0.3.4 message on real calls; complex calls use the documented vocabulary.
+    verb = "hold" if complex_call else "represent"
     return UnsupportedOperationError(
-        f"an integer exponent of {k.bit_length()} bits that the floats do not represent exactly (float(k) != k, as for "
+        f"an integer exponent of {k.bit_length()} bits that the floats do not {verb} exactly (float(k) != k, as for "
         "2**53 + 1; 2**60 is held) is refused: read as a float, it would lose its parity ((-1.0) ** (2**53 + 1) would "
         "give +1)")
 
@@ -789,7 +791,7 @@ def _float_is_integer(e) -> bool:
     return _isfinite(f) and f == math.floor(f)
 
 
-def _read_exponent(e) -> bool:
+def _read_exponent(e, *, complex_call=False) -> bool:
     """One exponent as given, read before its conversion to a float (not in the certified mode, which reads it
     exactly). A number whose value is an integer and that is not a binary float already (``int``, a NumPy integer, a
     rational number of denominator 1 such as ``Fraction(2**64 + 1)``, an integral ``Decimal``, a float of extended
@@ -819,7 +821,7 @@ def _read_exponent(e) -> bool:
         except OverflowError:
             raise UnsupportedOperationError(_beyond_floats(k)) from None
         if not _isfinite(f) or int(f) != k:
-            raise _inexact_exponent_refusal(k)
+            raise _inexact_exponent_refusal(k, complex_call=complex_call)
         return False
     if isinstance(e, decimal.Decimal):
         if not e.is_finite():                             # NaN, infinity: refused as in 0.3.3
@@ -831,7 +833,7 @@ def _read_exponent(e) -> bool:
         if not _isfinite(f):
             raise UnsupportedOperationError(_beyond_floats(e))
         if decimal.Decimal.from_float(f) != e:
-            raise _inexact_exponent_refusal(int(e))
+            raise _inexact_exponent_refusal(int(e), complex_call=complex_call)
         return False
     if isinstance(e, np.floating):                        # extended precision
         if not np.isfinite(e):
@@ -843,7 +845,7 @@ def _read_exponent(e) -> bool:
         if not _isfinite(f):
             raise UnsupportedOperationError(_beyond_floats(e))
         if type(e)(f) != e:
-            raise _inexact_exponent_refusal(int(e))
+            raise _inexact_exponent_refusal(int(e), complex_call=complex_call)
         return False
     return False
 
@@ -953,7 +955,7 @@ def _other_exponent_container(o):
         return None                     # not read (a released memoryview…): no check, as in 0.3.3
 
 
-def _check_integer_exponents(o, _ancestors=()) -> bool:
+def _check_integer_exponents(o, _ancestors=(), *, complex_call=False) -> bool:
     """The exponents of a power as given (a number, or the elements of a list, a tuple or an array, ``np.matrix`` and
     other subclasses read as arrays, of an uncustomised ``collections.deque`` read as a list, of an ``array.array``
     or ``memoryview`` of simple integers of at least 8 bytes read from its buffer: ``_other_exponent_container``;
@@ -977,7 +979,7 @@ def _check_integer_exponents(o, _ancestors=()) -> bool:
                 except OverflowError:
                     raise UnsupportedOperationError(_beyond_floats(k)) from None
                 if int(f) != k:
-                    raise _inexact_exponent_refusal(k)
+                    raise _inexact_exponent_refusal(k, complex_call=complex_call)
         return False
     other = _other_exponent_container(o)
     if other is not None:
@@ -992,20 +994,20 @@ def _check_integer_exponents(o, _ancestors=()) -> bool:
                 far = np.abs(o.astype(float)) >= _P53       # int64 / uint64: no overflow
                 if np.any(far):
                     for k in o[far].tolist():
-                        _read_exponent(k)
+                        _read_exponent(k, complex_call=complex_call)
             return False
         if kind == "O" or (kind == "f" and o.dtype.itemsize > 8):
             marked = False
             for e in (o.reshape(-1).tolist() if kind == "O" else o.reshape(-1)):
-                marked = _check_integer_exponents(e, _ancestors) or marked
+                marked = _check_integer_exponents(e, _ancestors, complex_call=complex_call) or marked
             return marked
         return False                                    # non-numeric dtypes keep the conversion of 0.3.3
     if issubclass(type(o), (list, tuple)):
         marked = False
         for e in o:
-            marked = _check_integer_exponents(e, _ancestors) or marked
+            marked = _check_integer_exponents(e, _ancestors, complex_call=complex_call) or marked
         return marked
-    return _read_exponent(o)
+    return _read_exponent(o, complex_call=complex_call)
 
 
 def _not_integer_mask(o, shape) -> np.ndarray:

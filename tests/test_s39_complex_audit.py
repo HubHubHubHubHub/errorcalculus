@@ -1,5 +1,9 @@
 """Regression cases from the complex release audit."""
 import math
+import array
+import collections
+from decimal import Decimal
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -62,3 +66,57 @@ def test_mixed_matrix_operand_keeps_absent_imaginary_parts():
     result = ec.array([[f, h]]) @ [x, h]
     expected = f*x + h*h
     assert result[0] == expected
+
+
+EXPONENT_CONTAINERS = [lambda k: k, lambda k: [k], lambda k: (k,),
+                      lambda k: range(k, k+1), lambda k: collections.deque([k]),
+                      lambda k: array.array('q', [k]), lambda k: memoryview(array.array('q', [k])),
+                      lambda k: np.array(k), lambda k: np.array([k]),
+                      lambda k: np.array([Fraction(k)], dtype=object),
+                      lambda k: np.array([Decimal(k)], dtype=object)]
+
+
+@pytest.mark.parametrize("container", EXPONENT_CONTAINERS)
+@pytest.mark.parametrize("power", [lambda a, b: a**b, np.power])
+def test_exponent_storage_uses_common_exact_integer_refusal(container, power):
+    from errorcalculus._core import _inexact_exponent_refusal
+    m, x, f, h = pair()
+    k = 2**53 + 1
+    with pytest.raises(ec.UnsupportedOperationError) as err:
+        power(ec.array([f]), container(k))
+    assert str(err.value) == str(_inexact_exponent_refusal(k, complex_call=True))
+    assert "hold exactly" in str(err.value)
+    # Decimal stays outside the complex operand domain even when its integer is exact.
+    neighbor = container(3)
+    if isinstance(neighbor, np.ndarray) and neighbor.dtype == object and isinstance(neighbor.flat[0], Decimal):
+        with pytest.raises(ec.UnsupportedOperationError):
+            power(ec.array([f]), neighbor)
+    else:
+        assert power(ec.array([f]), neighbor)[0] == f**3
+
+
+def test_common_exponent_check_does_not_evaluate_sequence_protocols():
+    from errorcalculus._core import _check_integer_exponents
+    accesses = []
+
+    class Custom(list):
+        @property
+        def __array__(self):
+            accesses.append('array')
+            raise AssertionError('must not evaluate the descriptor')
+
+        def __iter__(self):
+            accesses.append('iter')
+            raise AssertionError('must not iterate a customised sequence')
+
+    assert not _check_integer_exponents(Custom([2**53+1]), complex_call=True)
+    assert accesses == []
+
+
+def test_integer_rational_and_complex_power_selection_are_kept():
+    m, x, f, h = pair()
+    for k in (3, -3, 2**60):
+        unit = ec.complex_quantity(0*x, 1.)
+        assert unit**Fraction(k) == unit**k
+    # The documented reading of a nonintegral fraction as a float is unchanged.
+    assert f**Fraction(10**17+1, 10**17) == f**1

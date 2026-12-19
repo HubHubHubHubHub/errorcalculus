@@ -33,6 +33,7 @@ from ._core import (
     _apply_unary,
     _binary,
     _check_name,
+    _check_integer_exponents,
     _const,
     _finite_real,
     _is_number,
@@ -605,6 +606,8 @@ def _integer_exponent(e):
     integral real part, NumPy scalars); None for another constant number; ``False`` for anything else."""
     if isinstance(e, (bool, np.bool_, int, np.integer)):
         return int(e)
+    if isinstance(e, numbers.Rational) and e.denominator == 1:
+        return int(e.numerator)
     if _is_number(e) or isinstance(e, (complex, np.complexfloating)) or (
             isinstance(e, np.ndarray) and e.ndim == 0 and e.dtype.kind == "c"):
         c = complex(e[()] if isinstance(e, np.ndarray) else e)
@@ -614,34 +617,6 @@ def _integer_exponent(e):
             return int(c.real)
         return None
     return False
-
-
-def _inexact_integer(e) -> bool:
-    """An integer exponent (a Python or NumPy integer, a rational number of denominator 1 such as ``Fraction(2**64 + 1)``,
-    a 0-d array of one of them; not a boolean) that the floats do not hold exactly (2**53 + 1, for example; 2**60 is
-    held): read as a float, it would lose its parity."""
-    if isinstance(e, np.ndarray) and e.ndim == 0:
-        e = e[()]
-    if isinstance(e, (bool, np.bool_)):
-        return False
-    if isinstance(e, (int, np.integer)):
-        k = int(e)
-    elif isinstance(e, numbers.Rational) and e.denominator == 1:  # Fraction(2**53 + 1) is the integer 2**53 + 1
-        k = int(e.numerator)
-    else:
-        return False
-    try:
-        return float(k) != k
-    except OverflowError:                                  # beyond the floats: refused by name elsewhere
-        return False
-
-
-def _inexact_exponent_refusal(e) -> UnsupportedOperationError:
-    k = int(e[()] if isinstance(e, np.ndarray) else e)
-    return UnsupportedOperationError(
-        f"an integer exponent of {k.bit_length()} bits that the floats do not represent exactly (float(k) != k, as for "
-        "2**53 + 1; 2**60 is held) is "
-        "refused for a complex quantity: read as a float, it would lose its parity ((-1) ** (2**53 + 1) would give +1)")
 
 
 def _power(m: Model, base, k: int) -> ComplexQuantity:
@@ -682,11 +657,10 @@ def _pow(pa, pb, a, b):
         return _reflected_power(pa, b)
     if isinstance(b, (ComplexQuantity, Quantity)):         # F ** H = exp(H log F), with its term in dH·log F
         return _quantity_power(m, pa, b)
+    _check_integer_exponents(b, complex_call=True)
     k = _integer_exponent(b)
     if k is False:
         return NotImplemented
-    if _inexact_integer(b):                                # k exact or not at all (its parity): refused by name
-        raise _inexact_exponent_refusal(b)
     if k is None:                                         # F ** c, c constant, not an integer: exp(c log F)
         return _constant_power(m, pa, complex(b[()] if isinstance(b, np.ndarray) else b))
     if k == 1 and pa[1] is not None:
