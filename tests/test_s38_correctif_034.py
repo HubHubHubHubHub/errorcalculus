@@ -5,8 +5,9 @@ P6  powers by an integer exponent: (1) an integer that the floats do not hold ex
     (its float loses its parity); (2) a negative base with an integer exponent outside [2 − 2^53, 2^53] is refused
     (p − 1 and p − 2 are rounded there, and the derivatives took the wrong sign); (3) an exponent that is not an
     integer but whose float is one (Fraction(2**53 + 1, 2)) is refused by DomainError where the base is negative.
-    Integral Decimals, np.matrix exponents, range, deque, array.array and memoryview (read by Python, as a list) are
-    read as the others. The certified mode keeps its rules.
+    Integral Decimals, np.matrix exponents, deque and array.array (read by Python, as a list), memoryview (read by
+    NumPy, as an array) and range (read lazily) are read as the others; what NumPy converts by an array protocol is
+    not read. The certified mode keeps its rules.
 P2  np.stack and np.concatenate: an axis out of bounds was brought back into them by a modulo; it is refused, and so is
     an axis that is not an integer.
 P5  a number beyond the range of the floats raised a bare OverflowError, and operands whose shapes do not broadcast a
@@ -365,8 +366,8 @@ def _containers(ks):
 
 @pytest.mark.parametrize("kind", ["range", "array", "deque", "memoryview"])
 def test_p6_other_containers_of_exponents(kind):
-    """Review (tour 2) A1: range, array.array, deque, memoryview are read by Python, as a list is (xs ** range(2**53 +
-    1, 2**53 + 3) gave +1)."""
+    """Review (tour 2) A1: range, array.array, deque, memoryview are read as their conversion reads them (xs **
+    range(2**53 + 1, 2**53 + 3) gave +1)."""
     i = ["range", "array", "deque", "memoryview"].index(kind)
     m, neg, pos, arr = _model()
     far = _containers([N + 1, N + 3])[i]
@@ -482,6 +483,99 @@ def test_p6_array_protocol_called_as_in_0_3_3():
         o = _Counted()
         assert _bits(f(o)) == _bits(arr ** np.array([2.0, 3.0]))
         assert o.calls == 1
+
+
+def test_p6_memoryview_read_as_numpy_reads_it():
+    """Review (tour 4) A1: a memoryview is read as its conversion reads it (np.asarray, its buffer in any byte order):
+    a buffer of integers in the non-native order ('>q') passed with the value +1."""
+    m, neg, pos, arr = _model()
+    for dt in (">i8", "<i8", ">u8", "<u8"):
+        far = memoryview(np.array([N + 1, 2], dtype=dt))
+        for f in (lambda: arr ** far, lambda: np.power(arr, far), lambda: arr ** [far, far]):
+            with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):
+                f()
+        ok = memoryview(np.array([2, 3], dtype=dt))                       # exact neighbours: as in 0.3.3, to the bit
+        assert _bits(arr ** ok) == _bits(np.power(arr, ok)) == _bits(arr ** np.array([2.0, 3.0]))
+    with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):
+        np.power(neg, memoryview(np.array(N + 1, dtype=">i8")))           # 0-d
+    with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):
+        arr ** memoryview(np.array([[3, 4], [2, N + 1]], dtype=">i8"))           # 2-d
+    assert _bits(arr ** memoryview(np.array([3.0, 2.0], dtype=">f8"))) == _bits(arr ** np.array([3.0, 2.0]))
+    assert _bits(arr ** memoryview(np.array([2, 3], dtype=">i4"))) == _bits(arr ** np.array([2.0, 3.0]))
+    # a structured dtype is not read (written as a limit): converted as in 0.3.3, 2**53 + 1 rounded to 2**53
+    st = np.zeros(2, dtype=[("a", "<i8")])
+    st["a"] = [N + 1, 2]
+    assert _bits(arr ** memoryview(st)) == _bits(arr ** np.array([float(N), 2.0]))
+    mv = memoryview(np.array([2, 3], dtype=">i8"))
+    mv.release()
+    with pytest.raises(ValueError):                                       # released: the ValueError of 0.3.3
+        arr ** mv
+
+
+class _ListArray(list):
+    def __array__(self, dtype=None, copy=None):
+        return np.array([3.0, 2.0], dtype=dtype)
+
+
+class _TupleArray(tuple):
+    def __array__(self, dtype=None, copy=None):
+        return np.array([3.0, 2.0], dtype=dtype)
+
+
+class _DequeArray(collections.deque):
+    def __array__(self, dtype=None, copy=None):
+        return np.array([3.0, 2.0], dtype=dtype)
+
+
+class _ListInterface(list):
+    _data = np.array([3.0, 2.0])                                         # kept alive: the interface points into it
+
+    @property
+    def __array_interface__(self):
+        return self._data.__array_interface__
+
+
+class _PlainList(list):
+    pass
+
+
+def test_p6_sequences_with_an_array_protocol_as_in_0_3_3():
+    """Review (tour 4) B1: a subclass of list, tuple or deque that NumPy converts by its array protocol is not read
+    element by element: converted by __array__ as in 0.3.3, alone or as an element of a list. A plain subclass is read
+    as a list."""
+    m, neg, pos, arr = _model()
+    want = _bits(arr ** np.array([3.0, 2.0]))
+    for o in (_ListArray([N + 1, 2]), _TupleArray((N + 1, 2)), _DequeArray([N + 1, 2]), _ListInterface([N + 1, 2]),
+              _ListArray([Fraction(N + 1, 2), 2])):
+        assert _bits(arr ** o) == _bits(np.power(arr, o)) == want
+    assert _bits(arr ** [_ListArray([N + 1, 2]), _ListArray([2, 3])]) == _bits(arr ** np.array([[3.0, 2.0]] * 2))
+    with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):
+        arr ** _PlainList([N + 1, 2])
+    with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):
+        arr ** [[N + 1, 2], _ListArray([2, 3])]                          # its plain list is read
+    assert _bits(arr ** _PlainList([2, 3])) == _bits(arr ** np.array([2.0, 3.0]))
+
+
+def test_p6_range_read_lazily():
+    """Review (tour 4) C1: a range is read without being materialized, only its elements of modulus > 2^53, and stops
+    at the first refusal; refusals and results as for the list of its elements."""
+    import tracemalloc
+
+    m, neg, pos, arr = _model()
+    big = range(N + 1, N + 1 + 2 * 10 ** 6, 2)                            # 10**6 elements, refused at the first
+    tracemalloc.start()
+    try:
+        with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):
+            np.power(pos, big)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 10 ** 6
+    for r in (range(N + 3, N - 3, -1), range(-(N - 3), -(N + 3), -1), range(-(N + 2), N + 3, 2 ** 51),
+              range(N + 4, -(N + 4), -(2 ** 51)), range(-(N + 3), -(N + 1)), range(N + 2, N + 9),
+              range(2 ** 64, 2 ** 64 + 2 ** 12 * 50, 2 ** 12), range(-(2 ** 64), -(2 ** 64) - 2 ** 13, -(2 ** 12)),
+              range(N - 1, N + 1), range(-N, -N + 2), range(2 ** 1100, 2 ** 1100 + 2), range(-5, 5)):
+        assert _outcome(lambda: np.power(pos, r)) == _outcome(lambda: np.power(pos, list(r))), r
 
 
 # --- P2: the axis of np.stack and np.concatenate --------------------------------------------------------------------

@@ -23,9 +23,13 @@ not an integer but whose float is one). No new value is computed.
   element of a list, a tuple, an array, an `np.matrix`, a `range`, a `collections.deque`, an `array.array` or a
   `memoryview`) is now read before its conversion and refused by `UnsupportedOperationError`, whatever the base
   (`Quantity`, `QuantityArray`, `pow`, `np.power`): with xs as above, `xs ** range(2**53 + 1, 2**53 + 3)` returned +1
-  for its first element. The exponents read are the numbers, the lists, the tuples, the NumPy arrays and their
-  subclasses, `range`, `deque`, `array.array` and `memoryview`; any other object (one with `__array__`, a
-  generator…) is converted as in 0.3.3, without this reading. A `Decimal` is read wherever one is accepted:
+  for its first element. An exponent is read as its conversion reads it: a number, the elements of a list, a tuple,
+  a `deque`, an `array.array`, a NumPy array or one of its subclasses, the buffer of a `memoryview` (in any byte
+  order, as NumPy reads it), and the elements of a `range` of modulus above 2^53 (one after the other, without
+  building its list). An object that NumPy converts by an array protocol (`__array__`…: a `pandas.Series`, a subclass
+  of `list` that carries `__array__`), a `memoryview` of a structured dtype and any other object (a generator…) are
+  not read: they are converted as in 0.3.3, and an integer beyond 2^53 that they hold is rounded as in 0.3.3. A
+  `Decimal` is read wherever one is accepted:
   as an element of a list, a tuple or an array, by `np.power`, and with a `QuantityArray` base; `x ** Decimal(…)` and
   `pow(x, Decimal(…))` on a `Quantity` raise the `TypeError` of Python, as in 0.3.3 (a `Decimal` is not a real number
   for Python), and compute nothing. This check comes before every other refusal: `0 ** -(2**53 + 1)`, which raised

@@ -45,11 +45,14 @@ ufuncs (`np.exp`, …, `np.arctan2`, `np.hypot`, and the arithmetic ufuncs) are 
 **Powers.** `x ** p`, `pow(x, p)` and `np.power(x, p)` follow the same rules, wherever the exponent is accepted: a
 `Decimal` is not a real number for Python, so that `x ** Decimal(…)` and `pow(x, Decimal(…))` on a `Quantity` raise
 the `TypeError` of Python, while `np.power`, a `QuantityArray` base and the elements of a list, a tuple or an array
-read it. An exponent that is not a float already is read before it is converted to a float, alone or as an element
-of a list, a tuple, an array, a matrix, a `range`, a `collections.deque`, an `array.array` or a `memoryview`. The
-exponents read are the numbers, the lists, the tuples, the NumPy arrays and their subclasses, `range`, `deque`,
-`array.array` and `memoryview`; any other object (one with `__array__`, a generator…) is converted as in 0.3.3,
-without this reading. The refusals come in this order:
+read it. An exponent that is not a float already is read before it is converted to a float, as its conversion reads
+it: a number, and the elements of a list, a tuple, a `collections.deque`, an `array.array`, a NumPy array or one of
+its subclasses (a matrix) and the buffer of a `memoryview` (in any byte order, as NumPy reads it); of a `range`, only
+the elements of modulus above 2^53, one after the other, without building its list. An object that NumPy converts by
+an array protocol (`__array__`, `__array_interface__`, `__array_struct__`: a `pandas.Series`, a subclass of `list`
+that carries `__array__`…), a `memoryview` of a structured dtype and any other object (a generator…) are not read:
+they are converted as in 0.3.3, and an integer beyond 2^53 that they hold is rounded as in 0.3.3. The refusals come in
+this order:
 
 1. an integer that the floats do not hold exactly (`2**53 + 1`, `Fraction(2**64 + 1)`, `np.uint64(2**64 - 1)`, an
    element `Decimal(2**53 + 1)`) raises `UnsupportedOperationError`, whatever the base: its float would lose its
