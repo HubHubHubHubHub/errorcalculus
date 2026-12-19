@@ -42,16 +42,31 @@ ufuncs (`np.exp`, …, `np.arctan2`, `np.hypot`, and the arithmetic ufuncs) are 
 .. autofunction:: errorcalculus.hypot
 ```
 
-**Powers.** `x ** p`, `pow(x, p)` and `np.power(x, p)` follow the same rules. An exponent that is not a float
-already is read before it is converted to a float. An integer that the floats do not hold exactly (`2**53 + 1`,
-`Fraction(2**64 + 1)`, `np.uint64(2**64 - 1)`, `Decimal(2**53 + 1)`, or such an element of a list, an array or a
-matrix) raises `UnsupportedOperationError`, whatever the base: its float would lose its parity. This check comes
-before every other refusal (`0 ** -(2**53 + 1)` raises it). `2**60` and `2**53` are held exactly, and pass it. Then
-come the refusals of the domain (`0 ** p` with p < 0, …), of the points where x ** p is not differentiable, and of
-the non-finite exponents. Where x < 0, an exponent that is not an integer but whose float is one
-(`Fraction(2**53 + 1, 2)`) raises `DomainError`, as any exponent that is not an integer does. Last, where x < 0
-(−0.0 is not), an integer exponent outside [2 − 2^53, 2^53] raises
-`UnsupportedOperationError`: p − 1 and p − 2 are not all floats there, and the derivatives would take the wrong sign.
+**Powers.** `x ** p`, `pow(x, p)` and `np.power(x, p)` follow the same rules, wherever the exponent is accepted: a
+`Decimal` is not a real number for Python, so that `x ** Decimal(…)` and `pow(x, Decimal(…))` on a `Quantity` raise
+the `TypeError` of Python, while `np.power`, a `QuantityArray` base and the elements of a list, a tuple or an array
+read it. An exponent that is not a float already is read before it is converted to a float, alone or as an element
+of a list, a tuple, an array, a matrix or any other container that NumPy reads as an array (`range`, `array.array`,
+`collections.deque`, `memoryview`). The refusals come in this order:
+
+1. an integer that the floats do not hold exactly (`2**53 + 1`, `Fraction(2**64 + 1)`, `np.uint64(2**64 - 1)`, an
+   element `Decimal(2**53 + 1)`) raises `UnsupportedOperationError`, whatever the base: its float would lose its
+   parity (`0 ** -(2**53 + 1)` raises it). `2**60` and `2**53` are held exactly, and pass it;
+2. an exponent that cannot be converted to a float (a complex number, a number beyond the floats) raises
+   `UnsupportedOperationError`;
+3. a non-finite exponent raises `DomainError`;
+4. exponents whose shape cannot be broadcast with the base raise `InputError`;
+5. the refusals of the domain (`0 ** p` with p < 0, a negative base with an exponent that is not an integer:
+   `DomainError`) and of the points where x ** p is not differentiable (`NonDifferentiableError`);
+6. where x < 0, an exponent that is not an integer but whose float is one raises `DomainError`, as any exponent that
+   is not an integer does. This is any `Fraction`, `Decimal` or NumPy float of extended precision that is not an
+   integer and whose float is an integer: |p| ≥ 2^52 (`Fraction(2**53 + 1, 2)`), a tiny p read as 0.0
+   (`Fraction(1, 10**400)`), or a p within half an ulp of an integer (`Fraction(10**17 + 1, 10**17)`, read as 1.0);
+7. where x < 0 (−0.0 is not), an integer exponent outside [2 − 2^53, 2^53] raises `UnsupportedOperationError`:
+   p − 1 and p − 2 are not all floats there, and the derivatives would take the wrong sign;
+8. last, the computation: a value that overflows raises `NonFiniteError`. Steps 6 and 7 come before it:
+   `(-2) ** Fraction(2**53 + 1, 2)` raises the `DomainError` of step 6, and `(-2) ** 2.0**64` the refusal of step 7.
+
 In a certified model, an exponent is read exactly, and one that is not held exactly raises `UncertifiedError`, as
 before.
 

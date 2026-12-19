@@ -709,7 +709,9 @@ def _inexact_exponent_refusal(k: int) -> UnsupportedOperationError:
 
 
 def _float_is_integer(e) -> bool:
-    """The float of a number that is not an integer is an integer (|e| ≥ 2^52, or a tiny e read as 0.0)."""
+    """The float of a number that is not an integer is an integer: every float of modulus ≥ 2^52 is one, a tiny e
+    is read as 0.0 (``Fraction(1, 10**400)``), and an e within half an ulp of an integer is read as that integer
+    (``Fraction(10**17 + 1, 10**17)`` as 1.0)."""
     try:
         f = float(e)
     except (OverflowError, TypeError, ValueError):     # refused, or not a number, by the conversion that follows
@@ -774,10 +776,38 @@ def _read_exponent(e) -> bool:
     return False
 
 
+_NOT_AN_EXPONENT_CONTAINER = (np.ndarray, list, tuple, str, bytes, dict, set, frozenset, numbers.Number,
+                               decimal.Decimal, np.generic)
+
+
+def _other_exponent_container(o):
+    """``np.asarray(o)`` for a container of exponents other than a list, a tuple or an array (``range``,
+    ``array.array``, ``collections.deque``, ``memoryview``, an object with ``__array__``…), as NumPy reads it (of
+    dtype object where its elements are Python integers beyond int64); None for a number, a list, a tuple, an array,
+    a string, a dict or a set, and where NumPy does not read it (the conversion that follows fails as in 0.3.3)."""
+    if isinstance(o, _NOT_AN_EXPONENT_CONTAINER) or isinstance(o, Quantity):
+        return None
+    from ._array import QuantityArray
+
+    if isinstance(o, QuantityArray):
+        return None
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")      # the conversion that follows warns as in 0.3.3, once
+            return np.asarray(o)
+    except Exception:                            # noqa: BLE001 - refused by the conversion that follows, as in 0.3.3
+        return None
+
+
 def _check_integer_exponents(o) -> bool:
     """The exponents of a power as given (a number, or the elements of a list, a tuple or an array, ``np.matrix`` and
-    other subclasses read as arrays), each read by ``_read_exponent`` before any conversion: integer arrays read one by
-    one only their elements of modulus ≥ 2^53. True if an element is not an integer but its float is one."""
+    other subclasses read as arrays, or of any other container that NumPy reads as an array: ``range``,
+    ``array.array``, ``collections.deque``, ``memoryview``…), each read by ``_read_exponent`` before any conversion:
+    integer arrays read one by one only their elements of modulus ≥ 2^53. True if an element is not an integer but its
+    float is one."""
+    other = _other_exponent_container(o)
+    if other is not None:
+        o = other
     if isinstance(o, np.ndarray):
         o = np.asarray(o)                                 # a subclass of ndarray (np.matrix): its elements, flat
         if o.ndim > 0:
@@ -806,6 +836,9 @@ def _check_integer_exponents(o) -> bool:
 def _not_integer_mask(o, shape) -> np.ndarray:
     """Where the exponent ``o`` as given is not an integer but its float is one (``_read_exponent``), broadcast to
     ``shape`` (the shape of the exponents as floats); every element if the two readings do not align."""
+    other = _other_exponent_container(o)
+    if other is not None:                         # range, array.array, deque, memoryview…: read as NumPy reads them
+        o = other
     obj = np.asarray(np.asarray(o) if isinstance(o, np.ndarray) else o, dtype=object)
     flat = [_check_integer_exponents(e) for e in obj.reshape(-1).tolist()]
     mask = np.array(flat, dtype=bool).reshape(obj.shape)

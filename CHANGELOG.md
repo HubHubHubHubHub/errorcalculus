@@ -10,7 +10,8 @@ beyond the floats or shapes that do not broadcast gave a wrong result or a bare 
 are those of 0.3.3, bit for bit; the cases below change to a named refusal. Most of them gave a wrong number or a bare
 exception; some gave a right number (a constant −1 raised to `2.0**64`, which gave 1; `x ** (1 - 2**53)` at the first
 order, where only p − 2 is rounded), and some another named refusal (`NonFiniteError` or `DomainError`, now
-`UnsupportedOperationError`). No new value is computed.
+`UnsupportedOperationError`; `NonFiniteError`, now `DomainError`, for a negative base raised to an exponent that is
+not an integer but whose float is one). No new value is computed.
 
 ### Fixed
 
@@ -19,19 +20,29 @@ order, where only p − 2 is rounded), and some another named refusal (`NonFinit
   `x ** np.uint64(2**64 - 1)` and `x ** Fraction(2**64 + 1)` returned the value +1 instead of −1, and so did the
   first element of `xs ** [2**53 + 1, 2]` on an array of values [−1, 1].
   Such an exponent (an `int`, a NumPy integer, a `Fraction` of denominator 1 or an integral `Decimal`, alone or as an
-  element of a list, a tuple, an array or an `np.matrix` of exponents) is now read before its conversion and refused
-  by `UnsupportedOperationError`, whatever the base (`Quantity`, `QuantityArray`, `pow`, `np.power`). This check
-  comes before every other refusal: `0 ** -(2**53 + 1)`, which raised `DomainError`, and an integral `Decimal` beyond
-  the floats (`Decimal("1e400")`), which raised `DomainError` as a non-finite exponent, raise
-  `UnsupportedOperationError`. `2**60`, `2**53`, `Fraction(4)`, `np.int64(3)` and `True` are held exactly; they give
-  the results of 0.3.3, except where the rule of the negative base below refuses them (`x ** 2**60` at x = −1).
-- **An exponent that is not an integer, but whose float is one** (`Fraction(2**53 + 1, 2)`, a `Decimal` that is not
-  an integer, of modulus ≥ 2^52, or a tiny one read as 0.0) was taken for an integer exponent with a negative base:
-  at x = −1, `x ** Fraction(2**53 + 1, 2)` returned the value +1 and the derivative −2^52, and the first element of
-  `xs ** [Fraction(2**53 + 1, 2), 2]` the same, instead of the refusal of any exponent that is not an integer. Where
-  the base is negative, it now raises `DomainError`, element by element, after the other refusals of 0.3.3 and before
-  the rule of the negative base below. With a base ≥ 0 it is read as a float, as before; the certified mode already
-  refused it (`UncertifiedError`).
+  element of a list, a tuple, an array, an `np.matrix` or any other container that NumPy reads as an array, such as
+  `range`, `array.array`, `collections.deque` or `memoryview`) is now read before its conversion and refused by
+  `UnsupportedOperationError`, whatever the base (`Quantity`, `QuantityArray`, `pow`, `np.power`): with xs as above,
+  `xs ** range(2**53 + 1, 2**53 + 3)` returned +1 for its first element. A `Decimal` is read wherever one is accepted:
+  as an element of a list, a tuple or an array, by `np.power`, and with a `QuantityArray` base; `x ** Decimal(…)` and
+  `pow(x, Decimal(…))` on a `Quantity` raise the `TypeError` of Python, as in 0.3.3 (a `Decimal` is not a real number
+  for Python), and compute nothing. This check comes before every other refusal: `0 ** -(2**53 + 1)`, which raised
+  `DomainError`, and an integral `Decimal` beyond the floats (`Decimal("1e400")`), which raised `DomainError` as a
+  non-finite exponent, raise `UnsupportedOperationError`. `2**60`, `2**53`, `Fraction(4)`, `np.int64(3)` and `True`
+  are held exactly; they give the results of 0.3.3, except where the rule of the negative base below refuses them
+  (`x ** 2**60` at x = −1).
+- **An exponent that is not an integer, but whose float is one** was taken for an integer exponent with a negative
+  base. This is any exponent given as a number that is not an integer (a `Fraction`, a `Decimal`, a NumPy float of
+  extended precision) whose float is an integer: one of modulus ≥ 2^52 (`Fraction(2**53 + 1, 2)`), a tiny one read as
+  0.0 (`Fraction(1, 10**400)`), or one within half an ulp of an integer (`Fraction(10**17 + 1, 10**17)`, read as
+  1.0). At x = −1, `x ** Fraction(2**53 + 1, 2)` returned the value +1 and the derivative −2^52, and the first element
+  of `xs ** [Fraction(2**53 + 1, 2), 2]` the same; `x ** Fraction(10**17 + 1, 10**17)` returned x; all instead of the
+  refusal of any exponent that is not an integer. Where the base is negative, it now raises `DomainError`, element by
+  element: after the refusals of 0.3.3 that come before the computation (non-finite exponent, domain,
+  non-differentiable), before the rule of the negative base below, and before the computation itself, so that
+  `(-2) ** Fraction(2**53 + 1, 2)`, and an array of values [−1, 2] raised to it, which raised `NonFiniteError`, now
+  raise this `DomainError`. With a base ≥ 0 it is read as a float, as before; the certified mode already refused it
+  (`UncertifiedError`).
 - **Certified mode: a 0-d integer array that the floats do not hold exactly** was rounded in silence (the check
   compared a float with an array): `x ** np.array(2**53 + 1)` at x = −1 returned +1, and `x * np.array(2**53 + 1)`,
   `x + …`, `x / …` the rounded result. It is now read exactly and raises `UncertifiedError`, as the same Python
@@ -40,9 +51,9 @@ order, where only p − 2 is rounded), and some another named refusal (`NonFinit
   other parity, and the derivatives took the wrong sign (`x ** 2.0**64` at x = −1 returned the derivative +2^64
   instead of −2^64; `x ** (2.0**53 + 2)` the derivative +(2^53 + 2)). This is now refused by
   `UnsupportedOperationError`, for quantities, constants and each element of an array, after the refusals of 0.3.3
-  (domain, non-differentiable, non-finite exponent) and before the computation (an array whose other elements
-  overflowed raised `NonFiniteError`). x > 0, x = −0.0, p = 2^53, p = 2 − 2^53 and the certified mode give the
-  results of 0.3.3.
+  that come before the computation (non-finite exponent, domain, non-differentiable) and the `DomainError` above, and
+  before the computation (`(-2) ** 2.0**64`, and an array whose other elements overflowed, raised `NonFiniteError`).
+  x > 0, x = −0.0, p = 2^53, p = 2 − 2^53 and the certified mode give the results of 0.3.3.
 - **`np.stack` and `np.concatenate` with an axis out of bounds** brought it back by a modulo: on arrays of shape (2,),
   `np.stack([a, b], axis=3)` returned the result of `axis=1`, and `np.concatenate([a, b], axis=1)` that of `axis=0`.
   An axis outside [−(n + 1), n] for `np.stack`, or [−n, n − 1] for `np.concatenate` (n the dimension of the arrays),

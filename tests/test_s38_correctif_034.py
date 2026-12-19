@@ -5,12 +5,15 @@ P6  powers by an integer exponent: (1) an integer that the floats do not hold ex
     (its float loses its parity); (2) a negative base with an integer exponent outside [2 − 2^53, 2^53] is refused
     (p − 1 and p − 2 are rounded there, and the derivatives took the wrong sign); (3) an exponent that is not an
     integer but whose float is one (Fraction(2**53 + 1, 2)) is refused by DomainError where the base is negative.
-    Integral Decimals and np.matrix exponents are read as the others. The certified mode keeps its rules.
+    Integral Decimals, np.matrix exponents and the other containers that NumPy reads (range, array.array, deque,
+    memoryview) are read as the others. The certified mode keeps its rules.
 P2  np.stack and np.concatenate: an axis out of bounds was brought back into them by a modulo; it is refused, and so is
     an axis that is not an integer.
 P5  a number beyond the range of the floats raised a bare OverflowError, and operands whose shapes do not broadcast a
     bare ValueError: both are named refusals (== and != keep their contract: unequal).
 """
+import array
+import collections
 from decimal import Decimal
 from fractions import Fraction
 
@@ -246,7 +249,8 @@ def test_p6_decimal_neighbours():
         arr ** [Decimal(2 ** 60), 2]                    # held exactly, negative base: the rule of the far exponents
 
 
-NOT_INTEGER = [Fraction(N + 1, 2), Fraction(2 ** 60 + 1, 2), Decimal(N + 1) / 2, Fraction(1, 10 ** 400)]
+NOT_INTEGER = [Fraction(N + 1, 2), Fraction(2 ** 60 + 1, 2), Decimal(N + 1) / 2, Fraction(1, 10 ** 400),
+               Fraction(10 ** 17 + 1, 10 ** 17), Decimal("1.00000000000000000001")]   # the last two: read as 1.0
 
 
 @pytest.mark.parametrize("e", NOT_INTEGER, ids=repr)
@@ -306,6 +310,107 @@ def test_p6_rule_1_comes_first():
             z ** -(N + 1)
         with pytest.raises(ec.DomainError):              # held exactly: the refusal of the domain, as in 0.3.3
             z ** -N
+
+
+def test_p6_order_of_the_refusals():
+    """Review (tour 2) C2: the order written in docs/api.md and the CHANGELOG."""
+    m = ec.Model(order=2)
+    nan = float("nan")
+    a = m.input_array([-1.0, 0.0], std=[0.1, 0.0], name="a")
+    az = m.input_array([-1.0, 0.0], std=[0.1, 1.0], name="az")
+    d = m.input_array([-1.0, -0.5], std=0.1, name="d")
+    z = m.input(0.0, std=1.0, name="z")
+    H = Fraction(N + 1, 2)
+    for f in (lambda: a ** [N + 1, nan], lambda: a ** [1j, N + 1], lambda: a ** [N + 1, 2, 3]):
+        with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):    # (1) rule 1 first
+            f()
+    with pytest.raises(ec.UnsupportedOperationError, match="beyond the range"):       # (2) the conversion
+        a ** [Fraction(BIG, 3), nan]
+    for f in (lambda: z ** nan, lambda: a ** [H, nan], lambda: a ** [2.0 ** 64, nan], lambda: a ** [nan, 2, 3]):
+        with pytest.raises(ec.DomainError, match="must be finite"):                    # (3) a non-finite exponent
+            f()
+    with pytest.raises(ec.InputError, match="cannot be broadcast"):                    # (4) the shapes
+        a ** [H, 2, 3]
+    for f in (lambda: a ** [H, -1.0], lambda: d ** [2.0 ** 64, 0.5], lambda: d ** [H, 0.5]):
+        with pytest.raises(ec.DomainError, match="outside the domain of the power function$"):   # (5) the domain
+            f()
+    with pytest.raises(ec.NonDifferentiableError):                                     # (5) non-differentiable
+        az ** [H, 0.5]
+    with pytest.raises(ec.DomainError, match="is not an integer"):                     # (6) before (7)
+        d ** [H, 2.0 ** 64]
+    x2 = m.input(-2.0, std=0.1, name="x2")
+    b = m.input_array([-1.0, 2.0], std=0.1, name="b")
+    for f in (lambda: x2 ** H, lambda: b ** H):                                       # (6) before (8): 0.3.3 gave
+        with pytest.raises(ec.DomainError, match="is not an integer"):                 # NonFiniteError
+            f()
+    for f in (lambda: x2 ** 2.0 ** 64, lambda: b ** 2.0 ** 64):                       # (7) before (8)
+        with pytest.raises(ec.UnsupportedOperationError, match="wrong sign"):
+            f()
+
+
+def test_p6_decimal_on_a_scalar_quantity_as_in_0_3_3():
+    """Review (tour 2) B1: a Decimal is not a real number for Python; x ** Decimal is the TypeError of 0.3.3."""
+    m, neg, pos, arr = _model()
+    for e in (Decimal(N + 1), Decimal(2), Decimal(N + 1) / 2):
+        for f in (lambda: neg ** e, lambda: pow(pos, e)):
+            with pytest.raises(TypeError, match="unsupported operand"):
+                f()
+
+
+def _containers(ks):
+    return [range(ks[0], ks[0] + 1) if len(ks) == 1 else range(ks[0], ks[1] + 1, ks[1] - ks[0]),
+            array.array("q", ks), collections.deque(ks), memoryview(array.array("q", ks))]
+
+
+@pytest.mark.parametrize("kind", ["range", "array", "deque", "memoryview"])
+def test_p6_other_containers_of_exponents(kind):
+    """Review (tour 2) A1: range, array.array, deque, memoryview are read as NumPy reads them (xs ** range(2**53 + 1,
+    2**53 + 3) gave +1)."""
+    i = ["range", "array", "deque", "memoryview"].index(kind)
+    m, neg, pos, arr = _model()
+    far = _containers([N + 1, N + 3])[i]
+    for f in (lambda: arr ** far, lambda: np.power(arr, far), lambda: np.power(neg, _containers([N + 1])[i]),
+              lambda: np.power(pos, _containers([N + 1])[i]), lambda: arr ** [far, far]):
+        with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):
+            f()
+    ok = _containers([2, 3])[i]                          # their exact neighbours: as in 0.3.3, to the bit
+    assert _bits(arr ** ok) == _bits(arr ** np.array([2.0, 3.0]))
+    assert _bits(np.power(neg, _containers([3])[i])) == _bits(np.power(neg, np.array([3.0])))
+    held = _containers([N - 2, N])[i]
+    assert _bits(arr ** held) == _bits(arr ** np.array([float(N - 2), float(N)]))
+    mc, negc, posc, arrc = _model(certified=True)        # the certified mode: as in 0.3.3
+    with pytest.raises(ec.UncertifiedError):
+        arrc ** _containers([N + 1, N + 3])[i]
+    assert _bits(arrc ** _containers([2, 3])[i]) == _bits(arrc ** np.array([2.0, 3.0]))
+
+
+def test_p6_other_containers_neighbours_unchanged():
+    m, neg, pos, arr = _model()
+    two = m.input_array([-2.0, 0.5], std=[0.1, 0.2], name="two")
+    assert _bits(arr ** array.array("d", [3.0, 2.0])) == _bits(arr ** np.array([3.0, 2.0]))
+    assert _bits(arr ** bytearray(b"\x02\x03")) == _bits(arr ** np.array([2.0, 3.0]))
+    one = m.input_array([1.0, 0.5], std=0.1, name="one")       # Python integers beyond int64, held exactly
+    assert _bits(one ** range(2 ** 64, 2 ** 64 + 2 ** 12 + 1, 2 ** 12)) == _bits(one ** np.array([2.0 ** 64,
+                                                                                                  2.0 ** 64 + 2 ** 12]))
+    with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):
+        arr ** array.array("Q", [2 ** 64 - 1, 2])
+    with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):
+        arr ** collections.deque([Decimal(N + 1), 2])
+    with pytest.raises(ec.DomainError, match="is not an integer"):     # rule 3 through a deque
+        arr ** collections.deque([Fraction(N + 1, 2), 2])
+    assert _bits(two ** collections.deque([2, Fraction(N + 1, 2)])) == _bits(two ** [2.0, float(N + 1) / 2])
+    # what 0.3.3 refused stays refused, by the same class and message
+    for o, cls, msg in ((collections.deque([1, [2, 3]]), ValueError, "inhomogeneous"),
+                        (collections.deque(["a", 2]), ValueError, "could not convert string to float: 'a'"),
+                        ("ab", ValueError, "could not convert string to float: 'ab'"),
+                        (b"ab", ValueError, "could not convert string to float: b'ab'"),
+                        ({1: 2}, TypeError, "not 'dict'"), ({2, 3}, TypeError, "not 'set'"),
+                        ((k for k in (2, 3)), TypeError, "not 'generator'"),
+                        (None, ec.DomainError, "must be finite")):
+        with pytest.raises(cls, match=msg):
+            arr ** o
+    with pytest.raises(TypeError, match="unsupported operand"):          # a scalar quantity: not an operand
+        neg ** range(2, 3)
 
 
 # --- P2: the axis of np.stack and np.concatenate --------------------------------------------------------------------
