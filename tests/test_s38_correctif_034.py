@@ -946,16 +946,28 @@ def test_p2_axis_not_an_integer_refused():
 
 
 def test_p2_boolean_axes_as_in_numpy():
-    """Review C3: NumPy takes a Python bool as the axis of np.stack, and refuses a NumPy boolean there."""
+    """Review C3: np.stack takes a boolean axis as the installed NumPy does: a Python bool always; a NumPy boolean
+    scalar before NumPy 2.3 (with NumPy's DeprecationWarning), not from 2.3 on; a 0-d boolean array never.
+    np.concatenate refuses every boolean."""
+    import warnings
+
     a, b = _pair()
     for ax in (True, False):
         np.stack([a.values, b.values], axis=ax)
         assert np.array_equal(np.stack([a, b], axis=ax).values, np.stack([a.values, b.values], axis=ax))
     for ax in (np.True_, np.False_, np.array(True), np.array(False)):
-        with pytest.raises(TypeError):
-            np.stack([a.values, b.values], axis=ax)
-        with pytest.raises(ec.InputError, match="must be an integer"):
-            np.stack([a, b], axis=ax)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            try:
+                expected = np.stack([a.values, b.values], axis=ax)
+            except TypeError:
+                expected = None
+            if expected is None:
+                with pytest.raises(ec.InputError, match="must be an integer"):
+                    np.stack([a, b], axis=ax)
+            else:
+                assert np.ndim(ax) == 0 and isinstance(ax, np.bool_)
+                assert np.array_equal(np.stack([a, b], axis=ax).values, expected)
         with pytest.raises(ec.InputError, match="must be an integer"):
             np.concatenate([a, b], axis=ax)
 

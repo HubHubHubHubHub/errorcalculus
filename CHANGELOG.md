@@ -125,7 +125,7 @@ signatures, and says so below.
   `complex_quantity`; other real paths give no construction advice. The class of the refusal is unchanged. `Model.input_array` refuses complex values by that
   message (it said "an array of real numbers").
 
-## 0.3.4 — unreleased
+## 0.3.4 — 2026-12-19
 
 Defects of the real engine: a power by a large exponent returned a wrong number, and an axis out of bounds, a number
 beyond the floats or shapes that do not broadcast gave a wrong result or a bare exception. Results on ordinary data

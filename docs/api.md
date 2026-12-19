@@ -237,9 +237,10 @@ a value, standard deviation, variance or bias given to a model raises `InputErro
 True. Operands whose shapes cannot be broadcast together raise `InputError`.
 
 **Stacking.** `np.stack` accepts an axis from −(n + 1) to n, and `np.concatenate` one from −n to n − 1, for arrays of
-dimension n. Another axis, or an axis that is not an integer, raises `InputError`. As in NumPy, a Python `bool`
-axis is accepted by `np.stack`; a NumPy boolean (`np.True_`, a 0-d boolean array) is refused by `np.stack`, and every
-boolean by `np.concatenate`. Arrays whose shapes do not combine raise `InputError`.
+dimension n. Another axis, or an axis that is not an integer, raises `InputError`. A boolean axis is taken as the
+installed NumPy takes it: `np.stack` accepts a Python `bool`, and a NumPy boolean scalar (`np.True_`) before NumPy
+2.3 only; it refuses a 0-d boolean array; `np.concatenate` refuses every boolean. Arrays whose shapes do not combine
+raise `InputError`.
 
 **Other axes.** `sum` and `mean` accept `None`, an integer axis or a tuple of distinct integer axes; boolean axes,
 duplicate axes and axes out of bounds raise `InputError`. `np.size` accepts `None` or an integer axis in bounds.
