@@ -92,3 +92,31 @@ def test_real_array_operands_and_equality(cert):
             q0 * Fraction(1, 3)
     else:
         assert (q0 * Fraction(1, 3))[()] == a * Fraction(1, 3)
+
+
+@pytest.mark.parametrize("p", [2**53 + 1, 2.**64, Fraction(2**64 + 1), 2**60])
+@pytest.mark.parametrize("expression", [lambda x, p: x ** p, lambda x, p: (x + 0.) ** p,
+                                       lambda x, p: np.power(np.sin(x * 0.) + x, p)])
+def test_form_energy_refuses_far_negative_power(p, expression):
+    from errorcalculus.structures import FormEvaluation, Measure
+    form = FormEvaluation(Measure.atoms([-1.], [1.]), lambda u, v, x: u.grad(x) * v.grad(x),
+                          core="C1", quadrature=2)
+    with pytest.raises(ec.UnsupportedOperationError):
+        form.energy(lambda x: expression(x, p), lambda x: x)
+
+
+def test_form_energy_neighbours_and_internal_dual_unchanged():
+    from errorcalculus.structures import FormEvaluation, Measure
+    from errorcalculus._diagnostics import _Dual
+    from errorcalculus._form_dual import _FormDual
+    form = FormEvaluation(Measure.atoms([-1.], [1.]), lambda u, v, x: u.grad(x) * v.grad(x),
+                          core="C1", quadrature=2)
+    for p in (2., 3., 2.**53, 2. - 2.**53):
+        assert form.energy(lambda x: x ** p, lambda x: x).value.hex() == (.5 * p * (-1.) ** (p - 1)).hex()
+    raw = _Dual(np.array([-1.]), np.ones((1, 1)), np.ones(1, dtype=bool))
+    assert (raw ** (2.**64)).g[0, 0] == 2.**64  # historical internal behaviour, deliberately retained
+    adapter = _FormDual(raw.v, raw.g, raw.dep)
+    for f in (lambda x: np.sin(x) + x * x, lambda x: 1. / (2. - x), lambda x: np.hypot(x, 2.)):
+        a, b = f(raw), f(adapter)
+        assert a.v.tobytes() == b.v.tobytes()
+        assert a.g.tobytes() == b.g.tobytes()

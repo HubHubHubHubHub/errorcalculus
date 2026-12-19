@@ -604,16 +604,20 @@ class _Function:
 
     def _dual(self, X):
         """f on dual numbers at the points X (d, N): a :class:`_Dual`, or None when f is not written for them (internal)."""
+        from ._form_dual import _FormDual, _PowerRefusal
+
         d, N = X.shape
         complex_ = False
         try:
             with np.errstate(all="ignore"):
-                r = self.f(*[_Dual(X[i], np.repeat(np.eye(d)[:, i:i + 1], N, axis=1), np.ones(N, dtype=bool))
+                r = self.f(*[_FormDual(X[i], np.repeat(np.eye(d)[:, i:i + 1], N, axis=1), np.ones(N, dtype=bool))
                              for i in range(d)])
                 if not isinstance(r, _Dual):
                     complex_ = _has_complex(r)
                     r = None if complex_ else _Dual(np.broadcast_to(np.asarray(r, dtype=float), (N,)),
                                                     np.zeros((d, N)), np.zeros(N, dtype=bool))
+        except _PowerRefusal as refusal:
+            raise refusal.error from None
         except _Tie:
             x = tuple(float(t) for t in X[:, 0])
             raise NonDifferentiableError(f"the function is not shown differentiable at {x!r}: a branch is decided there at "
