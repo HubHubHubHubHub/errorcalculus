@@ -20,10 +20,12 @@ not an integer but whose float is one). No new value is computed.
   `x ** np.uint64(2**64 - 1)` and `x ** Fraction(2**64 + 1)` returned the value +1 instead of −1, and so did the
   first element of `xs ** [2**53 + 1, 2]` on an array of values [−1, 1].
   Such an exponent (an `int`, a NumPy integer, a `Fraction` of denominator 1 or an integral `Decimal`, alone or as an
-  element of a list, a tuple, an array, an `np.matrix` or any other container that NumPy reads as an array, such as
-  `range`, `array.array`, `collections.deque` or `memoryview`) is now read before its conversion and refused by
-  `UnsupportedOperationError`, whatever the base (`Quantity`, `QuantityArray`, `pow`, `np.power`): with xs as above,
-  `xs ** range(2**53 + 1, 2**53 + 3)` returned +1 for its first element. A `Decimal` is read wherever one is accepted:
+  element of a list, a tuple, an array, an `np.matrix`, a `range`, a `collections.deque`, an `array.array` or a
+  `memoryview`) is now read before its conversion and refused by `UnsupportedOperationError`, whatever the base
+  (`Quantity`, `QuantityArray`, `pow`, `np.power`): with xs as above, `xs ** range(2**53 + 1, 2**53 + 3)` returned +1
+  for its first element. The exponents read are the numbers, the lists, the tuples, the NumPy arrays and their
+  subclasses, `range`, `deque`, `array.array` and `memoryview`; any other object (one with `__array__`, a
+  generator…) is converted as in 0.3.3, without this reading. A `Decimal` is read wherever one is accepted:
   as an element of a list, a tuple or an array, by `np.power`, and with a `QuantityArray` base; `x ** Decimal(…)` and
   `pow(x, Decimal(…))` on a `Quantity` raise the `TypeError` of Python, as in 0.3.3 (a `Decimal` is not a real number
   for Python), and compute nothing. This check comes before every other refusal: `0 ** -(2**53 + 1)`, which raised

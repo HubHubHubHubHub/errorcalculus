@@ -46,8 +46,10 @@ ufuncs (`np.exp`, …, `np.arctan2`, `np.hypot`, and the arithmetic ufuncs) are 
 `Decimal` is not a real number for Python, so that `x ** Decimal(…)` and `pow(x, Decimal(…))` on a `Quantity` raise
 the `TypeError` of Python, while `np.power`, a `QuantityArray` base and the elements of a list, a tuple or an array
 read it. An exponent that is not a float already is read before it is converted to a float, alone or as an element
-of a list, a tuple, an array, a matrix or any other container that NumPy reads as an array (`range`, `array.array`,
-`collections.deque`, `memoryview`). The refusals come in this order:
+of a list, a tuple, an array, a matrix, a `range`, a `collections.deque`, an `array.array` or a `memoryview`. The
+exponents read are the numbers, the lists, the tuples, the NumPy arrays and their subclasses, `range`, `deque`,
+`array.array` and `memoryview`; any other object (one with `__array__`, a generator…) is converted as in 0.3.3,
+without this reading. The refusals come in this order:
 
 1. an integer that the floats do not hold exactly (`2**53 + 1`, `Fraction(2**64 + 1)`, `np.uint64(2**64 - 1)`, an
    element `Decimal(2**53 + 1)`) raises `UnsupportedOperationError`, whatever the base: its float would lose its

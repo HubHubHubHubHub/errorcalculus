@@ -5,8 +5,8 @@ P6  powers by an integer exponent: (1) an integer that the floats do not hold ex
     (its float loses its parity); (2) a negative base with an integer exponent outside [2 − 2^53, 2^53] is refused
     (p − 1 and p − 2 are rounded there, and the derivatives took the wrong sign); (3) an exponent that is not an
     integer but whose float is one (Fraction(2**53 + 1, 2)) is refused by DomainError where the base is negative.
-    Integral Decimals, np.matrix exponents and the other containers that NumPy reads (range, array.array, deque,
-    memoryview) are read as the others. The certified mode keeps its rules.
+    Integral Decimals, np.matrix exponents, range, deque, array.array and memoryview (read by Python, as a list) are
+    read as the others. The certified mode keeps its rules.
 P2  np.stack and np.concatenate: an axis out of bounds was brought back into them by a modulo; it is refused, and so is
     an axis that is not an integer.
 P5  a number beyond the range of the floats raised a bare OverflowError, and operands whose shapes do not broadcast a
@@ -14,6 +14,7 @@ P5  a number beyond the range of the floats raised a bare OverflowError, and ope
 """
 import array
 import collections
+import warnings
 from decimal import Decimal
 from fractions import Fraction
 
@@ -364,8 +365,8 @@ def _containers(ks):
 
 @pytest.mark.parametrize("kind", ["range", "array", "deque", "memoryview"])
 def test_p6_other_containers_of_exponents(kind):
-    """Review (tour 2) A1: range, array.array, deque, memoryview are read as NumPy reads them (xs ** range(2**53 + 1,
-    2**53 + 3) gave +1)."""
+    """Review (tour 2) A1: range, array.array, deque, memoryview are read by Python, as a list is (xs ** range(2**53 +
+    1, 2**53 + 3) gave +1)."""
     i = ["range", "array", "deque", "memoryview"].index(kind)
     m, neg, pos, arr = _model()
     far = _containers([N + 1, N + 3])[i]
@@ -411,6 +412,76 @@ def test_p6_other_containers_neighbours_unchanged():
             arr ** o
     with pytest.raises(TypeError, match="unsupported operand"):          # a scalar quantity: not an operand
         neg ** range(2, 3)
+
+
+def _outcome(f):
+    """The result of f, to the bit, or the class and message of its refusal."""
+    try:
+        return ("ok", _bits(f()))
+    except Exception as exc:                                             # noqa: BLE001
+        return (type(exc).__name__, str(exc))
+
+
+def test_p6_deque_read_as_a_list():
+    """Review (tour 3) A2, C2: a deque is read element by element as a list is, never rounded by NumPy before the
+    check (mixed integers and floats, integers of both signs beyond int64), and in the same order of the refusals."""
+    m, neg, pos, arr = _model()
+    one = m.input_array([1.0, 0.5], std=0.1, name="one")
+    nan = float("nan")
+    for elems in ([N + 1, 0.5], [N + 1, 2.0], [N + 1, np.float64(0.5)], [N + 1, "2"], [N + 1, nan], [1j, N + 1]):
+        as_list = _outcome(lambda: arr ** list(elems))
+        assert as_list[0] == "UnsupportedOperationError" and "lose its parity" in as_list[1]
+        assert _outcome(lambda: arr ** collections.deque(elems)) == as_list
+        assert _outcome(lambda: np.power(arr, collections.deque(elems))) == as_list
+    nested = [collections.deque([N + 1, 0.5]), collections.deque([2, 3])]
+    assert _outcome(lambda: arr ** nested) == _outcome(lambda: arr ** [[N + 1, 0.5], [2, 3]])
+    for o in (collections.deque([-1, 2 ** 64 - 1]), range(2 ** 63 - 1, 2 ** 63 + 1)):    # a positive base too
+        with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):
+            one ** o
+    assert _outcome(lambda: arr ** collections.deque([2, 0.5])) == _outcome(lambda: arr ** [2, 0.5])
+
+
+def test_p6_containers_do_not_change_the_warnings():
+    """Review (tour 3) A1: reading a range, a deque… changes no filter of the warnings; a TieWarning shown once per
+    place under the default filters is shown once, as in 0.3.3."""
+    import sys
+
+    m = ec.Model(order=2)
+    a = m.input(1.0, std=0.1, name="a")
+    b = m.input(1.0, std=0.2, name="b")
+    xs = m.input_array([2.0, 3.0], std=0.1, name="xs")
+    registries = [getattr(mod, "__warningregistry__", None) for name, mod in list(sys.modules.items())
+                  if name.startswith("errorcalculus")] + [globals().get("__warningregistry__")]
+    for reg in registries:
+        if isinstance(reg, dict):
+            reg.clear()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("default")
+        for _ in range(4):
+            a < b                                                        # noqa: B015 - a TieWarning
+            xs ** range(2, 4)
+            xs ** collections.deque([2, 3])
+    assert sum(issubclass(w.category, ec.TieWarning) for w in caught) == 1
+
+
+class _Counted:
+    """An exponent read through __array__, which counts its calls."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def __array__(self, dtype=None, copy=None):
+        self.calls += 1
+        return np.array([2.0, 3.0], dtype=dtype)
+
+
+def test_p6_array_protocol_called_as_in_0_3_3():
+    """Review (tour 3) C1: an object with __array__ is not read by the check: __array__ is called as in 0.3.3."""
+    m, neg, pos, arr = _model()
+    for f in (lambda o: arr ** o, lambda o: np.power(arr, o)):
+        o = _Counted()
+        assert _bits(f(o)) == _bits(arr ** np.array([2.0, 3.0]))
+        assert o.calls == 1
 
 
 # --- P2: the axis of np.stack and np.concatenate --------------------------------------------------------------------
