@@ -226,7 +226,9 @@ def test_axes_named_refusals(axis):
     qa = ec.array([[a, 2.], [3., a]])
     with pytest.raises(ec.InputError):
         qa.sum(axis=axis)
-    with pytest.raises(ec.InputError):
+    # np.size takes None or one integer axis: a tuple or a list of axes stays unsupported, as in 0.3.4.
+    expected = ec.UnsupportedOperationError if isinstance(axis, (tuple, list)) else ec.InputError
+    with pytest.raises(expected):
         np.size(qa, axis=axis)
 
 

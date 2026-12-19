@@ -1715,6 +1715,8 @@ def _np_size(a, axis=None):
     """The number of elements, or the length along one axis (an integer); no value is read."""
     if axis is None:
         return a.size
+    if isinstance(axis, (tuple, list)):
+        raise UnsupportedOperationError("np.size on quantities supports only axis=None or an integer axis")
     axis = _axis_index(axis, "np.size")
     if not -a.ndim <= axis < a.ndim:
         raise InputError(f"np.size: axis {axis} is out of bounds for an array of dimension {a.ndim}")
