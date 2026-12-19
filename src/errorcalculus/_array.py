@@ -1403,16 +1403,20 @@ def _equal(ufunc, a, b):
         eq = eq & np.all(Sa == Sb, axis=-1)
         if m._order == 2:
             eq = eq & (np.broadcast_to(qa_._A, shape) == np.broadcast_to(qb_._A, shape))
-    except (_Unequal, UnsupportedOperationError):
+    except _Unequal:
         shape = _broadcast_shape(np.shape(_shape_probe(a)), np.shape(_shape_probe(b)))
         eq = np.zeros(shape, dtype=bool)
-    except (InputError, NonFiniteError, ModelMismatchError):
+    except (InputError, NonFiniteError, ModelMismatchError, UnsupportedOperationError) as exc:
         # A mixed sequence may contain an unsupported or non-finite leaf. Compare each leaf by scalar equality,
         # without requiring the whole sequence to be a valid array of quantities. Shape failures remain InputError.
         if not any((isinstance(o, (list, tuple)) and _contains_quantity(o))
                    or (isinstance(o, np.ndarray) and o.dtype == object
                        and any(isinstance(e, Quantity) for e in o.flat)) for o in (a, b)):
-            raise
+            if not isinstance(exc, UnsupportedOperationError):
+                raise
+            shape = _broadcast_shape(np.shape(_shape_probe(a)), np.shape(_shape_probe(b)))
+            eq = np.zeros(shape, dtype=bool)
+            return eq if ufunc is np.equal else ~eq
         from ._complex_array import _equal_array
 
         eq = _equal_array(a, b)
