@@ -181,8 +181,7 @@ def test_booleans_are_the_numbers_one_and_zero_where_the_real_arrays_take_them()
     assert ec.exp([a, True]).values.tolist() == [math.exp(2.0), math.e]
     assert (qa * [True, 2.0]).values.tolist() == [1.0, 4.0]
     assert m.input_array([True, False], std=1.0, bias=0.0).values.tolist() == [1.0, 0.0]
-    with pytest.raises(ec.InputError):
-        ec.array([a, np.True_])                                          # a NumPy boolean: refused by the real array
+    assert ec.array([a, np.True_]).values.tolist() == [2.0, 1.0]          # real 0.4.0: as Python True
     with pytest.raises(ec.InputError):
         m.input(True, std=1.0, bias=0.0)                                 # a scalar input: refused
     # the complex arrays: the same numbers
@@ -199,7 +198,7 @@ def test_booleans_are_the_numbers_one_and_zero_where_the_real_arrays_take_them()
     assert Y.hermitian_gamma.tolist() == pytest.approx([1.0, 1.0])
     assert ec.complex_quantity(qa, [True, False]).values.tolist() == [1 + 1j, 2 + 0j]
     with pytest.raises(ec.InputError):
-        ec.array([a, 1j, np.True_])                                      # as the real array
+        ec.array([a, 1j, np.True_])                                      # complex constructor: historical refusal
     with pytest.raises(ec.InputError):
         m.complex_input(True, std=1.0, pseudo_variance=0.0, bias=0.0)    # as Model.input
     with pytest.raises(ec.InputError):
@@ -212,9 +211,8 @@ def test_the_booleans_of_a_boolean_array_are_numbers_in_array_as_for_the_real_ar
     # the real twins, unchanged
     assert ec.array([a, np.array(True)]).values.tolist() == [2.0, 1.0]
     assert ec.array([[a, 1.0], np.array([True, False])]).values.tolist() == [[2.0, 1.0], [1.0, 0.0]]
-    for bad in ([a, np.True_], [a, np.array([True, False])[0]]):
-        with pytest.raises(ec.InputError):
-            ec.array(bad)
+    for seq in ([a, np.True_], [a, np.array([True, False])[0]]):
+        assert ec.array(seq).values.tolist() == [2.0, 1.0]
     # the complex arrays: the same numbers, each element that of 1.0 and 0.0
     A = ec.array([F, np.array(True)])
     assert A.values.tolist() == [1 + 1j, 1 + 0j] and same_c(A[1], ec.array([F, 1.0])[1])
@@ -447,18 +445,16 @@ def test_equality_with_an_array_of_strings_that_broadcasts_is_false_element_by_e
     assert (Z == np.array(["a", "b", "c"])).tolist() == [False, False, False]
 
 
-def test_the_real_equality_with_such_a_sequence_is_unchanged():
-    """The real arrays raise on a sequence with an unsupported element (the real engine, not touched here)."""
+def test_the_real_equality_with_such_a_sequence_is_elementwise():
+    """Real 0.4.0: an unsupported leaf is unequal, as for the complex arrays."""
     S = _scope()
     qa, a = S["qa"], S["a"]
-    with pytest.raises(ec.InputError):
-        qa == [a, None]
+    assert (qa == [a, None]).tolist() == [bool(qa[0] == a), False]
     assert (qa == ["x", None]).tolist() == [False, False]
     assert (qa == None).tolist() == [False, False]                      # noqa: E711
-    with pytest.raises(ec.NonFiniteError):
-        qa == [qa[0], float("nan")]
-    with pytest.raises(ValueError):
-        qa == np.array(["a", "b", "c"])                                  # a bare ValueError of NumPy, as before
+    assert (qa == [qa[0], float("nan")]).tolist() == [True, False]
+    with pytest.raises(ec.InputError):
+        qa == np.array(["a", "b", "c"])                                  # named since 0.3.4
 
 
 # --- 5. subclasses of ndarray in a sequence; real numbers of Python kept as objects by NumPy -------------------------
@@ -588,9 +584,8 @@ def test_a_python_real_number_kept_as_an_object_by_numpy_is_an_operand_as_its_fl
         full = op(ca)
         assert all(same_c(full[i], op(ca[i])) for i in range(2))
     assert _same_result(ca * n, ca * [n, n])                             # as the list form
-    for real in (lambda: q0 * n, lambda: S["qa"] * n):                   # the real arrays keep their refusal
-        with pytest.raises(ec.UnsupportedOperationError):
-            real()
+    for real in (q0, S["qa"]):                                         # real 0.4.0: the scalar float operand
+        assert _same_result(real * n, real * float(n))
 
 
 def test_a_decimal_stays_refused_and_named():

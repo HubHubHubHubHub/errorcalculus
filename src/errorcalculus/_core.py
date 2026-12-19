@@ -1782,6 +1782,9 @@ class Quantity:
             return self._delegate(np.multiply, self, o)
         if _complex_operand(o):
             return _complex_op("mul", self, o)
+        if isinstance(o, (list, tuple)):
+            raise UnsupportedOperationError("multiplication of a quantity by a Python sequence is not supported; "
+                                            "use a NumPy array for elementwise multiplication")
         return _not_ours(o)
 
     def __rmul__(self, o):
@@ -1791,6 +1794,9 @@ class Quantity:
             return self._delegate(np.multiply, o, self)
         if _complex_operand(o):
             return _complex_op("mul", o, self)
+        if isinstance(o, (list, tuple)):
+            raise UnsupportedOperationError("multiplication of a quantity by a Python sequence is not supported; "
+                                            "use a NumPy array for elementwise multiplication")
         return _not_ours(o)
 
     def __truediv__(self, o):

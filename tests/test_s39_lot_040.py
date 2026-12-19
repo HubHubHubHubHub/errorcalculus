@@ -59,3 +59,36 @@ def test_complex_refusal_advice_matches_context():
     with pytest.raises(ec.InputError, match="Model.complex_input"):
         ec.Model(order=1).input(1j, std=1.)
     assert real_array([1., -0.], "values").tobytes() == np.array([1., -0.]).tobytes()
+
+
+@pytest.mark.parametrize("cert", [False, True])
+def test_real_array_operands_and_equality(cert):
+    m = ec.Model(order=2, certified=cert)
+    a = m.input(1., std=.5, bias=0.)
+    qa = ec.array([a, 2.])
+    for leaf in (None, float("nan"), "bad"):
+        assert (qa == [a, leaf]).tolist() == [True, False]
+        assert (qa != [a, leaf]).tolist() == [False, True]
+    assert (qa == [a, 2.]).tolist() == [True, True]
+    assert (qa == (2**64 + 1)).tolist() == [False, False]
+    assert (qa != (2**64 + 1)).tolist() == [True, True]
+    with pytest.raises(ec.InputError):
+        qa == np.array(["a", "b", "c"])
+    assert ec.array([a, np.True_]).values.tobytes() == ec.array([a, True]).values.tobytes()
+    for seq in ([True, 2.], [1, 10**400]):
+        for operation in (lambda: a * seq, lambda: seq * a):
+            with pytest.raises(ec.UnsupportedOperationError, match="Python sequence"):
+                operation()
+    q0 = ec.array(a)
+    for number in (2**63, 2**64, Fraction(1, 2)):
+        result = q0 * number
+        expected = a * number
+        assert result.shape == ()
+        assert result.values.tobytes() == np.asarray(expected.value).tobytes()
+        assert result.bias.tobytes() == np.asarray(expected.bias).tobytes()
+        assert result[()] == expected
+    if cert:
+        with pytest.raises(ec.UncertifiedError):
+            q0 * Fraction(1, 3)
+    else:
+        assert (q0 * Fraction(1, 3))[()] == a * Fraction(1, 3)

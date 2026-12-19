@@ -186,7 +186,7 @@ class QuantityArray:
                     model = q._m
                 elif q._m is not model:
                     raise ModelMismatchError("these quantities belong to two different models")
-            elif not _is_number(q):
+            elif not (_is_number(q) or isinstance(q, np.bool_)):
                 raise InputError("an array of quantities may contain only quantities and numbers")
         if model is None:
             raise InputError("no quantity in the sequence: use a NumPy array")
@@ -581,6 +581,8 @@ def _as_qa(o, m: Model, *, equality=False) -> QuantityArray:
         raise UnsupportedOperationError(f"unsupported operand of type {type(o).__name__}")
     _no_complex(o, "an operand of a quantity", UnsupportedOperationError)
     raw = np.asarray(o)
+    if raw.dtype == object and isinstance(o, numbers.Real) and not equality:
+        raw = np.asarray(_num(m, o))
     if raw.dtype.kind not in "biuf":  # complex, strings, objects: not supported, never truncated
         raise UnsupportedOperationError(f"unsupported operand of dtype {raw.dtype} (real numbers only)")
     v = raw.astype(float)
@@ -1386,6 +1388,16 @@ def _equal(ufunc, a, b):
     except (_Unequal, UnsupportedOperationError):
         shape = _broadcast_shape(np.shape(_shape_probe(a)), np.shape(_shape_probe(b)))
         eq = np.zeros(shape, dtype=bool)
+    except (InputError, NonFiniteError, ModelMismatchError):
+        # A mixed sequence may contain an unsupported or non-finite leaf. Compare each leaf by scalar equality,
+        # without requiring the whole sequence to be a valid array of quantities. Shape failures remain InputError.
+        if not any((isinstance(o, (list, tuple)) and _contains_quantity(o))
+                   or (isinstance(o, np.ndarray) and o.dtype == object
+                       and any(isinstance(e, Quantity) for e in o.flat)) for o in (a, b)):
+            raise
+        from ._complex_array import _equal_array
+
+        eq = _equal_array(a, b)
     return eq if ufunc is np.equal else ~eq
 
 
