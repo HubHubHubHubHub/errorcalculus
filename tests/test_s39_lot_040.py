@@ -45,3 +45,17 @@ def test_r7_constant_second_operand_and_mixed_array(bb):
                      np.array([2.**1023, 2.]), 0., 0.)
     assert result.bias.tolist() == [2.**1023, 2.]
     assert result[1] == _binary(x, zero, 0., 0., 0., 2., 0., 0.)
+
+
+def test_complex_refusal_advice_matches_context():
+    from errorcalculus.compare import _scalar_output
+    from errorcalculus._real import real_array
+    with pytest.raises(ec.ComparisonError, match="complex_output=True") as caught:
+        _scalar_output(1j, "test")
+    assert "complex_input" not in str(caught.value)
+    with pytest.raises(ec.InputError) as caught:
+        real_array(1j, "a covariance")
+    assert "complex_input" not in str(caught.value)
+    with pytest.raises(ec.InputError, match="Model.complex_input"):
+        ec.Model(order=1).input(1j, std=1.)
+    assert real_array([1., -0.], "values").tobytes() == np.array([1., -0.]).tobytes()

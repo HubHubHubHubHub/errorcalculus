@@ -165,16 +165,19 @@ def _complex_dtype(dt, memo: dict | None = None) -> bool:
     return r
 
 
-def complex_message(what: str) -> str:
-    return (f"{what}: complex numbers are not supported here (this path is real; no real part is taken silently). "
-            "Declare a complex input with Model.complex_input, or build a complex quantity from two real ones with "
-            "complex_quantity")
+COMPLEX_INPUT_ADVICE = ("Declare a complex input with Model.complex_input, or build a complex quantity from two real "
+                        "ones with complex_quantity")
 
 
-def refuse_complex(o, what: str, error: type = InputError):
+def complex_message(what: str, *, advice: str = "") -> str:
+    message = f"{what}: complex numbers are not supported here (this path is real; no real part is taken silently)."
+    return message + (" " + advice if advice else "")
+
+
+def refuse_complex(o, what: str, error: type = InputError, *, advice: str = ""):
     """``o`` unchanged, or ``error`` when it is complex or holds a complex number."""
     if has_complex(o):
-        raise error(complex_message(what))
+        raise error(complex_message(what, advice=advice))
     return o
 
 

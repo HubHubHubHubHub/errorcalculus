@@ -32,7 +32,7 @@ from typing import Literal, Mapping
 import numpy as np
 
 from . import _ext, _rules
-from ._real import complex_message as _complex_message, refuse_complex as _no_complex
+from ._real import COMPLEX_INPUT_ADVICE, complex_message as _complex_message, refuse_complex as _no_complex
 from .errors import (
     CovarianceError,
     DegenerateFirstOrderWarning,
@@ -187,8 +187,8 @@ def _float_array(o, what: str, error: type = InputError) -> np.ndarray:
         raise error(f"{what}: {_beyond_floats()}") from None
 
 
-def _finite_real(x, what: str) -> float:
-    _no_complex(x, what)
+def _finite_real(x, what: str, *, complex_input=False) -> float:
+    _no_complex(x, what, advice=COMPLEX_INPUT_ADVICE if complex_input else "")
     if isinstance(x, (Quantity, bool)) or not (isinstance(x, numbers.Real) or (isinstance(x, np.ndarray)
                                                                                and x.ndim == 0)):
         raise InputError(f"{what} must be a real number, got {type(x).__name__}")
@@ -450,7 +450,7 @@ class Model:
         (or a zero) bias, the input is an exact constant; with ``std == 0`` and a non-zero bias, a group without
         source (a purely systematic error), which is not a constant at a singular point (G17).
         """
-        v = _finite_real(value, "value")
+        v = _finite_real(value, "value", complex_input=True)
         sigma = _std_arg(std, variance)
         b, declared = self._bias_arg(bias, None)
         name = self._new_name("x") if name is None else _check_name(name)
@@ -485,7 +485,7 @@ class Model:
         from ._real import _stored_complex
 
         if _stored_complex(values):
-            _no_complex(values, "values")
+            _no_complex(values, "values", advice=COMPLEX_INPUT_ADVICE)
         vals = _real_array(values, "values")
         if not np.all(np.isfinite(vals)):
             raise InputError("values must be finite")
@@ -570,7 +570,7 @@ class Model:
             raise UncertifiedError("certified mode: the sharps of correlated inputs come from a floating-point "
                                    "factorisation of the covariance and are not certified; declare independent inputs "
                                    "(input, input_array), or the model without certified=True")
-        vals = _float_array(_no_complex(values, "values"), "values must be finite")
+        vals = _float_array(_no_complex(values, "values", advice=COMPLEX_INPUT_ADVICE), "values must be finite")
         if vals.ndim != 1:
             raise InputError("values must be one-dimensional")
         n = vals.shape[0]
