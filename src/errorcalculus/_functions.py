@@ -40,29 +40,23 @@ _EPS = float(np.finfo(float).eps)
 # ======================================================================================================================
 # Elementary functions
 # ======================================================================================================================
-def _holds_complex_quantity(x) -> bool:
-    return any(_is_complex_quantity(o) or (isinstance(o, (list, tuple)) and _holds_complex_quantity(o)) for o in x)
-
-
 def _make_unary(name: str, doc: str):
     def fn(x):
         if isinstance(x, Quantity):
             return _apply_unary(name, x)
         if isinstance(x, QuantityArray):
             return _unary_array(name, x)
-        if isinstance(x, (list, tuple)) or (isinstance(x, np.ndarray) and x.dtype == object):
-            from . import _complex_array as _ca
-            from ._real import has_complex
+        from ._real import _stored_complex
 
-            if _ca._holds_quantity(x) and has_complex(x):     # quantities with a complex element: a complex array
+        if _stored_complex(x) and (issubclass(type(x), (list, tuple)) or (
+                issubclass(type(x), np.ndarray) and x.dtype == object)):
+            from . import _complex_array as _ca
+
+            if _ca._holds_quantity(x):                       # quantities with a complex element: a complex array
                 return _rules.VALUE[name](_ca.array(x))
         if (isinstance(x, np.ndarray) and x.dtype == object) or (isinstance(x, (list, tuple))
                                                                 and _contains_quantity(x)):
             return _unary_array(name, array(x))
-        if isinstance(x, (list, tuple)) and _holds_complex_quantity(x):
-            from ._complex_array import array as complex_array
-
-            return _rules.VALUE[name](complex_array(x))
         return _rules.VALUE[name](x)
 
     fn.__name__ = fn.__qualname__ = name

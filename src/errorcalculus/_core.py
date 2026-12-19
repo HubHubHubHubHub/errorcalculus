@@ -231,11 +231,11 @@ def _complex_operand(o) -> bool:
     """A complex number (Python or NumPy scalar) or a complex quantity: the operand of a real quantity that the
     arithmetic of the complex quantities takes (tested only after the real operands, in the fallback branch); a list
     or a tuple that holds one goes to the arrays of complex quantities."""
-    if isinstance(o, (list, tuple)):
-        from ._real import has_complex
+    if issubclass(type(o), (list, tuple)):
+        from ._real import _stored_complex
 
-        return has_complex(o)
-    return isinstance(o, (complex, np.complexfloating)) or _is_complex_quantity(o)
+        return _stored_complex(o)
+    return issubclass(type(o), (complex, np.complexfloating)) or _is_complex_quantity(o)
 
 
 def _complex_op(op: str, a, b):
@@ -479,7 +479,11 @@ class Model:
         """
         from ._array import QuantityArray
 
-        vals = _real_array(_no_complex(values, "values"), "values")
+        from ._real import _stored_complex
+
+        if _stored_complex(values):
+            _no_complex(values, "values")
+        vals = _real_array(values, "values")
         if not np.all(np.isfinite(vals)):
             raise InputError("values must be finite")
         if (std is None) == (variance is None):

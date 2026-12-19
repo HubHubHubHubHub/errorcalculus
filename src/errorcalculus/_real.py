@@ -47,7 +47,7 @@ def _holds(o, depth: int, seen: dict, dtypes: dict) -> bool:
     t = type(o)
     if t is float or t is int or t is _FLOAT64:
         return False
-    if isinstance(o, (complex, np.complexfloating)) or isinstance(o, COMPLEX_CLASSES):
+    if isinstance(o, (complex, np.complexfloating)) or issubclass(t, COMPLEX_CLASSES):
         return True
     if isinstance(o, _ATOMS):
         return False                               # a real scalar, subclasses included: none of its attributes is read
@@ -89,6 +89,43 @@ def _holds(o, depth: int, seen: dict, dtypes: dict) -> bool:
         except Exception:  # noqa: BLE001 — a sequence that cannot be read is refused by the conversion
             return False
     return False
+
+
+def _stored_complex(o, depth=0, seen=None) -> bool:
+    """Additional complex dispatch, without reading user attributes or sequence methods on the real path.
+
+    Inspect scalar types and the storage of built-in containers only; leave other objects to the existing real
+    validation and conversion. In particular, do not add an iteration of a custom deque or an array.array buffer.
+    """
+    t = type(o)
+    if issubclass(t, (complex, np.complexfloating) + COMPLEX_CLASSES):
+        return True
+    if depth >= _DEPTH:
+        return False
+    if seen is None:
+        seen = {}
+    previous = seen.get(id(o))
+    if previous is not None and previous[1] <= depth:
+        return False
+    seen[id(o)] = (o, depth)
+    if t is memoryview:
+        return o.format in ("Zf", "Zd", "Zg")
+    if issubclass(t, (np.ndarray, np.void)):
+        a = np.asarray(o)
+        if _complex_dtype(a.dtype):
+            return True
+        if a.dtype.names and a.dtype.hasobject:
+            return any(_stored_complex(a[n], depth + 1, seen) for n in a.dtype.names)
+        items = a.reshape(-1) if a.dtype.hasobject else ()
+    elif issubclass(t, list):
+        items = list.__iter__(o)
+    elif issubclass(t, tuple):
+        items = tuple.__iter__(o)
+    elif issubclass(t, collections.deque):
+        items = collections.deque.__iter__(o)
+    else:
+        return False
+    return any(_stored_complex(x, depth + 1, seen) for x in items)
 
 
 def _array_holds(a, depth: int, seen: dict, dtypes: dict) -> bool:

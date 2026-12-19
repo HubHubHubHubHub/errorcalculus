@@ -327,7 +327,8 @@ def _objs(*xs):
 ])
 def test_a_constructor_names_the_argument_that_holds_an_integer_beyond_the_floats(label, fn, name):
     S = _scope()
-    with pytest.raises(ec.InputError, match=f"^{name}: an integer of 1329 bits lies beyond the range of the floats"):
+    prefix = f"{name} must be finite" if label == "complex_quantity(a, BIG)" else name
+    with pytest.raises(ec.InputError, match=f"^{prefix}: an integer of 1329 bits lies beyond the range of the floats"):
         fn(S)
 
 
@@ -343,12 +344,12 @@ def test_an_integer_beyond_the_floats_is_equal_to_nothing():
     assert ([F, BIG] != ca).tolist() == [False, True]
 
 
-def test_the_real_engine_keeps_its_overflow_on_an_integer_beyond_the_floats():
-    """The real engine is not touched by this lot: its scalar paths still raise a bare OverflowError."""
+def test_the_real_engine_names_an_integer_beyond_the_floats():
+    """The real paths inherit the named operand refusal of 0.3.4."""
     S = _scope()
     for fn in (lambda: S["a"] * BIG, lambda: S["qa"] * BIG, lambda: ec.array([S["a"], BIG]),
                lambda: ec.abs2([S["a"], BIG]), lambda: ec.angle([S["a"], BIG]), lambda: ec.exp([S["a"], BIG])):
-        with pytest.raises(OverflowError):
+        with pytest.raises(ec.UnsupportedOperationError, match="beyond the range of the floats"):
             fn()
 
 
@@ -661,9 +662,15 @@ EXACT = [3, -3, 101, -101, 1001, 2 ** 53 - 1, -(2 ** 53 - 1), 2 ** 53, 2 ** 60, 
 
 @pytest.mark.parametrize("k", EXACT, ids=[repr(k) for k in EXACT])
 def test_an_exponent_that_the_floats_represent_is_computed_as_before(k):
-    """|k| ≤ 2^53 (the path of S32 beyond 100 included) and exponents that are floats: computed, element by element
-    as the scalar calculus computes the element; the parity of an odd k ≤ 2^53 is kept."""
+    """Representable exponents are computed, except for the negative real base refusal inherited from 0.3.4."""
     S = _parity_scope()
+    if np.ndim(k) == 0 and not 2 - 2 ** 53 <= complex(k).real <= 2 ** 53:
+        for fn in (lambda: S["arr"] ** k, lambda: S["c"] ** k, lambda: S["U"] ** k):
+            with pytest.raises(ec.UnsupportedOperationError, match="integer exponent outside"):
+                fn()
+        # A genuinely complex base still follows the original complex computation.
+        assert isinstance(S["G"] ** k, ec.ComplexQuantity)
+        return
     r = S["arr"] ** k
     ks = k if np.ndim(k) else [k, k]
     assert all(same_c(r[i], S["arr"][i] ** ks[i]) for i in range(2))

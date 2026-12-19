@@ -525,10 +525,10 @@ class QuantityArray:
             return NotImplemented                   # an array of complex quantities takes the call
         if func in (np.stack, np.concatenate, np.dot):
             from ._complex_array import _HANDLED as _COMPLEX_HANDLED
-            from ._real import has_complex
+            from ._real import _stored_complex
 
-            held = list(args[0]) if func is not np.dot and args and isinstance(args[0], (list, tuple)) else args[:2]
-            if any(has_complex(o) for o in held):
+            held = args[0] if func is not np.dot and args and issubclass(type(args[0]), (list, tuple)) else args[:2]
+            if _stored_complex(held):
                 return _COMPLEX_HANDLED[func](*args, **kwargs)
         impl = _HANDLED.get(func)
         if impl is None:
@@ -1172,17 +1172,17 @@ def _scalar_operand(o, cert: bool = False, equality: bool = False):
 
 
 def _complex_scalar(o) -> bool:
-    return (isinstance(o, (complex, np.complexfloating))
+    return (issubclass(type(o), (complex, np.complexfloating))
             or (_is_complex_quantity(o) and getattr(type(o), "_ec_complex_array", False) is not True)
-            or (isinstance(o, np.ndarray) and o.ndim == 0 and o.dtype.kind == "c"))
+            or (issubclass(type(o), np.ndarray) and o.ndim == 0 and o.dtype.kind == "c"))
 
 
 def _complex_route(operands) -> bool:
     """Whether operands that are not all scalars hold something complex (a complex number or quantity, an array of
     complex kind or of complex quantities, a sequence that holds one): the arrays of complex quantities take them."""
-    from ._complex_array import is_complex_array_operand
+    from ._real import _stored_complex
 
-    return any(_complex_scalar(o) or is_complex_array_operand(o) for o in operands)
+    return any(_stored_complex(o) for o in operands)
 
 
 def apply_ufunc(ufunc, operands):
