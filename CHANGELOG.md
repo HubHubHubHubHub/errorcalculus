@@ -7,7 +7,7 @@ signatures, and says so below.
 
 ### Fixed (real engine)
 
-- R7: `½(0 + 2·2**1023·Γ[x,y] + 0)` with Γ[x,y] = ¼ raised `NonFiniteError` in 0.3.4; binary scalar and array curvatures now rescale only after overflow (including partial sums and breakdown terms), keeping every formerly finite result bit for bit.
+- R7: `½(0 + 2·2**1023·Γ[x,y] + 0)` with Γ[x,y] = ¼ raised `NonFiniteError` in 0.3.4; binary scalar and array curvatures now rescale only after overflow (including contractions, partial sums and breakdown terms). Recovery rounds the exact products of derivatives and sharps once, retains bias groups and works in C and Fortran order; the finite historical path is unchanged, bit for bit.
 - Contextual complex refusals: `compare_methods` in the complex development tree appended irrelevant `Model.complex_input` advice (absent in 0.3.4); 0.4.0 keeps `complex_output=True` there and reserves construction advice for input values.
 - Real arrays: `qa == [qa[0], None]` / `[qa[0], nan]`, `array([a, np.True_])`, `q0 * 2**64` / `Fraction(1, 3)` raised in 0.3.4; equality is now elementwise and these numbers are accepted; `a * [True, 2.]` / `[1, 10**400]` still refuse, naming sequence multiplication instead of index conversion; incompatible string shapes already raised `InputError` in 0.3.4.
 - `FormEvaluation.energy(lambda x: x ** 2.0**64, lambda x: x)` at −1 silently used a derivative of the wrong sign in 0.3.4; its public dual adapter now applies the real power refusals, leaving `_ties`, `_rounding` and `_diagnostics._Dual` arithmetic unchanged.
