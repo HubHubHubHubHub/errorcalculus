@@ -36,6 +36,7 @@ from ._core import (
     _pow_number,
     _refuse_far_negative_power,
     _refuse_signaling_nan,
+    _rescaled_curvature,
     _symmetrise,
     _tie,
     contributions,
@@ -715,7 +716,12 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
                 Py = _partner(m, Sy, sup)
                 curv = curv + 2.0 * _m0(fxy, np.sum(Sx * Py, axis=-1), nzx & nzy) + _m0(fyy, np.sum(Sy * Py, axis=-1),
                                                                                          nzy)
-        A = A + 0.5 * curv
+        half = 0.5 * curv
+        if y is not None and np.any(~np.isfinite(curv)):
+            half = _recover_curvature(curv, fxx, fxy if two else 0., fyy if two else 0.,
+                                      np.sum(Sx * Px, axis=-1), np.sum(Sx * Py, axis=-1) if two else 0.,
+                                      np.sum(Sy * Py, axis=-1) if two else 0.)
+        A = A + half
     # structural dependency on groups with an assumed zero bias
     if two:
         zg = _union(x._zg, y._zg)
@@ -744,8 +750,23 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
             if two:
                 curvK = (curvK + 2.0 * _m0(fxy[..., None], Sx * Sy, (Sx != 0.0) & (Sy != 0.0))
                          + _m0(fyy[..., None], Sy * Sy, Sy != 0.0))
-            K = K + 0.5 * curvK
+            halfK = 0.5 * curvK
+            if y is not None and np.any(~np.isfinite(curvK)):
+                halfK = _recover_curvature(curvK, fxx[..., None], fxy[..., None] if two else 0.,
+                                          fyy[..., None] if two else 0., Sx * Sx,
+                                          Sx * Sy if two else 0., Sy * Sy if two else 0.)
+            K = K + halfK
     return QuantityArray._make(m, f, S, sup, A, np.ascontiguousarray(Z), zg, B, bg, K, exact=exact, D=D)
+
+
+def _recover_curvature(curv, fxx, fxy, fyy, gxx, gxy, gyy):
+    """Keep every finite element's original bits; rescale only overflowing binary curvatures."""
+    out = np.array(0.5 * curv)
+    args = [np.broadcast_to(v, out.shape) for v in (fxx, fxy, fyy, gxx, gxy, gyy)]
+    for ix in zip(*np.nonzero(~np.isfinite(curv).reshape(-1))):
+        j = ix[0]
+        out.reshape(-1)[j] = _rescaled_curvature(*(v.reshape(-1)[j] for v in args))
+    return out
 
 
 # ======================================================================================================================

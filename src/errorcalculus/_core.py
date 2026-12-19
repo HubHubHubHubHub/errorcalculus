@@ -154,7 +154,10 @@ def _add_curvature(kappa: dict, sx: dict, sy: dict | None, hxx: float, hxy: floa
         for k in sx.keys() | sy.keys():
             u = sx.get(k, 0.0)
             w = sy.get(k, 0.0)
-            out[k] = out.get(k, 0.0) + (hxx * u * u + 2.0 * hxy * u * w + hyy * w * w)
+            curv = hxx * u * u + 2.0 * hxy * u * w + hyy * w * w
+            if not _isfinite(curv):
+                curv = _rescaled_curvature(2.0 * hxx, 2.0 * hxy, 2.0 * hyy, u * u, u * w, w * w)
+            out[k] = out.get(k, 0.0) + curv
     return {k: v for k, v in out.items() if v}
 
 
@@ -1344,7 +1347,7 @@ def _add_half_curvature(kappa: dict, sx: dict, sy: dict, fxx: float, fxy: float)
 def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy, *, wide: bool = False) -> Quantity:
     """f(x, y) for two quantities of the same model. ``wide`` (a part of a holomorphic function, fyy = −fxx, from
     ``_complex._holomorphic`` only): the half curvature is ½fxx·(Γ[x] − Γ[y]) + fxy·Γ[x, y] (``_half_curvature``);
-    the real engine's path (``wide`` false) is unchanged."""
+    the real engine keeps its original arithmetic unless the curvature overflows."""
     m = x._m
     if y._m is not m:
         raise ModelMismatchError("these quantities belong to two different models")
@@ -1370,7 +1373,13 @@ def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy, *, wide: bool = 
             curv += 2.0 * fxy * _form_dot(m, x._s, y._s)
         if fyy and y._s:
             curv += fyy * _form_sq(m, y._s)
-        a += 0.5 * curv
+        if _isfinite(curv):
+            a += 0.5 * curv
+        else:
+            a += _rescaled_curvature(fxx, fxy, fyy,
+                                    _form_sq(m, x._s) if fxx and x._s else 0.0,
+                                    _form_dot(m, x._s, y._s) if fxy and x._s and y._s else 0.0,
+                                    _form_sq(m, y._s) if fyy and y._s else 0.0)
     beta = kappa = None
     if m._bb:
         beta = _comb(fx, x._beta, fy, y._beta)
@@ -1381,6 +1390,27 @@ def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy, *, wide: bool = 
         elif (fxx and x._s) or (fxy and x._s and y._s) or (fyy and y._s):
             kappa = _add_curvature(kappa, x._s, y._s, 0.5 * fxx, 0.5 * fxy, 0.5 * fyy)
     return _new(m, f, s, a, _zunion(x, y), beta, kappa, d=d)
+
+
+def _rescaled_curvature(fxx, fxy, fyy, gxx, gxy, gyy):
+    """½ fxx gxx + fxy gxy + ½ fyy gyy, only after an overflow of the historical sum.
+
+    Scale each finite float to an integer times a power of two, sum the products on a common scale, then round
+    once. The contractions g are those already rounded by the engine; no ordinary result takes this path.
+    Non-finite derivatives or contractions keep the named refusal of the caller.
+    """
+    terms = []
+    for f, g, half in ((fxx, gxx, -1), (fxy, gxy, 0), (fyy, gyy, -1)):
+        if not (_isfinite(f) and _isfinite(g)):
+            return math.nan
+        if f and g:
+            n, e = _ext._int53(float(f), 0)
+            p, k = _ext._int53(float(g), 0)
+            terms.append((n * p, e + k + half))
+    if not terms:
+        return 0.0
+    lo = min(e for _, e in terms)
+    return _ext.xval(_ext.xdiv(sum(n << (e - lo) for n, e in terms), 1, lo))
 
 
 def _linear(x: Quantity, y: Quantity, sign: float) -> Quantity:
