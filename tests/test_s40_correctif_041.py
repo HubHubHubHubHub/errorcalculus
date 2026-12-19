@@ -84,3 +84,14 @@ def test_recovered_negative_zero(bb, shape):
         fxx = float(_rules.atan2(np.float64(1.), np.float64(1.))[3])
         oracle = float(Fraction(fxx) * Fraction(2.**exponent)**2 / 2)
         assert float(np.asarray(q.bias).flat[0]).hex() == oracle.hex()
+
+
+def test_finite_subnormal_half_breakdown():
+    from errorcalculus._core import _binary
+    m = ec.Model(order=2, bias_breakdown=True)
+    x = m.input(0., std=2.**500, bias=0., name="x")
+    for d in [2.**-1074, 2.**-1073, 2.**-1072]:
+        q = _binary(x, x, 0., 0., 0., d, 0., 0.)
+        expected = float(Fraction(d) * Fraction(2.**500)**2 / 2)
+        assert q.bias.hex() == expected.hex()
+        assert ec.contributions(q, kind="bias") == {"x": expected}
