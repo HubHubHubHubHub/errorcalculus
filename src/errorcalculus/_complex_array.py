@@ -449,9 +449,8 @@ def _is_complex_thing(o) -> bool:
 
 def _objects(o, complex_call: bool = True) -> np.ndarray:
     """An operand as an array of scalar operands of the complex calculus (complex quantities, quantities, floats,
-    complex numbers); a sequence that holds quantities or complex quantities goes through :func:`array` first, after
-    the refusal by name of an integer beyond the floats when the call is complex (``complex_call``; a call without
-    anything complex, ``abs2`` of a list of real quantities say, keeps the conversion of the real arrays)."""
+    complex numbers). A complex call keeps each sequence leaf's nature and model; an explicit ``array`` call alone
+    promotes its real leaves. Calls without anything complex keep the conversion of the real arrays."""
     if isinstance(o, ComplexQuantityArray):
         return o._objects()
     if isinstance(o, QuantityArray):
@@ -465,13 +464,12 @@ def _objects(o, complex_call: bool = True) -> np.ndarray:
         out[()] = o
         return out
     if isinstance(o, (list, tuple)) or (isinstance(o, np.ndarray) and o.dtype == object):
-        if _holds_quantity(o):
-            if complex_call:
-                _check_range(o)                        # an integer beyond the floats: refused by name, as an operand
+        if not complex_call and _holds_quantity(o):
             return _objects(array(o))
         shape, leaves = _walk(o)                       # each number kept as it is: a real one is not promoted
         out = np.empty(shape, dtype=object)
-        out.reshape(-1)[:] = [_leaf_number(e) for e in leaves]
+        for i, e in enumerate(leaves):
+            out.reshape(-1)[i] = e if isinstance(e, (Quantity, ComplexQuantity)) else _leaf_number(e)
         return out
     if o is None or isinstance(o, (str, bytes)):
         raise UnsupportedOperationError(f"unsupported operand of type {type(o).__name__}")
@@ -855,7 +853,18 @@ def _split(o, m):
     if isinstance(o, (list, tuple)) or (isinstance(o, np.ndarray) and o.dtype == object):
         if _holds_quantity(o):
             _check_range(o)                            # an integer beyond the floats: refused by name, as an operand
-            return _split(array(o), m)
+            objects = _objects(o)
+            re = np.empty(objects.shape, dtype=object)
+            im = np.empty(objects.shape, dtype=object)
+            absent = np.empty(objects.shape, dtype=bool)
+            for ix in np.ndindex(objects.shape):
+                e = objects[ix]
+                cx = isinstance(e, (ComplexQuantity, complex))
+                re[ix] = e.real if cx else e
+                im[ix] = e.imag if cx else 0.0
+                absent[ix] = not cx
+            return (_as_qa(re, m), None if absent.all() else _as_qa(im, m),
+                    absent if absent.any() and not absent.all() else None)
     raw = np.asarray(o)
     if raw.dtype.kind not in "biufc":
         raise UnsupportedOperationError(f"unsupported operand of dtype {raw.dtype} (numbers only)")
