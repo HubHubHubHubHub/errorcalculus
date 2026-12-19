@@ -27,6 +27,76 @@ def test_r7_fortran_recovery_and_finite_neighbours(bb):
 
 
 @pytest.mark.parametrize("bb", [False, True])
+@pytest.mark.parametrize("name", ["atan2", "div"])
+def test_r7_binary_keeps_unrounded_sharp_products(bb, name):
+    from errorcalculus import _rules
+    m = ec.Model(order=2, bias_breakdown=bb)
+    x = m.input(0., std=2.**-540, bias=0., name="x")
+    t = 2.**-511.75
+    operation = ec.atan2 if name == "atan2" else lambda x, y: x / y
+    q = operation(x, x + t)
+    h = getattr(_rules, name)(np.float64(0.), np.float64(t))[3:]
+    expected = float((Fraction(float(h[0])) / 2 + Fraction(float(h[1]))
+                      + Fraction(float(h[2])) / 2) * Fraction(2.**-540)**2)
+    assert q.bias.hex() == expected.hex() == "-0x1.6a09e667f3bcep-57"
+    assert q.value.hex() == "0x0.0p+0"
+    assert list(q._s.values()) == [float(2.**-540 / t)]
+    if bb:
+        assert ec.contributions(q, kind="bias") == {"x": expected}
+    # No overflow on this neighbour: retain the historical underflow, including its bits.
+    neighbour = operation(x, x + 2.**-510)
+    assert neighbour.bias.hex() == "0x0.0p+0"
+
+
+@pytest.mark.parametrize("dense", [False, True])
+def test_r7_breakdown_keeps_original_derivatives_and_groups(dense):
+    m = ec.Model(order=2, bias_breakdown=True)
+    x = m.input(0., std=2.**500, bias=0., name="x")
+    z = m.input(0., std=2.**499, bias=0., name="z")
+    x = x + z
+    h = (2.**-1074, 2.**30, -2.**31)
+    q = (_engine(ec.array([x]), ec.array([x]), np.zeros(1), 0., 0., *h)[0] if dense
+         else _binary(x, x, 0., 0., 0., *h))
+    expected = {"x": 2.**-75, "z": 2.**-77}
+    assert ec.contributions(q, kind="bias") == expected
+    assert q.bias.hex() == sum(expected.values()).hex()
+    assert q._s == {}
+    # A finite neighbour must still use the original arithmetic, source by source.
+    h = (2.**-1072, 0., 0.)
+    q = (_engine(ec.array([x]), ec.array([x]), np.zeros(1), 0., 0., *h)[0] if dense
+         else _binary(x, x, 0., 0., 0., *h))
+    assert q.bias.hex() == (2.**-73 + 2.**-75).hex()
+    assert ec.contributions(q, kind="bias") == {"x": 2.**-73, "z": 2.**-75}
+
+
+@pytest.mark.parametrize("dense", [False, True])
+@pytest.mark.parametrize("bb", [False, True])
+def test_r7_zero_coefficient_does_not_contract(dense, bb):
+    import warnings
+    m = ec.Model(order=2, bias_breakdown=bb)
+    x = m.input(0., std=2.**512, bias=0., name="x")
+    y = x * 2.**-1024
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        q = (_engine(ec.array([x]), ec.array([y]), np.zeros(1), 0., 0., 0., 2.**1023, 0.)[0]
+             if dense else _binary(x, y, 0., 0., 0., 0., 2.**1023, 0.))
+    assert q.bias.hex() == (2.**1023).hex()
+    assert q._s == {}
+    if bb:
+        assert ec.contributions(q, kind="bias") == {"x": 2.**1023}
+
+
+@pytest.mark.parametrize("dense", [False, True])
+def test_r7_overflowing_contraction_with_finite_half(dense):
+    m = ec.Model(order=2, bias_breakdown=True)
+    x = m.input(0., std=2.**512, bias=0., name="x")
+    q = (_engine(ec.array([x]), ec.array([x]), np.zeros(1), 0., 0., 2.**-1023, 0., 0.)[0]
+         if dense else _binary(x, x, 0., 0., 0., 2.**-1023, 0., 0.))
+    assert q.bias.hex() == "0x1.0000000000000p+0"
+    assert ec.contributions(q, kind="bias") == {"x": 1.}
+
+
+@pytest.mark.parametrize("bb", [False, True])
 @pytest.mark.parametrize("power", [1000, 1022, 1023])
 @pytest.mark.parametrize("h", [(0, 1, 0), (1, 1, -1), (1, -1, 1)])
 def test_r7_curvature(bb, power, h):

@@ -36,7 +36,7 @@ from ._core import (
     _pow_number,
     _refuse_far_negative_power,
     _refuse_signaling_nan,
-    _rescaled_curvature,
+    _rescaled_sharp_curvature,
     _symmetrise,
     _tie,
     contributions,
@@ -730,8 +730,7 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
         half = 0.5 * curv
         if y is not None and np.any(~np.isfinite(curv)):
             half = _recover_curvature(curv, fxx, fxy if two else 0., fyy if two else 0.,
-                                      np.sum(Sx * Px, axis=-1), np.sum(Sx * Py, axis=-1) if two else 0.,
-                                      np.sum(Sy * Py, axis=-1) if two else 0.)
+                                      Sx, Sy, Px, Py if two else None)
         A = A + half
     # structural dependency on groups with an assumed zero bias
     if two:
@@ -757,26 +756,36 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
             B = _m0(fx[..., None], np.broadcast_to(x._B, shape + (len(bg),)))
             K = _m0(fx[..., None], Kx)
         if not linear:
-            curvK = _m0(fxx[..., None], Sx * Sx, Sx != 0.0)
-            if two:
-                curvK = (curvK + 2.0 * _m0(fxy[..., None], Sx * Sy, (Sx != 0.0) & (Sy != 0.0))
-                         + _m0(fyy[..., None], Sy * Sy, Sy != 0.0))
+            recovering = y is not None and np.any(~np.isfinite(curv))
+            with np.errstate(**({"all": "ignore"} if recovering else {})):
+                curvK = _m0(fxx[..., None], Sx * Sx, Sx != 0.0)
+                if two:
+                    curvK = (curvK + 2.0 * _m0(fxy[..., None], Sx * Sy, (Sx != 0.0) & (Sy != 0.0))
+                             + _m0(fyy[..., None], Sy * Sy, Sy != 0.0))
             halfK = 0.5 * curvK
-            if y is not None and np.any(~np.isfinite(curvK)):
+            recover = (~np.isfinite(curv))[..., None] | ~np.isfinite(curvK)
+            if y is not None and np.any(recover):
                 halfK = _recover_curvature(curvK, fxx[..., None], fxy[..., None] if two else 0.,
-                                          fyy[..., None] if two else 0., Sx * Sx,
-                                          Sx * Sy if two else 0., Sy * Sy if two else 0.)
+                                          fyy[..., None] if two else 0., Sx[..., None],
+                                          Sy[..., None] if two else None, Sx[..., None],
+                                          Sy[..., None] if two else None, recover=recover)
             K = K + halfK
     return QuantityArray._make(m, f, S, sup, A, np.ascontiguousarray(Z), zg, B, bg, K, exact=exact, D=D)
 
 
-def _recover_curvature(curv, fxx, fxy, fyy, gxx, gxy, gyy):
+def _recover_curvature(curv, fxx, fxy, fyy, sx, sy, px, py, *, recover=None):
     """Keep every finite element's original bits; rescale only overflowing binary curvatures."""
     out = np.array(0.5 * curv)
-    args = [np.broadcast_to(v, out.shape) for v in (fxx, fxy, fyy, gxx, gxy, gyy)]
-    for ix in zip(*np.nonzero(~np.isfinite(curv).reshape(-1))):
+    args = [np.broadcast_to(v, out.shape) for v in (fxx, fxy, fyy)]
+    if recover is None:
+        recover = ~np.isfinite(curv)
+    for ix in zip(*np.nonzero(np.asarray(recover).reshape(-1))):
         j = ix[0]
-        out.flat[j] = _rescaled_curvature(*(v.reshape(-1)[j] for v in args))
+        index = np.unravel_index(j, out.shape)
+        xx = zip(sx[index], px[index])
+        xy = zip(sx[index], py[index]) if py is not None else ()
+        yy = zip(sy[index], py[index]) if sy is not None else ()
+        out.flat[j] = _rescaled_sharp_curvature(*(v.flat[j] for v in args), xx, xy, yy)
     return out
 
 

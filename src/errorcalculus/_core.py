@@ -143,7 +143,8 @@ def _form_dot(m: Model, da: dict, db: dict) -> float:
     return da.get(u, 0.0) * db.get(v, 0.0) + da.get(v, 0.0) * db.get(u, 0.0)
 
 
-def _add_curvature(kappa: dict, sx: dict, sy: dict | None, hxx: float, hxy: float, hyy: float) -> dict:
+def _add_curvature(kappa: dict, sx: dict, sy: dict | None, hxx: float, hxy: float, hyy: float,
+                   *, derivatives=None, recover=False) -> dict:
     """κ + ½(f_xx (x♯_s)² + 2 f_xy x♯_s y♯_s + f_yy (y♯_s)²) source by source; hxx = ½ f_xx, ..."""
     out = dict(kappa)
     if sy is None:
@@ -155,8 +156,11 @@ def _add_curvature(kappa: dict, sx: dict, sy: dict | None, hxx: float, hxy: floa
             u = sx.get(k, 0.0)
             w = sy.get(k, 0.0)
             curv = hxx * u * u + 2.0 * hxy * u * w + hyy * w * w
-            if not _isfinite(curv):
-                curv = _rescaled_curvature(2.0 * hxx, 2.0 * hxy, 2.0 * hyy, u * u, u * w, w * w)
+            if recover or not _isfinite(curv):
+                if derivatives is None:
+                    curv = _rescaled_curvature(2.0 * hxx, 2.0 * hxy, 2.0 * hyy, u * u, u * w, w * w)
+                else:
+                    curv = _rescaled_sharp_curvature(*derivatives, ((u, u),), ((u, w),), ((w, w),))
             out[k] = out.get(k, 0.0) + curv
     return {k: v for k, v in out.items() if v}
 
@@ -1361,23 +1365,28 @@ def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy, *, wide: bool = 
         a += fx * x._a
     if y._a:
         a += fy * y._a
+    recovered = False
     if wide:
         a += _half_curvature(m, x, y, fxx, fxy)
     else:
         curv = 0.0
-        if fxx and x._s:
-            curv += fxx * _form_sq(m, x._s)
-        if fxy and x._s and y._s:
-            curv += 2.0 * fxy * _form_dot(m, x._s, y._s)
-        if fyy and y._s:
-            curv += fyy * _form_sq(m, y._s)
+        try:
+            if fxx and x._s:
+                curv += fxx * _form_sq(m, x._s)
+            if fxy and x._s and y._s:
+                curv += 2.0 * fxy * _form_dot(m, x._s, y._s)
+            if fyy and y._s:
+                curv += fyy * _form_sq(m, y._s)
+        except NonFiniteError:
+            curv = math.nan
         if _isfinite(curv):
             a += 0.5 * curv
         else:
-            a += _rescaled_curvature(fxx, fxy, fyy,
-                                    _form_sq(m, x._s) if fxx and x._s else 0.0,
-                                    _form_dot(m, x._s, y._s) if fxy and x._s and y._s else 0.0,
-                                    _form_sq(m, y._s) if fyy and y._s else 0.0)
+            recovered = True
+            a += _rescaled_sharp_curvature(fxx, fxy, fyy,
+                                          _form_products(m, x._s, x._s),
+                                          _form_products(m, x._s, y._s),
+                                          _form_products(m, y._s, y._s))
     beta = kappa = None
     if m._bb:
         beta = _comb(fx, x._beta, fy, y._beta)
@@ -1386,25 +1395,43 @@ def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy, *, wide: bool = 
             if (fxx and (x._s or y._s)) or (fxy and x._s and y._s):
                 kappa = _add_half_curvature(kappa, x._s, y._s, fxx, fxy)
         elif (fxx and x._s) or (fxy and x._s and y._s) or (fyy and y._s):
-            kappa = _add_curvature(kappa, x._s, y._s, 0.5 * fxx, 0.5 * fxy, 0.5 * fyy)
+            kappa = _add_curvature(kappa, x._s, y._s, 0.5 * fxx, 0.5 * fxy, 0.5 * fyy,
+                                   derivatives=(fxx, fxy, fyy), recover=recovered)
     return _new(m, f, s, a, _zunion(x, y), beta, kappa, d=d)
 
 
 def _rescaled_curvature(fxx, fxy, fyy, gxx, gxy, gyy):
-    """½ fxx gxx + fxy gxy + ½ fyy gyy, only after an overflow of the historical sum.
+    """Exactly rounded half curvature for contractions supplied as floats (private diagnostic helper)."""
+    return _rescaled_sharp_curvature(fxx, fxy, fyy, ((gxx, 1.),), ((gxy, 1.),), ((gyy, 1.),))
 
-    Scale each finite float to an integer times a power of two, sum the products on a common scale, then round
-    once. The contractions g are those already rounded by the engine; no ordinary result takes this path.
-    Non-finite derivatives or contractions keep the named refusal of the caller.
+
+def _form_products(m, sx, sy):
+    """Unmultiplied factors of the form, including its private paired variant."""
+    if m._pair is None:
+        return ((v, sy[k]) for k, v in sx.items() if k in sy)
+    u, v = m._pair
+    return ((sx.get(u, 0.), sy.get(v, 0.)), (sx.get(v, 0.), sy.get(u, 0.)))
+
+
+def _rescaled_sharp_curvature(fxx, fxy, fyy, xx, xy, yy):
+    """Half curvature from unrounded sharp products, only after historical overflow.
+
+    Each contraction is an iterable of pairs of finite sharp coefficients. Keep all three factors and the half
+    in the integer exponent until the final rounding; a zero derivative never evaluates its contraction.
     """
     terms = []
-    for f, g, half in ((fxx, gxx, -1), (fxy, gxy, 0), (fyy, gyy, -1)):
-        if not (_isfinite(f) and _isfinite(g)):
+    for f, products, half in ((fxx, xx, -1), (fxy, xy, 0), (fyy, yy, -1)):
+        if not _isfinite(f):
             return math.nan
-        if f and g:
+        if f:
             n, e = _ext._int53(float(f), 0)
-            p, k = _ext._int53(float(g), 0)
-            terms.append((n * p, e + k + half))
+            for u, v in products:
+                if not (_isfinite(u) and _isfinite(v)):
+                    return math.nan
+                if u and v:
+                    p, k = _ext._int53(float(u), 0)
+                    q, j = _ext._int53(float(v), 0)
+                    terms.append((n * p * q, e + k + j + half))
     if not terms:
         return 0.0
     lo = min(e for _, e in terms)
