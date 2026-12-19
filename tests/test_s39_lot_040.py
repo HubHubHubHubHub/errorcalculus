@@ -120,3 +120,30 @@ def test_form_energy_neighbours_and_internal_dual_unchanged():
         a, b = f(raw), f(adapter)
         assert a.v.tobytes() == b.v.tobytes()
         assert a.g.tobytes() == b.g.tobytes()
+
+
+@pytest.mark.parametrize("axis", [1.5, (0, 0), (0, .5), True, [0], 3])
+def test_axes_named_refusals(axis):
+    m = ec.Model(order=2)
+    a = m.input(1., std=.5, bias=0.)
+    qa = ec.array([[a, 2.], [3., a]])
+    with pytest.raises(ec.InputError):
+        qa.sum(axis=axis)
+    with pytest.raises(ec.InputError):
+        np.size(qa, axis=axis)
+
+
+def test_axes_numpy_neighbours():
+    m = ec.Model(order=2)
+    a = m.input(1., std=.5, bias=.25)
+    qa = ec.array([[a, 2.], [3., a]])
+    for axis in (None, (), 0, -1, (0, 1), np.array(0)):
+        assert np.asarray(qa.sum(axis=axis).values if isinstance(qa.sum(axis=axis), ec.QuantityArray)
+                          else qa.sum(axis=axis).value).tobytes() == np.asarray(qa.values.sum(axis=axis)).tobytes()
+    for axes in (None, (1, 0), [-1, -2], np.array([1, 0])):
+        assert qa.transpose(axes).values.tobytes() == qa.values.transpose(axes).tobytes()
+    for axes in ((1.5, 0), (0, 0), (2, 0), ()):
+        with pytest.raises(ec.InputError):
+            qa.transpose(axes)
+    for axis in (0, -1, np.array(0)):
+        assert np.size(qa, axis=axis) == np.size(qa.values, axis=axis)

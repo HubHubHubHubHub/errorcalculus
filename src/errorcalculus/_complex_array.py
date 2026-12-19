@@ -1058,11 +1058,9 @@ def _np_transpose(a, axes=None):
 
 
 def _np_size(a, axis=None):
-    if axis is None:
-        return a.size
-    if isinstance(axis, bool) or not isinstance(axis, numbers.Integral):
-        raise UnsupportedOperationError("np.size on quantities supports only axis=None or an integer axis")
-    return a.shape[axis]
+    from ._array import _np_size as real_size
+
+    return real_size(a, axis=axis)
 
 
 _HANDLED = {

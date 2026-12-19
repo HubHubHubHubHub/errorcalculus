@@ -381,9 +381,15 @@ class QuantityArray:
         return self._gather(self._positions().T)
 
     def transpose(self, *axes):
-        if len(axes) == 1 and (axes[0] is None or isinstance(axes[0], (tuple, list))):
+        if not axes:
+            axes = None
+        elif len(axes) == 1 and (axes[0] is None or isinstance(axes[0], (tuple, list, np.ndarray))):
             axes = axes[0]
-        return self._gather(self._positions().transpose(axes or None))
+        try:
+            positions = self._positions().transpose(axes)
+        except (TypeError, ValueError, IndexError, OverflowError) as exc:
+            raise InputError(f"transpose: invalid axes ({exc})") from None
+        return self._gather(positions)
 
     def reshape(self, *shape):
         if len(shape) == 1 and isinstance(shape[0], (tuple, list)):
@@ -398,15 +404,18 @@ class QuantityArray:
         nd = self.ndim
         if axis is None:
             return tuple(range(nd))
-        if isinstance(axis, numbers.Integral):
+        if not isinstance(axis, tuple):
             axis = (axis,)
         out = []
         for a in axis:
-            a = int(a)
+            a = _axis_index(a, "sum/mean")
             if not -nd <= a < nd:
                 raise InputError(f"axis {a} is out of bounds for an array of dimension {nd}")
-            out.append(a % nd)
-        return tuple(sorted(set(out)))
+            a %= nd
+            if a in out:
+                raise InputError("sum/mean: duplicate axis")
+            out.append(a)
+        return tuple(sorted(out))
 
     def sum(self, axis=None):
         """Sum (linear, exact rule) over the given axes (all by default)."""
@@ -1697,9 +1706,19 @@ def _np_size(a, axis=None):
     """The number of elements, or the length along one axis (an integer); no value is read."""
     if axis is None:
         return a.size
-    if isinstance(axis, bool) or not isinstance(axis, numbers.Integral):
-        raise UnsupportedOperationError("np.size on quantities supports only axis=None or an integer axis")
+    axis = _axis_index(axis, "np.size")
+    if not -a.ndim <= axis < a.ndim:
+        raise InputError(f"np.size: axis {axis} is out of bounds for an array of dimension {a.ndim}")
     return a.shape[axis]
+
+
+def _axis_index(axis, what):
+    if isinstance(axis, (bool, np.bool_)):
+        raise InputError(f"{what}: the axis must be an integer, not a boolean")
+    try:
+        return operator.index(axis)
+    except TypeError:
+        raise InputError(f"{what}: the axis must be an integer, got {type(axis).__name__}") from None
 
 
 _HANDLED = {
