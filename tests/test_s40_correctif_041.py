@@ -68,3 +68,19 @@ def test_binary_number_true_overflow_keeps_refusal():
             fun(x, 1.)
 
 
+@pytest.mark.parametrize("bb", [False, True])
+@pytest.mark.parametrize("shape", [None, (), (1,)])
+def test_recovered_negative_zero(bb, shape):
+    m = ec.Model(order=2, bias_breakdown=bb)
+    u = m.input(1., std=2.**512, bias=0., name="u")
+    for exponent in [-537, -536, -530]:
+        w = m.input(0., std=2.**exponent, bias=0.)
+        x, y = u + w, u
+        if shape is not None:
+            x = ec.array(np.array(x, dtype=object).reshape(shape))
+            y = ec.array(np.array(y, dtype=object).reshape(shape))
+        q = ec.atan2(x, y)
+        from errorcalculus import _rules
+        fxx = float(_rules.atan2(np.float64(1.), np.float64(1.))[3])
+        oracle = float(Fraction(fxx) * Fraction(2.**exponent)**2 / 2)
+        assert float(np.asarray(q.bias).flat[0]).hex() == oracle.hex()

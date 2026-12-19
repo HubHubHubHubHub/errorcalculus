@@ -731,7 +731,10 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
         if y is not None and np.any(~np.isfinite(curv)):
             half = _recover_curvature(curv, fxx, fxy if two else 0., fyy if two else 0.,
                                       Sx, Sy, Px, Py if two else None)
-        A = A + half
+        if y is not None:
+            A = np.where(~np.isfinite(curv) & (A == 0.0), half, A + half)
+        else:
+            A = A + half
     # structural dependency on groups with an assumed zero bias
     if two:
         zg = _union(x._zg, y._zg)
@@ -769,7 +772,7 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
                                           fyy[..., None] if two else 0., Sx[..., None],
                                           Sy[..., None] if two else None, Sx[..., None],
                                           Sy[..., None] if two else None, recover=recover)
-            K = K + halfK
+            K = np.where(recover & (K == 0.0), halfK, K + halfK) if y is not None else K + halfK
     return QuantityArray._make(m, f, S, sup, A, np.ascontiguousarray(Z), zg, B, bg, K, exact=exact, D=D)
 
 

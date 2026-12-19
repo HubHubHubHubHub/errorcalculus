@@ -156,12 +156,14 @@ def _add_curvature(kappa: dict, sx: dict, sy: dict | None, hxx: float, hxy: floa
             u = sx.get(k, 0.0)
             w = sy.get(k, 0.0)
             curv = hxx * u * u + 2.0 * hxy * u * w + hyy * w * w
-            if recover or not _isfinite(curv):
+            recovered = recover or not _isfinite(curv)
+            if recovered:
                 if derivatives is None:
                     curv = _rescaled_curvature(2.0 * hxx, 2.0 * hxy, 2.0 * hyy, u * u, u * w, w * w)
                 else:
                     curv = _rescaled_sharp_curvature(*derivatives, ((u, u),), ((u, w),), ((w, w),))
-            out[k] = out.get(k, 0.0) + curv
+            previous = out.get(k, 0.0)
+            out[k] = curv if recovered and previous == 0.0 else previous + curv
     return {k: v for k, v in out.items() if v}
 
 
@@ -1235,7 +1237,7 @@ def _unary(x: Quantity, f, f1, f2, *, recover_binary=False) -> Quantity:
                 half = _rescaled_sharp_curvature(f2, 0., 0., _form_products(m, x._s, x._s), (), ())
                 if original_error is not None and not _isfinite(half):
                     raise original_error
-            a += half
+            a = half if recovered and a == 0.0 else a + half
         else:
             a += 0.5 * f2 * _form_sq(m, x._s)
     beta = kappa = None
@@ -1407,10 +1409,11 @@ def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy, *, wide: bool = 
             a += 0.5 * curv
         else:
             recovered = True
-            a += _rescaled_sharp_curvature(fxx, fxy, fyy,
+            half = _rescaled_sharp_curvature(fxx, fxy, fyy,
                                           _form_products(m, x._s, x._s),
                                           _form_products(m, x._s, y._s),
                                           _form_products(m, y._s, y._s))
+            a = half if a == 0.0 else a + half
     beta = kappa = None
     if m._bb:
         beta = _comb(fx, x._beta, fy, y._beta)
