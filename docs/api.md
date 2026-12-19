@@ -45,15 +45,15 @@ ufuncs (`np.exp`, …, `np.arctan2`, `np.hypot`, and the arithmetic ufuncs) are 
 **Powers.** `x ** p`, `pow(x, p)` and `np.power(x, p)` follow the same rules, wherever the exponent is accepted: a
 `Decimal` is not a real number for Python, so that `x ** Decimal(…)` and `pow(x, Decimal(…))` on a `Quantity` raise
 the `TypeError` of Python, while `np.power`, a `QuantityArray` base and the elements of a list, a tuple or an array
-read it. The check reads numbers, ordinary lists, tuples and deques, NumPy arrays (subclasses included), and the elements
-of a `range` of modulus above 2^53 without building its list; `array.array` objects (including subclasses with
+read it. The check reads numbers, ordinary lists, tuples and deques, NumPy arrays and subclasses, and the elements
+of a `range` of modulus above 2^53 without listing it; `array.array` objects (including subclasses with
 protocols) are read through `memoryview`, never their iterator, and buffers are checked only for simple struct
 integer formats, with optional byte order, matching `itemsize` and at least 8 bytes.
 For `list`, `tuple` and `deque` subclasses, `__array_struct__`, `__array_interface__` and `__array__` are inspected
 statically on the instance and type, without evaluating descriptors; an object whose array protocol or attribute
 lookup is customised is converted as in 0.3.3, without the check.
 A declared protocol counts even if it would raise `AttributeError`; overridden `__iter__`, `__len__` or
-`__getitem__`, other objects (a `pandas.Series`, a generator…) and other buffer formats also bypass the check,
+`__getitem__`, other objects, non-numeric dtypes (except object arrays) and other buffer formats bypass the check,
 so an integer beyond 2^53 can still be rounded as in 0.3.3. The refusals come in this order:
 
 1. an integer that the floats do not hold exactly (`2**53 + 1`, `Fraction(2**64 + 1)`, `np.uint64(2**64 - 1)`, an

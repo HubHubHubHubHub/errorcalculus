@@ -731,12 +731,13 @@ def _read_exponent(e) -> bool:
     finite or differs from it: read as a float, it would lose its parity. Returns True for a number that is not an
     integer but whose float is one (``Fraction(2**53 + 1, 2)``): its power is refused where the base is negative. A
     float, a NumPy float of 64 bits at most and a boolean pass (False)."""
-    if type(e) is float:
+    t = type(e)
+    if not issubclass(t, (numbers.Rational, decimal.Decimal, np.generic)) or t is float:
         return False
-    if type(e) is int and -9007199254740992 <= e <= 9007199254740992:
+    if t is int and -9007199254740992 <= e <= 9007199254740992:
         return False
-    if isinstance(e, np.ndarray) and e.ndim == 0:
-        e = e[()]
+    if issubclass(t, np.generic) and e.dtype.kind not in "biuf":
+        return False                                    # durations, dates, structures: conversion of 0.3.3
     if isinstance(e, (bool, np.bool_, float, Quantity)) or (isinstance(e, np.floating) and e.dtype.itemsize <= 8):
         return False
     k = None
@@ -757,12 +758,13 @@ def _read_exponent(e) -> bool:
     if isinstance(e, decimal.Decimal):
         if not e.is_finite():                             # NaN, infinity: refused as in 0.3.3
             return False
-        if e != e.to_integral_value():
+        parts = e.as_tuple()                             # no context operation, even under all decimal traps
+        if parts.exponent < 0 and any(parts.digits[parts.exponent:]):
             return _float_is_integer(e)
         f = float(e)                                      # an integral Decimal: compared exactly with its float
         if not _isfinite(f):
             raise UnsupportedOperationError(_beyond_floats(e))
-        if decimal.Decimal(f) != e:
+        if decimal.Decimal.from_float(f) != e:
             raise _inexact_exponent_refusal(int(e))
         return False
     if isinstance(e, np.floating):                        # extended precision
@@ -856,7 +858,7 @@ def _other_exponent_container(o):
         return None                     # not read (a released memoryview…): no check, as in 0.3.3
 
 
-def _check_integer_exponents(o) -> bool:
+def _check_integer_exponents(o, _ancestors=()) -> bool:
     """The exponents of a power as given (a number, or the elements of a list, a tuple or an array, ``np.matrix`` and
     other subclasses read as arrays, of an uncustomised ``collections.deque`` read as a list, of an ``array.array``
     or ``memoryview`` of simple integers of at least 8 bytes read from its buffer: ``_other_exponent_container``;
@@ -868,6 +870,10 @@ def _check_integer_exponents(o) -> bool:
     t = type(o)
     if issubclass(t, (list, tuple, collections.deque)) and _unchecked_exponent_sequence(o):
         return False
+    if issubclass(t, (list, tuple, collections.deque, np.ndarray)):
+        if id(o) in _ancestors:
+            return False                                # leave cyclic containers to the historical conversion
+        _ancestors += (id(o),)
     if t is range:                            # Python integers: read as _read_exponent reads them, one by one
         for part in _far_parts_of_range(o):
             for k in part:
@@ -883,27 +889,26 @@ def _check_integer_exponents(o) -> bool:
         o = other
     elif issubclass(t, _pyarray.array):
         return False
-    if isinstance(o, np.ndarray):
+    if issubclass(type(o), np.ndarray):
         o = np.asarray(o)                                 # a subclass of ndarray (np.matrix): its elements, flat
-        if o.ndim > 0:
-            kind = o.dtype.kind
-            if kind in "iu":
-                if o.size:
-                    far = np.abs(o.astype(float)) >= _P53       # int64 / uint64: no overflow
-                    if np.any(far):
-                        for k in o[far].tolist():
-                            _read_exponent(k)
-                return False
-            if kind == "O" or (kind == "f" and o.dtype.itemsize > 8):
-                marked = False
-                for e in (o.reshape(-1).tolist() if kind == "O" else o.reshape(-1)):
-                    marked = _check_integer_exponents(e) or marked
-                return marked
+        kind = o.dtype.kind
+        if kind in "iu":
+            if o.size:
+                far = np.abs(o.astype(float)) >= _P53       # int64 / uint64: no overflow
+                if np.any(far):
+                    for k in o[far].tolist():
+                        _read_exponent(k)
             return False
-    if isinstance(o, (list, tuple)):
+        if kind == "O" or (kind == "f" and o.dtype.itemsize > 8):
+            marked = False
+            for e in (o.reshape(-1).tolist() if kind == "O" else o.reshape(-1)):
+                marked = _check_integer_exponents(e, _ancestors) or marked
+            return marked
+        return False                                    # non-numeric dtypes keep the conversion of 0.3.3
+    if issubclass(type(o), (list, tuple)):
         marked = False
         for e in o:
-            marked = _check_integer_exponents(e) or marked
+            marked = _check_integer_exponents(e, _ancestors) or marked
         return marked
     return _read_exponent(o)
 

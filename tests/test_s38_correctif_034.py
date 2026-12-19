@@ -17,6 +17,7 @@ import array
 import collections
 import ctypes
 import warnings
+import decimal
 from decimal import Decimal
 from fractions import Fraction
 
@@ -1071,3 +1072,134 @@ def test_p5_shapes_that_broadcast_unchanged():
     assert r.shape == (2, 2)
     assert _bits(r) == _bits(np.multiply(qa, col))
     assert (qa < [[1.5], [0.5]]).tolist() == [[True, False], [False, False]]
+
+
+def _object_exponent(value, shape=()):
+    result = np.empty(shape, dtype=object)
+    for index in np.ndindex(shape):
+        result[index] = value
+    return result
+
+
+@pytest.mark.parametrize("order", [1, 2])
+@pytest.mark.parametrize("traps", [False, True])
+@pytest.mark.parametrize("value", ["3", "3.000", "-0", "0E-999", "2.5", "1E-100",
+                                    "1.00000000000000001", "9007199254740993", "1E400"])
+def test_p6_decimal_context_is_untouched(order, traps, value):
+    """All signals, flags and context settings survive both successful calculations and intended refusals."""
+    m = ec.Model(order=order)
+    a = m.input_array([1.0], std=1.0, name="a")
+    d = Decimal(value)
+    expected_error = ec.UnsupportedOperationError if value in ("9007199254740993", "1E400") else None
+    for seeded in (False, True):
+        with decimal.localcontext() as ctx:
+            ctx.prec, ctx.Emin, ctx.Emax, ctx.clamp = 1, -2, 2, 1
+            ctx.rounding = decimal.ROUND_UP
+            for signal in ctx.traps:
+                ctx.traps[signal] = traps
+                ctx.flags[signal] = seeded
+            before = repr(ctx)
+            for p in (d, [d], _object_exponent(d), _object_exponent(_object_exponent(d))):
+                for apply in (lambda p: a ** p, lambda p: np.power(a, p)):
+                    with warnings.catch_warnings(record=True) as caught:
+                        if expected_error:
+                            with pytest.raises(expected_error):
+                                apply(p)
+                        else:
+                            assert _bits(apply(p)) == _bits(a ** float(d))
+                    assert not caught
+                    assert repr(ctx) == before
+
+
+@pytest.mark.parametrize("order", [1, 2])
+@pytest.mark.parametrize("unit", ["Y", "M", "W", "D", "h", "m", "s", "ms", "us", "ns", "ps", "fs", "as"])
+def test_p6_duration_arrays_keep_historical_conversion(order, unit):
+    m = ec.Model(order=order)
+    a = m.input_array([-1.0], std=1.0, name="a")
+    for shape in ((), (1,), (1, 1)):
+        p = np.full(shape, 3, dtype=f"timedelta64[{unit}]")
+        assert _bits(a ** p) == _bits(a ** np.full(shape, 3.0))
+        assert _bits(np.power(a, p)) == _bits(a ** p)
+    if unit in ("W", "D", "h", "m", "s", "ms", "us"):
+        p = np.timedelta64(3, unit)
+        for apply in (lambda: a ** p, lambda: np.power(a, p)):
+            with pytest.raises(TypeError, match=r"float\(\) argument.*datetime.timedelta"):
+                apply()
+
+
+@pytest.mark.parametrize("dtype", ["M8[D]", "U20", "S20", [("n", "i8")], [("n", ">i8")]])
+def test_p6_non_numeric_arrays_keep_historical_value(dtype):
+    m = ec.Model(order=2)
+    a = m.input_array([-1.0], std=1.0, name="a")
+    for shape in ((), (1,)):
+        for value in (3, N + 1):
+            p = np.full(shape, value, dtype=dtype)
+            assert _bits(a ** p) == _bits(a ** np.asarray(p, dtype=float))
+
+
+@pytest.mark.parametrize("order", [1, 2])
+@pytest.mark.parametrize("shape", [(), (1,), (1, 1)])
+@pytest.mark.parametrize("depth", [1, 2, 3])
+def test_p6_nested_object_arrays_read_exact_integers_and_fractions(order, shape, depth):
+    m = ec.Model(order=order)
+    neg = m.input(-1.0, std=1.0, name="neg")
+    arr = m.input_array([-1.0], std=1.0, name="arr")
+    values = (N + 1, np.int64(N + 1), np.array(N + 1, dtype=">i8"), Fraction(N + 1), Decimal(N + 1),
+              Fraction(10**17 + 1, 10**17), Decimal("1.00000000000000001"))
+    for index, value in enumerate(values):
+        fractional = index >= 5
+        p = value
+        for _ in range(depth):
+            p = _object_exponent(p)
+        if shape:
+            p = _object_exponent(p, shape)
+        for base in (neg, arr):
+            for apply in (lambda: base ** p, lambda: np.power(base, p)):
+                with pytest.raises(ec.DomainError if fractional else ec.UnsupportedOperationError):
+                    apply()
+    p = np.array(3)
+    for _ in range(depth):
+        p = _object_exponent(p)
+    if shape:
+        p = _object_exponent(p, shape)
+    assert _bits(arr ** p) == _bits(arr ** np.full(shape, 3.0))
+
+
+@pytest.mark.parametrize("outer", [False, True])
+def test_p6_object_arrays_keep_fraction_positions_and_repeated_references(outer):
+    m = ec.Model(order=2)
+    a = m.input_array([[-1.0, 1.0], [-1.0, 1.0]], std=1.0, name="a")
+    p = np.empty((2,), dtype=object)
+    p[0] = _object_exponent(np.array(3))
+    p[1] = _object_exponent(Fraction(10**17 + 1, 10**17))
+    if outer:
+        p = [p, p]
+    assert _bits(a ** p) == _bits(a ** [3.0, 1.0])
+    with pytest.raises(ec.DomainError, match="not an integer"):
+        (-a) ** p
+
+
+@pytest.mark.parametrize("shape", [(), (1,)])
+def test_p6_object_arrays_leave_custom_sequence_methods_to_conversion(shape):
+    calls = []
+
+    class Custom(list):
+        @property
+        def __array__(self):
+            calls.append("array")
+            raise AssertionError("object element must be read as a scalar")
+
+        def __float__(self):
+            calls.append("float")
+            warnings.warn("converted", UserWarning)
+            return 3.0
+
+    m = ec.Model(order=2)
+    a = m.input_array([-1.0], std=1.0, name="a")
+    p = _object_exponent(Custom([N + 1]), shape)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = a ** p
+    assert _bits(result) == _bits(a ** np.full(shape, 3.0))
+    assert calls == ["float"]
+    assert [(w.category, str(w.message)) for w in caught] == [(UserWarning, "converted")]

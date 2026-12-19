@@ -23,15 +23,15 @@ not an integer but whose float is one). No new value is computed.
   element of a list, a tuple, an array, an `np.matrix`, a `range`, a `collections.deque`, an `array.array` or a
   `memoryview`) is now read before its conversion and refused by `UnsupportedOperationError`, whatever the base
   (`Quantity`, `QuantityArray`, `pow`, `np.power`): with xs as above, `xs ** range(2**53 + 1, 2**53 + 3)` returned +1
-  for its first element. The check reads numbers, ordinary lists, tuples and deques, NumPy arrays (subclasses included),
-  and the elements of a `range` of modulus above 2^53 without building its list; `array.array` objects (including subclasses with
+  for its first element. The check reads numbers, ordinary lists, tuples and deques, NumPy arrays and subclasses,
+  and the elements of a `range` of modulus above 2^53 without listing it; `array.array` objects (including subclasses with
   protocols) are read through `memoryview`, never their iterator, and buffers are checked only for simple struct
   integer formats, with optional byte order, matching `itemsize` and at least 8 bytes.
   For `list`, `tuple` and `deque` subclasses, `__array_struct__`, `__array_interface__` and `__array__` are inspected
   statically on the instance and type, without evaluating descriptors; an object whose array protocol or attribute
   lookup is customised is converted as in 0.3.3, without the check.
   A declared protocol counts even if it would raise `AttributeError`; overridden `__iter__`, `__len__` or
-  `__getitem__`, other objects (a `pandas.Series`, a generator…) and other buffer formats also bypass the check,
+  `__getitem__`, other objects, non-numeric dtypes (except object arrays) and other buffer formats bypass the check,
   so an integer beyond 2^53 can still be rounded as in 0.3.3. A `Decimal` is read wherever one is accepted:
   as an element of a list, a tuple or an array, by `np.power`, and with a `QuantityArray` base; `x ** Decimal(…)` and
   `pow(x, Decimal(…))` on a `Quantity` raise the `TypeError` of Python, as in 0.3.3 (a `Decimal` is not a real number
