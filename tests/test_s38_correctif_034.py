@@ -650,12 +650,18 @@ def test_p6_ctypes_buffer_keeps_conversion_warnings(base, order):
     p = memoryview((cls * 2)(cls(3.0), cls(2.0)))
     m = ec.Model(order=order)
     a = m.input_array([-1.0, 1.0], std=0.1, name="a")
+    # Whether NumPy warns on this format depends on the Python version (its ctypes formats): count it here.
+    with warnings.catch_warnings(record=True) as once:
+        warnings.simplefilter("always")
+        np.asarray(p)
     for apply in (lambda p: a ** p, lambda p: np.power(a, p)):
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             result = apply(p)
         assert _bits(result) == _bits(apply([3.0, 2.0]))
-        assert len(caught) == 2
+        assert len(caught) == 2 * len(once)
+        if not once:
+            continue
         assert all(w.category is RuntimeWarning for w in caught)
         assert str(caught[0].message) == str(caught[1].message)
         assert "does not match its itemsize" in str(caught[0].message)
