@@ -5,6 +5,15 @@ signatures, and says so below.
 
 ## 0.4.0 — unreleased
 
+### Fixed (real engine)
+
+- R7: `½(0 + 2·2**1023·Γ[x,y] + 0)` with Γ[x,y] = ¼ raised `NonFiniteError` in 0.3.4; binary scalar and array curvatures now rescale only after overflow (including partial sums and breakdown terms), keeping every formerly finite result bit for bit.
+- Contextual complex refusals: `compare_methods` in the complex development tree appended irrelevant `Model.complex_input` advice (absent in 0.3.4); 0.4.0 keeps `complex_output=True` there and reserves construction advice for input values.
+- Real arrays: `qa == [qa[0], None]` / `[qa[0], nan]`, `array([a, np.True_])`, `q0 * 2**64` / `Fraction(1, 3)` raised in 0.3.4; equality is now elementwise and these numbers are accepted; `a * [True, 2.]` / `[1, 10**400]` still refuse, naming sequence multiplication instead of index conversion; incompatible string shapes already raised `InputError` in 0.3.4.
+- `FormEvaluation.energy(lambda x: x ** 2.0**64, lambda x: x)` at −1 silently used a derivative of the wrong sign in 0.3.4; its public dual adapter now applies the real power refusals, leaving `_ties`, `_rounding` and `_diagnostics._Dual` arithmetic unchanged.
+- `qa.sum(axis=1.5)`, `np.size(qa, axis=3)` and `qa.transpose(1.5)` raised bare exceptions in 0.3.4; invalid axes now raise `InputError`, and valid transpose permutations follow NumPy (empty permutations and duplicate reduction axes no longer silently mean something else).
+- `x ** (2**53 + 1)` still raises `UnsupportedOperationError`; its real message said “represent” in 0.3.4 and now says “hold”, the same text as the complex refusal and the documentation.
+
 ### Added
 
 - **Complex quantities guide.** [Construction, propagation and readings](docs/complex-quantities.md), with checked examples.
@@ -83,8 +92,8 @@ signatures, and says so below.
   that holds quantities included; `InputError` in a constructor, whose message names the argument; a bare
   `OverflowError` before), and is equal to nothing. Another real number of Python that NumPy keeps as an object (an
   integer beyond int64, a `Fraction`) is an operand of a complex array as its float, alone as in a sequence
-  (`ca * 2**64`, `ca * Fraction(1, 3)`: refused before by `UnsupportedOperationError`; the real arrays keep their
-  refusal), and `==` compares each element with that float (`ec.array([F, 2+0j]) == Fraction(2)` gave
+  (`ca * 2**64`, `ca * Fraction(1, 3)`: refused before by `UnsupportedOperationError`; the real arrays now accept
+  these scalar operands too), and `==` compares each element with that float (`ec.array([F, 2+0j]) == Fraction(2)` gave
   `[False, False]`, and gives `[False, True]`, as the scalar `==` and the list form); a `Decimal` stays refused, by a
   message that names its type. `angle` and `abs2` of such a number take its float too (`angle(2**64)` and
   `angle(Fraction(1, 3))` raised a bare `AttributeError`; `abs2(2**2000)` raised a bare `OverflowError` and is now
@@ -111,8 +120,8 @@ signatures, and says so below.
 
 - An operation of a real quantity or array with a complex array (`x * np.array([1j, 2])`, `qa * 1j`) returns a
   `ComplexQuantityArray`; it was refused (`UnsupportedOperationError`). The order comparisons keep their refusal.
-- The message of the refusal of a complex number on a real path points to `Model.complex_input` and
-  `complex_quantity`; the class of the refusal is unchanged. `Model.input_array` refuses complex values by that
+- The message of the refusal of a complex input value on a real construction path points to `Model.complex_input` and
+  `complex_quantity`; other real paths give no construction advice. The class of the refusal is unchanged. `Model.input_array` refuses complex values by that
   message (it said "an array of real numbers").
 
 ## 0.3.4 — unreleased

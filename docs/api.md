@@ -126,7 +126,8 @@ the element alone, bit for bit: `.values` (read-only complex128, assembled part 
 `pseudo_cov()` come from one matrix product, with these readings on their diagonal; the full real covariance is
 `covariance_matrix(np.concatenate([F.real.ravel(), F.imag.ravel()]))`. A complex array behaves as the real array at
 the same entry point, except `==` and `!=`, which compare each element as the scalar `==` does (see *Equality*), and
-a real number of Python that NumPy keeps as an object (see *Numbers*), which the real arrays refuse alone. A
+a NumPy boolean given alone in a construction sequence (see *Numbers*). Real arrays also accept scalar real numbers
+that NumPy keeps as objects, and compare mixed quantity sequences element by element. A
 NumPy array in a sequence is read as NumPy reads it, without its subclass: the rows of a `np.matrix`, the data of a
 masked array under its mask. *0-d arrays*: an operation on a 0-d array (the operators, the NumPy functions, `abs`, and an
 operation of a 0-d real array with something complex, `q0 * 1j`) gives a 0-d array, whose element is the scalar
@@ -136,7 +137,8 @@ is the product `*`, a 0-d array for two 0-d operands, as for the real arrays; `=
 and `angle` give the element of a 0-d array, real or complex. *Numbers*: True and False are the numbers 1 and 0
 wherever the real arrays take them (the operands, `array`, `complex_quantity` with an array part,
 `complex_input_array`), and refused where the real constructors refuse them (`complex_input` and `complex_quantity` of
-two scalars, as `Model.input`; a NumPy boolean alone in `array`, the booleans of a boolean array being numbers there);
+two scalars, as `Model.input`; a NumPy boolean alone in a complex `array`, the booleans of a boolean array being numbers
+there; a real `array([a, np.True_])` accepts it as 1);
 an integer beyond the range of the floats is refused by name, `UnsupportedOperationError` as an operand (a sequence
 that holds quantities included, a list given to `angle`, or a list containing a quantity given to `abs2`) and `InputError` in a constructor (with the
 name of the argument; a list given to `exp` and the other elementary functions, or to `hermitian_gamma` and
@@ -239,6 +241,14 @@ dimension n. Another axis, or an axis that is not an integer, raises `InputError
 axis is accepted by `np.stack`; a NumPy boolean (`np.True_`, a 0-d boolean array) is refused by `np.stack`, and every
 boolean by `np.concatenate`. Arrays whose shapes do not combine raise `InputError`.
 
+**Other axes.** `sum` and `mean` accept `None`, an integer axis or a tuple of distinct integer axes; boolean axes,
+duplicate axes and axes out of bounds raise `InputError`. `np.size` accepts `None` or an integer axis in bounds.
+`transpose` follows NumPy's permutations, with invalid axes reported as `InputError`.
+
+**Real binary curvature.** The real scalar and array engines keep the original arithmetic on finite curvature sums.
+Only after an intermediate overflow do they rescale the products and sum them on a common binary scale. A finite
+half-curvature is then retained; non-finite derivatives and results still raise `NonFiniteError`.
+
 ## User functions
 
 ```{eval-rst}
@@ -339,6 +349,11 @@ The names of `errorcalculus.limits` stay in that module (only its two exceptions
 ```
 
 ## Error structures (layer 3, provisional API)
+
+`FormEvaluation.energy` applies the real power refusals above through a dedicated dual adapter, including powers of
+intermediate expressions. The arithmetic of the internal models `_ties`, `_rounding` and `_diagnostics._Dual` is
+unchanged; their historical large-exponent behaviour is outside this public correction. Ordinary energies retain
+the original evaluation order and floating-point operations.
 
 **Provisional API (0.3).** This module is new. It covers dimension 1, products of structures of dimension 1
 (their pointwise values, energy and bias by sections), images (diffeomorphisms onto a box, finitely many branches,

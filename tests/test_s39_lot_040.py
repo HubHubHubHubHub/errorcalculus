@@ -159,3 +159,11 @@ def test_real_and_complex_exponent_messages_use_hold():
         messages.append(str(caught.value))
     assert len(set(messages)) == 1
     assert (x ** 2).value.hex() == (1.).hex()
+
+
+def test_version_and_citation_agree():
+    from pathlib import Path
+    assert ec.__version__ == "0.4.0"
+    citation = (Path(__file__).parents[1] / "CITATION.cff").read_text()
+    assert "\nversion: 0.4.0\n" in citation
+    assert "\ndate-released: 2026-12-19\n" in citation
