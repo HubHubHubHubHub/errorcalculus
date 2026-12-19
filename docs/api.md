@@ -47,12 +47,16 @@ ufuncs (`np.exp`, …, `np.arctan2`, `np.hypot`, and the arithmetic ufuncs) are 
 the `TypeError` of Python, while `np.power`, a `QuantityArray` base and the elements of a list, a tuple or an array
 read it. An exponent that is not a float already is read before it is converted to a float, as its conversion reads
 it: a number, and the elements of a list, a tuple, a `collections.deque`, an `array.array`, a NumPy array or one of
-its subclasses (a matrix) and the buffer of a `memoryview` (in any byte order, as NumPy reads it); of a `range`, only
-the elements of modulus above 2^53, one after the other, without building its list. An object that NumPy converts by
-an array protocol (`__array__`, `__array_interface__`, `__array_struct__`: a `pandas.Series`, a subclass of `list`
-that carries `__array__`…), a `memoryview` of a structured dtype and any other object (a generator…) are not read:
-they are converted as in 0.3.3, and an integer beyond 2^53 that they hold is rounded as in 0.3.3. The refusals come in
-this order:
+its subclasses (a matrix); of a `range`, only the elements of modulus above 2^53, one after the other, without
+building its list. The check reads a `memoryview` through NumPy only for a simple struct integer format, with or
+without a byte-order prefix, whose size agrees with `itemsize` and is at least 8 bytes. Other buffer formats (structured,
+inconsistent ctypes, floating, long double…) are left to the conversion of 0.3.3, without an extra reading or warning.
+For a subclass of `list`, `tuple` or `deque`, array protocols are looked up on the instance, in NumPy's order:
+`__array_struct__`, `__array_interface__`, `__array__`. An `AttributeError` means absence: if none is available, the
+elements are checked; otherwise they are not checked, and the conversion keeps its calls to the protocol method.
+This lookup can evaluate descriptors. NumPy reads an `array.array` from its buffer even if it exposes a protocol.
+Other objects (a `pandas.Series`, a generator…) are not checked. An integer beyond 2^53 in an unchecked object or
+buffer is rounded as in 0.3.3. The refusals come in this order:
 
 1. an integer that the floats do not hold exactly (`2**53 + 1`, `Fraction(2**64 + 1)`, `np.uint64(2**64 - 1)`, an
    element `Decimal(2**53 + 1)`) raises `UnsupportedOperationError`, whatever the base: its float would lose its
@@ -74,6 +78,10 @@ this order:
 
 In a certified model, an exponent is read exactly, and one that is not held exactly raises `UncertifiedError`, as
 before.
+
+Outside certified mode, if the intermediate power x^(p−1) or x^(p−2) falls below the normal floating-point range,
+the computed derivative can be lost (zero) or inaccurate without a refusal, for example x = 1 − 2^−53 and
+p = 750·2^53. This is unchanged since 0.3.3; a scaled computation is planned for a later version.
 
 **Numbers beyond the floats.** An operand that cannot be converted to a float (`10**400`) raises
 `UnsupportedOperationError`; a value, standard deviation, variance or bias given to a model raises `InputError`

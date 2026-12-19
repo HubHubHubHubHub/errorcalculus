@@ -5,9 +5,9 @@ P6  powers by an integer exponent: (1) an integer that the floats do not hold ex
     (its float loses its parity); (2) a negative base with an integer exponent outside [2 − 2^53, 2^53] is refused
     (p − 1 and p − 2 are rounded there, and the derivatives took the wrong sign); (3) an exponent that is not an
     integer but whose float is one (Fraction(2**53 + 1, 2)) is refused by DomainError where the base is negative.
-    Integral Decimals, np.matrix exponents, deque and array.array (read by Python, as a list), memoryview (read by
-    NumPy, as an array) and range (read lazily) are read as the others; what NumPy converts by an array protocol is
-    not read. The certified mode keeps its rules.
+    Integral Decimals, np.matrix exponents, deque and array.array (read by Python, as a list), memoryview of simple
+    integers of at least 8 bytes (read by NumPy, as an array) and range (read lazily) are read as the others; what
+    NumPy converts by an available array protocol on the instance is not read. The certified mode keeps its rules.
 P2  np.stack and np.concatenate: an axis out of bounds was brought back into them by a modulo; it is refused, and so is
     an axis that is not an integer.
 P5  a number beyond the range of the floats raised a bare OverflowError, and operands whose shapes do not broadcast a
@@ -15,6 +15,7 @@ P5  a number beyond the range of the floats raised a bare OverflowError, and ope
 """
 import array
 import collections
+import ctypes
 import warnings
 from decimal import Decimal
 from fractions import Fraction
@@ -554,6 +555,129 @@ def test_p6_sequences_with_an_array_protocol_as_in_0_3_3():
     with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):
         arr ** [[N + 1, 2], _ListArray([2, 3])]                          # its plain list is read
     assert _bits(arr ** _PlainList([2, 3])) == _bits(arr ** np.array([2.0, 3.0]))
+
+
+@pytest.mark.parametrize("base", [list, tuple, collections.deque])
+@pytest.mark.parametrize("protocol", ["__array_struct__", "__array_interface__", "__array__"])
+@pytest.mark.parametrize("order", [1, 2])
+def test_p6_unavailable_array_protocol_reads_elements(base, protocol, order):
+    """An AttributeError from a descriptor means absence, including for a nested sequence."""
+    def unavailable(self):
+        raise AttributeError("no array available")
+
+    cls = type("Unavailable", (base,), {protocol: property(unavailable)})
+    m = ec.Model(order=order)
+    q = m.input(-1.0, std=0.1, name="q")
+    a = m.input_array([-1.0, 1.0], std=0.1, name="a")
+    assert np.asarray(cls([N + 1, 2])).tolist() == [N + 1, 2]
+    for apply in (lambda p: a ** p, lambda p: pow(a, p), lambda p: np.power(a, p), lambda p: np.power(q, p)):
+        for nested in (False, True):
+            wrap = (lambda p: [p]) if nested else (lambda p: p)
+            with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):
+                apply(wrap(cls([N + 1, 2])))
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                assert _bits(apply(wrap(cls([3, 2])))) == _bits(apply(wrap([3, 2])))
+            assert not caught
+    with pytest.raises(ec.DomainError, match="is not an integer"):
+        a ** cls([Fraction(N + 1, 2), 2])
+
+
+@pytest.mark.parametrize("base", [list, tuple, collections.deque])
+@pytest.mark.parametrize("protocol", ["__array_struct__", "__array_interface__", "__array__"])
+@pytest.mark.parametrize("location", ["instance", "class", "getattr"])
+def test_p6_available_array_protocol_uses_instance_lookup(base, protocol, location):
+    """The converted exponent is 3, not the inexact integer stored in the sequence; __array__ is called once."""
+    data = np.array([3.0, 2.0])
+    calls = []
+
+    def convert(*args, dtype=None, copy=None):
+        calls.append("array")
+        return np.array(data, dtype=dtype)
+
+    value = convert if protocol == "__array__" else getattr(data, protocol)
+
+    def lookup(self, name):
+        if name == protocol:
+            return value
+        raise AttributeError(name)
+
+    def no_iteration(self):
+        raise AssertionError("the exponent check must not iterate this sequence")
+
+    attrs = {"__iter__": no_iteration}
+    if location == "class":
+        attrs[protocol] = value
+    elif location == "getattr":
+        attrs["__getattr__"] = lookup
+    cls = type("Available", (base,), attrs)
+    for order in (1, 2):
+        m = ec.Model(order=order)
+        a = m.input_array([-1.0, 1.0], std=0.1, name="a")
+        for apply in (lambda p: a ** p, lambda p: np.power(a, p)):
+            for nested in (False, True):
+                p = cls([N + 1, 2])
+                if location == "instance":
+                    setattr(p, protocol, value)
+                calls.clear()
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    result = apply([p] if nested else p)
+                assert not caught
+                assert calls == (["array"] if protocol == "__array__" else [])
+                assert _bits(result) == _bits(apply([data] if nested else data))
+
+
+def test_p6_array_buffer_precedes_array_protocols():
+    """NumPy ignores array protocols on an array.array: its buffer supplies the exponent."""
+    class Buffered(array.array):
+        def __array__(self, dtype=None, copy=None):
+            raise AssertionError("the buffer takes precedence")
+
+    m, neg, pos, arr = _model()
+    p = Buffered("q", [N + 1, 2])
+    assert np.asarray(p).tolist() == [N + 1, 2]
+    with pytest.raises(ec.UnsupportedOperationError, match="lose its parity"):
+        arr ** p
+    assert _bits(arr ** Buffered("q", [3, 2])) == _bits(arr ** [3, 2])
+
+
+@pytest.mark.parametrize("base", [ctypes.Structure, ctypes.Union])
+@pytest.mark.parametrize("order", [1, 2])
+def test_p6_ctypes_buffer_keeps_conversion_warnings(base, order):
+    """A misleading format must not add a third warning to the two conversions of 0.3.3."""
+    cls = type("Single", (base,), {"_pack_": 1, "_fields_": [("x", ctypes.c_double)]})
+    p = memoryview((cls * 2)(cls(3.0), cls(2.0)))
+    m = ec.Model(order=order)
+    a = m.input_array([-1.0, 1.0], std=0.1, name="a")
+    for apply in (lambda p: a ** p, lambda p: np.power(a, p)):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            result = apply(p)
+        assert _bits(result) == _bits(apply([3.0, 2.0]))
+        assert len(caught) == 2
+        assert all(w.category is RuntimeWarning for w in caught)
+        assert str(caught[0].message) == str(caught[1].message)
+        assert "does not match its itemsize" in str(caught[0].message)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with pytest.raises(RuntimeWarning, match="does not match its itemsize"):
+                apply(p)
+
+
+def test_p6_unchecked_buffer_formats_keep_conversion():
+    """Floating buffers, including long double, keep the conversion of 0.3.3 without a pre-reading."""
+    m, neg, pos, arr = _model()
+    for dt in ("<f8", ">f8", np.longdouble):
+        p = memoryview(np.array([3.0, 2.0], dtype=dt))
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            result = arr ** p
+        assert not caught
+        assert _bits(result) == _bits(arr ** [3.0, 2.0])
+    if np.finfo(np.longdouble).nmant > 52:
+        p = memoryview(np.array([np.longdouble(N) + 1], dtype=np.longdouble))
+        assert _bits(np.power(pos, p)) == _bits(np.power(pos, [float(N)]))
 
 
 def test_p6_range_read_lazily():

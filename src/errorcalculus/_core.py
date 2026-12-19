@@ -22,6 +22,7 @@ import collections
 import decimal
 import math
 import numbers
+import struct
 import warnings
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -778,13 +779,20 @@ def _read_exponent(e) -> bool:
     return False
 
 
-_ARRAY_PROTOCOLS = ("__array__", "__array_interface__", "__array_struct__")
+_ARRAY_PROTOCOLS = ("__array_struct__", "__array_interface__", "__array__")
 _P53_INT = 9007199254740992
 
 
 def _has_array_protocol(o) -> bool:
-    """NumPy converts o by its array protocol, not as a sequence of elements."""
-    return any(hasattr(type(o), a) for a in _ARRAY_PROTOCOLS)
+    """Whether a sequence exposes an array protocol, rather than its elements, to NumPy.
+
+    Measured with NumPy 2.4.6: list, tuple and deque subclasses, alone or nested, are queried on the instance in
+    this order: __array_struct__, __array_interface__, __array__. Instance attributes count; AttributeError from
+    the lookup means absence. None is present (NumPy refuses it). No lookup on the type was observed. An ndarray
+    or an array.array uses its array or buffer first, without these lookups, and does not use this helper.
+    This lookup can evaluate descriptors, but never calls the returned __array__ method.
+    """
+    return any(hasattr(o, a) for a in _ARRAY_PROTOCOLS)
 
 
 def _far_parts_of_range(r: range):
@@ -803,32 +811,44 @@ def _far_parts_of_range(r: range):
 def _other_exponent_container(o):
     """The elements of a container of exponents in a closed list, read as the conversion of 0.3.3 reads them, to be
     checked as a list or an array is: those of a ``collections.deque`` or an ``array.array`` by ``list(o)``, those of a
-    ``memoryview`` by ``np.asarray(o)`` (its buffer, in any byte order: an array, checked as an array; a structured
-    dtype is not checked); None for any other object (a ``range`` is read by ``_check_integer_exponents``), for one of
-    these that NumPy converts by an array protocol, for an ``array.array`` of floats or of integers of less than 64
-    bits, and for one that cannot be read (a released memoryview): no new check, the conduct of 0.3.3. Only a check:
-    the exponent as given is then converted as in 0.3.3 (no change of the filters of the warnings, no call to
-    ``__array__``)."""
-    if not isinstance(o, (collections.deque, _pyarray.array, memoryview)) or _has_array_protocol(o):
+    ``memoryview`` by ``np.asarray(o)`` only for a simple struct integer format, with an optional byte-order prefix,
+    whose size agrees with itemsize and is at least 8 bytes. All other buffer formats (including structured,
+    inconsistent ctypes, floating and long-double formats) are left to the conversion of 0.3.3: pre-reading them
+    could add warnings. None for any other object (a ``range`` is read by ``_check_integer_exponents``), for a deque
+    with an available array protocol, for an ``array.array`` of floats or of integers of less than 64 bits, and for
+    one that cannot be read (a released memoryview). An array.array is read from its buffer by NumPy even if it
+    exposes an array protocol. Only a check: the exponent as given is then converted as in 0.3.3, without changing
+    warning filters or calling ``__array__``."""
+    if not isinstance(o, (collections.deque, _pyarray.array, memoryview)):
+        return None
+    if isinstance(o, collections.deque) and _has_array_protocol(o):
         return None
     try:
         if isinstance(o, collections.deque):
             return list(o)
         if isinstance(o, _pyarray.array):
             return list(o) if o.typecode in "qQlL" and o.itemsize == 8 else None
+        fmt = o.format
+        code = fmt[1:] if fmt[:1] in ("@", "=", "<", ">", "!") else fmt
+        if len(code) != 1 or code not in "bBhHiIlLqQnN" or o.itemsize < 8:
+            return None
+        if struct.calcsize(fmt) != o.itemsize:
+            return None
         return np.asarray(o)
-    except (NotImplementedError, OverflowError, MemoryError, TypeError, ValueError, RuntimeError, BufferError):
+    except (NotImplementedError, OverflowError, MemoryError, TypeError, ValueError, RuntimeError, BufferError,
+            struct.error):
         return None                     # not read (a released memoryview…): no check, as in 0.3.3
 
 
 def _check_integer_exponents(o) -> bool:
     """The exponents of a power as given (a number, or the elements of a list, a tuple or an array, ``np.matrix`` and
     other subclasses read as arrays, of a ``collections.deque`` or an ``array.array`` read by Python as a list, of a
-    ``memoryview`` read by NumPy as an array: ``_other_exponent_container``; of a ``range``, only its elements of
-    modulus > 2^53, one after the other), each read by ``_read_exponent`` before any conversion: integer arrays read
+    ``memoryview`` of simple integers of at least 8 bytes read by NumPy as an array: ``_other_exponent_container``;
+    of a ``range``, only its elements of modulus > 2^53, one after the other), each read by ``_read_exponent`` before
+    any conversion: integer arrays read
     one by one only their elements of modulus ≥ 2^53. A list or a tuple that NumPy converts by an array protocol
-    (``__array__``…) is not read, as any other object that is not a number: ``_read_exponent`` passes it. True if an
-    element is not an integer but its float is one (a range never is)."""
+    (available on the instance: ``_has_array_protocol``) is not read, as any other object that is not a number:
+    ``_read_exponent`` passes it. True if an element is not an integer but its float is one (a range never is)."""
     if isinstance(o, range):                   # Python integers: read as _read_exponent reads them, one by one
         for part in _far_parts_of_range(o):
             for k in part:

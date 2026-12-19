@@ -24,12 +24,16 @@ not an integer but whose float is one). No new value is computed.
   `memoryview`) is now read before its conversion and refused by `UnsupportedOperationError`, whatever the base
   (`Quantity`, `QuantityArray`, `pow`, `np.power`): with xs as above, `xs ** range(2**53 + 1, 2**53 + 3)` returned +1
   for its first element. An exponent is read as its conversion reads it: a number, the elements of a list, a tuple,
-  a `deque`, an `array.array`, a NumPy array or one of its subclasses, the buffer of a `memoryview` (in any byte
-  order, as NumPy reads it), and the elements of a `range` of modulus above 2^53 (one after the other, without
-  building its list). An object that NumPy converts by an array protocol (`__array__`…: a `pandas.Series`, a subclass
-  of `list` that carries `__array__`), a `memoryview` of a structured dtype and any other object (a generator…) are
-  not read: they are converted as in 0.3.3, and an integer beyond 2^53 that they hold is rounded as in 0.3.3. A
-  `Decimal` is read wherever one is accepted:
+  a `deque`, an `array.array`, a NumPy array or one of its subclasses, and the elements of a `range` of modulus
+  above 2^53 (one after the other, without building its list). The check reads a `memoryview` through NumPy only for a
+  simple struct integer format, with or without a byte-order prefix, whose size agrees with `itemsize` and is at least
+  8 bytes. Other buffer formats (structured, inconsistent ctypes, floating, long double…) keep the conversion of
+  0.3.3, without an extra reading or warning. For subclasses of `list`, `tuple` and `deque`, protocols are looked up
+  on the instance, in NumPy's order (`__array_struct__`, `__array_interface__`, `__array__`); an `AttributeError`
+  means absence. If none is available, the elements are checked; otherwise they are not checked, and the conversion
+  keeps its calls to the protocol method (the lookup can evaluate descriptors). An `array.array` is read from its
+  buffer even if it exposes a protocol. Other objects (a `pandas.Series`, a generator…) are not checked. An integer
+  beyond 2^53 in an unchecked object or buffer is rounded as in 0.3.3. A `Decimal` is read wherever one is accepted:
   as an element of a list, a tuple or an array, by `np.power`, and with a `QuantityArray` base; `x ** Decimal(…)` and
   `pow(x, Decimal(…))` on a `Quantity` raise the `TypeError` of Python, as in 0.3.3 (a `Decimal` is not a real number
   for Python), and compute nothing. This check comes before every other refusal: `0 ** -(2**53 + 1)`, which raised
@@ -74,6 +78,12 @@ not an integer but whose float is one). No new value is computed.
 - **Operands whose shapes cannot be broadcast** (`xs + ys` or `xs * ys` with shapes (2,) and (3,), `xs ** [1, 2, 3]`,
   `np.arctan2(xs, ys)`, `ec.gamma(xs, ys)`, `xs < [1, 2, 3]`, `xs == np.array(["a", "b", "c"])`) raised a bare
   `ValueError`; they raise `InputError` (a `ValueError`), as `xs == ys` already did.
+
+### Known limits
+
+Outside certified mode, if the intermediate power x^(p−1) or x^(p−2) falls below the normal floating-point range,
+the computed derivative can be lost (zero) or inaccurate without a refusal, for example x = 1 − 2^−53 and
+p = 750·2^53. This is unchanged since 0.3.3; a scaled computation is planned for a later version.
 
 ## 0.3.3 — 2026-12-18
 
