@@ -3,6 +3,12 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## 0.4.1 — unreleased
+
+### Known limits
+
+- A zero bias can have different signs in scalar multiplication and matrix multiplication, as in 0.4.0: the latter adds a zero contraction to the linear terms. Both follow IEEE addition for the terms they form; their zero biases are not aligned.
+
 ## 0.4.0 — 2026-12-20
 
 ### Fixed (real engine)
