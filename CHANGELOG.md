@@ -34,8 +34,10 @@ not an integer but whose float is one). No new value is computed.
   `__getitem__`, other objects, non-numeric dtypes (except object arrays) and other buffer formats bypass the check,
   so an integer beyond 2^53 can still be rounded as in 0.3.3. A `Decimal` is read wherever one is accepted:
   as an element of a list, a tuple or an array, by `np.power`, and with a `QuantityArray` base; `x ** Decimal(…)` and
-  `pow(x, Decimal(…))` on a `Quantity` raise the `TypeError` of Python, as in 0.3.3 (a `Decimal` is not a real number
-  for Python), and compute nothing. This check comes before every other refusal: `0 ** -(2**53 + 1)`, which raised
+  `pow(x, Decimal(…))` on a `Quantity` raise the `TypeError` of Python, as in 0.3.3,
+  except ordinary `sNaN` operands (`DomainError` without decimal signals, outside `==`/`!=`);
+  a `Decimal` is not a real number for Python, and these calls compute nothing. This check comes before every other
+  refusal: `0 ** -(2**53 + 1)`, which raised
   `DomainError`, and an integral `Decimal` beyond the floats (`Decimal("1e400")`), which raised `DomainError` as a
   non-finite exponent, raise `UnsupportedOperationError`. `2**60`, `2**53`, `Fraction(4)`, `np.int64(3)` and `True`
   are held exactly; they give the results of 0.3.3, except where the rule of the negative base below refuses them
@@ -71,7 +73,8 @@ not an integer but whose float is one). No new value is computed.
   `ValueError`; they raise `InputError`.
 - **A number beyond the floats** (`x * 10**400`, `x ** 10**400`, `x < 10**400`, `ec.array([x, 10**400])`,
   `m.input(10**400, std=1.0)`) raised a bare `OverflowError`, also in a certified model. An operand now raises
-  `UnsupportedOperationError`, and a value, standard deviation, variance or bias given to a model `InputError`
+  `UnsupportedOperationError` when converted to a float (comparisons retaining objects keep exact ordering),
+  and a value, standard deviation, variance or bias given to a model `InputError`
   (`CovarianceError` for a covariance or correlation matrix), as a non-finite one does. `x == 10**400` gives False
   and `x != 10**400` True, as for any other number.
 - **Operands whose shapes cannot be broadcast** (`xs + ys` or `xs * ys` with shapes (2,) and (3,), `xs ** [1, 2, 3]`,

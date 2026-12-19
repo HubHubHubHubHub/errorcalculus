@@ -34,6 +34,7 @@ from ._core import (
     _not_integer_mask,
     _pow_number,
     _refuse_far_negative_power,
+    _refuse_signaling_nan,
     _symmetrise,
     _tie,
     contributions,
@@ -549,12 +550,14 @@ def _broadcast_shape(*shapes) -> tuple:
                          "together") from None
 
 
-def _as_qa(o, m: Model) -> QuantityArray:
+def _as_qa(o, m: Model, *, equality=False) -> QuantityArray:
     """Any operand as a QuantityArray of model m (numbers and ndarray: exact, no source)."""
     if isinstance(o, QuantityArray):
         return o
     if isinstance(o, Quantity):
         return QuantityArray._from_quantities(_obj0(o), m)
+    if not equality:
+        _refuse_signaling_nan(o)
     if isinstance(o, np.ndarray) and o.dtype == object:
         _no_complex(o, "an operand of a quantity", UnsupportedOperationError)
         return QuantityArray._from_quantities(o, m)
@@ -881,6 +884,7 @@ def _exact_exponents(m: Model, yo) -> np.ndarray:
     """The exponents of a power as floats; in the certified mode only numbers that are floats exactly (otherwise
     UncertifiedError: the exponent would be rounded before the power)."""
     _no_complex(yo, "an exponent", UnsupportedOperationError)
+    _refuse_signaling_nan(yo, exponent=True)
     try:
         if not m._cert:
             return np.asarray(yo, dtype=float)
@@ -1229,6 +1233,8 @@ def apply_ufunc(ufunc, operands):
         bv = b.values if isinstance(b, QuantityArray) else (b._v if isinstance(b, Quantity) else np.asarray(b))
         _no_complex(av, "an operand of a comparison", UnsupportedOperationError)
         _no_complex(bv, "an operand of a comparison", UnsupportedOperationError)
+        _refuse_signaling_nan(av)
+        _refuse_signaling_nan(bv)
         _broadcast_shape(np.shape(av), np.shape(bv))
         warn_ties(a, b, av, bv)
         return _CMP[ufunc](av, bv)
@@ -1305,7 +1311,7 @@ def _equal(ufunc, a, b):
     try:
         if ma is not None and mb is not None and ma is not mb:
             raise _Unequal
-        qa_, qb_ = _as_qa(a, m), _as_qa(b, m)  # None, complex, strings: never equal
+        qa_, qb_ = _as_qa(a, m, equality=True), _as_qa(b, m, equality=True)  # historical equality refusals
         # element by element, without arithmetic (R2: a difference that overflows elsewhere in the array no longer
         # makes every element unequal): equal values, equal sharps on the union of the supports, equal biases; the
         # same answer as "the difference is an exact zero" wherever that difference is finite (x − y = 0 ⇔ x = y)

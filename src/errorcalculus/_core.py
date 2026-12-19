@@ -217,6 +217,8 @@ def _is_number(o) -> bool:
 def _not_ours(o):
     """``NotImplemented`` for an operand that the arithmetic of a quantity does not take; a complex number is
     refused by name first (Python would raise a bare TypeError after NotImplemented)."""
+    if type(o) is decimal.Decimal and o.is_snan():
+        raise DomainError("a signaling NaN operand is not finite")
     _no_complex(o, "an operand of a quantity", UnsupportedOperationError)
     return NotImplemented
 
@@ -784,6 +786,35 @@ def _read_exponent(e) -> bool:
 
 _ARRAY_PROTOCOLS = ("__array_struct__", "__array_interface__", "__array__")
 _P53_INT = 9007199254740992
+
+
+def _refuse_signaling_nan(o, *, exponent=False, _ancestors=(), _scalar=False):
+    """Read ordinary numeric storage without invoking user conversions or decimal arithmetic.
+
+    Equality bypasses this check. Custom numeric types and sequence protocols retain their historical reading;
+    exponent overflow remains the responsibility of the existing exact-exponent checks and conversion.
+    """
+    t = type(o)
+    if t is decimal.Decimal and o.is_snan():
+        raise DomainError("the exponent must be finite" if exponent else "a signaling NaN operand is not finite")
+    if issubclass(t, (list, tuple, collections.deque)):
+        if _scalar or _unchecked_exponent_sequence(o):
+            return
+        elements = o
+    elif issubclass(t, np.ndarray):
+        if _scalar and inspect.getattr_static(t, "__float__") is not np.ndarray.__float__:
+            return                        # an object slot may have its own scalar conversion
+        a = np.asarray(o)
+        if a.dtype.kind != "O" or (_scalar and a.ndim != 0):
+            return
+        elements = a.reshape(-1)
+        _scalar = True                     # an object slot converts its value as a scalar, not as a sequence
+    else:
+        return
+    if id(o) in _ancestors:
+        return
+    for e in elements:
+        _refuse_signaling_nan(e, exponent=exponent, _ancestors=_ancestors + (id(o),), _scalar=_scalar)
 
 
 def _unchecked_exponent_sequence(o) -> bool:
@@ -1587,6 +1618,8 @@ class Quantity:
             return _pow_number(self, _num(self._m, o), o if marked else None)
         if _is_arraylike(o):
             return self._delegate(np.power, self, o)
+        if type(o) is decimal.Decimal and o.is_snan():
+            raise DomainError("the exponent must be finite")
         return _not_ours(o)
 
     def __rpow__(self, o):
@@ -1671,6 +1704,7 @@ class Quantity:
                 o, "an operand of a comparison", UnsupportedOperationError)
             if isinstance(o, QuantityArray) and o._m is not self._m:
                 raise ModelMismatchError("these quantities belong to two different models")
+            _refuse_signaling_nan(other)
             warn_ties(self, o, self._v, other)
             return op(self._v, other)
         return _not_ours(o)

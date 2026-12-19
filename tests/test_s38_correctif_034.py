@@ -18,6 +18,7 @@ import collections
 import ctypes
 import warnings
 import decimal
+import operator
 from decimal import Decimal
 from fractions import Fraction
 
@@ -1203,3 +1204,130 @@ def test_p6_object_arrays_leave_custom_sequence_methods_to_conversion(shape):
     assert _bits(result) == _bits(a ** np.full(shape, 3.0))
     assert calls == ["float"]
     assert [(w.category, str(w.message)) for w in caught] == [(UserWarning, "converted")]
+
+
+@pytest.mark.parametrize("certified", [False, True])
+@pytest.mark.parametrize("order", [1, 2])
+@pytest.mark.parametrize("kind", ["int", "fraction", "decimal"])
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_p5_beyond_floats_in_ordinary_operand_containers(certified, order, kind, sign):
+    m = ec.Model(order=order, certified=certified)
+    q = m.input(1.0, std=0.5, name="q")
+    a = m.input_array([1.0], std=0.5, name="a")
+    value = {"int": sign * BIG, "fraction": Fraction(sign * BIG, 3),
+             "decimal": Decimal("-1E400" if sign < 0 else "1E400")}[kind]
+    for wrapped in ([value], (value,), _object_exponent(value), _object_exponent(value, (1,))):
+        for operation in (operator.add, operator.sub, operator.mul, operator.truediv,
+                          np.add, np.subtract, np.multiply, np.true_divide):
+            for left, right in ((a, wrapped), (wrapped, a)):
+                with pytest.raises(ec.ErrorCalculusError):
+                    operation(left, right)
+        scalar_conversion = isinstance(wrapped, np.ndarray) and wrapped.ndim == 0 and kind != "decimal"
+        with decimal.localcontext():
+            for operation in (operator.lt, operator.le, operator.gt, operator.ge,
+                              np.less, np.less_equal, np.greater, np.greater_equal):
+                if scalar_conversion:
+                    with pytest.raises(ec.UnsupportedOperationError):
+                        operation(a, wrapped)
+                else:
+                    assert np.array_equal(operation(a, wrapped), operation(a.values, wrapped))
+                if isinstance(wrapped, np.ndarray):
+                    if scalar_conversion and isinstance(operation, np.ufunc):
+                        with pytest.raises(ec.UnsupportedOperationError):
+                            operation(q, wrapped)
+                    else:
+                        assert np.array_equal(operation(q, wrapped), operation(q.value, wrapped))
+
+
+@pytest.mark.parametrize("order", [1, 2])
+@pytest.mark.parametrize("certified", [False, True])
+@pytest.mark.parametrize("text", ["sNaN", "-sNaN", "sNaN42", "-sNaN123"])
+@pytest.mark.parametrize("traps,seeded", [(False, False), (True, False), (True, True)])
+def test_signaling_decimal_refusals_leave_context_unchanged(order, certified, text, traps, seeded):
+    m = ec.Model(order=order, certified=certified)
+    q = m.input(1.0, std=0.5, name="q")
+    a = m.input_array([1.0], std=0.5, name="a")
+    d = Decimal(text)
+    with decimal.localcontext() as ctx:
+        ctx.prec, ctx.Emin, ctx.Emax = 1, -2, 2
+        for signal in ctx.traps:
+            ctx.traps[signal] = traps
+            ctx.flags[signal] = seeded
+        before = repr(ctx)
+        for p in (d, [d], (d,), collections.deque([d]), _object_exponent(d), _object_exponent(d, (1,)),
+                  _object_exponent(_object_exponent(d))):
+            calls = [lambda: a ** p, lambda: pow(a, p), lambda: np.power(a, p), lambda: np.power(q, p),
+                     lambda: a + p, lambda: p + a, lambda: a < p, lambda: np.greater(p, a),
+                     lambda: p ** a, lambda: np.power(p, q)]
+            if not isinstance(p, (list, tuple, collections.deque)):
+                calls.extend([lambda: q ** p, lambda: pow(q, p)])
+            for call in calls:
+                with warnings.catch_warnings(record=True) as caught:
+                    with pytest.raises(ec.DomainError):
+                        call()
+                assert not caught
+                assert repr(ctx) == before
+
+
+def test_operand_checks_do_not_evaluate_custom_numeric_or_sequence_protocols():
+    from errorcalculus._core import _refuse_signaling_nan
+    calls = []
+
+    class CustomDecimal(Decimal):
+        def is_snan(self):
+            calls.append("is_snan")
+            raise AssertionError
+
+        def __float__(self):
+            calls.append("float")
+            raise AssertionError
+
+    class CustomList(list):
+        @property
+        def __array__(self):
+            calls.append("array")
+            raise AssertionError
+
+        def __iter__(self):
+            calls.append("iter")
+            raise AssertionError
+
+    for value in (CustomDecimal("3"), CustomList([BIG]), _object_exponent(CustomList([BIG]))):
+        _refuse_signaling_nan(value)
+        _refuse_signaling_nan(value, exponent=True)
+    assert calls == []
+
+
+def test_signaling_decimal_in_scalar_sequence_storage_is_not_evaluated():
+    calls = []
+
+    class ScalarList(list):
+        def __float__(self):
+            calls.append("float")
+            return 3.0
+
+    class ScalarArray(np.ndarray):
+        def __float__(self):
+            calls.append("float")
+            return 3.0
+
+    m = ec.Model(order=2)
+    a = m.input_array([-1.0], std=0.5, name="a")
+    for scalar in (ScalarList([Decimal("sNaN")]), _object_exponent(Decimal("sNaN")).view(ScalarArray)):
+        calls.clear()
+        p = _object_exponent(scalar)
+        assert _bits(a ** p) == _bits(a ** 3.0)
+        assert calls == ["float"]
+
+
+@pytest.mark.parametrize("certified", [False, True])
+def test_signaling_decimal_keeps_equality_contract(certified):
+    m = ec.Model(order=2, certified=certified)
+    a = m.input_array([1.0], std=0.5, name="a")
+    d = Decimal("sNaN")
+    for op in (operator.eq, operator.ne, np.equal, np.not_equal):
+        for p in (d, [d], (d,)):
+            assert op(a, p).tolist() == [op in (operator.ne, np.not_equal)]
+        for p in (_object_exponent(d), _object_exponent(d, (1,))):
+            with pytest.raises(ec.InputError, match="only quantities and numbers"):
+                op(a, p)

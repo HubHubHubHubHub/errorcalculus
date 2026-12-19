@@ -44,7 +44,8 @@ ufuncs (`np.exp`, …, `np.arctan2`, `np.hypot`, and the arithmetic ufuncs) are 
 
 **Powers.** `x ** p`, `pow(x, p)` and `np.power(x, p)` follow the same rules, wherever the exponent is accepted: a
 `Decimal` is not a real number for Python, so that `x ** Decimal(…)` and `pow(x, Decimal(…))` on a `Quantity` raise
-the `TypeError` of Python, while `np.power`, a `QuantityArray` base and the elements of a list, a tuple or an array
+the `TypeError` of Python, except ordinary `sNaN` operands (`DomainError` without decimal signals, outside `==`/`!=`),
+while `np.power`, a `QuantityArray` base and the elements of a list, a tuple or an array
 read it. The check reads numbers, ordinary lists, tuples and deques, NumPy arrays and subclasses, and the elements
 of a `range` of modulus above 2^53 without listing it; `array.array` objects (including subclasses with
 protocols) are read through `memoryview`, never their iterator, and buffers are checked only for simple struct
@@ -82,7 +83,8 @@ the computed derivative can be lost (zero) or inaccurate without a refusal, for 
 p = 750·2^53. This is unchanged since 0.3.3; a scaled computation is planned for a later version.
 
 **Numbers beyond the floats.** An operand that cannot be converted to a float (`10**400`) raises
-`UnsupportedOperationError`; a value, standard deviation, variance or bias given to a model raises `InputError`
+`UnsupportedOperationError` when converted to a float (comparisons retaining objects keep exact ordering);
+a value, standard deviation, variance or bias given to a model raises `InputError`
 (`CovarianceError` for a covariance or correlation matrix), as a non-finite one does. `==` gives False and `!=` gives
 True. Operands whose shapes cannot be broadcast together raise `InputError`.
 
