@@ -1621,7 +1621,7 @@ def _pow_number(x: Quantity, p: float, not_integer=None) -> Quantity:
     if x._v < 0.0 and (p > _P53 or p < 2.0 - _P53):    # after the refusals of 0.3.3, before the computation
         raise _far_negative_refusal(float(x._v), float(p))   # (every float of modulus ≥ 2^52 is an integer)
     with np.errstate(all="ignore"):
-        f, f1, f2 = _rules.pow_number(x._v, p)
+        f, f1, f2 = _rules.pow_number_scaled(x._v, p)
     return _unary(x, f, f1, f2)
 
 

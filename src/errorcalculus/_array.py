@@ -1139,7 +1139,7 @@ def _pow_array(xo, yo, m: Model, marked: bool = False) -> QuantityArray:
                               "exponent is not an integer (only its float is one)")
         _refuse_far_negative_power(xv, pv)
         with np.errstate(all="ignore"):
-            f, f1, f2 = _rules.pow_number(xv, pv)
+            f, f1, f2 = _rules.pow_number_scaled(xv, pv)
         f1 = np.where(nondiff, 0.0, f1)
         f2 = np.where(nondiff, 0.0, f2)
         f = np.where(nondiff, 0.0, f)

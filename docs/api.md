@@ -226,9 +226,11 @@ so an integer beyond 2^53 can still be rounded as in 0.3.3. The refusals come in
 In a certified model, an exponent is read exactly, and one that is not held exactly raises `UncertifiedError`, as
 before.
 
-Outside certified mode, if the intermediate power x^(p−1) or x^(p−2) falls below the normal floating-point range,
-the computed derivative can be lost (zero) or inaccurate without a refusal, for example x = 1 − 2^−53 and
-p = 750·2^53. This is unchanged since 0.3.3; a scaled computation is planned for a later version.
+Outside certified mode, scalar quantities and real arrays recover a zero derivative lost through a zero
+intermediate power x^(p−1) or x^(p−2), by splitting that power and combining binary exponents. For example,
+x = 1 − 2^−53 and p = 750·2^53 now keep both derivatives. The nominal value and other derivatives retain their
+historical computation. A nonzero subnormal intermediate can still make a derivative inaccurate; internal dual
+evaluators keep their own arithmetic.
 
 **Numbers beyond the floats.** An operand that cannot be converted to a float (`10**400`) raises
 `UnsupportedOperationError` when converted to a float (comparisons retaining objects keep exact ordering);

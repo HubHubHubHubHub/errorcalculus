@@ -48,6 +48,36 @@ def test_binary_number_recovery(bb, reverse):
     assert q.bias.hex() == expected.hex()
     if bb:
         assert ec.contributions(q, kind="bias") == {"x": expected}
+
+
+@pytest.mark.parametrize("xv,p", [(1. - 2.**-53, 750. * 2.**53), (1. + 2.**-52, -375. * 2.**53), (-.5, 1077.)])
+def test_power_lost_derivatives(xv, p):
+    from decimal import Decimal, localcontext
+    with localcontext() as ctx:
+        ctx.prec = 100
+        x, power = Decimal(xv), Decimal(p)
+        d1 = float(power * x ** (int(p) - 1))
+        d2 = float(power * (power - 1) * x ** (int(p) - 2))
+    m = ec.Model(order=2, bias_breakdown=True)
+    x = m.input(xv, std=1., bias=0., name="x")
+    for q in [x ** p, (ec.array([x]) ** p)[0]]:
+        assert math.isclose(q.sharp["x"], d1, rel_tol=2e-14, abs_tol=2.**-1074)
+        assert math.isclose(q.bias, d2 / 2., rel_tol=2e-14, abs_tol=2.**-1074)
+
+
+def test_power_ordinary_neighbours():
+    from errorcalculus import _rules
+    x = np.array([1e103, 1e300, 1e-160, 1e-150, 2., -2., .5, 1.])
+    p = np.array([-1., .5, 3., 3., 2., 3., 2.**60, 2.**60])
+    with np.errstate(all="ignore"):
+        old = _rules.pow_number(x, p)
+        new = _rules.pow_number_scaled(x, p)
+    assert all(a.tobytes() == b.tobytes() for a, b in zip(old, new))
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_binary_number_finite_neighbours(reverse):
+    m = ec.Model(order=2)
     # Both functions, both constant positions: the finite historical unary formula.
     for fun in [ec.hypot, ec.atan2]:
         u = m.input(2., std=.125, bias=.25)

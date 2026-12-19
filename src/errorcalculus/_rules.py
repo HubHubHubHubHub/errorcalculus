@@ -260,6 +260,51 @@ def pow_number(x, p):
 _P53 = 2.0 ** 53
 
 
+def pow_number_scaled(x, p):
+    """Keep the historical powers; recover only derivatives lost through a zero intermediate power.
+
+    Four equal powers keep the intermediate in range even with two near-maximal coefficients.
+    Mantissas are multiplied before applying the combined binary exponent.
+    Public real paths only: internal bounded arithmetic keeps ``pow_number``.
+    """
+    import math
+
+    f, f1, f2 = pow_number(x, p)
+    x, p = np.broadcast_arrays(np.asarray(x, dtype=float), np.asarray(p, dtype=float))
+    out = []
+    for shift, derivative in ((1., f1), (2., f2)):
+        exponent = p - shift
+        lost = (x != 0.) & (p != 0.) & (p != 1.) & (derivative == 0.)
+        if np.any(lost):
+            lost &= np.power(x, exponent) == 0.
+        if not np.any(lost):
+            out.append(derivative)
+            continue
+        derivative = np.array(derivative, copy=True)
+        for i in np.flatnonzero(lost):
+            base, power, q = float(x.flat[i]), float(p.flat[i]), float(exponent.flat[i])
+            part = float(np.power(abs(base), q / 4.))
+            if part == 0.:
+                continue
+            mantissa, e = math.frexp(part)
+            mantissa = (mantissa * mantissa) * (mantissa * mantissa)
+            e *= 4
+            for coefficient in ((power,) if shift == 1. else (power, power - 1.)):
+                c, ce = math.frexp(coefficient)
+                mantissa *= c
+                e += ce
+            if base < 0. and int(q) % 2:
+                mantissa = -mantissa
+            try:
+                recovered = math.ldexp(mantissa, e)
+            except OverflowError:
+                recovered = math.copysign(math.inf, mantissa)
+            if recovered != 0.:  # true underflows keep their historical signed zero
+                derivative.flat[i] = recovered
+        out.append(derivative)
+    return f, *out
+
+
 def pow_far_negative(x, p):
     """Where x ** p (p an integer) is refused (0.3.4): x < 0 (−0.0 is not) and p < 2 − 2^53 or p > 2^53. There p − 1
     or p − 2, formed by pow_number, is rounded to a float of the other parity (every float of modulus ≥ 2^53 is even),
