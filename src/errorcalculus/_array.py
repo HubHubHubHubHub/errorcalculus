@@ -776,7 +776,7 @@ def _recover_curvature(curv, fxx, fxy, fyy, gxx, gxy, gyy):
     args = [np.broadcast_to(v, out.shape) for v in (fxx, fxy, fyy, gxx, gxy, gyy)]
     for ix in zip(*np.nonzero(~np.isfinite(curv).reshape(-1))):
         j = ix[0]
-        out.reshape(-1)[j] = _rescaled_curvature(*(v.reshape(-1)[j] for v in args))
+        out.flat[j] = _rescaled_curvature(*(v.reshape(-1)[j] for v in args))
     return out
 
 

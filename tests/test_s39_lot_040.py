@@ -11,6 +11,22 @@ from errorcalculus._array import _engine
 
 
 @pytest.mark.parametrize("bb", [False, True])
+def test_r7_fortran_recovery_and_finite_neighbours(bb):
+    m = ec.Model(order=2, bias_breakdown=bb)
+    x = m.input(0., std=1.5, bias=0., name="x")
+    t = np.array([[2.**-1023, 1.], [2.**-1023, 2.]])
+    results = [ec.hypot(x * np.ones((2, 2), order=order), t) for order in ("C", "F")]
+    for q in results:
+        for ix in np.ndindex(t.shape):
+            expected = float(Fraction(1.5)**2 / (2 * Fraction(float(t[ix]))))
+            assert float(q.bias[ix]).hex() == expected.hex()
+            assert q[ix] == results[0][ix]
+            if bb:
+                assert ec.contributions(q[ix], kind="bias") == {"x": expected}
+    assert results[0].bias.tobytes() == results[1].bias.tobytes()
+
+
+@pytest.mark.parametrize("bb", [False, True])
 @pytest.mark.parametrize("power", [1000, 1022, 1023])
 @pytest.mark.parametrize("h", [(0, 1, 0), (1, 1, -1), (1, -1, 1)])
 def test_r7_curvature(bb, power, h):
