@@ -180,6 +180,17 @@ def test_real_array_operands_and_equality(cert):
         assert (q0 * Fraction(1, 3))[()] == a * Fraction(1, 3)
 
 
+def test_real_and_complex_boolean_construction_contract():
+    m = ec.Model(order=2)
+    a = m.input(1., std=.5, bias=0.)
+    z = ec.complex_quantity(a, 1.)
+    assert ec.array([a, np.True_]).values.tobytes() == ec.array([a, 1.]).values.tobytes()
+    with pytest.raises(ec.InputError):
+        ec.array([z, np.True_])
+    for q in (a, z):
+        assert ec.array([q, True]).values.tobytes() == ec.array([q, 1.]).values.tobytes()
+
+
 @pytest.mark.parametrize("p", [2**53 + 1, 2.**64, Fraction(2**64 + 1), 2**60])
 @pytest.mark.parametrize("expression", [lambda x, p: x ** p, lambda x, p: (x + 0.) ** p,
                                        lambda x, p: np.power(np.sin(x * 0.) + x, p)])

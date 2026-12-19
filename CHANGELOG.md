@@ -80,14 +80,15 @@ signatures, and says so below.
   φ″ and the sharps (in floats where a bound of the error proves it, exactly otherwise): a term beyond the largest float
   that the other term compensates no longer refuses a finite bias, with or without `bias_breakdown`, and a difference
   Γ[U] − Γ[V] below the rounding of Γ[U], or a term Γ[U, V] far below the others, is kept.
-- **Arrays of complex quantities behave as the real arrays at the same entry point, `==` and `!=` excepted (each
-  element compared as by the scalar `==`, below).** An operation on a 0-d array
+- **Arrays of complex quantities behave as the real arrays at the same entry point, except equality and NumPy
+  booleans in construction.** Equality compares each element as by the scalar `==` (below). An operation on a 0-d array
   (the operators, the NumPy functions, `abs`; `q0 * 1j` for a 0-d real array) gives a 0-d array, as for a real one;
   a reduction, an index that selects one element and `tolist` give the element; `==` gives a NumPy boolean; a 0-d
   complex ndarray operand keeps its shape (it gave the shape (1,)), so that `np.concatenate([ca, np.array(1j)])` now
   raises the `ValueError` of NumPy, as for a real array (a 0-d array beside a 1-d one; it was accepted with the shape
   (3,)). True and False are the numbers 1 and 0 wherever the real arrays take them (`array`, the booleans of a boolean
   array included, `complex_input_array`, the operands), and refused where the real scalar constructors refuse them.
+  A standalone `np.bool_` in a construction sequence is accepted by real arrays and refused by complex arrays.
   An integer beyond the range of the floats is refused by name (`UnsupportedOperationError` as an operand, a sequence
   that holds quantities included; `InputError` in a constructor, whose message names the argument; a bare
   `OverflowError` before), and is equal to nothing. Another real number of Python that NumPy keeps as an object (an
