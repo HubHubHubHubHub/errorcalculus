@@ -946,14 +946,13 @@ def test_p2_axis_not_an_integer_refused():
 
 
 def test_p2_boolean_axes_as_in_numpy():
-    """Review C3: NumPy takes a Python bool as the axis of np.stack, and refuses a NumPy boolean there."""
+    """Review C3: NumPy takes a Python bool as the axis of np.stack, and so does the library; a NumPy boolean is
+    refused by name, whatever the NumPy version (recent versions refuse it, older ones read it as an integer)."""
     a, b = _pair()
     for ax in (True, False):
         np.stack([a.values, b.values], axis=ax)
         assert np.array_equal(np.stack([a, b], axis=ax).values, np.stack([a.values, b.values], axis=ax))
     for ax in (np.True_, np.False_, np.array(True), np.array(False)):
-        with pytest.raises(TypeError):
-            np.stack([a.values, b.values], axis=ax)
         with pytest.raises(ec.InputError, match="must be an integer"):
             np.stack([a, b], axis=ax)
         with pytest.raises(ec.InputError, match="must be an integer"):
