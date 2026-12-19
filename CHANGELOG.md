@@ -5,9 +5,18 @@ signatures, and says so below.
 
 ## 0.4.1 — unreleased
 
+### Fixed (real engine)
+
+- Array equality with `[a, 10**400]` or `Fraction(2)` returned false for matching leaves in 0.4.0; `==` and `!=` now use scalar equality for these leaves, in both directions.
+- Scalar `hypot(x, 2**1023)` with x = 0 and sharp 2**512 raised `NonFiniteError` in 0.4.0; `hypot` and `atan2` with one number now recover finite curvatures after overflow, as with two quantities. Finite historical results and unrecovered refusals keep their bits and messages.
+- A recovered negative zero curvature became positive zero when added to a zero linear bias in 0.4.0; recovered biases and breakdown terms now retain its sign.
+- A finite binary curvature with second derivative 2**-1074 and sharp 2**500 had bias 2**-75 but an empty breakdown in 0.4.0; its missing contribution is now retained without halving the derivative first.
+- For scalar quantities and real arrays, powers such as (1 − 2**-53)**(750·2**53) lost both derivatives in 0.4.0; zero derivatives caused by zero intermediate powers are now recovered with scaled powers. Other derivatives and nominal values keep their historical bits; no new refusal is added.
+
 ### Known limits
 
 - A zero bias can have different signs in scalar multiplication and matrix multiplication, as in 0.4.0: the latter adds a zero contraction to the linear terms. Both follow IEEE addition for the terms they form; their zero biases are not aligned.
+- Nonzero subnormal intermediate powers can still make derivatives inaccurate; internal dual evaluators keep their arithmetic. Finite curvature paths that lose sharp products before contraction remain unchanged, as do unary half-derivative underflows.
 
 ## 0.4.0 — 2026-12-20
 

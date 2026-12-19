@@ -262,12 +262,20 @@ def test_real_and_complex_exponent_messages_use_hold():
 
 def test_version_and_citation_agree():
     import re
+    from datetime import date
     from pathlib import Path
-    assert ec.__version__ == "0.4.0"
+    assert ec.__version__ == "0.4.1"
     root = Path(__file__).parents[1]
     citation = (root / "CITATION.cff").read_text(encoding="utf-8")
-    assert "\nversion: 0.4.0\n" in citation
-    # the date of the release is the one of the changelog, whichever day it was published
-    date = re.search(r"^## 0\.4\.0 — (\d{4}-\d\d-\d\d)$", (root / "CHANGELOG.md").read_text(encoding="utf-8"), re.M)
-    assert date is not None
-    assert f"\ndate-released: {date.group(1)}\n" in citation
+    assert f"\nversion: {ec.__version__}\n" in citation
+    changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    releases = dict(re.findall(r"^## (\S+) — (unreleased|\d{4}-\d\d-\d\d)$", changelog, re.M))
+    release_date = releases[ec.__version__]
+    cited = re.search(r"^date-released: (\d{4}-\d\d-\d\d)$", citation, re.M)
+    assert cited is not None
+    citation_date = date.fromisoformat(cited.group(1))
+    if release_date == "unreleased":
+        latest_date = next(value for value in releases.values() if value != "unreleased")
+        assert citation_date >= date.fromisoformat(latest_date)
+    else:
+        assert citation_date == date.fromisoformat(release_date)
