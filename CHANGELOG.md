@@ -3,7 +3,7 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
-## 0.3.4 — unreleased
+## 0.3.4 — 2026-12-19
 
 Defects of the real engine: a power by a large exponent returned a wrong number, and an axis out of bounds, a number
 beyond the floats or shapes that do not broadcast gave a wrong result or a bare exception. Results on ordinary data
