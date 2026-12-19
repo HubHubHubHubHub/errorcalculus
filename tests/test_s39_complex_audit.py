@@ -174,3 +174,50 @@ def test_complex_input_array_conversion_refusals_are_named_and_atomic(argument):
     with pytest.raises(ec.InputError, match=argument + " must be an array of"):
         m.complex_input_array(**args)
     assert m.complex_input_array([1j, 2j], variance=1., pseudo_variance=0., bias=0., name="z").shape == (2,)
+
+
+def test_documented_large_exact_exponent_is_bounded_on_negative_real_axis():
+    m, x, f, h = pair()
+    with pytest.raises(ec.UnsupportedOperationError, match="integer exponent outside"):
+        f**(2**60)
+    assert (ec.complex_quantity(0*x, 1.)**(2**60)).value == 1+0j
+    assert (f**2).value == 1+0j
+
+
+def test_documented_conjugation_preserves_g_and_conjugates_p_and_bias():
+    m = ec.Model(order=2)
+    f = m.complex_input(1+2j, variance=2., pseudo_variance=.5+.3j, bias=.1+.2j)
+    g = f.conjugate()
+    assert g.hermitian_gamma == f.hermitian_gamma
+    assert g.pseudo_gamma == f.pseudo_gamma.conjugate()
+    assert g.bias == f.bias.conjugate()
+    zero = ec.complex_quantity(f.real, -0.)
+    assert math.copysign(1., zero.conjugate().value.imag) == 1.
+
+
+@pytest.mark.parametrize("side", [-1., 1.])
+def test_documented_angle_includes_both_endpoints(side):
+    m, x, f, h = pair()
+    result = ec.angle(ec.complex_quantity(x, math.copysign(0., side)))
+    assert result.value == side * math.pi
+    assert result.gamma == 0.
+    assert result.bias == 0.
+
+
+def test_documented_abs2_list_contract_requires_a_quantity():
+    m, x, f, h = pair()
+    for values in ([2.], [10**400]):
+        with pytest.raises(ec.InputError, match="abs2 expects"):
+            ec.abs2(values)
+    with pytest.raises(ec.UnsupportedOperationError, match="beyond the range"):
+        ec.abs2([f, 10**400])
+    assert ec.abs2([f, 2.])[1].value == 4.
+
+
+def test_changelog_announces_complex_guide_without_stale_promise():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    release = (root / "CHANGELOG.md").read_text().split("## 0.3.4")[0]
+    assert "docs/complex-quantities.md" in release
+    assert (root / "docs/complex-quantities.md").is_file()
+    assert "come next" not in release

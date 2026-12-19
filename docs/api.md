@@ -48,9 +48,10 @@ its sharp and bias come from the real engine on both operands scaled by one powe
 near 1 (a divisor of constant imaginary part 0 divides part by part, as the real engine). A negative power
 `F ** -k` is `(1/F) ** k` (value, sharp and bias); a base of constant imaginary part 0 gives the real power, with a
 constant zero imaginary part of the sign of the limit (x ± i0)^k, that is of k·x^(k−1)·(±0). An integer exponent
-that the floats do not hold exactly (`2**53 + 1`, `np.int64(2**62 + 1)`, `Fraction(2**64 + 1)`; `2**60` is held and
-computed) is refused by name
-(`UnsupportedOperationError`), alone, in a sequence or in an array: read as a float, it would lose its parity. As in
+that the floats do not hold exactly (`2**53 + 1`, `np.int64(2**62 + 1)`, `Fraction(2**64 + 1)`; `2**60` is held)
+is refused by name (`UnsupportedOperationError`), alone, in a sequence or in an array: read as a float, it would lose
+its parity. On the negative real axis with constant imaginary part zero, the real engine also requires
+`2 - 2**53 <= k <= 2**53`, even for exactly held integers such as `2**60`. As in
 the real engine, a term of a sharp or of a bias that falls below the smallest float in an intermediate result (a
 partial product, 1/H on the scaled divisor, the square of a small sharp in a curvature term) is lost, even where
 the final term would be in the range: this happens for parts or sources whose magnitudes differ by several
@@ -76,7 +77,8 @@ would be in the range (sqrt near 1e-208 at order 2, where φ″ ≈ z^(−3/2) o
 (in floats where a bound of the error proves it, exactly otherwise), so that it is refused only where it is itself
 beyond the floats, and a difference Γ[U] − Γ[V] or a term Γ[U, V] far below the other terms is kept; it may differ in
 the last bits from ½ Re(φ″·`pseudo_gamma`), whose products are rounded. The terms of `bias_breakdown` are computed source by source in the same way. Γ[U] and Γ[V] themselves may then exceed the floats while the bias does not.
-`angle(F)` is atan2(V, U) of the real engine, a real quantity in (−π, π]. Powers that are not integers are
+`angle(F)` is atan2(V, U) of the real engine, a real quantity in [−π, π], with the endpoints selected by the sign of
+the imaginary zero. Powers that are not integers are
 exp(· log ·): `F ** c` (c a constant, real or complex), `F ** H` (H a real or complex quantity, with its term in
 dH·log F even where H has an integer value), `c ** H` (a number to a quantity, one of them complex; log c is the
 principal logarithm).
@@ -136,12 +138,14 @@ wherever the real arrays take them (the operands, `array`, `complex_quantity` wi
 `complex_input_array`), and refused where the real constructors refuse them (`complex_input` and `complex_quantity` of
 two scalars, as `Model.input`; a NumPy boolean alone in `array`, the booleans of a boolean array being numbers there);
 an integer beyond the range of the floats is refused by name, `UnsupportedOperationError` as an operand (a sequence
-that holds quantities included, and a list given to `abs2` or `angle`) and `InputError` in a constructor (with the
+that holds quantities included, a list given to `angle`, or a list containing a quantity given to `abs2`) and `InputError` in a constructor (with the
 name of the argument; a list given to `exp` and the other elementary functions, or to `hermitian_gamma` and
 `pseudo_gamma` with one argument, is converted by `array`), and is equal to nothing; another real number of Python
 (an integer beyond int64, a `Fraction`) is an operand as its float, alone as in a sequence, and so is the argument
 of `angle` and `abs2` (a number, or a list of numbers given to `angle`; a `Decimal` is refused by name), except an
-integer exponent that the floats do not hold exactly, a `Fraction` of integer value included (see *Arithmetic*). *Equality*: `==` with a
+integer exponent that the floats do not hold exactly, a `Fraction` of integer value included (see *Arithmetic*).
+A nonintegral `Fraction` exponent is read as its float, including when it rounds to an integer.
+`abs2` refuses purely numerical lists with `InputError`. *Equality*: `==` with a
 sequence compares element by element, each element as the scalar `==` compares it, so that an element that the
 calculus does not take (`None`, a string, a number that is not finite, a quantity of another model) gives False
 (`ca == [F, None]`, `ca == [F, nan]`); an array of strings gives False for every element; a ragged sequence, or a

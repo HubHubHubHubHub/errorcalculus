@@ -7,6 +7,7 @@ signatures, and says so below.
 
 ### Added
 
+- **Complex quantities guide.** [Construction, propagation and readings](docs/complex-quantities.md), with checked examples.
 - **Complex quantities, first part: construction and readings.** `ComplexQuantity`, a pair F = U + iV of real
   quantities of the same model (`.real`, `.imag`), which may share their sources; `complex_quantity(re, im)` from two
   real quantities, or a real quantity and a real number (an exact constant, whose sign of zero is kept);
@@ -41,7 +42,7 @@ signatures, and says so below.
   sqrt, angle and the non-integer powers follows a table: a constant imaginary part fixes the side by its sign of zero,
   one that carries an error is refused (`NonDifferentiableError`), as one with a null jet that is not a constant; an
   empty sharp with a bias raises `NonFiniteError`; at 0, `DomainError` (but `sqrt(0)` = 0 for a constant). The other
-  functions of a complex quantity and `compare_methods` with a complex output come next.
+  functions of a complex quantity remain unsupported.
 - **Complex quantities, fourth part: arrays.** `ComplexQuantityArray`, a pair of real `QuantityArray` of the same
   shape (`.real`, `.imag`), built by `array` (from a sequence that holds a complex quantity or a complex number; the
   parts are separated before any NumPy conversion), by `complex_quantity` with an array part (broadcast), by
@@ -94,7 +95,8 @@ signatures, and says so below.
   so that `(-1 + 0j) ** (2**64 + 1)` gave +1 on the real axis and in every array form, without an error (a complex
   quantity off the real axis, `G ** (2**64 + 1)` at G = 1j, was computed with the exact exponent; it is refused too, one
   rule for every form); integer exponents that the floats hold (`2**60` included), floats and a `Fraction` not of
-  integer value are computed as before. A NumPy array in a sequence is read as NumPy reads it, without its subclass, as the real `array` does: a `np.matrix` (refused before, "nested too deeply") and
+  integer value are computed as before, subject to the real engine's bound `2 - 2**53 <= k <= 2**53` on the negative
+  real axis with constant imaginary part zero, even for exactly held integers. A NumPy array in a sequence is read as NumPy reads it, without its subclass, as the real `array` does: a `np.matrix` (refused before, "nested too deeply") and
   the data of a masked array under its mask (a masked element gave `NonFiniteError`); their booleans gave wrong values
   before, without an error (a matrix `[[False]]` read as 1, a masked `True` as 0, a masked 0-d `True` alone as 0, now
   refused as by the real `array`). `==` with a sequence compares element by element, each element

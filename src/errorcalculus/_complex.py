@@ -315,7 +315,7 @@ class ComplexQuantity:
         return _apply_binary("hypot", self._u, self._v)
 
     def conjugate(self) -> "ComplexQuantity":
-        """F̄ = U − iV (G and the sign of a zero imaginary part change: P and A are conjugated)."""
+        """F̄ = U − iV: G is unchanged, P and A are conjugated, and the sign of an imaginary zero is reversed."""
         return _pair(self._u, -self._v)
 
     def __matmul__(self, o):
@@ -878,7 +878,7 @@ def function(name: str, F: ComplexQuantity) -> ComplexQuantity:
 
 
 def angle(f):
-    """arg F = atan2(V, U) in (−π, π], a real quantity, computed by the real engine (with its rules at the top of the
+    """arg F = atan2(V, U) in [−π, π], a real quantity, computed by the real engine (with its rules at the top of the
     float range), after the table of the cut (design § 3.4): angle(0) is refused (:class:`DomainError`), as F = 0 with
     an error; on the cut, a constant imaginary part gives ±π (its sign of zero), a part that carries an error is
     refused. A real quantity x is x + 0i (0 for x > 0, π for x < 0, without error); a number or an array of numbers
