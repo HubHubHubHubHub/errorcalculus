@@ -138,3 +138,39 @@ def test_complex_combination_axes_match_real_entry_point(axis, combine):
         result = combine([comp, comp], axis=axis)
         assert result.shape == expected.shape
         assert np.all(result.real == expected)
+
+
+@pytest.mark.parametrize("bad", [[[1], [2, 3]], ["bad"]])
+@pytest.mark.parametrize("part", ["re", "im"])
+def test_complex_array_parts_name_conversion_errors(bad, part):
+    m, x, f, h = pair()
+    r = ec.array([x, x])
+    args = {"re": r, "im": [0., 1.]}
+    args[part] = bad
+    args["im" if part == "re" else "re"] = r
+    with pytest.raises(ec.InputError, match=part + " must be an array of real numbers"):
+        ec.complex_quantity(**args)
+    assert ec.complex_quantity(r, [0., 1.]).shape == (2,)
+
+
+def test_complex_array_parts_share_signaling_nan_refusal_without_decimal_signals():
+    from decimal import localcontext
+    m, x, f, h = pair()
+    r = ec.array([x])
+    for bad in ([Decimal('sNaN')], np.array([Decimal('sNaN')], dtype=object)):
+        with localcontext() as context:
+            context.clear_flags()
+            with pytest.raises(ec.DomainError, match="signaling NaN"):
+                ec.complex_quantity(r, bad)
+            assert not any(context.flags.values())
+    assert ec.complex_quantity(r, [Decimal('1')])[0].value == -1+1j
+
+
+@pytest.mark.parametrize("argument", ["values", "variance", "pseudo_variance", "bias"])
+def test_complex_input_array_conversion_refusals_are_named_and_atomic(argument):
+    m = ec.Model(order=2)
+    args = dict(values=[1j, 2j], variance=1., pseudo_variance=0., bias=0., name="z")
+    args[argument] = [[1], [2, 3]]
+    with pytest.raises(ec.InputError, match=argument + " must be an array of"):
+        m.complex_input_array(**args)
+    assert m.complex_input_array([1j, 2j], variance=1., pseudo_variance=0., bias=0., name="z").shape == (2,)

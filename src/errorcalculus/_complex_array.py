@@ -34,8 +34,10 @@ from ._array import _dep_mask, _engine
 from ._array import array as _real_array
 from ._array import matmul as _real_matmul
 from ._core import Quantity, _EMPTY, _check_integer_exponents, _const, _is_number, _new, _scaled_half, _symmetrise
+from ._core import _refuse_signaling_nan
 from .errors import (
     DomainError,
+    ErrorCalculusError,
     FirstOrderError,
     InputError,
     MissingBiasError,
@@ -1177,8 +1179,18 @@ def complex_quantity_array(re, im) -> ComplexQuantityArray:
                                "the model without certified=True")
     for p, what in ((re, "re"), (im, "im")):
         _check_named(p, what)                          # an integer beyond the floats: refused by name
-    u, v = (_as_qa(p if not isinstance(p, (list, tuple)) or _holds_quantity(p) else np.asarray(p, dtype=float), m)
-            for p in (re, im))
+    def part(p, what):
+        _refuse_signaling_nan(p)
+        try:
+            if isinstance(p, (list, tuple)) and not _holds_quantity(p):
+                p = np.asarray(p, dtype=float)
+            return _as_qa(p, m)
+        except ErrorCalculusError:
+            raise
+        except (TypeError, ValueError, OverflowError):
+            raise InputError(f"{what} must be an array of real numbers") from None
+
+    u, v = part(re, "re"), part(im, "im")
     try:
         shape = np.broadcast_shapes(u.shape, v.shape)
     except ValueError:
@@ -1277,7 +1289,11 @@ def _numbers(o, what: str, real: bool = False) -> np.ndarray:
     if isinstance(o, (Quantity, QuantityArray, ComplexQuantity, ComplexQuantityArray)) or _holds_quantity(o):
         raise InputError(f"{what} must be numbers, not quantities")
     _check_named(o, what)
-    a = np.asarray(o)
+    try:
+        a = np.asarray(o)
+    except (TypeError, ValueError, OverflowError):
+        kind = "real numbers" if real else "numbers"
+        raise InputError(f"{what} must be an array of {kind}") from None
     if a.dtype.kind == "b":
         a = a.astype(float)
     if a.dtype.kind not in ("iuf" if real else "iufc"):
