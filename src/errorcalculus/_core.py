@@ -775,10 +775,8 @@ _P53 = 2.0 ** 53
 
 
 def _inexact_exponent_refusal(k: int, *, complex_call=False) -> UnsupportedOperationError:
-    # Keep the public 0.3.4 message on real calls; complex calls use the documented vocabulary.
-    verb = "hold" if complex_call else "represent"
     return UnsupportedOperationError(
-        f"an integer exponent of {k.bit_length()} bits that the floats do not {verb} exactly (float(k) != k, as for "
+        f"an integer exponent of {k.bit_length()} bits that the floats do not hold exactly (float(k) != k, as for "
         "2**53 + 1; 2**60 is held) is refused: read as a float, it would lose its parity ((-1.0) ** (2**53 + 1) would "
         "give +1)")
 

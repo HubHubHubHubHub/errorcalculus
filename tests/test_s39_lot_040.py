@@ -147,3 +147,15 @@ def test_axes_numpy_neighbours():
             qa.transpose(axes)
     for axis in (0, -1, np.array(0)):
         assert np.size(qa, axis=axis) == np.size(qa.values, axis=axis)
+
+
+def test_real_and_complex_exponent_messages_use_hold():
+    m = ec.Model(order=2)
+    x = m.input(-1., std=.5, bias=0.)
+    messages = []
+    for base in (x, ec.array([x]), ec.complex_quantity(x, 0.)):
+        with pytest.raises(ec.UnsupportedOperationError, match="do not hold exactly") as caught:
+            base ** (2**53 + 1)
+        messages.append(str(caught.value))
+    assert len(set(messages)) == 1
+    assert (x ** 2).value.hex() == (1.).hex()
