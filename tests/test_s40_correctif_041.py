@@ -34,3 +34,37 @@ def test_equality_real_object_scalar(certified):
             for lhs, other in [(qa, rhs), (rhs, qa)]:
                 assert np.array_equal(lhs == other, expected)
                 assert np.array_equal(lhs != other, ~expected)
+
+
+@pytest.mark.parametrize("bb", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_binary_number_recovery(bb, reverse):
+    m = ec.Model(order=2, bias_breakdown=bb)
+    x = m.input(0., std=2.**512, bias=0., name="x")
+    t = 2.**1023
+    args = (t, x) if reverse else (x, t)
+    q = ec.hypot(*args)
+    expected = float(Fraction(2.**512)**2 / (2 * Fraction(t)))
+    assert q.bias.hex() == expected.hex()
+    if bb:
+        assert ec.contributions(q, kind="bias") == {"x": expected}
+    # Both functions, both constant positions: the finite historical unary formula.
+    for fun in [ec.hypot, ec.atan2]:
+        u = m.input(2., std=.125, bias=.25)
+        from errorcalculus import _rules
+        vals = (3., 2.) if reverse else (2., 3.)
+        f, fx, fy, fxx, fxy, fyy = _rules.BINARY[fun.__name__](*map(np.float64, vals))
+        d1, d2 = (fy, fyy) if reverse else (fx, fxx)
+        expected = float(d1) * .25 + .5 * float(d2) * (.125 * .125)
+        q = fun(3., u) if reverse else fun(u, 3.)
+        assert q.bias.hex() == expected.hex()
+
+
+def test_binary_number_true_overflow_keeps_refusal():
+    m = ec.Model(order=2)
+    x = m.input(1., std=2.**600, bias=0.)
+    for fun in [ec.atan2, ec.hypot]:
+        with pytest.raises(ec.NonFiniteError, match="Γ is not finite "):
+            fun(x, 1.)
+
+

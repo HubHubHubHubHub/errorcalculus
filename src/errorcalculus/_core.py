@@ -1212,7 +1212,7 @@ def _zunion(x: Quantity, y: Quantity) -> frozenset:
     return x._z | y._z
 
 
-def _unary(x: Quantity, f, f1, f2) -> Quantity:
+def _unary(x: Quantity, f, f1, f2, *, recover_binary=False) -> Quantity:
     """f(x), with f1 = f′(x), f2 = f″(x) at the nominal value (f2 unused at order 1)."""
     m = x._m
     f1 = float(f1)
@@ -1221,15 +1221,39 @@ def _unary(x: Quantity, f, f1, f2) -> Quantity:
         return _new(m, f, s, None, _EMPTY, None, None, d=x._d)
     f2 = float(f2)
     a = f1 * x._a if x._a else 0.0
+    recovered = False
+    original_error = None
     if f2 and x._s:
-        a += 0.5 * f2 * _form_sq(m, x._s)
+        if recover_binary:
+            try:
+                half = 0.5 * f2 * _form_sq(m, x._s)
+            except NonFiniteError as error:
+                original_error = error
+                half = math.nan
+            if not _isfinite(half):
+                recovered = True
+                half = _rescaled_sharp_curvature(f2, 0., 0., _form_products(m, x._s, x._s), (), ())
+                if original_error is not None and not _isfinite(half):
+                    raise original_error
+            a += half
+        else:
+            a += 0.5 * f2 * _form_sq(m, x._s)
     beta = kappa = None
     if m._bb:
         beta = _scale(f1, x._beta)
         kappa = _scale(f1, x._kappa)
         if f2 and x._s:
-            kappa = _add_curvature(kappa, x._s, None, 0.5 * f2, 0.0, 0.0)
-    return _new(m, f, s, a, x._z, beta, kappa, d=x._d)
+            if recovered:
+                kappa = _add_curvature(kappa, x._s, {}, 0.5 * f2, 0.0, 0.0,
+                                       derivatives=(f2, 0., 0.), recover=True)
+            else:
+                kappa = _add_curvature(kappa, x._s, None, 0.5 * f2, 0.0, 0.0)
+    try:
+        return _new(m, f, s, a, x._z, beta, kappa, d=x._d)
+    except NonFiniteError:
+        if original_error is not None:
+            raise original_error
+        raise
 
 
 def _half_curvature(m: Model, x: Quantity, y: Quantity, fxx: float, fxy: float) -> float:
@@ -1529,8 +1553,8 @@ def _apply_binary(name: str, x, y) -> Quantity:
     if xq and yq:
         return _binary(x, y, f, fx, fy, fxx, fxy, fyy)
     if xq:
-        return _unary(x, f, fx, fxx)
-    return _unary(y, f, fy, fyy)
+        return _unary(x, f, fx, fxx, recover_binary=True)
+    return _unary(y, f, fy, fyy, recover_binary=True)
 
 
 def _cert(kind: str, a, b=None, k: int | None = None) -> Quantity:
