@@ -1003,10 +1003,6 @@ def _combine_complex(arrays, how: str, axis: int):
         raise UncertifiedError("certified mode: complex quantities are not supported in a certified model; declare "
                                "the model without certified=True")
     parts = [_pair_parts(o, m) for o in arrays]
-    nd = parts[0][0].ndim
-    lim = nd + 1 if how == "stack" else nd
-    if isinstance(axis, bool) or not isinstance(axis, numbers.Integral) or not -lim <= axis < lim:
-        raise InputError(f"np.{how}: axis {axis!r} is out of bounds for arrays of dimension {nd}")
     return _cpair(_combine([p[0] for p in parts], how, axis), _combine([p[1] for p in parts], how, axis))
 
 

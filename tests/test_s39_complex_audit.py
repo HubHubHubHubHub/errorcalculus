@@ -120,3 +120,21 @@ def test_integer_rational_and_complex_power_selection_are_kept():
         assert unit**Fraction(k) == unit**k
     # The documented reading of a nonintegral fraction as a float is unchanged.
     assert f**Fraction(10**17+1, 10**17) == f**1
+
+
+@pytest.mark.parametrize("axis", [True, False, np.bool_(True), np.array(0), np.array(1),
+                                 np.int64(-1), -3, -2, -1, 0, 1, 2, 0., "0", None])
+@pytest.mark.parametrize("combine", [np.stack, np.concatenate])
+def test_complex_combination_axes_match_real_entry_point(axis, combine):
+    m, x, f, h = pair()
+    real, comp = ec.array([x, x]), ec.array([f, f])
+    try:
+        expected = combine([real, real], axis=axis)
+    except ec.ErrorCalculusError as expected_error:
+        with pytest.raises(type(expected_error)) as err:
+            combine([comp, comp], axis=axis)
+        assert str(err.value) == str(expected_error)
+    else:
+        result = combine([comp, comp], axis=axis)
+        assert result.shape == expected.shape
+        assert np.all(result.real == expected)
