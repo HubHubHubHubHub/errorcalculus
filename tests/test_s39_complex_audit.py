@@ -217,7 +217,7 @@ def test_documented_abs2_list_contract_requires_a_quantity():
 def test_changelog_announces_complex_guide_without_stale_promise():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
-    release = (root / "CHANGELOG.md").read_text().split("## 0.3.4")[0]
+    release = (root / "CHANGELOG.md").read_text(encoding="utf-8").split("## 0.3.4")[0]
     assert "docs/complex-quantities.md" in release
     assert (root / "docs/complex-quantities.md").is_file()
     assert "come next" not in release

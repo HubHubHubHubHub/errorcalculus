@@ -339,7 +339,8 @@ def test_object_arrays_are_read_element_by_element_when_vectorised(meth):
                "str": lambda v: repr(float(v))}
     for name, conv in refused.items():
         for out, vectorized in ((obj(conv), True), (conv, False)):
-            with pytest.raises(ec.ComparisonError, match=f"got {name}$"):
+            # NumPy 1.x names its boolean type bool_
+            with pytest.raises(ec.ComparisonError, match=f"got {name}_?$" if name == "bool" else f"got {name}$"):
                 run(out, vectorized, complex_output=True)
     with pytest.raises(ec.ComparisonError, match="dtype"):
         run(lambda t: np.array([repr(float(v)) for v in np.ravel(t)]).reshape(np.shape(t)), complex_output=True)
