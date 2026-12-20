@@ -13,6 +13,7 @@ signatures, and says so below.
 - A finite binary curvature with second derivative 2**-1074 and sharp 2**500 had bias 2**-75 but an empty breakdown in 0.4.0; its missing contribution is now retained without halving the derivative first.
 - For scalar quantities and real arrays, powers such as (1 − 2**-53)**(750·2**53) lost both derivatives in 0.4.0; zero derivatives caused by zero intermediate powers are now recovered with scaled powers and exact exponent shifts. Other derivatives and nominal values keep their historical bits; no new refusal is added.
 - Recovered subnormal power derivatives retain their mantissas and exponents through propagation, so large sharps do not amplify an early subnormal rounding (for example 0.5**1078 with sharp 2**500). Each recovered sharp, bias and breakdown coefficient is rounded after its products and sums.
+- Recovered derivatives have ordinary derivative precision; integer powers of binary power bases use exact mantissas and binary scales. Other bases use one power evaluation with guard digits before binary rounding. As on the ordinary path, a bias from near cancellation of its linear and curvature terms inherits absolute derivative errors, not a relative error bound on that bias.
 
 ### Known limits
 

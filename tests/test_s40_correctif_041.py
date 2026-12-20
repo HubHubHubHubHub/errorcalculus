@@ -320,3 +320,79 @@ def test_nonzero_linear_cancellation_remains_a_documented_limit():
     from pathlib import Path
     text = (Path(__file__).parents[1] / "CHANGELOG.md").read_text(encoding="utf-8")
     assert "exact cancellation of nonzero linear terms" in text
+
+
+@pytest.mark.parametrize("base,p", [(.5, 1076), (.5, 1077), (-.5, 1078), (2., -1076)])
+@pytest.mark.parametrize("direction", [-1, 0, 1])
+@pytest.mark.parametrize("bb", [False, True])
+@pytest.mark.parametrize("shape", [None, (), (2,), (2, 2)])
+def test_recovered_binary_power_cancellation_is_exact(base, p, direction, bb, shape):
+    std = 2.**500
+    b = float(-(p - 1) * Fraction(std)**2 / (2 * Fraction(base)))
+    if direction:
+        b = math.nextafter(b, math.copysign(math.inf, direction))
+    d1 = p * Fraction(base)**(p - 1)
+    d2 = p * (p - 1) * Fraction(base)**(p - 2)
+    expected = float(d1 * Fraction(b) + d2 * Fraction(std)**2 / 2)
+    if not direction:
+        assert expected == 0.
+    m = ec.Model(order=2, bias_breakdown=bb)
+    x = m.input(base, std=std, bias=b, name="x")
+    q = x**p if shape is None else ec.array(np.full(shape, x, dtype=object))**p
+    for leaf in ([q] if shape is None else [q[ix] for ix in np.ndindex(shape)]):
+        assert leaf.bias.hex() == expected.hex()
+        assert leaf.sharp["x"].hex() == float(d1 * Fraction(std)).hex()
+        if bb:
+            parts = ec.contributions(leaf, kind="bias")
+            assert parts["x:bias"].hex() == float(d1 * Fraction(b)).hex()
+            assert parts["x"].hex() == float(d2 * Fraction(std)**2 / 2).hex()
+
+
+@pytest.mark.parametrize("direction", [0, 1])
+@pytest.mark.parametrize("shape", [None, (), (2,), (2, 2)])
+def test_recovered_cancellation_in_existing_curvature(shape, direction):
+    m = ec.Model(order=2, bias_breakdown=True)
+    u = m.input(0., std=2.**500, bias=0., name="u")
+    coefficient = -1076. if not direction else math.nextafter(-1076., math.inf)
+    x = .5 + u + coefficient * (u*u)
+    d1 = 1077 * Fraction(.5)**1076
+    d2 = 1077 * 1076 * Fraction(.5)**1075
+    expected = float(d1 * Fraction(x.bias) + d2 * Fraction(2.**500)**2 / 2)
+    q = x**1077 if shape is None else ec.array(np.full(shape, x, dtype=object))**1077
+    for leaf in ([q] if shape is None else [q[ix] for ix in np.ndindex(shape)]):
+        assert leaf.bias.hex() == expected.hex()
+        assert ec.contributions(leaf, kind="bias").get("u", 0.).hex() == expected.hex()
+
+
+@pytest.mark.parametrize("base,p", [(.7, 2100.), (.9, 7100.), (1.1, -7900.),
+                                  (1. - 2.**-53, 750. * 2.**53)])
+def test_recovered_mantissas_within_half_ulp_of_decimal(base, p):
+    from decimal import Context, Decimal as D, localcontext
+    from errorcalculus import _rules
+    scaled = {}
+    # Caller Decimal settings must not influence the recovery.
+    with localcontext(Context(prec=3, Emax=9, Emin=-9)), np.errstate(all="ignore"):
+        result = _rules.pow_number_scaled(base, p, scaled=scaled)
+    pairs = scaled.get(0, {shift: math.frexp(float(result[shift])) for shift in (1, 2)})
+    assert set(pairs) == {1, 2}
+    with localcontext(Context(prec=240)):
+        for shift, (mantissa, exponent) in pairs.items():
+            oracle = D(p) * D(base)**(D(p) - shift)
+            if shift == 2:
+                oracle *= D(p) - 1
+            normalized = oracle / D(2)**exponent
+            error = abs(D(mantissa) - normalized) / D(math.ulp(mantissa))
+            assert error <= D('.5')
+
+
+@pytest.mark.parametrize("p", [0, 1])
+def test_array_constant_exponents_skip_recovery(p, monkeypatch):
+    from errorcalculus import _rules
+    def unexpected(*args, **kwargs):
+        pytest.fail("constant exponent must not enter recovery")
+    monkeypatch.setattr(_rules, "pow_number_scaled", unexpected)
+    m = ec.Model(order=2)
+    x = m.input(1.25, std=.1, bias=.25)
+    a = ec.array([x, x])
+    for leaf in a**p:
+        assert leaf == x**p

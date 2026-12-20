@@ -1163,7 +1163,7 @@ def _pow_array(xo, yo, m: Model, marked: bool = False) -> QuantityArray:
         with np.errstate(all="ignore"):
             original = _rules.pow_number(xv, pv)
             f, f1, f2 = original
-            if not f1.all() or not f2.all():
+            if not (p.ndim == 0 and (p == 0. or p == 1.)) and (not f1.all() or not f2.all()):
                 scaled = {}
                 f, f1, f2 = _rules.pow_number_scaled(xv, pv, original=original, scaled=scaled)
                 try:

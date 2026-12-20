@@ -260,19 +260,54 @@ def pow_number(x, p):
 _P53 = 2.0 ** 53
 
 
+def _scaled_power_derivative(base, power, shift):
+    """One power evaluation, with guard digits before binary normalization.
+
+    Only zero intermediate powers reach this slow path. The logarithm selects
+    a scale, never a significand. Beyond this range even two maximal float
+    coefficients cannot recover a derivative; the historical zero is kept.
+    Powers of two with integer exponents use exact binary scaling throughout.
+    """
+    magnitude = math.log2(abs(base)) * (power - shift)
+    if magnitude < -4300.:
+        return None
+    binary_base, binary_exponent = math.frexp(abs(base))
+    if binary_base == .5 and power.is_integer():
+        exponent = (binary_exponent - 1) * (int(power) - shift)
+        coefficient = int(power)
+        if shift == 2:
+            coefficient *= int(power) - 1
+        mantissa, ce = math.frexp(coefficient)
+        exponent += ce
+    else:
+        from decimal import Context, Decimal, localcontext
+
+        # A recoverable exponent is bounded here: the nearest float to one
+        # differs by 2**-53. Eighty digits leave ample guard digits even there.
+        # Use a private context so callers' Decimal settings cannot affect us.
+        with localcontext(Context(prec=80)):
+            p = Decimal(power)
+            exponent = math.floor(magnitude)
+            value = Decimal(abs(base)) ** (p - shift)
+            value *= Decimal(2) ** -exponent
+            value *= p
+            if shift == 2:
+                value *= p - 1
+            mantissa, ce = math.frexp(float(value))
+            exponent += ce
+    if base < 0. and (int(power) - shift) % 2:
+        mantissa = -mantissa
+    return mantissa, exponent
+
+
 def pow_number_scaled(x, p, *, original=None, scaled=None):
     """Keep the historical powers; recover only derivatives lost through a zero intermediate power.
 
-    Four equal powers keep the intermediate in range even with two near-maximal coefficients.
-    Mantissas are multiplied before applying the combined binary exponent.
+    Guard digits retain ordinary derivative precision before exact binary scaling.
     Public real paths only: internal bounded arithmetic keeps ``pow_number``.
-    If supplied, ``scaled`` receives unrounded mantissa/exponent pairs for recovered
-    subnormal derivatives, keyed by flat position and derivative order.
+    If supplied, ``scaled`` receives normalized mantissa/exponent pairs before
+    subnormal rounding, keyed by flat position and derivative order.
     """
-    import math
-
-    from fractions import Fraction
-
     f, f1, f2 = pow_number(x, p) if original is None else original
     x, p = np.broadcast_arrays(np.asarray(x, dtype=float), np.asarray(p, dtype=float))
     out = []
@@ -288,26 +323,11 @@ def pow_number_scaled(x, p, *, original=None, scaled=None):
             continue
         derivative = np.array(derivative, copy=True)
         for i in np.flatnonzero(lost):
-            base, power, q = float(x.flat[i]), float(p.flat[i]), float(exponent.flat[i])
-            part = float(np.power(abs(base), q / 4.))
-            if part == 0.:
+            base, power = float(x.flat[i]), float(p.flat[i])
+            pair = _scaled_power_derivative(base, power, int(shift))
+            if pair is None:
                 continue
-            mantissa, e = math.frexp(part)
-            mantissa = (mantissa * mantissa) * (mantissa * mantissa)
-            e *= 4
-            # p - shift may have rounded (notably past 2**53). Restore its exact
-            # residual separately; splitting q / 4 alone cannot restore those bits.
-            residual = float(Fraction(power) - int(shift) - Fraction(q))
-            if residual:
-                correction, ce = math.frexp(float(np.power(abs(base), residual)))
-                mantissa *= correction
-                e += ce
-            for coefficient in ((power,) if shift == 1. else (power, power - 1.)):
-                c, ce = math.frexp(coefficient)
-                mantissa *= c
-                e += ce
-            if base < 0. and int(q) % 2:
-                mantissa = -mantissa
+            mantissa, e = pair
             try:
                 recovered = math.ldexp(mantissa, e)
             except OverflowError:
