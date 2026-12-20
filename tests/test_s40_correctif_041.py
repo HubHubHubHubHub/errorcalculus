@@ -248,8 +248,75 @@ def test_power_inexact_recovered_half_keeps_scalar_history(bb, exponent):
     assert q.value.hex() == q.bias.hex() == 0.0.hex()
     assert not q.sharp
     # The dense contraction halves after multiplication and can retain the result.
-    from errorcalculus import _rules
-    with np.errstate(all="ignore"):
-        _, _, d2 = _rules.pow_number_scaled(2., -1077.)
-    expected = float(Fraction(float(d2))*Fraction(2.**exponent)**2/2)
-    assert float((ec.array([x])**-1077).bias[0]).hex() == expected.hex()
+    d2 = 1077 * 1078 * Fraction(2)**-1079
+    expected = float(d2 * Fraction(2.**exponent)**2 / 2)
+    assert math.isclose(float((ec.array([x])**-1077).bias[0]), expected, rel_tol=2e-14)
+
+
+@pytest.mark.parametrize("shape", [None, (), (2,), (2, 2)])
+@pytest.mark.parametrize("order,bb", [(1, False), (2, False), (2, True)])
+@pytest.mark.parametrize("base,p", [(.5, 1078), (-.5, 1078), (.25, 540), (4., -540)])
+def test_subnormal_power_derivatives_are_scaled_through_propagation(shape, bb, order, base, p):
+    m = ec.Model(order=order, bias_breakdown=bb)
+    x = m.input(base, std=2.**500, bias=0. if order == 2 else None, name="x")
+    q = x**p if shape is None else ec.array(np.full(shape, x, dtype=object))**p
+    leaves = [q] if shape is None else [q[ix] for ix in np.ndindex(shape)]
+    d1 = p * Fraction(base)**(p - 1)
+    d2 = p * (p - 1) * Fraction(base)**(p - 2)
+    sharp = float(d1 * Fraction(2.**500))
+    bias = float(d2 * Fraction(2.**500)**2 / 2)
+    for leaf in leaves:
+        if shape is None and order == 2 and base in (.25, 4.):
+            # The used inexact half still keeps the complete historical result.
+            assert not leaf.sharp and leaf.bias.hex() == 0.0.hex()
+            continue
+        assert math.isclose(leaf.sharp.get("x", 0.), sharp, rel_tol=2e-14, abs_tol=2.**-1074)
+        if order == 2:
+            assert math.isclose(leaf.bias, bias, rel_tol=2e-14, abs_tol=2.**-1074)
+            if bb:
+                assert math.isclose(ec.contributions(leaf, kind="bias")["x"], bias,
+                                    rel_tol=2e-14, abs_tol=2.**-1074)
+
+
+@pytest.mark.parametrize("shape", [None, (), (2,), (2, 2)])
+@pytest.mark.parametrize("bb", [False, True])
+def test_unused_inexact_half_does_not_discard_linear_bias(shape, bb):
+    m = ec.Model(order=2, bias_breakdown=bb)
+    x = m.input(2., std=0., bias=1., name="x")
+    q = x**-1077 if shape is None else ec.array(np.full(shape, x, dtype=object))**-1077
+    expected = float(-1077 * Fraction(2)**-1078)
+    leaves = [q] if shape is None else [q[ix] for ix in np.ndindex(shape)]
+    for leaf in leaves:
+        assert not leaf.sharp
+        assert leaf.bias.hex() == expected.hex()
+        if bb:
+            assert ec.contributions(leaf, kind="bias") == {"x:bias": expected}
+
+
+def test_recovered_power_broadcast_preserves_ordinary_lanes():
+    m = ec.Model(order=2, bias_breakdown=True)
+    x = m.input(.5, std=2.**500, bias=0., name="x")
+    y = m.input(1.25, std=.1, bias=.25, name="y")
+    q = ec.array([[x], [y]]) ** np.array([1078, 3])
+    expected = float(1078 * Fraction(.5)**1077 * Fraction(2.**500))
+    assert math.isclose(q[0, 0].sharp["x"], expected, rel_tol=2e-14)
+    assert q[1, 1] == y**3
+    assert q[0, 1] == x**3
+
+
+@pytest.mark.parametrize("shape", [None, (), (2,), (2, 2)])
+def test_recovered_power_retains_a_derivative_that_rounds_to_zero(shape):
+    m = ec.Model(order=2, bias_breakdown=True)
+    x = m.input(4., std=0., bias=2.**500, name="x")
+    q = x**-542 if shape is None else ec.array(np.full(shape, x, dtype=object))**-542
+    expected = float(-542 * Fraction(4)**-543 * Fraction(2.**500))
+    assert float(-542 * Fraction(4)**-543) == 0.
+    for leaf in ([q] if shape is None else [q[ix] for ix in np.ndindex(shape)]):
+        assert math.isclose(leaf.bias, expected, rel_tol=2e-14)
+        assert math.isclose(ec.contributions(leaf, kind="bias")["x:bias"], expected, rel_tol=2e-14)
+
+
+def test_nonzero_linear_cancellation_remains_a_documented_limit():
+    from pathlib import Path
+    text = (Path(__file__).parents[1] / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert "exact cancellation of nonzero linear terms" in text

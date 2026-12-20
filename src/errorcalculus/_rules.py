@@ -260,12 +260,14 @@ def pow_number(x, p):
 _P53 = 2.0 ** 53
 
 
-def pow_number_scaled(x, p, *, original=None):
+def pow_number_scaled(x, p, *, original=None, scaled=None):
     """Keep the historical powers; recover only derivatives lost through a zero intermediate power.
 
     Four equal powers keep the intermediate in range even with two near-maximal coefficients.
     Mantissas are multiplied before applying the combined binary exponent.
     Public real paths only: internal bounded arithmetic keeps ``pow_number``.
+    If supplied, ``scaled`` receives unrounded mantissa/exponent pairs for recovered
+    subnormal derivatives, keyed by flat position and derivative order.
     """
     import math
 
@@ -274,6 +276,8 @@ def pow_number_scaled(x, p, *, original=None):
     f, f1, f2 = pow_number(x, p) if original is None else original
     x, p = np.broadcast_arrays(np.asarray(x, dtype=float), np.asarray(p, dtype=float))
     out = []
+    underflow = {}
+    recovered_positions = set()
     for shift, derivative in ((1., f1), (2., f2)):
         exponent = p - shift
         lost = (x != 0.) & (p != 0.) & (p != 1.) & (derivative == 0.)
@@ -310,7 +314,17 @@ def pow_number_scaled(x, p, *, original=None):
                 recovered = math.copysign(math.inf, mantissa)
             if recovered != 0.:  # true underflows keep their historical signed zero
                 derivative.flat[i] = recovered
+                recovered_positions.add(int(i))
+                if scaled is not None and abs(recovered) < np.finfo(float).tiny:
+                    scaled.setdefault(int(i), {})[int(shift)] = (mantissa, e)
+            elif scaled is not None:
+                underflow.setdefault(int(i), {})[int(shift)] = (mantissa, e)
         out.append(derivative)
+    # If one derivative is recovered, the other may round to zero before a
+    # large sharp or bias makes its product representable. Keep that pair too.
+    if scaled is not None:
+        for i in recovered_positions & underflow.keys():
+            scaled.setdefault(i, {}).update(underflow[i])
     return f, *out
 
 

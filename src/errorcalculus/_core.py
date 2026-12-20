@@ -1589,6 +1589,39 @@ def _cert_array(kind: str, name, a, b=None) -> Quantity:
     return _array._pow_array(a, b, m)._element(0)
 
 
+def _power_recovered(x, result, f1, f2, scaled):
+    """Propagate recovered subnormal derivatives before rounding their products.
+
+    Called only after the historical contraction has succeeded. The rational
+    products retain the scaled floating mantissas, not an already rounded
+    subnormal derivative; ordinary powers never enter this path.
+    """
+    from fractions import Fraction
+
+    def derivative(order, value):
+        if order not in scaled:
+            return Fraction(float(value))
+        mantissa, exponent = scaled[order]
+        return Fraction(mantissa) * (Fraction(2) ** exponent)
+
+    d1 = derivative(1, f1)
+    s = {k: float(d1 * Fraction(v)) for k, v in x._s.items()}
+    s = {k: v for k, v in s.items() if v}
+    a = beta = kappa = None
+    if x._m._order == 2:
+        d2 = derivative(2, f2)
+        form = sum(Fraction(u) * Fraction(v) for u, v in _form_products(x._m, x._s, x._s))
+        a = float(d1 * Fraction(x._a) + d2 * form / 2)
+        if x._m._bb:
+            beta = {k: float(d1 * Fraction(v)) for k, v in x._beta.items()}
+            kappa = {k: float(d1 * Fraction(x._kappa.get(k, 0.))
+                              + d2 * Fraction(x._s.get(k, 0.)) ** 2 / 2)
+                     for k in x._kappa.keys() | x._s.keys()}
+            beta = {k: v for k, v in beta.items() if v}
+            kappa = {k: v for k, v in kappa.items() if v}
+    return _new(x._m, result._v, s, a, result._z, beta, kappa, d=result._d)
+
+
 def _pow_number(x: Quantity, p: float, not_integer=None) -> Quantity:
     """x ** p. ``not_integer``: the exponent as given, when it is not an integer but its float p is one (a negative
     base is then outside the domain, as for any exponent that is not an integer)."""
@@ -1624,14 +1657,17 @@ def _pow_number(x: Quantity, p: float, not_integer=None) -> Quantity:
         original = _rules.pow_number(x._v, p)
         f, f1, f2 = original
         if not f1 or not f2:
-            f, f1, f2 = _rules.pow_number_scaled(x._v, p, original=original)
-            if x._m._order == 2 and f2 != original[2] and (0.5 * float(f2)) * 2. != float(f2):
+            scaled = {}
+            f, f1, f2 = _rules.pow_number_scaled(x._v, p, original=original, scaled=scaled)
+            if x._m._order == 2 and x._s and f2 != original[2] and (0.5 * float(f2)) * 2. != float(f2):
                 # The unary path halves before contracting. Do not recover a
                 # derivative whose half would already lose a subnormal bit.
                 f, f1, f2 = original
+                scaled.clear()
             try:
-                return _unary(x, f, f1, f2)
-            except NonFiniteError:
+                result = _unary(x, f, f1, f2)
+                return _power_recovered(x, result, f1, f2, scaled[0]) if scaled else result
+            except (NonFiniteError, OverflowError):
                 # Preserve the historical result if the recovered contraction overflows.
                 f, f1, f2 = original
     return _unary(x, f, f1, f2)

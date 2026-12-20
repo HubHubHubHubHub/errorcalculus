@@ -12,12 +12,13 @@ signatures, and says so below.
 - A recovered negative zero curvature became positive zero when added to a zero linear bias in 0.4.0; recovered biases retain its sign when every linear term is exactly zero. Public breakdown readings still omit zero coefficients and can replace a negative zero by positive zero.
 - A finite binary curvature with second derivative 2**-1074 and sharp 2**500 had bias 2**-75 but an empty breakdown in 0.4.0; its missing contribution is now retained without halving the derivative first.
 - For scalar quantities and real arrays, powers such as (1 − 2**-53)**(750·2**53) lost both derivatives in 0.4.0; zero derivatives caused by zero intermediate powers are now recovered with scaled powers and exact exponent shifts. Other derivatives and nominal values keep their historical bits; no new refusal is added.
+- Recovered subnormal power derivatives retain their mantissas and exponents through propagation, so large sharps do not amplify an early subnormal rounding (for example 0.5**1078 with sharp 2**500). Each recovered sharp, bias and breakdown coefficient is rounded after its products and sums.
 
 ### Known limits
 
 - A zero bias can have different signs in scalar multiplication and matrix multiplication, as in 0.4.0: the latter adds a zero contraction to the linear terms. Both follow IEEE addition for the terms they form; their zero biases are not aligned.
-- If recovered power derivatives cause a non-finite propagation or an inexact unary half-derivative, the complete historical power result is kept (including lost derivatives), in scalars and arrays; unary contractions are not extended by this recovery.
-- A linear term rounded to zero still follows historical IEEE addition; its sign and the final rounding need not match a single rounding of the exact full bias.
+- If recovered power derivatives cause a non-finite propagation or an inexact unary half-derivative actually used in a scalar curvature, the complete historical power result is kept (including lost derivatives); unary contractions are not extended by this recovery. An empty sharp does not use a half-derivative and does not trigger that fallback (for example 2**-1077 with bias 1 and sharp 0).
+- A linear term rounded to zero, or exact cancellation of nonzero linear terms, still follows historical IEEE addition; its sign and the final rounding need not match a single rounding of the exact full bias.
 - Nonzero subnormal intermediate powers can still make derivatives inaccurate; internal dual evaluators keep their arithmetic. Finite curvature paths that lose sharp products before contraction remain unchanged, as do unary half-derivative underflows.
 
 ## 0.4.0 — 2026-12-20

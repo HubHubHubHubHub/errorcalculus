@@ -34,6 +34,7 @@ from ._core import (
     _null_jet_error,
     _not_integer_mask,
     _pow_number,
+    _power_recovered,
     _refuse_far_negative_power,
     _refuse_signaling_nan,
     _rescaled_sharp_curvature,
@@ -1113,6 +1114,23 @@ def _is_constant(x: QuantityArray) -> bool:
             and (x._B is None or not np.any(x._B)) and (x._K is None or not np.any(x._K)))
 
 
+def _power_recovered_array(x, result, f1, f2, scaled):
+    """Replace only recovered subnormal lanes, preserving dense broadcasting and structure."""
+    S, A, B, K = [None if v is None else v.copy() for v in (result._S, result._A, result._B, result._K)]
+    positions = np.broadcast_to(np.arange(x.size).reshape(x.shape), result.shape)
+    for i, derivatives in scaled.items():
+        q = _power_recovered(x._element(int(positions.flat[i])), result._element(i),
+                             f1.flat[i], f2.flat[i], derivatives)
+        S.reshape(result.size, len(result._sup))[i] = [q._s.get(int(k), 0.) for k in result._sup]
+        if A is not None:
+            A.flat[i] = q._a
+        if B is not None:
+            B.reshape(result.size, len(result._bg))[i] = [q._beta.get(int(k), 0.) for k in result._bg]
+            K.reshape(result.size, len(result._sup))[i] = [q._kappa.get(int(k), 0.) for k in result._sup]
+    return QuantityArray._make(x._m, result._v, S, result._sup, A, result._Z, result._zg,
+                               B, result._bg, K, D=result._D)
+
+
 def _pow_array(xo, yo, m: Model, marked: bool = False) -> QuantityArray:
     """xo ** yo. ``marked``: an exponent as given (yo) is not an integer but its float is one (``_read_exponent``)."""
     x = _as_qa(xo, m)
@@ -1146,11 +1164,13 @@ def _pow_array(xo, yo, m: Model, marked: bool = False) -> QuantityArray:
             original = _rules.pow_number(xv, pv)
             f, f1, f2 = original
             if not f1.all() or not f2.all():
-                f, f1, f2 = _rules.pow_number_scaled(xv, pv, original=original)
+                scaled = {}
+                f, f1, f2 = _rules.pow_number_scaled(xv, pv, original=original, scaled=scaled)
                 try:
-                    return _engine(x, None, np.where(nondiff, 0., f),
+                    result = _engine(x, None, np.where(nondiff, 0., f),
                                    np.where(nondiff, 0., f1), 0., np.where(nondiff, 0., f2), 0., 0.)
-                except NonFiniteError:
+                    return _power_recovered_array(x, result, f1, f2, scaled) if scaled else result
+                except (NonFiniteError, OverflowError):
                     # Recovery must not turn a historical result into a refusal.
                     f, f1, f2 = original
         f1 = np.where(nondiff, 0.0, f1)
