@@ -396,3 +396,101 @@ def test_array_constant_exponents_skip_recovery(p, monkeypatch):
     a = ec.array([x, x])
     for leaf in a**p:
         assert leaf == x**p
+
+
+def _decimal_state(context):
+    return (context.prec, context.rounding, context.Emin, context.Emax,
+            context.capitals, context.clamp, dict(context.flags), dict(context.traps))
+
+
+@pytest.fixture
+def standard_decimal_prototype():
+    import decimal as d
+    original = d.DefaultContext.copy()
+
+    def restore(source):
+        for field in ("prec", "rounding", "Emin", "Emax", "capitals", "clamp"):
+            setattr(d.DefaultContext, field, getattr(source, field))
+        d.DefaultContext.flags = source.flags.copy()
+        d.DefaultContext.traps = source.traps.copy()
+
+    try:
+        restore(d.Context(prec=28, rounding=d.ROUND_HALF_EVEN, Emin=-999999,
+                          Emax=999999, capitals=1, clamp=0, flags=[],
+                          traps=[d.InvalidOperation, d.DivisionByZero, d.Overflow]))
+        yield d.DefaultContext
+    finally:
+        restore(original)
+
+
+@pytest.mark.parametrize("setting", [
+    "Emin", "Emax", "prec", "rounding", "capitals", "clamp", "flags",
+    "FloatOperation", "Inexact", "Rounded", "Underflow", "Overflow",
+    "InvalidOperation", "range", "all",
+])
+@pytest.mark.parametrize("shape", [None, (), (2,)])
+@pytest.mark.parametrize("fresh_thread", [False, True])
+def test_recovery_independent_of_decimal_prototype(standard_decimal_prototype,
+                                                  setting, shape, fresh_thread):
+    import decimal as d
+    from concurrent.futures import ThreadPoolExecutor
+    from errorcalculus import _rules
+
+    def snapshot():
+        pairs = []
+        for base, power in [(.7, 2100.), (.9, 7100.), (1.1, -7900.),
+                            (1. - 2.**-53, 750. * 2.**53), (.7, 8355.)]:
+            for shift in (1, 2):
+                mantissa, exponent = _rules._scaled_power_derivative(base, power, shift)
+                pairs.append((mantissa.hex(), exponent))
+        m = ec.Model(order=2, bias_breakdown=True)
+        x = m.input(.7, std=0., bias=2.**500, name="x")
+        q = x**2100 if shape is None else ec.array(np.full(shape, x, dtype=object))**2100
+        leaves = [q] if shape is None else [q[ix] for ix in np.ndindex(shape)]
+        public = [(leaf.value.hex(), dict(leaf.sharp), leaf.bias.hex(),
+                   {k: v.hex() for k, v in ec.contributions(leaf, kind="bias").items()})
+                  for leaf in leaves]
+        assert all(row[2] == "0x1.ed8f8cef40dd2p-570" for row in public)
+        return pairs, public
+
+    def checked_snapshot():
+        current = d.getcontext()
+        before = _decimal_state(current)
+        prototype_before = _decimal_state(d.DefaultContext)
+        try:
+            return snapshot()
+        finally:
+            assert d.getcontext() is current
+            assert _decimal_state(current) == before
+            assert _decimal_state(d.DefaultContext) == prototype_before
+
+    # Also preserve a hostile caller context with nonempty status flags.
+    caller = d.Context(prec=3, rounding=d.ROUND_UP, Emin=-9, Emax=9,
+                       capitals=0, clamp=1, flags=[d.Inexact],
+                       traps=[d.FloatOperation, d.Inexact, d.Rounded, d.Underflow,
+                              d.Overflow, d.InvalidOperation])
+    with d.localcontext(caller):
+        expected = checked_snapshot()
+        prototype = standard_decimal_prototype
+        changes = {"Emin": -246, "Emax": 9, "prec": 3,
+                   "rounding": d.ROUND_DOWN, "capitals": 0, "clamp": 1}
+        for field, value in changes.items():
+            if setting in (field, "all"):
+                setattr(prototype, field, value)
+        if setting in ("range", "all"):
+            prototype.Emin, prototype.Emax = -9, 9
+        for signal in (d.FloatOperation, d.Inexact, d.Rounded, d.Underflow,
+                       d.Overflow, d.InvalidOperation):
+            if setting in (signal.__name__, "all"):
+                prototype.traps[signal] = True
+        if setting in ("flags", "all"):
+            for signal in prototype.flags:
+                prototype.flags[signal] = True
+        if fresh_thread:
+            # This new thread initializes its own current context from the
+            # modified prototype; exceptions propagate through Future.result.
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                actual = pool.submit(checked_snapshot).result(timeout=10)
+        else:
+            actual = checked_snapshot()
+        assert actual == expected

@@ -280,12 +280,17 @@ def _scaled_power_derivative(base, power, shift):
         mantissa, ce = math.frexp(coefficient)
         exponent += ce
     else:
-        from decimal import Context, Decimal, localcontext
+        from decimal import Context, Decimal, ROUND_HALF_EVEN, localcontext
 
         # A recoverable exponent is bounded here: the nearest float to one
         # differs by 2**-53. Eighty digits leave ample guard digits even there.
-        # Use a private context so callers' Decimal settings cannot affect us.
-        with localcontext(Context(prec=80)):
+        # The -4300 binary cutoff needs about 1295 decimal exponent places;
+        # +/-999999 also covers normalization and the two power coefficients.
+        # Set every field: neither caller settings nor DefaultContext may leak
+        # into this fresh context, including its traps and status flags.
+        with localcontext(Context(prec=80, rounding=ROUND_HALF_EVEN,
+                                  Emin=-999999, Emax=999999, capitals=1,
+                                  clamp=0, flags=[], traps=[])):
             p = Decimal(power)
             exponent = math.floor(magnitude)
             value = Decimal(abs(base)) ** (p - shift)
