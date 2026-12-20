@@ -140,6 +140,18 @@ def test_certified_equality_preserves_numeric_refusals(rhs, shape):
             lhs != other
 
 
+@pytest.mark.parametrize("container", [list, tuple, lambda x: np.array(x, dtype=object)])
+def test_certified_mixed_fraction_retains_historical_leaf_comparison(container):
+    m = ec.Model(order=2, certified=True)
+    a = m.input(1., std=.5, bias=0.)
+    q = ec.array([a, 2.])
+    rhs = container([a, Fraction(1, 3)])
+    expected = [bool(q[0] == a), bool(q[1] == Fraction(1, 3))]
+    for lhs, other in [(q, rhs), (rhs, q)]:
+        assert np.asarray(lhs == other).tolist() == expected
+        assert np.asarray(lhs != other).tolist() == [not v for v in expected]
+
+
 @pytest.mark.parametrize("shape", [None, (), (1,), (2, 2)])
 def test_power_exact_shift_near_one(shape):
     from decimal import Decimal, localcontext
