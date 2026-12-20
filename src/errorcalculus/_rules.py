@@ -260,7 +260,7 @@ def pow_number(x, p):
 _P53 = 2.0 ** 53
 
 
-def pow_number_scaled(x, p):
+def pow_number_scaled(x, p, *, original=None):
     """Keep the historical powers; recover only derivatives lost through a zero intermediate power.
 
     Four equal powers keep the intermediate in range even with two near-maximal coefficients.
@@ -269,7 +269,9 @@ def pow_number_scaled(x, p):
     """
     import math
 
-    f, f1, f2 = pow_number(x, p)
+    from fractions import Fraction
+
+    f, f1, f2 = pow_number(x, p) if original is None else original
     x, p = np.broadcast_arrays(np.asarray(x, dtype=float), np.asarray(p, dtype=float))
     out = []
     for shift, derivative in ((1., f1), (2., f2)):
@@ -289,6 +291,13 @@ def pow_number_scaled(x, p):
             mantissa, e = math.frexp(part)
             mantissa = (mantissa * mantissa) * (mantissa * mantissa)
             e *= 4
+            # p - shift may have rounded (notably past 2**53). Restore its exact
+            # residual separately; splitting q / 4 alone cannot restore those bits.
+            residual = float(Fraction(power) - int(shift) - Fraction(q))
+            if residual:
+                correction, ce = math.frexp(float(np.power(abs(base), residual)))
+                mantissa *= correction
+                e += ce
             for coefficient in ((power,) if shift == 1. else (power, power - 1.)):
                 c, ce = math.frexp(coefficient)
                 mantissa *= c

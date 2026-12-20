@@ -125,3 +125,119 @@ def test_finite_subnormal_half_breakdown():
         expected = float(Fraction(d) * Fraction(2.**500)**2 / 2)
         assert q.bias.hex() == expected.hex()
         assert ec.contributions(q, kind="bias") == {"x": expected}
+
+
+@pytest.mark.parametrize("rhs", [2**53 + 1, np.int64(2**53 + 1), float("nan"), float("inf")])
+@pytest.mark.parametrize("shape", [(), (1,), (2, 2)])
+def test_certified_equality_preserves_numeric_refusals(rhs, shape):
+    m = ec.Model(order=2, certified=True)
+    q = ec.array(np.full(shape, m.input(float(2**53), std=0., bias=0.), dtype=object))
+    error = ec.UncertifiedError if isinstance(rhs, (int, np.integer)) else ec.NonFiniteError
+    for lhs, other in [(q, rhs), (rhs, q)]:
+        with pytest.raises(error):
+            lhs == other
+        with pytest.raises(error):
+            lhs != other
+
+
+@pytest.mark.parametrize("shape", [None, (), (1,), (2, 2)])
+def test_power_exact_shift_near_one(shape):
+    from decimal import Decimal, localcontext
+    xv, p = 1. + 187. * 2.**-52, -2.**54
+    with localcontext() as ctx:
+        ctx.prec = 120
+        X, P = Decimal(xv), Decimal(p)
+        sharp = float(P * X**(P - 1))
+        bias = float(P * (P - 1) * X**(P - 2) / 2)
+    m = ec.Model(order=2, bias_breakdown=True)
+    x = m.input(xv, std=1., bias=0., name="x")
+    q = x**p if shape is None else ec.array(np.full(shape, x, dtype=object))**p
+    leaves = [q] if shape is None else [q[ix] for ix in np.ndindex(shape)]
+    for leaf in leaves:
+        assert math.isclose(leaf.sharp["x"], sharp, rel_tol=2e-14, abs_tol=2.**-1074)
+        assert math.isclose(leaf.bias, bias, rel_tol=2e-14, abs_tol=2.**-1074)
+
+
+@pytest.mark.parametrize("shape", [None, (), (1,), (2, 2)])
+@pytest.mark.parametrize("bb", [False, True])
+def test_recovered_curvature_with_rounded_linear_zero(shape, bb):
+    from errorcalculus import _rules
+    m = ec.Model(order=2, bias_breakdown=bb)
+    u = m.input(1., std=2.**512, bias=0.)
+    w = m.input(0., std=2.**-540, bias=2.**-1074)
+    x, y = u + w, u
+    if shape is not None:
+        x, y = [ec.array(np.full(shape, z, dtype=object)) for z in (x, y)]
+    q = ec.atan2(x, y)
+    _, fx, _, fxx, _, _ = _rules.atan2(np.float64(1.), np.float64(1.))
+    expected = float(Fraction(float(fx))*Fraction(2.**-1074)
+                     + Fraction(float(fxx))*Fraction(2.**-540)**2/2)
+    assert all(float(v).hex() == expected.hex() for v in np.asarray(q.bias).flat)
+
+
+@pytest.mark.parametrize("shape", [None, (), (1,), (2, 2)])
+@pytest.mark.parametrize("bb", [False, True])
+def test_power_recovery_does_not_add_refusal(shape, bb):
+    m = ec.Model(order=2, bias_breakdown=bb)
+    x = m.input(.5, std=2.**512, bias=0.)
+    with np.errstate(all="ignore"):
+        q = x**1077 if shape is None else ec.array(np.full(shape, x, dtype=object))**1077
+    leaves = [q] if shape is None else [q[ix] for ix in np.ndindex(shape)]
+    # The complete historical result is retained when unary contraction overflows.
+    for leaf in leaves:
+        assert leaf.value.hex() == leaf.bias.hex() == 0.0.hex()
+        assert not leaf.sharp
+
+
+def test_public_breakdown_zero_sign_is_not_promised():
+    from pathlib import Path
+    text = (Path(__file__).parents[1] / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert "Public breakdown readings still omit zero coefficients" in text
+    m = ec.Model(order=2, bias_breakdown=True)
+    u = m.input(1., std=2.**512, bias=0., name="u")
+    w = m.input(0., std=2.**-537, bias=0., name="w")
+    q = ec.atan2(ec.array([u+w, u+128*w]), ec.array([u, u]))
+    assert float(q.bias[0]).hex() == (-0.).hex()
+    assert float(ec.contributions(q, kind="bias")["w"][0]).hex() == 0.0.hex()
+
+
+@pytest.mark.parametrize("p", [2, 3, .5, -1])
+@pytest.mark.parametrize("array", [False, True])
+def test_ordinary_power_skips_recovery(monkeypatch, p, array):
+    from errorcalculus import _rules
+    def unexpected(*args, **kwargs):
+        pytest.fail("ordinary derivatives must not enter recovery")
+    monkeypatch.setattr(_rules, "pow_number_scaled", unexpected)
+    m = ec.Model(order=2)
+    x = m.input(1.25, std=.1, bias=0.)
+    q = (ec.array([x]*1000) if array else x)**p
+    assert np.all(np.isfinite(q.bias))
+
+
+@pytest.mark.parametrize("bb", [False, True])
+def test_hypot_extreme_nonzero_bias_fraction(bb):
+    from errorcalculus import _rules
+    m = ec.Model(order=2, bias_breakdown=bb)
+    value, number, sharp, bias = 2.**700, 2.**701, 2.**674, 2.**670
+    q = ec.hypot(m.input(value, std=sharp, bias=bias, name="x"), number)
+    f, fx, _, fxx, _, _ = _rules.hypot(np.float64(value), np.float64(number))
+    expected = float(Fraction(float(fx))*Fraction(bias) + Fraction(float(fxx))*Fraction(sharp)**2/2)
+    assert q.value.hex() == float(f).hex()
+    assert q.sharp["x"].hex() == float(Fraction(float(fx))*Fraction(sharp)).hex()
+    assert math.isclose(q.bias, expected, rel_tol=2e-14, abs_tol=0.)
+
+
+@pytest.mark.parametrize("bb", [False, True])
+@pytest.mark.parametrize("exponent", [500, 511])
+def test_power_inexact_recovered_half_keeps_scalar_history(bb, exponent):
+    m = ec.Model(order=2, bias_breakdown=bb)
+    x = m.input(2., std=2.**exponent, bias=0., name="x")
+    q = x**-1077
+    assert q.value.hex() == q.bias.hex() == 0.0.hex()
+    assert not q.sharp
+    # The dense contraction halves after multiplication and can retain the result.
+    from errorcalculus import _rules
+    with np.errstate(all="ignore"):
+        _, _, d2 = _rules.pow_number_scaled(2., -1077.)
+    expected = float(Fraction(float(d2))*Fraction(2.**exponent)**2/2)
+    assert float((ec.array([x])**-1077).bias[0]).hex() == expected.hex()

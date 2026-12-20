@@ -1245,7 +1245,7 @@ def _unary(x: Quantity, f, f1, f2, *, recover_binary=False) -> Quantity:
                 half = _rescaled_sharp_curvature(f2, 0., 0., _form_products(m, x._s, x._s), (), ())
                 if original_error is not None and not _isfinite(half):
                     raise original_error
-            a = half if recovered and a == 0.0 else a + half
+            a = half if recovered and a == 0.0 and (not f1 or not x._a) else a + half
         else:
             a += 0.5 * f2 * _form_sq(m, x._s)
     beta = kappa = None
@@ -1421,7 +1421,7 @@ def _binary(x: Quantity, y: Quantity, f, fx, fy, fxx, fxy, fyy, *, wide: bool = 
                                           _form_products(m, x._s, x._s),
                                           _form_products(m, x._s, y._s),
                                           _form_products(m, y._s, y._s))
-            a = half if a == 0.0 else a + half
+            a = half if a == 0.0 and (not fx or not x._a) and (not fy or not y._a) else a + half
     beta = kappa = None
     if m._bb:
         beta = _comb(fx, x._beta, fy, y._beta)
@@ -1621,7 +1621,19 @@ def _pow_number(x: Quantity, p: float, not_integer=None) -> Quantity:
     if x._v < 0.0 and (p > _P53 or p < 2.0 - _P53):    # after the refusals of 0.3.3, before the computation
         raise _far_negative_refusal(float(x._v), float(p))   # (every float of modulus ≥ 2^52 is an integer)
     with np.errstate(all="ignore"):
-        f, f1, f2 = _rules.pow_number_scaled(x._v, p)
+        original = _rules.pow_number(x._v, p)
+        f, f1, f2 = original
+        if not f1 or not f2:
+            f, f1, f2 = _rules.pow_number_scaled(x._v, p, original=original)
+            if x._m._order == 2 and f2 != original[2] and (0.5 * float(f2)) * 2. != float(f2):
+                # The unary path halves before contracting. Do not recover a
+                # derivative whose half would already lose a subnormal bit.
+                f, f1, f2 = original
+            try:
+                return _unary(x, f, f1, f2)
+            except NonFiniteError:
+                # Preserve the historical result if the recovered contraction overflows.
+                f, f1, f2 = original
     return _unary(x, f, f1, f2)
 
 

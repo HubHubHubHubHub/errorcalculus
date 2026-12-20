@@ -732,7 +732,11 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
             half = _recover_curvature(curv, fxx, fxy if two else 0., fyy if two else 0.,
                                       Sx, Sy, Px, Py if two else None)
         if y is not None:
-            A = np.where(~np.isfinite(curv) & (A == 0.0), half, A + half)
+            # Preserve the curvature sign only when the linear zero is exact.
+            exact_zero = (A == 0.0) & ((fx == 0.0) | (Ax == 0.0))
+            if two:
+                exact_zero &= (fy == 0.0) | (np.broadcast_to(y._A, shape) == 0.0)
+            A = np.where(~np.isfinite(curv) & exact_zero, half, A + half)
         else:
             A = A + half
     # structural dependency on groups with an assumed zero bias
@@ -1139,7 +1143,16 @@ def _pow_array(xo, yo, m: Model, marked: bool = False) -> QuantityArray:
                               "exponent is not an integer (only its float is one)")
         _refuse_far_negative_power(xv, pv)
         with np.errstate(all="ignore"):
-            f, f1, f2 = _rules.pow_number_scaled(xv, pv)
+            original = _rules.pow_number(xv, pv)
+            f, f1, f2 = original
+            if not f1.all() or not f2.all():
+                f, f1, f2 = _rules.pow_number_scaled(xv, pv, original=original)
+                try:
+                    return _engine(x, None, np.where(nondiff, 0., f),
+                                   np.where(nondiff, 0., f1), 0., np.where(nondiff, 0., f2), 0., 0.)
+                except NonFiniteError:
+                    # Recovery must not turn a historical result into a refusal.
+                    f, f1, f2 = original
         f1 = np.where(nondiff, 0.0, f1)
         f2 = np.where(nondiff, 0.0, f2)
         f = np.where(nondiff, 0.0, f)
@@ -1412,7 +1425,9 @@ def _equal(ufunc, a, b):
     except (InputError, NonFiniteError, ModelMismatchError, UnsupportedOperationError) as exc:
         # A mixed sequence may contain an unsupported or non-finite leaf. Compare each leaf by scalar equality,
         # without requiring the whole sequence to be a valid array of quantities. Shape failures remain InputError.
-        if not any(isinstance(o, numbers.Real)
+        if isinstance(exc, UncertifiedError):
+            raise
+        if not any((isinstance(o, numbers.Real) and np.asarray(o).dtype == object)
                    or (isinstance(exc, UnsupportedOperationError)
                        and (isinstance(o, (list, tuple)) or (isinstance(o, np.ndarray) and o.dtype == object)))
                    or (isinstance(o, (list, tuple)) and _contains_quantity(o))
