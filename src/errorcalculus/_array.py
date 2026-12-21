@@ -1473,8 +1473,13 @@ def _equal(ufunc, a, b):
                 left, right = np.broadcast_to(left, shape), np.broadcast_to(right, shape)
                 eq = np.empty(shape, dtype=bool)
                 for ix in np.ndindex(shape):
-                    eq[ix] = left[ix] == right[ix] if ufunc is np.equal else left[ix] != right[ix]
-                return eq[()] if eq.ndim == 0 else eq
+                    r = left[ix] == right[ix] if ufunc is np.equal else left[ix] != right[ix]
+                    if not isinstance(r, (bool, np.bool_)):
+                        raise                    # a leaf that is not a scalar (an array): the historical refusal
+                    if eq.ndim == 0:
+                        return r                 # 0-d: the scalar comparison itself
+                    eq[ix] = r
+                return eq
         # A mixed sequence may contain an unsupported or non-finite leaf. Compare each leaf by scalar equality,
         # without requiring the whole sequence to be a valid array of quantities. Shape failures remain InputError.
         # Numeric scalars keep their refusals; object scalars extend the fallback.

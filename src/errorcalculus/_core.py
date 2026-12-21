@@ -150,14 +150,12 @@ def _add_curvature(kappa: dict, sx: dict, sy: dict | None, hxx: float, hxy: floa
                    *, derivatives=None, recover=False) -> dict:
     """κ + ½(f_xx (x♯_s)² + 2 f_xy x♯_s y♯_s + f_yy (y♯_s)²) source by source; hxx = ½ f_xx, ..."""
     out = dict(kappa)
-    # A half-derivative that is inexact (an odd subnormal derivative) or subnormal (its products with the sharps
-    # round among the subnormals before a sharp amplifies them) gives a contracted term to recompute exactly.
+    # A half-derivative that is inexact (an odd subnormal derivative) gives a contracted term to recompute exactly;
+    # so does a first product of a nonzero half-derivative with a nonzero sharp that rounds among the subnormals or
+    # to zero (tested source by source below), before the second sharp amplifies its rounding.
     lost_half = derivatives is not None and (hxx + hxx != derivatives[0]
                                              or hxy + hxy != derivatives[1]
-                                             or hyy + hyy != derivatives[2]
-                                             or 0.0 < abs(hxx) < _MIN_NORMAL
-                                             or 0.0 < abs(hxy) < _MIN_NORMAL
-                                             or 0.0 < abs(hyy) < _MIN_NORMAL)
+                                             or hyy + hyy != derivatives[2])
     if sy is None:
         if hxx:
             for k, v in sx.items():
@@ -166,14 +164,17 @@ def _add_curvature(kappa: dict, sx: dict, sy: dict | None, hxx: float, hxy: floa
         for k in sx.keys() | sy.keys():
             u = sx.get(k, 0.0)
             w = sy.get(k, 0.0)
-            curv = hxx * u * u + 2.0 * hxy * u * w + hyy * w * w
+            p, r, s = hxx * u, 2.0 * hxy * u, hyy * w        # the evaluation order of the historical expression
+            curv = p * u + r * w + s * w                       # hxx * u * u + 2.0 * hxy * u * w + hyy * w * w
             recovered = recover or not _isfinite(curv)
             if recovered:
                 if derivatives is None:
                     curv = _rescaled_curvature(2.0 * hxx, 2.0 * hxy, 2.0 * hyy, u * u, u * w, w * w)
                 else:
                     curv = _rescaled_sharp_curvature(*derivatives, ((u, u),), ((u, w),), ((w, w),))
-            elif lost_half:
+            elif derivatives is not None and (lost_half or (hxx and u and abs(p) < _MIN_NORMAL)
+                                              or (hxy and u and w and abs(r) < _MIN_NORMAL)
+                                              or (hyy and w and abs(s) < _MIN_NORMAL)):
                 # Recompute the complete term: adding the lost half-bit to an
                 # already rounded curvature can double-round or lose cancellation.
                 curv = _rescaled_sharp_curvature(*derivatives, ((u, u),), ((u, w),), ((w, w),))

@@ -85,8 +85,9 @@ _EXPONENTS = [0, 1, 10, 100, 500, 511, 512, 700, 1000]
 
 
 def _half_ulp(actual, exact):
+    # one rounding to nearest of the exact term: the float nearest to it, also at a binade boundary
     assert math.isfinite(actual)
-    assert abs(Fraction(actual) - exact) <= Fraction(math.ulp(float(exact))) / 2
+    assert actual == float(exact)
 
 
 @pytest.mark.parametrize('engine', ['sparse', 'dense'])
@@ -139,6 +140,15 @@ def test_subnormal_halves_combined_fraction(exponent):
             _half_ulp(parts.get(source, 0.), exact)
 
 
+def _ulps(actual, exact, n):
+    # |actual - exact| <= n units in the last place of the binade of exact (subnormal spacing below 2**-1022)
+    a = abs(exact)
+    k = a.numerator.bit_length() - a.denominator.bit_length()
+    if Fraction(2)**k > a:
+        k -= 1
+    assert abs(Fraction(actual) - exact) <= n * Fraction(2)**max(k - 52, -1074)
+
+
 @pytest.mark.parametrize('seed', range(6))
 def test_subnormal_halves_two_inputs_fraction(seed):
     import random
@@ -162,6 +172,51 @@ def test_subnormal_halves_two_inputs_fraction(seed):
             a, b = Fraction(x._s.get(key, 0.)), Fraction(y._s.get(key, 0.))
             exact = (Fraction(ds[0]) * a * a + 2 * Fraction(ds[1]) * a * b + Fraction(ds[2]) * b * b) / 2
             if exact:
-                _half_ulp(parts.get(name, 0.), exact)
+                _ulps(parts.get(name, 0.), exact, 1.5)   # exact when recomputed; else the ordinary two roundings
             else:
                 assert parts.get(name, 0.) == 0.
+
+
+def test_object_leaf_that_is_an_array_keeps_the_historical_refusal():
+    m = ec.Model(order=2)
+    e = m.input(1., std=0., bias=0.)
+    qa = ec.array([e, 2. * e])
+    for second in (2., None):
+        o = np.empty(2, dtype=object)
+        o[0], o[1] = np.array([1., 2.]), second
+        for op in (operator.eq, operator.ne):
+            for x, y in ((qa, o), (o, qa)):
+                with pytest.raises(ec.InputError, match='only quantities and numbers'):
+                    op(x, y)
+    o0 = np.empty((), dtype=object)
+    o0[()] = np.array([])
+    with pytest.raises(ec.InputError, match='only quantities and numbers'):
+        e == o0
+
+
+def test_object_zero_dimensional_result_is_the_scalar_comparison():
+    m = ec.Model(order=2)
+    e = m.input(1., std=0., bias=0.)
+    for leaf in (None, 1., 'a'):
+        o0 = np.empty((), dtype=object)
+        o0[()] = leaf
+        assert type(e == o0) is type(e == leaf) and (e == o0) == (e == leaf)
+        assert type(e != o0) is type(e != leaf) and (e != o0) == (e != leaf)
+
+
+@pytest.mark.parametrize('h', [-1.5 * 2.**-1021, -1.5 * 2.**-1022, 2.**-1000, 1.75 * 2.**-1060])
+def test_normal_half_with_a_subnormal_first_product(h):
+    from errorcalculus._core import _binary
+    m = ec.Model(order=2, bias_breakdown=True)
+    s = m.input(0., std=1., bias=0., name='s')
+    x, y = 1.2345 * 2.**-40 * s, 2.**450 * s
+    q = _binary(x, y, 0., 0., 0., 0., h, 0.)
+    exact = Fraction(h) * Fraction(x._s[0]) * Fraction(y._s[0])
+    _half_ulp(ec.contributions(q, kind='bias')['s'], exact)
+
+
+def test_public_quotient_breakdown_adds_up_to_the_bias():
+    m = ec.Model(order=2, bias_breakdown=True)
+    s = m.input(0., std=1., bias=0., name='s')
+    q = (1.0 + 1.2345 * 2.**-40 * s) / (2.**500 + 2.**450 * s)
+    assert ec.contributions(q, kind='bias')['s'] == q.bias

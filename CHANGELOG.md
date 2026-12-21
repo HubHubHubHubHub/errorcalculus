@@ -7,8 +7,12 @@ signatures, and says so below.
 
 ### Fixed (real engine)
 
-- Bias breakdowns (`contributions(q, kind="bias")`) of a binary curvature whose half second derivative is inexact (an odd subnormal derivative such as 3·2**-1074) or subnormal were wrong in 0.4.1: by 33% for 3·2**-1074 with sharp 2**500, and by tens of units in the last place when a subnormal half is multiplied by a sharp before the other; such terms are now the exact contraction of the derivatives and sharps, rounded once. The bias itself, the terms of ordinary derivatives and every other reading keep their bits; unary half-derivatives are unchanged.
-- Equality with an object array that holds no quantity, such as `np.array([1., None], dtype=object)` or one holding `inf` or strings, raised `InputError` or `NonFiniteError` in 0.4.1, whereas the same leaves in a list were compared one by one; `==` and `!=` now compare such arrays leaf by leaf with scalar equality, in both directions and with broadcasting, as for lists. Incompatible shapes, certified conversion refusals and comparisons between two models keep their historical behavior.
+- Bias breakdowns (`contributions(q, kind="bias")`) of scalar binary curvatures could lose most of a term in 0.4.1, up to the whole term: when a half second derivative was inexact (an odd subnormal derivative: 33% for 3·2**-1074 with sharp 2**500), or when its first product with a sharp rounded among the subnormals or to zero before the second sharp amplified it (as in `(1 + u·s)/(2**500 + 2**450·s)` with u = 1.2345·2**-40, where the breakdown no longer added up to the bias). Such terms are now the exact contraction of the derivatives and sharps, rounded once. The bias itself and every other term keep their bits; terms of arrays keep their historical contraction, within about one unit in the last place.
+- Equality with an object array that holds no quantity, such as `np.array([1., None], dtype=object)` or one holding `inf` or strings, raised `InputError` or `NonFiniteError` in 0.4.1, whereas the same leaves in a list were compared one by one; `==` and `!=` now compare such arrays leaf by leaf with scalar equality, in both directions and with broadcasting, as for lists (a 0-d array gives the scalar comparison itself). As for lists, a certified model refuses a leaf only through the scalar comparison of that leaf, and incompatible shapes give the message of lists. A leaf that is itself an array, and comparisons between two models, keep their historical behavior.
+
+### Known limits
+
+- Unary half second derivatives, and those of `wrap` with a Hessian, that are subnormal keep their historical rounding, in the bias and in its breakdown.
 
 ## 0.4.1 — 2026-12-21
 
