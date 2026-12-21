@@ -4,6 +4,7 @@ from decimal import Decimal
 from fractions import Fraction
 import math
 import operator
+import warnings
 
 import numpy as np
 import pytest
@@ -186,8 +187,11 @@ def test_object_leaf_that_is_an_array_keeps_the_historical_refusal():
         o[0], o[1] = np.array([1., 2.]), second
         for op in (operator.eq, operator.ne):
             for x, y in ((qa, o), (o, qa)):
-                with pytest.raises(ec.InputError, match='only quantities and numbers'):
-                    op(x, y)
+                # NumPy 1.x announces, by its own DeprecationWarning, the refusal it then propagates
+                with warnings.catch_warnings():
+                    warnings.filterwarnings('ignore', 'elementwise comparison failed', DeprecationWarning)
+                    with pytest.raises(ec.InputError, match='only quantities and numbers'):
+                        op(x, y)
     o0 = np.empty((), dtype=object)
     o0[()] = np.array([])
     with pytest.raises(ec.InputError, match='only quantities and numbers'):
