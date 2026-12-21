@@ -1448,6 +1448,33 @@ def _equal(ufunc, a, b):
         shape = _broadcast_shape(np.shape(_shape_probe(a)), np.shape(_shape_probe(b)))
         eq = np.zeros(shape, dtype=bool)
     except (InputError, NonFiniteError, ModelMismatchError, UnsupportedOperationError) as exc:
+        # A quantity-free object operand need not be constructible as quantities.
+        # Keep certified conversion refusals and mixed-model handling unchanged.
+        if not isinstance(exc, ModelMismatchError) and not (m._cert and isinstance(exc, NonFiniteError)):
+            for o in (a, b):
+                if isinstance(o, np.ndarray) and o.dtype == object:
+                    raw = o
+                elif isinstance(o, (list, tuple)) and not _contains_quantity(o):
+                    try:
+                        raw = np.asarray(o, dtype=object)
+                    except ValueError:
+                        continue
+                else:
+                    continue
+                if any(isinstance(e, (Quantity, QuantityArray)) for e in raw.flat):
+                    continue
+                q = b if o is a else a
+                if not isinstance(q, (Quantity, QuantityArray)):
+                    continue
+                qobj = (np.asarray(q.tolist(), dtype=object).reshape(q.shape)
+                        if isinstance(q, QuantityArray) else _obj0(q))
+                shape = _broadcast_shape(np.shape(_shape_probe(a)), np.shape(_shape_probe(b)))
+                left, right = (raw, qobj) if o is a else (qobj, raw)
+                left, right = np.broadcast_to(left, shape), np.broadcast_to(right, shape)
+                eq = np.empty(shape, dtype=bool)
+                for ix in np.ndindex(shape):
+                    eq[ix] = left[ix] == right[ix] if ufunc is np.equal else left[ix] != right[ix]
+                return eq[()] if eq.ndim == 0 else eq
         # A mixed sequence may contain an unsupported or non-finite leaf. Compare each leaf by scalar equality,
         # without requiring the whole sequence to be a valid array of quantities. Shape failures remain InputError.
         # Numeric scalars keep their refusals; object scalars extend the fallback.

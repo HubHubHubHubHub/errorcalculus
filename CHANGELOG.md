@@ -3,6 +3,12 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## 0.4.2 — unreleased
+
+### Fixed (real engine)
+
+- Equality with an object array that holds no quantity, such as `np.array([1., None], dtype=object)` or one holding `inf` or strings, raised `InputError` or `NonFiniteError` in 0.4.1, whereas the same leaves in a list were compared one by one; `==` and `!=` now compare such arrays leaf by leaf with scalar equality, in both directions and with broadcasting, as for lists. Incompatible shapes, certified conversion refusals and comparisons between two models keep their historical behavior.
+
 ## 0.4.1 — 2026-12-21
 
 ### Fixed (real engine)

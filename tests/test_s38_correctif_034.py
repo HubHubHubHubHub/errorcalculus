@@ -1347,5 +1347,5 @@ def test_signaling_decimal_keeps_equality_contract(certified):
         for p in (d, [d], (d,)):
             assert op(a, p).tolist() == [op in (operator.ne, np.not_equal)]
         for p in (_object_exponent(d), _object_exponent(d, (1,))):
-            with pytest.raises(ec.InputError, match="only quantities and numbers"):
-                op(a, p)
+            # 0.4.2: an object array without quantities is compared leaf by leaf, as the list above
+            assert op(a, p).tolist() == [op in (operator.ne, np.not_equal)]
