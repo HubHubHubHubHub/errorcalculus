@@ -1448,34 +1448,28 @@ def _equal(ufunc, a, b):
         shape = _broadcast_shape(np.shape(_shape_probe(a)), np.shape(_shape_probe(b)))
         eq = np.zeros(shape, dtype=bool)
     except (InputError, NonFiniteError, ModelMismatchError, UnsupportedOperationError) as exc:
-        # A quantity-free object operand need not be constructible as quantities.
-        # Keep certified conversion refusals and mixed-model handling unchanged.
+        # An object array without quantities is compared leaf by leaf with scalar equality, as a list of the same
+        # leaves (lists keep their own path below). Certified conversion refusals, mixed models, and leaves whose
+        # comparison raises or is not a single truth value (an array) keep the historical refusal.
         if not isinstance(exc, ModelMismatchError) and not (m._cert and isinstance(exc, NonFiniteError)):
             for o in (a, b):
-                if isinstance(o, np.ndarray) and o.dtype == object:
-                    raw = o
-                elif isinstance(o, (list, tuple)) and not _contains_quantity(o):
-                    try:
-                        raw = np.asarray(o, dtype=object)
-                    except ValueError:
-                        continue
-                else:
-                    continue
-                if any(isinstance(e, (Quantity, QuantityArray)) for e in raw.flat):
-                    continue
                 q = b if o is a else a
-                if not isinstance(q, (Quantity, QuantityArray)):
+                if not (isinstance(o, np.ndarray) and o.dtype == object and isinstance(q, ours)
+                        and not any(isinstance(e, ours) for e in o.flat)):
                     continue
                 qobj = (np.asarray(q.tolist(), dtype=object).reshape(q.shape)
                         if isinstance(q, QuantityArray) else _obj0(q))
                 shape = _broadcast_shape(np.shape(_shape_probe(a)), np.shape(_shape_probe(b)))
-                left, right = (raw, qobj) if o is a else (qobj, raw)
+                left, right = (o, qobj) if o is a else (qobj, o)
                 left, right = np.broadcast_to(left, shape), np.broadcast_to(right, shape)
                 eq = np.empty(shape, dtype=bool)
                 for ix in np.ndindex(shape):
-                    r = left[ix] == right[ix] if ufunc is np.equal else left[ix] != right[ix]
+                    try:
+                        r = left[ix] == right[ix] if ufunc is np.equal else left[ix] != right[ix]
+                    except Exception:
+                        r = None
                     if not isinstance(r, (bool, np.bool_)):
-                        raise                    # a leaf that is not a scalar (an array): the historical refusal
+                        raise exc from None
                     if eq.ndim == 0:
                         return r                 # 0-d: the scalar comparison itself
                     eq[ix] = r

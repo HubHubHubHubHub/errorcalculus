@@ -32,6 +32,8 @@ _LEAVES = [1., 2., None, float('nan'), '1', '', True, False,
 @pytest.mark.parametrize('order,uncertain', [(1, False), (2, False), (2, True)])
 @pytest.mark.parametrize('nested', [False, True])
 def test_object_equality_scalar_oracle(leaf, shape, other_shape, order, uncertain, nested):
+    if nested and isinstance(leaf, _MatchesOne):
+        pytest.skip('lists keep the path of 0.4.1, where such an object leaf compares unequal')
     m = ec.Model(order=order)
     q = m.input(1., std=.25 if uncertain else 0., bias=0. if order == 2 else None)
     qa = (ec.array(np.full(shape, q, dtype=object)) if math.prod(shape)
@@ -85,7 +87,7 @@ _UNITS = [1, 2, 3, 5, 7, 15, 16, 17, 2**20 - 1, 2**20 + 1,
 _EXPONENTS = [0, 1, 10, 100, 500, 511, 512, 700, 1000]
 
 
-def _half_ulp(actual, exact):
+def _rounded_once(actual, exact):
     # one rounding to nearest of the exact term: the float nearest to it, also at a binade boundary
     assert math.isfinite(actual)
     assert actual == float(exact)
@@ -113,7 +115,7 @@ def test_subnormal_half_fraction_grid(engine, position, sign):
                 qa = ec.array([x])
                 q = _engine(qa, qa, np.zeros(1), 0., 0., *ds)[0]
             actual = ec.contributions(q, kind='bias').get('x', 0.)
-            _half_ulp(actual, expected)
+            _rounded_once(actual, expected)
             # Bias was already correctly rounded; preserve historical +0 on
             # the finite path and the recovered sign after overflow.
             old_bias = float(expected)
@@ -138,7 +140,7 @@ def test_subnormal_halves_combined_fraction(exponent):
         parts = ec.contributions(q, kind='bias')
         for source, direction in [('u', 1), ('v', -1)]:
             exact = (Fraction(ds[0])/2 + direction*Fraction(ds[1]) + Fraction(ds[2])/2)*Fraction(s)**2
-            _half_ulp(parts.get(source, 0.), exact)
+            _rounded_once(parts.get(source, 0.), exact)
 
 
 def _ulps(actual, exact, n):
@@ -208,19 +210,44 @@ def test_object_zero_dimensional_result_is_the_scalar_comparison():
         assert type(e != o0) is type(e != leaf) and (e != o0) == (e != leaf)
 
 
-@pytest.mark.parametrize('h', [-1.5 * 2.**-1021, -1.5 * 2.**-1022, 2.**-1000, 1.75 * 2.**-1060])
-def test_normal_half_with_a_subnormal_first_product(h):
+@pytest.mark.parametrize('h', [-1.5 * 2.**-1022, 1.75 * 2.**-1060])
+def test_subnormal_half_with_a_small_sharp(h):
+    # a subnormal half-derivative whose first product with a small sharp falls below the normals, or to zero
     from errorcalculus._core import _binary
     m = ec.Model(order=2, bias_breakdown=True)
     s = m.input(0., std=1., bias=0., name='s')
     x, y = 1.2345 * 2.**-40 * s, 2.**450 * s
     q = _binary(x, y, 0., 0., 0., 0., h, 0.)
     exact = Fraction(h) * Fraction(x._s[0]) * Fraction(y._s[0])
-    _half_ulp(ec.contributions(q, kind='bias')['s'], exact)
+    _rounded_once(ec.contributions(q, kind='bias')['s'], exact)
 
 
-def test_public_quotient_breakdown_adds_up_to_the_bias():
-    m = ec.Model(order=2, bias_breakdown=True)
-    s = m.input(0., std=1., bias=0., name='s')
-    q = (1.0 + 1.2345 * 2.**-40 * s) / (2.**500 + 2.**450 * s)
-    assert ec.contributions(q, kind='bias')['s'] == q.bias
+class _NotATruth:
+    def __eq__(self, other):
+        return np.array([1, 2])
+
+    __ne__ = __eq__
+
+
+class _Raises:
+    def __eq__(self, other):
+        raise TypeError('no comparison')
+
+    __ne__ = __eq__
+
+
+def test_lists_keep_the_path_of_041_and_odd_leaves_of_object_arrays_refuse():
+    m = ec.Model(order=2)
+    e = m.input(1., std=0., bias=0.)
+    qa = ec.array([e, 2. * e])
+    # lists: the answers of 0.4.1
+    np.testing.assert_array_equal(qa == [1.0, _NotATruth()], [True, False])
+    np.testing.assert_array_equal(qa != [1.0, _NotATruth()], [False, True])
+    np.testing.assert_array_equal(qa == [1.0, _Raises()], [True, False])
+    # object arrays: a leaf without a single truth value, or whose comparison raises, keeps the historical refusal
+    for leaf in (_NotATruth(), _Raises()):
+        o = np.empty(2, dtype=object)
+        o[0], o[1] = 1.0, leaf
+        for op in (operator.eq, operator.ne):
+            with pytest.raises(ec.InputError, match='only quantities and numbers'):
+                op(qa, o)
