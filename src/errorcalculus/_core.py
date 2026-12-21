@@ -143,13 +143,21 @@ def _form_dot(m: Model, da: dict, db: dict) -> float:
     return da.get(u, 0.0) * db.get(v, 0.0) + da.get(v, 0.0) * db.get(u, 0.0)
 
 
+_MIN_NORMAL = 2.0 ** -1022  # the smallest positive normal float
+
+
 def _add_curvature(kappa: dict, sx: dict, sy: dict | None, hxx: float, hxy: float, hyy: float,
                    *, derivatives=None, recover=False) -> dict:
     """κ + ½(f_xx (x♯_s)² + 2 f_xy x♯_s y♯_s + f_yy (y♯_s)²) source by source; hxx = ½ f_xx, ..."""
     out = dict(kappa)
-    # Halving the smallest subnormal loses the coefficient before the sharp products.
-    lost_half = derivatives is not None and any(d != 0.0 and h == 0.0
-                                                for d, h in zip(derivatives, (hxx, hxy, hyy)))
+    # A half-derivative that is inexact (an odd subnormal derivative) or subnormal (its products with the sharps
+    # round among the subnormals before a sharp amplifies them) gives a contracted term to recompute exactly.
+    lost_half = derivatives is not None and (hxx + hxx != derivatives[0]
+                                             or hxy + hxy != derivatives[1]
+                                             or hyy + hyy != derivatives[2]
+                                             or 0.0 < abs(hxx) < _MIN_NORMAL
+                                             or 0.0 < abs(hxy) < _MIN_NORMAL
+                                             or 0.0 < abs(hyy) < _MIN_NORMAL)
     if sy is None:
         if hxx:
             for k, v in sx.items():
@@ -166,10 +174,9 @@ def _add_curvature(kappa: dict, sx: dict, sy: dict | None, hxx: float, hxy: floa
                 else:
                     curv = _rescaled_sharp_curvature(*derivatives, ((u, u),), ((u, w),), ((w, w),))
             elif lost_half:
-                missing = tuple(d if h == 0.0 else 0.0 for d, h in zip(derivatives, (hxx, hxy, hyy)))
-                correction = _rescaled_sharp_curvature(*missing, ((u, u),), ((u, w),), ((w, w),))
-                if correction != 0.0:
-                    curv += correction
+                # Recompute the complete term: adding the lost half-bit to an
+                # already rounded curvature can double-round or lose cancellation.
+                curv = _rescaled_sharp_curvature(*derivatives, ((u, u),), ((u, w),), ((w, w),))
             previous = out.get(k, 0.0)
             out[k] = curv if recovered and previous == 0.0 else previous + curv
     return {k: v for k, v in out.items() if v}

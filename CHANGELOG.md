@@ -7,6 +7,7 @@ signatures, and says so below.
 
 ### Fixed (real engine)
 
+- Bias breakdowns (`contributions(q, kind="bias")`) of a binary curvature whose half second derivative is inexact (an odd subnormal derivative such as 3·2**-1074) or subnormal were wrong in 0.4.1: by 33% for 3·2**-1074 with sharp 2**500, and by tens of units in the last place when a subnormal half is multiplied by a sharp before the other; such terms are now the exact contraction of the derivatives and sharps, rounded once. The bias itself, the terms of ordinary derivatives and every other reading keep their bits; unary half-derivatives are unchanged.
 - Equality with an object array that holds no quantity, such as `np.array([1., None], dtype=object)` or one holding `inf` or strings, raised `InputError` or `NonFiniteError` in 0.4.1, whereas the same leaves in a list were compared one by one; `==` and `!=` now compare such arrays leaf by leaf with scalar equality, in both directions and with broadcasting, as for lists. Incompatible shapes, certified conversion refusals and comparisons between two models keep their historical behavior.
 
 ## 0.4.1 — 2026-12-21

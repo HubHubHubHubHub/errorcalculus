@@ -1,4 +1,4 @@
-"""Regression oracles for the first three 0.4.2 fixes."""
+"""0.4.2 corrections: equality with object arrays without quantities, subnormal half-derivatives of bias breakdowns."""
 
 from decimal import Decimal
 from fractions import Fraction
@@ -77,3 +77,91 @@ def test_object_shapes_and_models():
                 op(x, y)
     np.testing.assert_array_equal(qa == ec.array([b, b]), [False, False])
     np.testing.assert_array_equal(qa != np.array([b, None], dtype=object), [True, True])
+
+
+_UNITS = [1, 2, 3, 5, 7, 15, 16, 17, 2**20 - 1, 2**20 + 1,
+          2**51 - 1, 2**51 + 1, 2**52 - 1, 2**52]
+_EXPONENTS = [0, 1, 10, 100, 500, 511, 512, 700, 1000]
+
+
+def _half_ulp(actual, exact):
+    assert math.isfinite(actual)
+    assert abs(Fraction(actual) - exact) <= Fraction(math.ulp(float(exact))) / 2
+
+
+@pytest.mark.parametrize('engine', ['sparse', 'dense'])
+@pytest.mark.parametrize('position', [0, 1, 2])
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_subnormal_half_fraction_grid(engine, position, sign):
+    from errorcalculus._core import _binary
+    from errorcalculus._array import _engine
+    # This grid also includes exact halves and overflow of the sharp square.
+    for units in _UNITS:
+        for exponent in _EXPONENTS:
+            m = ec.Model(order=2, bias_breakdown=True)
+            sharp = 2.**exponent
+            x = m.input(0., std=sharp, bias=0., name='x')
+            d = sign * math.ldexp(float(units), -1074)
+            ds = [0., 0., 0.]
+            ds[position] = d
+            expected = Fraction(d) * Fraction(sharp)**2 / (1 if position == 1 else 2)
+            if engine == 'sparse':
+                q = _binary(x, x, 0., 0., 0., *ds)
+            else:
+                qa = ec.array([x])
+                q = _engine(qa, qa, np.zeros(1), 0., 0., *ds)[0]
+            actual = ec.contributions(q, kind='bias').get('x', 0.)
+            _half_ulp(actual, expected)
+            # Bias was already correctly rounded; preserve historical +0 on
+            # the finite path and the recovered sign after overflow.
+            old_bias = float(expected)
+            if exponent <= 511:
+                old_bias = 0. + old_bias
+            assert q.bias.hex() == old_bias.hex()
+
+
+@pytest.mark.parametrize('exponent', [1, 100, 500, 511, 512, 1000])
+def test_subnormal_halves_combined_fraction(exponent):
+    from errorcalculus._core import _binary
+    # Shared and distinct sources, opposite sharp signs, cancellation and a
+    # third coefficient with an exact half; round the whole curvature once.
+    m = ec.Model(order=2, bias_breakdown=True)
+    s = 2.**exponent
+    u = m.input(0., std=s, bias=0., name='u')
+    v = m.input(0., std=s, bias=0., name='v')
+    x, y = u + v, u - v
+    for units in [(3, 5, 7), (3, -3, 3), (3, 2, -7), (-5, 3, -1), (1, 3, -7)]:
+        ds = tuple(math.ldexp(float(n), -1074) for n in units)
+        q = _binary(x, y, 0., 0., 0., *ds)
+        parts = ec.contributions(q, kind='bias')
+        for source, direction in [('u', 1), ('v', -1)]:
+            exact = (Fraction(ds[0])/2 + direction*Fraction(ds[1]) + Fraction(ds[2])/2)*Fraction(s)**2
+            _half_ulp(parts.get(source, 0.), exact)
+
+
+@pytest.mark.parametrize('seed', range(6))
+def test_subnormal_halves_two_inputs_fraction(seed):
+    import random
+    from errorcalculus._core import _binary
+    # Two distinct inputs and a shared one; each case has a subnormal or inexact half-derivative, so every bias
+    # contribution is the exact contraction rounded once (the ordinary path keeps its own rounding).
+    rng = random.Random(seed)
+    units = [1, 2, 3, 5, 7, 2**20 + 1, 2**51 + 1, 2**52 - 1]
+    for _ in range(150):
+        m = ec.Model(order=2, bias_breakdown=True)
+        u = m.input(0., std=math.ldexp(1 + rng.random(), rng.choice([0, 7, 300, 500, 511])), bias=0., name='u')
+        v = m.input(0., std=math.ldexp(1 + rng.random(), rng.choice([0, 3, 200, 510])), bias=0., name='v')
+        x, y = (u, v) if rng.random() < .5 else (u, 3. * u + v)
+        ds = [rng.choice([-1, 1]) * math.ldexp(float(rng.choice(units)), -1074)]
+        ds += [rng.choice([0., rng.choice([-1, 1]) * math.ldexp(1 + rng.random(), rng.randrange(-1060, 0))])
+               for _ in range(2)]
+        rng.shuffle(ds)
+        q = _binary(x, y, 0., 0., 0., *ds)
+        parts = ec.contributions(q, kind='bias')
+        for key, name in ((0, 'u'), (1, 'v')):
+            a, b = Fraction(x._s.get(key, 0.)), Fraction(y._s.get(key, 0.))
+            exact = (Fraction(ds[0]) * a * a + 2 * Fraction(ds[1]) * a * b + Fraction(ds[2]) * b * b) / 2
+            if exact:
+                _half_ulp(parts.get(name, 0.), exact)
+            else:
+                assert parts.get(name, 0.) == 0.
