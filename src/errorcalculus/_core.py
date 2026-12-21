@@ -176,7 +176,10 @@ def _add_curvature(kappa: dict, sx: dict, sy: dict | None, hxx: float, hxy: floa
             elif lost_half:
                 # Recompute the complete term: adding the lost half-bit to an
                 # already rounded curvature can double-round or lose cancellation.
-                curv = _rescaled_sharp_curvature(*derivatives, ((u, u),), ((u, w),), ((w, w),))
+                # A term whose exact value rounds beyond the floats keeps its ordinary value.
+                exact = _rescaled_sharp_curvature(*derivatives, ((u, u),), ((u, w),), ((w, w),))
+                if _isfinite(exact):
+                    curv = exact
             previous = out.get(k, 0.0)
             out[k] = curv if recovered and previous == 0.0 else previous + curv
     return {k: v for k, v in out.items() if v}

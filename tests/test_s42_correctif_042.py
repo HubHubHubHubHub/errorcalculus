@@ -242,3 +242,36 @@ def test_lists_keep_the_path_of_041_and_odd_leaves_of_object_arrays_refuse():
         for op in (operator.eq, operator.ne):
             with pytest.raises(ec.InputError, match='only quantities and numbers'):
                 op(qa, o)
+
+
+def test_recomputed_term_beyond_the_floats_keeps_its_ordinary_value():
+    # A subnormal half-derivative triggers the recomputation of every term; a term whose exact value rounds beyond
+    # the floats keeps the finite value of 0.4.1 instead of making the whole breakdown refuse.
+    import math
+    import random
+    from errorcalculus._core import _binary
+    thr = Fraction(2)**1024 - Fraction(2)**970
+    rng = random.Random(3)
+    for _ in range(20000):
+        w1 = math.ldexp(1 + rng.random(), 510)
+        hyy = math.ldexp(1 + rng.random(), 1)
+        hxy = math.ldexp(1 + rng.random(), 500)
+        p2 = Fraction(hyy) * Fraction(w1)**2
+        tgt = thr + Fraction(rng.randrange(0, 2**10)) * Fraction(2)**960
+        u1 = float((tgt - p2) / (2 * Fraction(hxy) * Fraction(w1)))
+        hxx = 2.**-1074
+        ex = Fraction(hxx) * Fraction(u1)**2 + 2 * Fraction(hxy) * Fraction(u1) * Fraction(w1) + p2
+        ordinary = hxx * u1 * u1 + 2.0 * hxy * u1 * w1 + hyy * w1 * w1
+        if ex >= thr and math.isfinite(ordinary):
+            break
+    else:
+        pytest.skip('no case found')
+    m = ec.Model(order=2, bias_breakdown=True)
+    s1 = m.input(0., std=1., bias=0., name='s1')
+    s2 = m.input(0., std=1., bias=0., name='s2')
+    u2 = math.ldexp(1.7, 510)
+    w2 = -(u1 * w1) / u2
+    q = _binary(u1 * s1 + u2 * s2, w1 * s1 + w2 * s2, 0., 0., 0., 2 * hxx, 2 * hxy, 2 * hyy)
+    parts = ec.contributions(q, kind='bias')
+    assert parts['s1'] == ordinary   # the ordinary term of 0.4.1, finite
+    assert math.isfinite(parts['s2']) and math.isfinite(q.bias)
