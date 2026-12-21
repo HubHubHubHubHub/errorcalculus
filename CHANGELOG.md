@@ -5,6 +5,11 @@ signatures, and says so below.
 
 ## 0.4.2 — unreleased
 
+### Added
+
+- A notebook of day 2 (`docs/notebook-day2.md`: the order of an error, three readings of Γ, ties and critical points),
+  each printed value checked by a test.
+
 ### Fixed (real engine)
 
 - Bias breakdowns (`contributions(q, kind="bias")`) of scalar binary curvatures could be far from their exact value in 0.4.1, up to losing the whole term, when a half second derivative was inexact (an odd subnormal derivative: 33% too large for 3·2**-1074 with sharp 2**500) or subnormal (its first product with a sharp rounded among the subnormals, or to zero, before the second sharp amplified it). When one of its half second derivatives is inexact or subnormal, the contribution of such a curvature to every term is now the exact contraction of the derivatives and sharps, rounded once (then added to the term carried by the operands, if any), so that a term of another source of the same curvature may also move, to its correctly rounded value (by many units in the last place when its pieces cancel, or out of the breakdown when it rounds to zero); a term whose exact value rounds beyond the floats keeps its 0.4.1 value. The bias itself, and the breakdowns of the other curvatures, keep their bits.
