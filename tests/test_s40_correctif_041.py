@@ -1,6 +1,7 @@
 """0.4.1 corrections and unchanged neighbours."""
 from fractions import Fraction
 import math
+import warnings
 import numpy as np
 import pytest
 import errorcalculus as ec
@@ -134,10 +135,14 @@ def test_certified_equality_preserves_numeric_refusals(rhs, shape):
     q = ec.array(np.full(shape, m.input(float(2**53), std=0., bias=0.), dtype=object))
     error = ec.UncertifiedError if isinstance(rhs, (int, np.integer)) else ec.NonFiniteError
     for lhs, other in [(q, rhs), (rhs, q)]:
-        with pytest.raises(error):
-            lhs == other
-        with pytest.raises(error):
-            lhs != other
+        # NumPy 1.x scalar operators announce, by a DeprecationWarning of NumPy itself, the refusal they then
+        # propagate; the operator under test stays the same on every version.
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", "elementwise comparison failed", DeprecationWarning)
+            with pytest.raises(error):
+                lhs == other
+            with pytest.raises(error):
+                lhs != other
 
 
 @pytest.mark.parametrize("container", [list, tuple, lambda x: np.array(x, dtype=object)])
