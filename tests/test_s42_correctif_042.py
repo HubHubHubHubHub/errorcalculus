@@ -143,21 +143,12 @@ def test_subnormal_halves_combined_fraction(exponent):
             _rounded_once(parts.get(source, 0.), exact)
 
 
-def _ulps(actual, exact, n):
-    # |actual - exact| <= n units in the last place of the binade of exact (subnormal spacing below 2**-1022)
-    a = abs(exact)
-    k = a.numerator.bit_length() - a.denominator.bit_length()
-    if Fraction(2)**k > a:
-        k -= 1
-    assert abs(Fraction(actual) - exact) <= n * Fraction(2)**max(k - 52, -1074)
-
-
 @pytest.mark.parametrize('seed', range(6))
 def test_subnormal_halves_two_inputs_fraction(seed):
     import random
     from errorcalculus._core import _binary
     # Two distinct inputs and a shared one; each case has a subnormal or inexact half-derivative, so every bias
-    # contribution is the exact contraction rounded once (the ordinary path keeps its own rounding).
+    # contribution of the curvature is the exact contraction rounded once.
     rng = random.Random(seed)
     units = [1, 2, 3, 5, 7, 2**20 + 1, 2**51 + 1, 2**52 - 1]
     for _ in range(150):
@@ -175,7 +166,7 @@ def test_subnormal_halves_two_inputs_fraction(seed):
             a, b = Fraction(x._s.get(key, 0.)), Fraction(y._s.get(key, 0.))
             exact = (Fraction(ds[0]) * a * a + 2 * Fraction(ds[1]) * a * b + Fraction(ds[2]) * b * b) / 2
             if exact:
-                _ulps(parts.get(name, 0.), exact, 1.5)   # exact when recomputed; else the ordinary two roundings
+                _rounded_once(parts.get(name, 0.), exact)   # a subnormal or inexact half: the whole curvature
             else:
                 assert parts.get(name, 0.) == 0.
 
