@@ -729,15 +729,20 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
                 curv = curv + 2.0 * _m0(fxy, np.sum(Sx * Py, axis=-1), nzx & nzy) + _m0(fyy, np.sum(Sy * Py, axis=-1),
                                                                                          nzy)
         half = 0.5 * curv
-        if y is not None and np.any(~np.isfinite(curv)):
-            half = _recover_curvature(curv, fxx, fxy if two else 0., fyy if two else 0.,
-                                      Sx, Sy, Px, Py if two else None)
+        lost = None
         if y is not None:
+            lost = ~np.isfinite(curv)
+            if np.any(lost):
+                half = _recover_curvature(curv, fxx, fxy if two else 0., fyy if two else 0.,
+                                          Sx, Sy, Px, Py if two else None)
+            else:
+                lost = None
+        if lost is not None:
             # Preserve the curvature sign only when the linear zero is exact.
             exact_zero = (A == 0.0) & ((fx == 0.0) | (Ax == 0.0))
             if two:
                 exact_zero &= (fy == 0.0) | (np.broadcast_to(y._A, shape) == 0.0)
-            A = np.where(~np.isfinite(curv) & exact_zero, half, A + half)
+            A = np.where(lost & exact_zero, half, A + half)
         else:
             A = A + half
     # structural dependency on groups with an assumed zero bias
