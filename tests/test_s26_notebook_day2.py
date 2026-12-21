@@ -122,9 +122,11 @@ def test_the_warnings_are_those_written(page_run):
 
 def test_every_printed_value_is_the_one_written(page_run):
     printed, _, _, _ = page_run
-    for src, value, out, lit, _ in printed:
+    for k, (src, value, out, lit, _) in enumerate(printed):
         assert NUMBER.match(out) and NUMBER.match(lit), (src, out, lit)
-        assert math.isclose(float(out), float(lit), rel_tol=1e-12, abs_tol=0.0), (src, out, lit)
+        # the last digits of an extrapolated limit depend on the platform: its tolerance is that of its oracle
+        rel, tol = (0.0, TOLERANCES[k]) if k in TOLERANCES else (1e-12, 0.0)
+        assert math.isclose(float(out), float(lit), rel_tol=rel, abs_tol=tol), (src, out, lit)
         assert float(out) == value
 
 
