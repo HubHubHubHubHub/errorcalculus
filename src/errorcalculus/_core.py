@@ -53,6 +53,7 @@ from .errors import (
 
 _EMPTY = frozenset()
 _isfinite = math.isfinite
+_SMALL, _DIV_BOUND = _rules.UNARY_BOUND, _rules.DIV_BOUND
 
 
 # ======================================================================================================================
@@ -1276,6 +1277,19 @@ def _unary(x: Quantity, f, f1, f2, *, recover_binary=False) -> Quantity:
         raise
 
 
+def _wide_rule(name: str, operands: tuple, at: tuple, f, ordinary) -> Quantity:
+    """The result of a rule of which a derivative is below 2^-1000: that of the ordinary engine (``ordinary()``), whose
+    outputs are replaced where they are wrong (``_array.wide_scalar``). ``operands``: quantities or numbers, of
+    nominal values ``at``; ``f``: the value."""
+    from ._array import wide_scalar
+
+    try:
+        q, error = ordinary(), None
+    except NonFiniteError as exc:
+        q, error = None, exc
+    return wide_scalar(name, operands, at, f, q, error)
+
+
 def _half_curvature(m: Model, x: Quantity, y: Quantity, fxx: float, fxy: float) -> float:
     """½fxx·(Γ[x] − Γ[y]) + fxy·Γ[x, y] = ½ Re(φ″P) for a part of a holomorphic φ (fyy = −fxx), within 2^-44 of the
     exact value (``_scaled_half``), so that nothing overflows or underflows before the bias does (``_binary`` with
@@ -1535,6 +1549,9 @@ def _apply_unary(name: str, x: Quantity) -> Quantity:
                                      "and the argument carries an error there")
     with np.errstate(all="ignore"):  # NumPy floats: an overflow gives inf, caught by _new (never ZeroDivisionError)
         f, f1, f2 = derivs(np.float64(v))
+    f2 = float(f2)
+    if -_SMALL < f2 < _SMALL and v and name != "abs":
+        return _wide_rule(name, (x,), (v,), f, lambda: _unary(x, f, f1, f2))
     return _unary(x, f, f1, f2)
 
 
@@ -1571,11 +1588,19 @@ def _apply_binary(name: str, x, y) -> Quantity:
                              "discontinuous there)")
     with np.errstate(all="ignore"):
         f, fx, fy, fxx, fxy, fyy = _rules.BINARY[name](np.float64(xv), np.float64(yv))
-    if xq and yq:
-        return _binary(x, y, f, fx, fy, fxx, fxy, fyy)
-    if xq:
+    if ((abs(fxy) < _rules.HYPOT_BOUND if name == "hypot" else abs(fxx) < _rules.ATAN2_BOUND)
+            and _rules.small_binary(name, xv, yv, f, fx, fy, fxx, fxy, fyy)):
+        return _wide_rule(name, (x, y), (xv, yv), f, lambda: _binary_or_unary(x, y, f, fx, fy, fxx, fxy, fyy))
+    return _binary_or_unary(x, y, f, fx, fy, fxx, fxy, fyy)
+
+
+def _binary_or_unary(x, y, f, fx, fy, fxx, fxy, fyy) -> Quantity:
+    """The rule of a function of two arguments, one of them possibly a number."""
+    if not isinstance(y, Quantity):
         return _unary(x, f, fx, fxx, recover_binary=True)
-    return _unary(y, f, fy, fyy, recover_binary=True)
+    if not isinstance(x, Quantity):
+        return _unary(y, f, fy, fyy, recover_binary=True)
+    return _binary(x, y, f, fx, fy, fxx, fxy, fyy)
 
 
 def _cert(kind: str, a, b=None, k: int | None = None) -> Quantity:
@@ -1602,7 +1627,7 @@ def _cert_array(kind: str, name, a, b=None) -> Quantity:
 def _power_recovered(x, result, f1, f2, scaled):
     """Propagate recovered subnormal derivatives before rounding their products.
 
-    Called only after the historical contraction has succeeded. The rational
+    ``result`` gives the value and the structure only. The rational
     products retain the scaled floating mantissas, not an already rounded
     subnormal derivative; ordinary powers never enter this path.
     """
@@ -1614,17 +1639,23 @@ def _power_recovered(x, result, f1, f2, scaled):
         mantissa, exponent = scaled[order]
         return Fraction(mantissa) * (Fraction(2) ** exponent)
 
+    def rounded(q):
+        try:
+            return float(q)
+        except OverflowError:
+            return math.inf if q > 0 else -math.inf         # refused by _new
+
     d1 = derivative(1, f1)
-    s = {k: float(d1 * Fraction(v)) for k, v in x._s.items()}
+    s = {k: rounded(d1 * Fraction(v)) for k, v in x._s.items()}
     s = {k: v for k, v in s.items() if v}
     a = beta = kappa = None
     if x._m._order == 2:
         d2 = derivative(2, f2)
         form = sum(Fraction(u) * Fraction(v) for u, v in _form_products(x._m, x._s, x._s))
-        a = float(d1 * Fraction(x._a) + d2 * form / 2)
+        a = rounded(d1 * Fraction(x._a) + d2 * form / 2)
         if x._m._bb:
-            beta = {k: float(d1 * Fraction(v)) for k, v in x._beta.items()}
-            kappa = {k: float(d1 * Fraction(x._kappa.get(k, 0.))
+            beta = {k: rounded(d1 * Fraction(v)) for k, v in x._beta.items()}
+            kappa = {k: rounded(d1 * Fraction(x._kappa.get(k, 0.))
                               + d2 * Fraction(x._s.get(k, 0.)) ** 2 / 2)
                      for k in x._kappa.keys() | x._s.keys()}
             beta = {k: v for k, v in beta.items() if v}
@@ -1666,20 +1697,12 @@ def _pow_number(x: Quantity, p: float, not_integer=None) -> Quantity:
     with np.errstate(all="ignore"):
         original = _rules.pow_number(x._v, p)
         f, f1, f2 = original
-        if not f1 or not f2:
+        if ((abs(float(f1)) <= abs(p) * _SMALL or abs(float(f2)) <= abs(p * (p - 1.0)) * _SMALL)   # _rules.small_power
+                and x._v and (x._s or x._a or x._beta or x._kappa)):
             scaled = {}
             f, f1, f2 = _rules.pow_number_scaled(x._v, p, original=original, scaled=scaled)
-            if x._m._order == 2 and x._s and f2 != original[2] and (0.5 * float(f2)) * 2. != float(f2):
-                # The unary path halves before contracting. Do not recover a
-                # derivative whose half would already lose a subnormal bit.
-                f, f1, f2 = original
-                scaled.clear()
-            try:
-                result = _unary(x, f, f1, f2)
-                return _power_recovered(x, result, f1, f2, scaled[0]) if scaled else result
-            except (NonFiniteError, OverflowError):
-                # Preserve the historical result if the recovered contraction overflows.
-                f, f1, f2 = original
+            if scaled:
+                return _power_recovered(x, _unary(x, f, 0., 0.), f1, f2, scaled[0])
     return _unary(x, f, f1, f2)
 
 
@@ -1927,6 +1950,8 @@ class Quantity:
                 return _cert("div", self, o)
             with np.errstate(all="ignore"):
                 d = _rules.div(self._v, o._v)
+            if -_DIV_BOUND < d[5] < _DIV_BOUND and _rules.small_binary("div", self._v, o._v, *d):
+                return _wide_rule("div", (self, o), (self._v, o._v), d[0], lambda: _binary(self, o, *d))
             return _binary(self, o, *d)
         if _is_number(o):
             c = _num(self._m, o)
@@ -1950,6 +1975,8 @@ class Quantity:
                 return _cert("div", c, self)
             with np.errstate(all="ignore"):
                 f, _, fy, _, _, fyy = _rules.div(c, self._v)
+            if -_DIV_BOUND < fyy < _DIV_BOUND and c and (abs(f) < _SMALL or abs(fy) < _SMALL or abs(fyy) < _SMALL):
+                return _wide_rule("div", (c, self), (c, self._v), f, lambda: _unary(self, f, fy, fyy))
             return _unary(self, f, fy, fyy)
         if _is_arraylike(o):
             return self._delegate(np.true_divide, o, self)
@@ -1969,6 +1996,10 @@ class Quantity:
                 return _cert_array("pow", None, self, o)
             with np.errstate(all="ignore"):
                 d = _rules.pow_qq(self._v, o._v)
+            f = float(d[0])
+            if not _rules.pow_ordinary(self._v, o._v, f) and _isfinite(f) and _rules.small_binary(
+                    "pow", self._v, o._v, *d):
+                return _wide_rule("pow", (self, o), (self._v, o._v), d[0], lambda: _binary(self, o, *d))
             return _binary(self, o, *d)
         if _is_number(o):
             # the exponent itself, before its conversion to a float (the certified mode reads it exactly)
@@ -1992,7 +2023,10 @@ class Quantity:
             lb = math.log(b)
             with np.errstate(all="ignore"):
                 f = np.power(b, self._v)
-            return _unary(self, f, f * lb, f * lb * lb)
+                f2 = f * lb * lb
+            if abs(f2) < _SMALL and lb:
+                return _wide_rule("pow", (b, self), (b, self._v), f, lambda: _unary(self, f, f * lb, f2))
+            return _unary(self, f, f * lb, f2)
         if _is_arraylike(o):
             return self._delegate(np.power, o, self)
         if _complex_operand(o):

@@ -68,7 +68,7 @@ def test_power_lost_derivatives(xv, p):
 
 def test_power_ordinary_neighbours():
     from errorcalculus import _rules
-    x = np.array([1e103, 1e300, 1e-160, 1e-150, 2., -2., .5, 1.])
+    x = np.array([1e100, 1e300, 1e-140, 1e-150, 2., -2., .5, 1.])
     p = np.array([-1., .5, 3., 3., 2., 3., 2.**60, 2.**60])
     with np.errstate(all="ignore"):
         old = _rules.pow_number(x, p)
@@ -194,16 +194,17 @@ def test_recovered_curvature_with_rounded_linear_zero(shape, bb):
 
 @pytest.mark.parametrize("shape", [None, (), (1,), (2, 2)])
 @pytest.mark.parametrize("bb", [False, True])
-def test_power_recovery_does_not_add_refusal(shape, bb):
+def test_power_recovery_where_the_square_of_the_sharp_overflows(shape, bb):
     m = ec.Model(order=2, bias_breakdown=bb)
     x = m.input(.5, std=2.**512, bias=0.)
     with np.errstate(all="ignore"):
         q = x**1077 if shape is None else ec.array(np.full(shape, x, dtype=object))**1077
     leaves = [q] if shape is None else [q[ix] for ix in np.ndindex(shape)]
-    # The complete historical result is retained when unary contraction overflows.
+    # 0.4.2: the exact contraction is finite, and given (0.4.1 kept a zero bias and an empty sharp).
     for leaf in leaves:
-        assert leaf.value.hex() == leaf.bias.hex() == 0.0.hex()
-        assert not leaf.sharp
+        assert leaf.value.hex() == 0.0.hex()
+        assert math.isclose(leaf.bias, float(1077 * 1076 * Fraction(1, 2)**1075 * Fraction(2)**1023), rel_tol=2e-14)
+        assert math.isclose(next(iter(leaf.sharp.values())), float(1077 * Fraction(1, 2)**1076 * 2**512), rel_tol=2e-14)
 
 
 def test_public_breakdown_zero_sign_is_not_promised():
@@ -246,15 +247,14 @@ def test_hypot_extreme_nonzero_bias_fraction(bb):
 
 @pytest.mark.parametrize("bb", [False, True])
 @pytest.mark.parametrize("exponent", [500, 511])
-def test_power_inexact_recovered_half_keeps_scalar_history(bb, exponent):
+def test_power_inexact_half_of_a_recovered_derivative(bb, exponent):
     m = ec.Model(order=2, bias_breakdown=bb)
     x = m.input(2., std=2.**exponent, bias=0., name="x")
     q = x**-1077
-    assert q.value.hex() == q.bias.hex() == 0.0.hex()
-    assert not q.sharp
-    # The dense contraction halves after multiplication and can retain the result.
+    assert q.value.hex() == 0.0.hex()
     d2 = 1077 * 1078 * Fraction(2)**-1079
     expected = float(d2 * Fraction(2.**exponent)**2 / 2)
+    assert math.isclose(q.bias, expected, rel_tol=2e-14)
     assert math.isclose(float((ec.array([x])**-1077).bias[0]), expected, rel_tol=2e-14)
 
 
@@ -271,10 +271,6 @@ def test_subnormal_power_derivatives_are_scaled_through_propagation(shape, bb, o
     sharp = float(d1 * Fraction(2.**500))
     bias = float(d2 * Fraction(2.**500)**2 / 2)
     for leaf in leaves:
-        if shape is None and order == 2 and base in (.25, 4.):
-            # The used inexact half still keeps the complete historical result.
-            assert not leaf.sharp and leaf.bias.hex() == 0.0.hex()
-            continue
         assert math.isclose(leaf.sharp.get("x", 0.), sharp, rel_tol=2e-14, abs_tol=2.**-1074)
         if order == 2:
             assert math.isclose(leaf.bias, bias, rel_tol=2e-14, abs_tol=2.**-1074)

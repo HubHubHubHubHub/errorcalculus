@@ -245,6 +245,43 @@ def hypot(x, y):
 BINARY = {"atan2": atan2, "hypot": hypot}
 
 
+# --- derivatives that may leave the normal floats although their products with the sharps do not (``_wide``) ---------
+# One comparison per operation tells the ordinary case: every derivative below 2^-1000 in modulus, and every normal one
+# formed from an intermediate that is, comes with a second derivative below the bound given here (its last one for a
+# function of one argument and for x/y, d²/dxdy for hypot, the first one for atan2); for x ** y, the bounds are on f, x
+# and y (``pow_ordinary``).
+UNDERFLOWS = frozenset(("exp", "expm1", "log", "log1p", "log2", "log10", "sqrt", "atan", "asinh", "acosh", "tanh",
+                        "erf", "erfc"))
+_SMALL = 2.0 ** -1000
+UNARY_BOUND, DIV_BOUND, HYPOT_BOUND, ATAN2_BOUND = _SMALL, 2.0 ** -500, 2.0 ** -300, 2.0 ** -900
+
+
+def pow_ordinary(x, y, f):
+    """True where no derivative of f = x ** y (x > 0) can be below 2^-1000, but for the zeros of the formula: log x and
+    y − 1 are zero or at least 2^-53 in modulus."""
+    return (f > 2.0 ** -400) & (x > 2.0 ** -200) & (x < 2.0 ** 200) & (abs(y) > 2.0 ** -100)
+
+
+def small_binary(name, x, y, f, fx, fy, fxx, fxy, fyy):
+    """Where a derivative of x/y, x ** y, hypot or atan2 is below 2^-1000, apart from the zeros of the formula itself
+    (array-compatible)."""
+    def small(*ds):
+        out = np.abs(ds[0]) < _SMALL
+        for d in ds[1:]:
+            out = out | (np.abs(d) < _SMALL)
+        return out
+
+    if name == "div":
+        return small(fx, fxy) | ((np.asarray(x) != 0.0) & small(f, fy, fyy))
+    if name == "pow":
+        return small(f, fx, fy, fxx, fxy, fyy)
+    inside = (np.asarray(x) != 0.0) & (np.asarray(y) != 0.0)
+    if name == "hypot":
+        return inside & small(fx, fy, fxx, fxy, fyy)
+    # on the diagonals fxy is an exact zero
+    return ((np.abs(x) != np.abs(y)) & small(fxy)) | (inside & small(fx, fy, fxx, fyy))
+
+
 def pow_number(x, p):
     """x ** p for a number p (array-compatible). Returns (f, f1, f2); the caller has applied the domain rules."""
     p = np.asarray(p, dtype=float)
@@ -258,12 +295,20 @@ def pow_number(x, p):
 
 
 _P53 = 2.0 ** 53
+_TINY = 2.0 ** -1022
+
+
+def small_power(p, f1, f2):  # the scalar engine writes the same test on floats (_core._pow_number)
+    """Whether a derivative of x ** p (p a number other than 0 and 1, or an array) may be zero or subnormal, or formed
+    from a power that is."""
+    return bool(np.any(np.abs(f1) <= np.abs(p) * _SMALL) or np.any(np.abs(f2) <= np.abs(p * (p - 1.0)) * _SMALL))
 
 
 def _scaled_power_derivative(base, power, shift):
     """One power evaluation, with guard digits before binary normalization.
 
-    Only zero intermediate powers reach this slow path. The logarithm selects
+    Only zero or subnormal powers reach this slow path. With ``shift`` 0, 1 or 2:
+    the power, its first or its second derivative. The logarithm selects
     a scale, never a significand. Beyond this range even two maximal float
     coefficients cannot recover a derivative; the historical zero is kept.
     Powers of two with integer exponents use exact binary scaling throughout.
@@ -274,7 +319,7 @@ def _scaled_power_derivative(base, power, shift):
     binary_base, binary_exponent = math.frexp(abs(base))
     if binary_base == .5 and power.is_integer():
         exponent = (binary_exponent - 1) * (int(power) - shift)
-        coefficient = int(power)
+        coefficient = int(power) if shift else 1
         if shift == 2:
             coefficient *= int(power) - 1
         mantissa, ce = math.frexp(coefficient)
@@ -295,7 +340,8 @@ def _scaled_power_derivative(base, power, shift):
             exponent = math.floor(magnitude)
             value = Decimal(abs(base)) ** (p - shift)
             value *= Decimal(2) ** -exponent
-            value *= p
+            if shift:
+                value *= p
             if shift == 2:
                 value *= p - 1
             mantissa, ce = math.frexp(float(value))
@@ -306,7 +352,8 @@ def _scaled_power_derivative(base, power, shift):
 
 
 def pow_number_scaled(x, p, *, original=None, scaled=None):
-    """Keep the historical powers; recover only derivatives lost through a zero intermediate power.
+    """Keep the historical powers; recover only derivatives that are zero or subnormal, or formed from a power that
+    is.
 
     Guard digits retain ordinary derivative precision before exact binary scaling.
     Public real paths only: internal bounded arithmetic keeps ``pow_number``.
@@ -316,13 +363,13 @@ def pow_number_scaled(x, p, *, original=None, scaled=None):
     f, f1, f2 = pow_number(x, p) if original is None else original
     x, p = np.broadcast_arrays(np.asarray(x, dtype=float), np.asarray(p, dtype=float))
     out = []
-    underflow = {}
-    recovered_positions = set()
     for shift, derivative in ((1., f1), (2., f2)):
         exponent = p - shift
-        lost = (x != 0.) & (p != 0.) & (p != 1.) & (derivative == 0.)
+        lost = (x != 0.) & (p != 0.) & (p != 1.)
+        if shift == 2.:
+            lost &= p != 2.
         if np.any(lost):
-            lost &= np.power(x, exponent) == 0.
+            lost &= (np.abs(np.power(x, exponent)) < _TINY) | (np.abs(derivative) < _TINY)
         if not np.any(lost):
             out.append(derivative)
             continue
@@ -339,17 +386,12 @@ def pow_number_scaled(x, p, *, original=None, scaled=None):
                 recovered = math.copysign(math.inf, mantissa)
             if recovered != 0.:  # true underflows keep their historical signed zero
                 derivative.flat[i] = recovered
-                recovered_positions.add(int(i))
-                if scaled is not None and abs(recovered) < np.finfo(float).tiny:
+                if scaled is not None and abs(recovered) < _TINY:
                     scaled.setdefault(int(i), {})[int(shift)] = (mantissa, e)
             elif scaled is not None:
-                underflow.setdefault(int(i), {})[int(shift)] = (mantissa, e)
+                # it rounds to zero before a large sharp or bias makes its product representable: keep the pair
+                scaled.setdefault(int(i), {})[int(shift)] = (mantissa, e)
         out.append(derivative)
-    # If one derivative is recovered, the other may round to zero before a
-    # large sharp or bias makes its product representable. Keep that pair too.
-    if scaled is not None:
-        for i in recovered_positions & underflow.keys():
-            scaled.setdefault(i, {}).update(underflow[i])
     return f, *out
 
 

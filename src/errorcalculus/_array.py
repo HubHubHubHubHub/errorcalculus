@@ -14,7 +14,7 @@ import operator
 
 import numpy as np
 
-from . import _rules
+from . import _rules, _wide
 from ._real import refuse_complex as _no_complex
 from ._core import (
     _UNCERTIFIED,
@@ -29,6 +29,7 @@ from ._core import (
     _is_complex_quantity,
     _is_number,
     _isfinite,
+    _EMPTY,
     _new,
     _null_jet_determined,
     _null_jet_error,
@@ -680,10 +681,108 @@ def _check_bias_at(name: str, where, *xs: QuantityArray) -> None:
 # ======================================================================================================================
 # Dense engine
 # ======================================================================================================================
+def _small_lanes(name: str, at: tuple, *d):
+    """The rule of ``_engine`` for a function whose derivatives ``d`` = (f, fx, ...) are partly below 2^-1000:
+    (name, nominal values, positions), or None in the ordinary case, told by one pass over a second derivative."""
+    if not np.size(d[0]):
+        return None
+    if len(at) == 1:
+        if name not in _rules.UNDERFLOWS or np.abs(d[2]).min() >= _rules.UNARY_BOUND:
+            return None
+        small = (np.abs(d[2]) < _rules.UNARY_BOUND) & (at[0] != 0.0)
+    else:
+        if name == "div" and np.abs(d[5]).min() >= _rules.DIV_BOUND:
+            return None
+        if name == "hypot" and np.abs(d[4]).min() >= _rules.HYPOT_BOUND:
+            return None
+        if name == "pow" and np.all(_rules.pow_ordinary(*at, d[0])):
+            return None
+        if name == "atan2" and np.abs(d[3]).min() >= _rules.ATAN2_BOUND:
+            return None
+        small = _rules.small_binary(name, *at, *d)
+    lanes = np.flatnonzero(small)
+    return (name, at, lanes) if len(lanes) else None
+
+
+def _wide_lanes(m: Model, rule, sup, operands, old):
+    """The outputs (S, A, B, K) of ``_engine`` with those of the positions of ``rule`` recomputed from derivatives of
+    unbounded exponent (``_wide``) and replaced where they are wrong. ``operands``: (S, A, B, K) of each operand, in
+    the shape and the supports of the result."""
+    name, at, lanes = rule
+    N = old[0].size // old[0].shape[-1] if old[0].size else int(np.prod(old[0].shape[:-1]))
+
+    def rows(t, vector):
+        if t is None:
+            return None
+        return np.asarray(t).reshape((N, t.shape[-1]) if vector else (N,))[lanes]
+
+    parts = [[rows(t, i != 1) for i, t in enumerate(o)] for o in operands]
+    d1, d2 = _wide.derivatives(name, *(np.ravel(v)[lanes] for v in at))
+    n = len(parts)
+    d2 = {k: d for k, d in d2.items() if k[1] < n}
+    S, A, B, K = ([p[i] for p in parts] for i in range(4))
+    new = _wide.propagate(d1[:n], d2, S, [_partner(m, s, sup) for s in S], A, B, K,
+                          [rows(t, i != 1) for i, t in enumerate(old)])
+    out = []
+    for i, (t, r) in enumerate(zip(old, new)):
+        if t is not None:
+            shape = t.shape
+            t = np.array(t).reshape((N, shape[-1]) if i != 1 else (N,))
+            t[lanes] = r
+            t = t.reshape(shape)
+        out.append(t)
+    return out
+
+
+def wide_scalar(name: str, operands: tuple, at: tuple, f, q: Quantity | None, error) -> Quantity:
+    """``_core._wide_rule``: the scalar result ``q`` of the ordinary engine (None where it raised ``error``) with its
+    wrong outputs replaced."""
+    keep = [i for i, o in enumerate(operands) if isinstance(o, Quantity)]
+    qs = [operands[i] for i in keep]
+    m = qs[0]._m
+    two, bb = m._order == 2, m._bb
+    sup = sorted(set().union(*[o._s for o in qs], *[o._kappa or () for o in qs]))
+    bg = sorted(set().union(*[o._beta or () for o in qs]))
+    supa = np.array(sup, dtype=np.intp)
+
+    def row(d, keys):
+        return np.array([[d.get(k, 0.0) for k in keys]], dtype=float).reshape(1, len(keys))
+
+    d1, d2 = _wide.derivatives(name, *(np.array([float(v)]) for v in at))
+    d2 = {(keep.index(i), keep.index(j)): d for (i, j), d in d2.items() if i in keep and j in keep}
+    S = [row(o._s, sup) for o in qs]
+    bb = bb and two
+
+    def rows(o):
+        return row(o._s, sup), np.array([o._a]) if two else None, *(
+            (row(o._beta, bg), row(o._kappa, sup)) if bb else (None, None))
+
+    old = rows(q) if q is not None else [None if t is None else np.full(t.shape, np.nan) for t in rows(qs[0])]
+    new = _wide.propagate([d1[i] for i in keep], d2, S, [_partner(m, s, supa) for s in S],
+                          [np.array([o._a]) for o in qs] if two else None,
+                          [row(o._beta, bg) for o in qs] if bb else None,
+                          [row(o._kappa, sup) for o in qs] if bb else None, old)
+    if q is not None and all(a is None or np.array_equal(a, b) for a, b in zip(old, new)):
+        return q
+    if error is not None and any(t is not None and np.any(np.isnan(t)) for t in new):
+        raise error
+    nS, nA, nB, nK = new
+    s, beta, kappa = ({k: v for k, v in zip(keys, t[0].tolist()) if v} if t is not None else None
+                      for keys, t in ((sup, nS), (bg, nB), (sup, nK)))
+    try:
+        return _new(m, f, s, float(nA[0]) if two else None, frozenset().union(*[o._z for o in qs]) if two else _EMPTY,
+                    beta, kappa, d=any(o._d for o in qs))
+    except NonFiniteError:
+        if error is not None:
+            raise error
+        raise
+
+
 def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy, linear=False,
-            exact=False) -> QuantityArray:
+            exact=False, rule=None) -> QuantityArray:
     """f(x, y) element by element (y None: one argument), with the propagation rules of the sharp and the bias (and of its breakdown).
-    ``exact``: every output is one rounding of an exact sum or product (certified mode; see ``apply_ufunc``)."""
+    ``exact``: every output is one rounding of an exact sum or product (certified mode; see ``apply_ufunc``);
+    ``rule``: the positions where a derivative may be inaccurate (``_small_lanes``)."""
     m = x._m
     f = np.asarray(f, dtype=float)
     shape = f.shape
@@ -710,6 +809,9 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
         D = D | np.broadcast_to(_dep_mask(y), shape)
     if m._order == 1:
         Zs = np.zeros(shape + (0,), dtype=bool)
+        if rule is not None:
+            S = _wide_lanes(m, rule, sup, [(t, None, None, None) for t in ((Sx, Sy) if two else (Sx,))],
+                            (S, None, None, None))[0]
         return QuantityArray._make(m, f, S, sup, None, Zs, _EMPTY_IDX, None, _EMPTY_IDX, None, exact=exact, D=D)
     Ax = np.broadcast_to(x._A, shape)
     A = _m0(fx, Ax)
@@ -783,6 +885,13 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
                                           Sy[..., None] if two else None, Sx[..., None],
                                           Sy[..., None] if two else None, recover=recover)
             K = np.where(recover & (K == 0.0), halfK, K + halfK) if y is not None else K + halfK
+    if rule is not None:
+        if not m._bb:
+            Bx = Kx = By = Ky = None
+        elif not two:
+            Bx = np.broadcast_to(x._B, shape + (len(bg),))
+        S, A, B, K = _wide_lanes(m, rule, sup, [(Sx, Ax, Bx, Kx)]
+                                 + ([(Sy, np.broadcast_to(y._A, shape), By, Ky)] if two else []), (S, A, B, K))
     return QuantityArray._make(m, f, S, sup, A, np.ascontiguousarray(Z), zg, B, bg, K, exact=exact, D=D)
 
 
@@ -1072,7 +1181,7 @@ def _unary_array(name: str, x: QuantityArray) -> QuantityArray:
                 f = np.where(nd, _rules.VALUE[name](v), f)
             f1 = np.where(nd, 0.0, f1)
             f2 = np.where(nd, 0.0, f2)
-    return _engine(x, None, f, f1, 0.0, f2, 0.0, 0.0)
+    return _engine(x, None, f, f1, 0.0, f2, 0.0, 0.0, rule=_small_lanes(name, (v,), f, f1, f2))
 
 
 def _binary_fn_array(name: str, x: QuantityArray, y: QuantityArray) -> QuantityArray:
@@ -1105,7 +1214,7 @@ def _binary_fn_array(name: str, x: QuantityArray, y: QuantityArray) -> QuantityA
         if np.any(origin):
             f = np.where(origin, _rules.VALUE[name](xv, yv), f)
             fx, fy, fxx, fxy, fyy = (np.where(origin, 0.0, d) for d in (fx, fy, fxx, fxy, fyy))
-    return _engine(x, y, f, fx, fy, fxx, fxy, fyy)
+    return _engine(x, y, f, fx, fy, fxx, fxy, fyy, rule=_small_lanes(name, (xv, yv), f, fx, fy, fxx, fxy, fyy))
 
 
 def _is_exact_operand(o) -> bool:
@@ -1168,16 +1277,17 @@ def _pow_array(xo, yo, m: Model, marked: bool = False) -> QuantityArray:
         with np.errstate(all="ignore"):
             original = _rules.pow_number(xv, pv)
             f, f1, f2 = original
-            if not (p.ndim == 0 and (p == 0. or p == 1.)) and (not f1.all() or not f2.all()):
+            if not (p.ndim == 0 and (p == 0. or p == 1.)) and _rules.small_power(p, f1, f2):
                 scaled = {}
                 f, f1, f2 = _rules.pow_number_scaled(xv, pv, original=original, scaled=scaled)
-                try:
-                    result = _engine(x, None, np.where(nondiff, 0., f),
-                                   np.where(nondiff, 0., f1), 0., np.where(nondiff, 0., f2), 0., 0.)
-                    return _power_recovered_array(x, result, f1, f2, scaled) if scaled else result
-                except (NonFiniteError, OverflowError):
-                    # Recovery must not turn a historical result into a refusal.
-                    f, f1, f2 = original
+                if scaled:
+                    # the recovered positions are propagated apart; the others by the ordinary engine
+                    other = np.ones(xv.shape, dtype=bool)
+                    other.flat[list(scaled)] = False
+                    other &= ~nondiff
+                    result = _engine(x, None, np.where(nondiff, 0., f), np.where(other, f1, 0.), 0.,
+                                     np.where(other, f2, 0.), 0., 0.)
+                    return _power_recovered_array(x, result, f1, f2, scaled)
         f1 = np.where(nondiff, 0.0, f1)
         f2 = np.where(nondiff, 0.0, f2)
         f = np.where(nondiff, 0.0, f)
@@ -1195,7 +1305,7 @@ def _pow_array(xo, yo, m: Model, marked: bool = False) -> QuantityArray:
         return _cert_apply(pts, [x, y], xv.shape)
     with np.errstate(all="ignore"):
         d = _rules.pow_qq(xv, yv)
-    return _engine(x, y, *d)
+    return _engine(x, y, *d, rule=_small_lanes("pow", (xv, yv), *d))
 
 
 # ======================================================================================================================
@@ -1342,7 +1452,8 @@ def apply_ufunc(ufunc, operands):
         xv, yv = np.broadcast_arrays(x._v, y._v)
         with np.errstate(all="ignore"):
             d = _rules.div(xv, yv)
-        return _engine(x, y, *d, linear=not _has_sources(y) and not _has_sources(x))
+        return _engine(x, y, *d, linear=not _has_sources(y) and not _has_sources(x),
+                       rule=_small_lanes("div", (xv, yv), *d))
     if ufunc is np.power:
         return _pow_array(operands[0], operands[1], m, marked)
     if ufunc in _CMP:
