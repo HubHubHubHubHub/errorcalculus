@@ -3,6 +3,17 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## 0.4.3 — unreleased
+
+### Fixed (complex quantities)
+
+- Functions of a complex quantity (`exp`, `log`, `sqrt`, `sin`, `cos`, `tan`, `sinh`, `cosh`, `tanh`, non-integer powers) could give a sharp, a bias or a breakdown term wrong, or zero, without a message where a component of a derivative underflows although its product with the sharps is a float: the bias of `log(z)` at z = 3e200 + 4e200j with standard deviations 1e150 and 2e150 was 0 and is now −1.68e-102 − 5.76e-102j; that of `z**1.7` at z = 1e-200 + 2e-200j was 0, for a second derivative of order 1e60. Where such a loss is possible, the derivatives are now evaluated with an unbounded exponent and contracted exactly with the sharps; the outputs that were wrong are replaced, and the others keep their bits. An array that holds such an element is computed element by element.
+
+### Known limits
+
+- In the quotient of two complex quantities, a part of an operand, or one of its sharps, that lies far below the largest part of the divisor (by about 2**-500 or more) can still be lost to an underflow.
+- Products of two sharps that underflow are still lost in `abs` and `angle`, as in the real functions that they use.
+
 ## 0.4.2 — unreleased
 
 ### Added

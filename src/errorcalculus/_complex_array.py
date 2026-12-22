@@ -19,7 +19,7 @@ import operator
 import numpy as np
 
 from . import _complex as _c
-from . import _real
+from . import _real, _wide_complex
 from ._array import (
     QuantityArray,
     _as_qa,
@@ -1431,7 +1431,8 @@ def _dense_enough(*parts) -> bool:
 
 def _fast_function(name: str, A: ComplexQuantityArray):
     """φ(A), φ holomorphic, when no element lies on the real axis (a non-zero imaginary part: off the cuts and the
-    rule of the real axis) nor at a pole of tan or tanh, with φ, φ′, φ″ finite; None otherwise."""
+    rule of the real axis) nor at a pole of tan or tanh, with φ, φ′, φ″ finite and φ′, φ″ far above the smallest
+    floats; None otherwise."""
     m = A._u._m
     if m._pair is not None or m._cert or A.ndim == 0 or A.size == 0 or not _dense_enough(A._u, A._v):
         return None
@@ -1452,6 +1453,8 @@ def _fast_function(name: str, A: ComplexQuantityArray):
             f[i], f1[i], f2[i] = _c._finite_derivs(name, z, m._order)
         except NonFiniteError:
             return None
+        if _wide_complex.small(name, z, complex(f1[i]), None if m._order == 1 else complex(f2[i])):
+            return None                                # a derivative that may be inaccurate: element by element
     s = A.shape
     f, f1, f2 = f.reshape(s), f1.reshape(s), f2.reshape(s)
     if m._order == 2 and not (np.all(np.isfinite(f2.real)) and np.all(np.isfinite(f2.imag))):
