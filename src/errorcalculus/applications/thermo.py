@@ -150,7 +150,9 @@ class _Gas:
         E = self.C * T + self.e0
         if self.aN2:
             return E - self.aN2 / V
-        return E if isinstance(V, Quantity) else E + 0.0 * V                         # of the shape of V
+        if isinstance(V, Quantity):
+            return E
+        return E + (0.0 * V if isinstance(V, QuantityArray) else np.zeros(np.shape(V)))      # of the shape of V
 
 
 @dataclass(frozen=True, eq=False)

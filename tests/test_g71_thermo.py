@@ -424,6 +424,7 @@ def test_equations_on_numbers_and_arrays():
     assert eq.pressure(2.0, np.array([50000], dtype=np.int32))[0] == pytest.approx(exact, rel=1e-13)       # V² in floats
     assert eq.pressure(2.0, np.int32(50000)) == pytest.approx(exact, rel=1e-13)
     assert thermo.ideal_gas(N).energy(2.0, np.array([1.0, 2.0])).tolist() == [3000.0, 3000.0]
+    assert thermo.ideal_gas(N).energy(2.0, math.inf) == 3000.0
     with pytest.raises(ec.DomainError, match="excluded volume"):
         eq.energy(2.0, 50.0)
     v = ec.Model(order=2).input_array([50.0, 60.0], std=[1.0, 1.0], bias=[0.0, 0.0], name="v")
