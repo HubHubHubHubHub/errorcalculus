@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 import errorcalculus as ec
-from errorcalculus import _complex_array, _wide_complex
+from errorcalculus import _complex, _complex_array, _wide_complex
 
 ENGINES = pytest.mark.parametrize("engine", ["scalar", "array"])
 
@@ -312,5 +312,6 @@ def test_the_ordinary_result_is_kept_where_it_is_right():
     # an imaginary part of 1e-310 in the point: only the components that it governs change
     m = ec.Model(order=2)
     x, y = m.input(-2., std=.1, bias=0., name="x"), m.input(3e-310, std=.1, bias=0., name="y")
-    z, w = ec.exp(ec.complex_quantity(x, y)), ec.exp(x)
-    assert z.real.sharp["x"] == w.sharp["x"] and math.isclose(z.imag.sharp["y"], w.sharp["x"], rel_tol=1e-15)
+    q = ec.complex_quantity(x, y)
+    z, d = ec.exp(q), _complex._derivs("exp", q.value)[1]                # the derivative that the ordinary calculus uses
+    assert z.real.sharp["x"] == d.real * x.sharp["x"] and z.imag.sharp["y"] == d.real * y.sharp["y"]
