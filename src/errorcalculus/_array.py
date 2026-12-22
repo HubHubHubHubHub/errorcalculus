@@ -1492,7 +1492,38 @@ def _equal(ufunc, a, b):
         from ._complex_array import _equal_array
 
         eq = _equal_array(a, b)
+    except ValueError:
+        # the conversion of a sequence by NumPy: a ragged one is refused by name; any other error is not ours
+        if _is_ragged(a) or _is_ragged(b):
+            raise InputError("an operand of == or != is a ragged sequence (its elements have different shapes)") from None
+        raise
     return eq if ufunc is np.equal else ~eq
+
+
+def _is_ragged(o) -> bool:
+    """Whether a list or a tuple has no shape: at some level, two of its elements have different shapes. Called only
+    after NumPy refused to convert it; an element whose shape cannot be read decides nothing (internal)."""
+    def shape(e):
+        if not isinstance(e, (list, tuple)):
+            return np.shape(e)
+        subs = {shape(x) for x in e}
+        if len(subs) > 1:
+            raise _Ragged
+        return (len(e),) + (subs.pop() if subs else ())
+
+    if not isinstance(o, (list, tuple)):
+        return False
+    try:
+        shape(o)
+    except _Ragged:
+        return True
+    except Exception:  # noqa: BLE001 — an element that fails to be read
+        return False
+    return False
+
+
+class _Ragged(Exception):
+    """Internal signal: a sequence without a shape."""
 
 
 class _Unequal(Exception):
