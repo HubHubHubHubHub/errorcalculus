@@ -91,7 +91,7 @@ gas = thermo.van_der_waals(1000.0, a=1.0, b=0.1)             # k = 1 and C_V = 3
 table = thermo.fluctuation_table(gas, T=2.0, V=2000.0)
 print(round(table.covariance("P", "V"), 12))                 # -2.0 = −kT
 print(round(table.covariance("S", "S"), 9))                  # 3322.323462415 = k C_P
-print(table.assumed_zero_bias)                               # ('T', 'V')
+print(*table.assumed_zero_bias)                              # T V
 ```
 
 The theory gives no bias. T and V are uncorrelated, and so are P and S: "no bias" can be assumed of either pair, and the
