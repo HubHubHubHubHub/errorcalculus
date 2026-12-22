@@ -459,7 +459,10 @@ class _Dual:
         if np.ndim(o) != 0:
             raise TypeError("an exponent must be a number")
         p = float(_no_complex(o, "an exponent of the function"))
-        f, f1, _ = _rules.pow_number(self.v, p)
+        f, f1, f2 = _rules.pow_number(self.v, p)
+        if p != 0.0 and not np.all(f1) and np.any(self.v[f1 == 0.0]):
+            # x^(p − 1) may underflow at x ≠ 0 where p·x^(p − 1) does not
+            f1 = _rules.pow_number_scaled(self.v, p, original=(f, f1, np.ones_like(f2)))[1]     # (f″ is not used)
         even, odd = p == math.floor(p) and p % 2 == 0, p == math.floor(p) and p % 2 == 1
         nn = np.full(self.v.shape, even) | self.nn
         np_ = self.np_ & odd

@@ -132,3 +132,56 @@ def test_the_far_power_itself_is_still_refused():
 def test_the_bound_of_a_traced_value_does_not_read_the_sign_of_a_derivative(q):
     a, b = (_rounding.trace(f, _rounding.inputs((-1.0,), (1e-19,)), 1)[0] for f in (lambda z: z ** q, lambda z: (-z) ** q))
     assert (a.v, a.e) == (b.v, b.e)
+
+
+# --- derivatives lost through a zero intermediate power, in the dual numbers of FormEvaluation --------------------------
+def _form(points):
+    n = len(points)
+    return S.FormEvaluation(S.Measure.atoms(points, [1.0 / n] * n), lambda u, v, x: u.grad(x) * v.grad(x), core="C1",
+                            quadrature=2)
+
+
+@pytest.mark.parametrize("x, p, scale", [(2.0, -1074.0, 1000), (0.5, 1078.0, 1000), (-2.0, -1074.0, 1000),
+                                         (-2.0, -1075.0, 1000), (-0.5, 1077.0, 900), (4.0, -540.0, 1000)])
+def test_form_energy_of_a_power_whose_intermediate_power_underflows(x, p, scale):
+    """2^scale x^p against x: half of 2^scale p x^(p - 1), with p x^(p - 1) rounded among the subnormals."""
+    exact = Fraction(int(p)) * Fraction(x) ** (int(p) - 1)
+    assert np.power(x, p - 1.0) == 0.0 and float(exact) != 0.0
+    got = _form([x]).energy(lambda t: t ** p * 2.0 ** scale, lambda t: t).value
+    assert got == float(Fraction(float(exact)) * 2 ** scale / 2)
+
+
+def test_form_energy_of_the_example_is_exact():
+    assert _form([2.0]).energy(lambda t: t ** -1074.0 * 2.0 ** 1000, lambda t: t).value == -537 * 2.0 ** -75
+
+
+def test_dual_powers_keep_their_other_derivatives():
+    """The derivatives that pow_number does not lose keep their bits, beside one that it loses and at 0."""
+    from errorcalculus._diagnostics import _Dual
+    from errorcalculus._rules import pow_number
+
+    def dual(v):
+        return _Dual(v, np.ones((1, v.size)), np.ones(v.size, dtype=bool))
+
+    r = np.random.default_rng(43)
+    v = np.concatenate([r.uniform(-3.0, 3.0, 200), [2.0, 0.0, -0.0, 1e-300, -1e300, math.inf, math.nan]])
+    for p in [0.0, 1.0, 2.0, 3.0, 2.5, 0.5, -1.0, -2.0, -1.5, 1e-3, 40.0, -1074.0]:
+        with np.errstate(all="ignore"):
+            f, f1, _ = pow_number(v, p)
+            d = dual(v) ** p
+            old = f1 * np.ones(v.size)
+        keep = np.isnan(old) | (old != 0.0) | (v == 0.0)
+        assert np.asarray(f).tobytes() == d.v.tobytes()
+        assert old[keep].tobytes() == d.g[0][keep].tobytes()
+    assert (dual(np.array([2.0, 3.0])) ** -1074.0).g[0].tolist() == [-537 * 2.0 ** -1074, 0.0]
+
+
+def test_dual_power_without_a_zero_derivative_takes_the_usual_path(monkeypatch):
+    from errorcalculus import _rules
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("the scaled powers are not needed here")
+
+    monkeypatch.setattr(_rules, "pow_number_scaled", unexpected)
+    assert _form([1.0, 2.0]).energy(lambda t: t ** 3.0, lambda t: t).value == 0.5 * (3.0 + 12.0) / 2.0
+    assert _form([0.0, 2.0]).energy(lambda t: t ** 3.0 + t ** 0.0, lambda t: t).value == 3.0        # x = 0, p = 0: exact zeros
