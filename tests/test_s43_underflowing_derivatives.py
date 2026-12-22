@@ -308,3 +308,15 @@ def test_no_new_warning_and_no_new_answer_where_a_derivative_is_infinite(engine)
         warnings.simplefilter("ignore")
         with pytest.raises(ec.NonFiniteError):                    # f·log b overflows, as in 0.4.1
             _leaves(lambda t: 1e306 ** t, engine, m.input(1., std=1e-3, bias=0.))
+
+
+@ENGINES
+def test_breakdown_term_at_the_largest_float_is_not_refused(engine):
+    # the term of a is the largest float in the ordinary arithmetic; its exact value rounds just beyond
+    h = float.fromhex
+    m = ec.Model(order=2, bias_breakdown=True)
+    a, b = m.input(0., std=1., bias=0., name="a"), m.input(0., std=1., bias=0., name="b")
+    x = 2. ** -1074 + h("-0x1.b4a456321ab75p+514") * a + h("0x1.86d47dcd51c56p+516") * b
+    y = h("0x1.bf54b96ea767ap+0") + h("0x1.ca48195026a02p+510") * a + 2. ** 509 * b
+    for q in _leaves(lambda s, t: s / t, engine, x, y):
+        assert math.isclose(ec.contributions(q, kind="bias")["a"], 1.7976931348623157e308, rel_tol=1e-13)
