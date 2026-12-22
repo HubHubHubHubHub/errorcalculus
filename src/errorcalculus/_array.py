@@ -681,13 +681,18 @@ def _check_bias_at(name: str, where, *xs: QuantityArray) -> None:
 # ======================================================================================================================
 # Dense engine
 # ======================================================================================================================
+def _fit(a, shape):
+    """``np.broadcast_to``, without its cost where the shape is already the one asked for."""
+    return a if a.shape == shape else np.broadcast_to(a, shape)
+
+
 def _small_lanes(name: str, at: tuple, *d):
     """The rule of ``_engine`` for a function whose derivatives ``d`` = (f, fx, ...) are partly below 2^-1000:
     (name, nominal values, positions), or None in the ordinary case, told by one pass over a second derivative."""
-    if not np.size(d[0]):
+    if not at[0].size:
         return None
     if len(at) == 1:
-        if name not in _rules.UNDERFLOWS or np.abs(d[2]).min() >= _rules.UNARY_BOUND:
+        if np.abs(d[2]).min() >= _rules.UNARY_BOUND or name not in _rules.UNDERFLOWS:
             return None
         small = (np.abs(d[2]) < _rules.UNARY_BOUND) & (at[0] != 0.0)
     else:
@@ -795,28 +800,28 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
         fy = np.asarray(fy, dtype=float)
         sup = _union(x._sup, y._sup)
         k = len(sup)
-        Sx = np.broadcast_to(_expand(x._S, x._sup, sup), shape + (k,))
-        Sy = np.broadcast_to(_expand(y._S, y._sup, sup), shape + (k,))
+        Sx = _fit(_expand(x._S, x._sup, sup), shape + (k,))
+        Sy = _fit(_expand(y._S, y._sup, sup), shape + (k,))
         S = _m0(fx[..., None], Sx) + _m0(fy[..., None], Sy)
     else:
         sup = x._sup
         k = len(sup)
-        Sx = np.broadcast_to(x._S, shape + (k,))
+        Sx = _fit(x._S, shape + (k,))
         Sy = None
         S = _m0(fx[..., None], Sx)
-    D = np.broadcast_to(_dep_mask(x), shape)
+    D = _fit(_dep_mask(x), shape)
     if y is not None:
-        D = D | np.broadcast_to(_dep_mask(y), shape)
+        D = D | _fit(_dep_mask(y), shape)
     if m._order == 1:
         Zs = np.zeros(shape + (0,), dtype=bool)
         if rule is not None:
             S = _wide_lanes(m, rule, sup, [(t, None, None, None) for t in ((Sx, Sy) if two else (Sx,))],
                             (S, None, None, None))[0]
         return QuantityArray._make(m, f, S, sup, None, Zs, _EMPTY_IDX, None, _EMPTY_IDX, None, exact=exact, D=D)
-    Ax = np.broadcast_to(x._A, shape)
+    Ax = _fit(x._A, shape)
     A = _m0(fx, Ax)
     if two:
-        A = A + _m0(fy, np.broadcast_to(y._A, shape))
+        A = A + _m0(fy, _fit(y._A, shape))
     if not linear:
         fxx = np.asarray(fxx, dtype=float)
         nzx = np.any(Sx != 0.0, axis=-1)
@@ -843,32 +848,32 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
             # Preserve the curvature sign only when the linear zero is exact.
             exact_zero = (A == 0.0) & ((fx == 0.0) | (Ax == 0.0))
             if two:
-                exact_zero &= (fy == 0.0) | (np.broadcast_to(y._A, shape) == 0.0)
+                exact_zero &= (fy == 0.0) | (_fit(y._A, shape) == 0.0)
             A = np.where(lost & exact_zero, half, A + half)
         else:
             A = A + half
     # structural dependency on groups with an assumed zero bias
     if two:
         zg = _union(x._zg, y._zg)
-        Z = (np.broadcast_to(_expand(x._Z, x._zg, zg, bool), shape + (len(zg),))
-             | np.broadcast_to(_expand(y._Z, y._zg, zg, bool), shape + (len(zg),)))
+        Z = (_fit(_expand(x._Z, x._zg, zg, bool), shape + (len(zg),))
+             | _fit(_expand(y._Z, y._zg, zg, bool), shape + (len(zg),)))
     else:
         zg = x._zg
-        Z = np.broadcast_to(x._Z, shape + (len(zg),))
+        Z = _fit(x._Z, shape + (len(zg),))
     B = K = None
     bg = _EMPTY_IDX
     if m._bb:
-        Kx = np.broadcast_to(_expand(x._K, x._sup, sup), shape + (k,))
+        Kx = _fit(_expand(x._K, x._sup, sup), shape + (k,))
         if two:
             bg = _union(x._bg, y._bg)
-            Bx = np.broadcast_to(_expand(x._B, x._bg, bg), shape + (len(bg),))
-            By = np.broadcast_to(_expand(y._B, y._bg, bg), shape + (len(bg),))
+            Bx = _fit(_expand(x._B, x._bg, bg), shape + (len(bg),))
+            By = _fit(_expand(y._B, y._bg, bg), shape + (len(bg),))
             B = _m0(fx[..., None], Bx) + _m0(fy[..., None], By)
-            Ky = np.broadcast_to(_expand(y._K, y._sup, sup), shape + (k,))
+            Ky = _fit(_expand(y._K, y._sup, sup), shape + (k,))
             K = _m0(fx[..., None], Kx) + _m0(fy[..., None], Ky)
         else:
             bg = x._bg
-            B = _m0(fx[..., None], np.broadcast_to(x._B, shape + (len(bg),)))
+            B = _m0(fx[..., None], _fit(x._B, shape + (len(bg),)))
             K = _m0(fx[..., None], Kx)
         if not linear:
             recovering = y is not None and np.any(~np.isfinite(curv))
@@ -889,9 +894,9 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
         if not m._bb:
             Bx = Kx = By = Ky = None
         elif not two:
-            Bx = np.broadcast_to(x._B, shape + (len(bg),))
+            Bx = _fit(x._B, shape + (len(bg),))
         S, A, B, K = _wide_lanes(m, rule, sup, [(Sx, Ax, Bx, Kx)]
-                                 + ([(Sy, np.broadcast_to(y._A, shape), By, Ky)] if two else []), (S, A, B, K))
+                                 + ([(Sy, _fit(y._A, shape), By, Ky)] if two else []), (S, A, B, K))
     return QuantityArray._make(m, f, S, sup, A, np.ascontiguousarray(Z), zg, B, bg, K, exact=exact, D=D)
 
 
@@ -1166,9 +1171,7 @@ def _unary_array(name: str, x: QuantityArray) -> QuantityArray:
         return _cert_unary(name, x)
     with np.errstate(all="ignore"):
         f, f1, f2 = derivs(v)
-    f = np.broadcast_to(np.asarray(f, dtype=float), v.shape)
-    f1 = np.broadcast_to(np.asarray(f1, dtype=float), v.shape)
-    f2 = np.broadcast_to(np.asarray(f2, dtype=float), v.shape)
+    f, f1, f2 = (_fit(np.asarray(t, dtype=float), v.shape) for t in (f, f1, f2))
     if nondiff is not None:
         nd = np.asarray(nondiff(v))
         if np.any(nd):

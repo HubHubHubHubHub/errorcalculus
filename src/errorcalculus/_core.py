@@ -1277,14 +1277,14 @@ def _unary(x: Quantity, f, f1, f2, *, recover_binary=False) -> Quantity:
         raise
 
 
-def _wide_rule(name: str, operands: tuple, at: tuple, f, ordinary) -> Quantity:
-    """The result of a rule of which a derivative is below 2^-1000: that of the ordinary engine (``ordinary()``), whose
-    outputs are replaced where they are wrong (``_array.wide_scalar``). ``operands``: quantities or numbers, of
+def _wide_rule(name: str, operands: tuple, at: tuple, f, ordinary, *args) -> Quantity:
+    """The result of a rule of which a derivative is below 2^-1000: that of the ordinary engine, ``ordinary(*args)``,
+    whose outputs are replaced where they are wrong (``_array.wide_scalar``). ``operands``: quantities or numbers, of
     nominal values ``at``; ``f``: the value."""
     from ._array import wide_scalar
 
     try:
-        q, error = ordinary(), None
+        q, error = ordinary(*args), None
     except NonFiniteError as exc:
         q, error = None, exc
     return wide_scalar(name, operands, at, f, q, error)
@@ -1551,7 +1551,7 @@ def _apply_unary(name: str, x: Quantity) -> Quantity:
         f, f1, f2 = derivs(np.float64(v))
     f2 = float(f2)
     if -_SMALL < f2 < _SMALL and v and name != "abs":
-        return _wide_rule(name, (x,), (v,), f, lambda: _unary(x, f, f1, f2))
+        return _wide_rule(name, (x,), (v,), f, _unary, x, f, f1, f2)
     return _unary(x, f, f1, f2)
 
 
@@ -1590,7 +1590,7 @@ def _apply_binary(name: str, x, y) -> Quantity:
         f, fx, fy, fxx, fxy, fyy = _rules.BINARY[name](np.float64(xv), np.float64(yv))
     if ((abs(fxy) < _rules.HYPOT_BOUND if name == "hypot" else abs(fxx) < _rules.ATAN2_BOUND)
             and _rules.small_binary(name, xv, yv, f, fx, fy, fxx, fxy, fyy)):
-        return _wide_rule(name, (x, y), (xv, yv), f, lambda: _binary_or_unary(x, y, f, fx, fy, fxx, fxy, fyy))
+        return _wide_rule(name, (x, y), (xv, yv), f, _binary_or_unary, x, y, f, fx, fy, fxx, fxy, fyy)
     return _binary_or_unary(x, y, f, fx, fy, fxx, fxy, fyy)
 
 
@@ -1951,7 +1951,7 @@ class Quantity:
             with np.errstate(all="ignore"):
                 d = _rules.div(self._v, o._v)
             if -_DIV_BOUND < d[5] < _DIV_BOUND and _rules.small_binary("div", self._v, o._v, *d):
-                return _wide_rule("div", (self, o), (self._v, o._v), d[0], lambda: _binary(self, o, *d))
+                return _wide_rule("div", (self, o), (self._v, o._v), d[0], _binary, self, o, *d)
             return _binary(self, o, *d)
         if _is_number(o):
             c = _num(self._m, o)
@@ -1976,7 +1976,7 @@ class Quantity:
             with np.errstate(all="ignore"):
                 f, _, fy, _, _, fyy = _rules.div(c, self._v)
             if -_DIV_BOUND < fyy < _DIV_BOUND and c and (abs(f) < _SMALL or abs(fy) < _SMALL or abs(fyy) < _SMALL):
-                return _wide_rule("div", (c, self), (c, self._v), f, lambda: _unary(self, f, fy, fyy))
+                return _wide_rule("div", (c, self), (c, self._v), f, _unary, self, f, fy, fyy)
             return _unary(self, f, fy, fyy)
         if _is_arraylike(o):
             return self._delegate(np.true_divide, o, self)
@@ -1999,7 +1999,7 @@ class Quantity:
             f = float(d[0])
             if not _rules.pow_ordinary(self._v, o._v, f) and _isfinite(f) and _rules.small_binary(
                     "pow", self._v, o._v, *d):
-                return _wide_rule("pow", (self, o), (self._v, o._v), d[0], lambda: _binary(self, o, *d))
+                return _wide_rule("pow", (self, o), (self._v, o._v), d[0], _binary, self, o, *d)
             return _binary(self, o, *d)
         if _is_number(o):
             # the exponent itself, before its conversion to a float (the certified mode reads it exactly)
@@ -2025,7 +2025,7 @@ class Quantity:
                 f = np.power(b, self._v)
                 f2 = f * lb * lb
             if abs(f2) < _SMALL and lb:
-                return _wide_rule("pow", (b, self), (b, self._v), f, lambda: _unary(self, f, f * lb, f2))
+                return _wide_rule("pow", (b, self), (b, self._v), f, _unary, self, f, f * lb, f2)
             return _unary(self, f, f * lb, f2)
         if _is_arraylike(o):
             return self._delegate(np.power, o, self)
