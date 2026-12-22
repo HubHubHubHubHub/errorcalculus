@@ -1708,8 +1708,8 @@ def _pow_number(x: Quantity, p: float, not_integer=None) -> Quantity:
         original = _rules.pow_number(x._v, p)
         f, f1, f2 = original
         # the test of _rules.small_power, on floats
-        if ((abs(float(f1)) <= max(abs(p), 1.0) * _SMALL or abs(float(f2)) <= max(abs(p * (p - 1.0)), 1.0) * _SMALL)
-                and x._v and p != 2.0 and (x._s or x._a or x._beta or x._kappa)):
+        if (p != 2.0 and (abs(float(f1)) <= max(abs(p), 1.0) * _SMALL or abs(float(f2)) <= max(abs(p * (p - 1.0)), 1.0) * _SMALL)
+                and x._v and (x._s or x._a or x._beta or x._kappa)):
             ordinary = []
 
             def historical(*args):
@@ -2045,8 +2045,8 @@ class Quantity:
             lb = math.log(b)
             with np.errstate(all="ignore"):
                 f = np.power(b, self._v)
-                f2 = f * lb * lb
-            if abs(f2) < _SMALL and lb:
+                f2 = float(f * lb * lb)
+            if -_SMALL < f2 < _SMALL and lb:
                 return _wide_rule("pow", (b, self), (b, self._v), f, _unary, self, f, f * lb, f2)
             return _unary(self, f, f * lb, f2)
         if _is_arraylike(o):
