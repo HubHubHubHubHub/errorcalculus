@@ -23,8 +23,11 @@ _AXIS = {**dict.fromkeys(("log", "cos", "cosh"), (0, 3)), **dict.fromkeys(("sin"
 
 def small(name: str, z: complex, f1: complex, f2, *others) -> bool:
     """Whether a component of φ′, φ″ (``f2`` None at order 1), or of an intermediate result ``others``, may be
-    inaccurate because it lies below 2^-1000; the components that vanish by symmetry are left out. ``name``: that of
-    the function, or "power" (a complex exponent) and "real power"."""
+    inaccurate because it lies below 2^-1000, or a non-zero part of z does (an intermediate such as Im √z is then
+    subnormal); the components that vanish by symmetry are left out. ``name``: that of the function, or "power" (a
+    complex exponent) and "real power"."""
+    if 0.0 < abs(z.imag) < SMALL or 0.0 < abs(z.real) < SMALL:
+        return True
     for w in (f1, *others) if f2 is None else (f1, f2, *others):
         if abs(w.real) < SMALL or abs(w.imag) < SMALL:
             break
@@ -149,22 +152,26 @@ def derivatives(name: str, z: complex):
 
 
 def power_derivatives(z: complex, c: complex, f: complex, log_modulus: float):
-    """φ′ = cφ/z and φ″ = (c − 1)φ′/z of φ = z^c, φ from the float ``f`` unless a component of it is below 2^-1000:
-    then exp(c log z) with an unbounded exponent."""
+    """(φ′, φ″) = (cφ/z, (c − 1)φ′/z) and the float φ, for φ = z^c. φ is the float ``f`` unless a component of it, or the
+    argument of z, is below 2^-1000: then exp(c log z) with an unbounded exponent, which also gives Im φ near the
+    positive axis for a real c."""
     u, v = z.real, z.imag
     F = xf(f.real), xf(f.imag)
-    if min(abs(f.real), abs(f.imag)) < SMALL:
-        t = math.atan2(v, u)
-        t = xf(t) if abs(t) >= SMALL else _div(xf(v), xf(u))
+    t = math.atan2(v, u)
+    near = abs(t) < SMALL
+    if near or min(abs(f.real), abs(f.imag)) < SMALL:
+        t = _div(xf(v), xf(u)) if near else xf(t)
         q = xsum([xmul(xf(c.real), t), xmul(xf(c.imag), xf(log_modulus))])           # the argument of z^c
         y = xval(q)
         e = _exp(c.real * log_modulus - c.imag * xval(t))
         F = xmul(e, xf(math.cos(y))), xmul(e, xf(math.sin(y)) if abs(y) >= SMALL else q)
+        if near and v and not c.imag:
+            f = complex(f.real, xval(F[1]))
     U, V = xf(u), xf(v)
     r = _div(xf(1.0), xsum([xmul(U, U), xmul(V, V)]))
     w = _scale((U, _neg(V)), r)                            # 1/z
     f1 = _cmul(_cmul((xf(c.real), xf(c.imag)), F), w)
-    return f1, _cmul(_cmul((xf(c.real - 1.0), xf(c.imag)), f1), w)
+    return (f1, _cmul(_cmul((xf(c.real - 1.0), xf(c.imag)), f1), w)), f
 
 
 # --- contraction -------------------------------------------------------------------------------------------------------

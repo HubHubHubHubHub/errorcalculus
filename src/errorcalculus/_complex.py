@@ -972,9 +972,9 @@ def _constant_power(m: Model, pa, c: complex) -> ComplexQuantity:
     u, v = U._v, V._v
     if _is_zero_const(V) and u > 0.0 and c.imag == 0.0:
         return _on_axis(m, U ** c.real, math.copysign(1.0, c.real) * v, V)
-    r = _log_modulus(u, v)
+    r, t = _log_modulus(u, v), math.atan2(v, u)
     try:
-        f = _exp_value(c * complex(r, math.atan2(v, u)))
+        f = _exp_value(c * complex(r, t))
         q = _cdiv(f.real, f.imag, u, v)                    # φ/F
         f1 = c * q
         f2 = c * (c - 1.0) * _cdiv(q.real, q.imag, u, v)
@@ -983,8 +983,9 @@ def _constant_power(m: Model, pa, c: complex) -> ComplexQuantity:
     if not all(_isfinite(w.real) and _isfinite(w.imag) for w in ((f, f1) if m._order == 1 else (f, f1, f2))):
         raise NonFiniteError(f"F ** {c!r} at F = {complex(u, v)!r}: the value or a derivative is not finite (overflow)")
     z, wide = complex(u, v), None
-    if _wide_complex.small("power" if c.imag else "real power", z, f1, None if m._order == 1 else f2, f, q):
-        wide = _wide_complex.power_derivatives(z, c, f, r)
+    if (abs(t) < _wide_complex.SMALL and v
+            or _wide_complex.small("power" if c.imag else "real power", z, f1, None if m._order == 1 else f2, f, q)):
+        wide, f = _wide_complex.power_derivatives(z, c, f, r)
     return _pair(*_holomorphic(U, V, f, f1, f2, wide))
 
 

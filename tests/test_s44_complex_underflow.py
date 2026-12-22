@@ -61,10 +61,10 @@ def _functions(mp):
 
 
 POINTS = {"exp": [(-800., 1.), (-720., -4.), (-2., 3e-310), (-1400., 2.)],
-          "log": [(1e155, -3e160), (1e300, 1e-20)],
-          "sqrt": [(3e210, 4e210), (-1e250, 1e240), (1e300, -1e-300), (-1e300, 1e-300), (0., 1e220)],
-          "tanh": [(400., 1.), (-500., -2.), (0.5, 1e-315), (1e-310, 0.7), (1100., .3)],
-          "tan": [(1., 400.), (-2., -500.), (1e-315, 0.5), (0.7, 1e-310)],
+          "log": [(-1.33e-322, -1.54e-11), (1e155, -3e160), (1e300, 1e-20)],
+          "sqrt": [(1.13e-16, 5e-324), (3e210, 4e210), (-1e250, 1e240), (1e300, -1e-300), (-1e300, 1e-300), (0., 1e220)],
+          "tanh": [(-1.2e-322, -1.5707963509593417), (400., 1.), (-500., -2.), (0.5, 1e-315), (1e-310, 0.7), (1100., .3)],
+          "tan": [(-1.5707964866815742, 5.4e-322), (1., 400.), (-2., -500.), (1e-315, 0.5), (0.7, 1e-310)],
           "sin": [(1e-200, 2e-200), (2., 1e-320), (0., 1e-310)], "cos": [(1e-200, 2e-200), (1e-320, 2.), (1e-310, 1e-310)],
           "sinh": [(1e-200, 2e-200), (1e-320, 2.)], "cosh": [(1e-200, 2e-200), (2., 1e-320)]}
 
@@ -113,6 +113,34 @@ def test_power_whose_value_or_derivatives_underflow(engine, u, v, c):
         f = mp.exp(e * mp.log(z))
         _check(mp, engine, 2, u, v, e * f / z, e * (e - 1) * f / z ** 2, lambda q: q ** c, 2.0 ** -40,
                1e-100 if abs(u) < 1. else 1.)
+
+
+@ENGINES
+@pytest.mark.parametrize("u,v,c,s", [(1e60, 3e-263, 2.5, 1e50), (5., 3e-323, 100.5, 1e-3), (1e10, 1e-305, 4.5, 1e5),
+                                     (1e200, 1e-150, 1.5, 1e180)])
+def test_power_at_a_point_whose_argument_underflows(engine, u, v, c, s):
+    # Im φ = |z|^c sin(cθ), θ = v/u subnormal or zero in floating point
+    U, V, C_ = F(u), F(v), F(c)
+    p = F(math.sqrt(u)) if c != int(c) else F(1)                          # u^c to 2^-50, enough for 2^-44
+    p *= U ** int(c - 0.5)
+    m = ec.Model(order=2)
+    z = ec.complex_quantity(m.input(u, std=s, bias=0., name="x"), m.input(v, std=0., bias=0., name="y"))
+    for q in _leaves(lambda w: w ** c, engine, z):
+        _close(q.imag.value, [p * C_ * V / U])
+        _close(q.imag.sharp["x"], [p * C_ * (C_ - 1) * V / U ** 2 * F(s)])
+        _close(q.imag.bias, [p * C_ * (C_ - 1) * (C_ - 2) * V / U ** 3 * F(s) ** 2 / 2])
+
+
+def test_an_element_does_not_depend_on_its_neighbours():
+    m = ec.Model(order=2)
+    pts = [.7 + .3j, 3e200 + 4e200j, -2. + 1j, 1.2 + 5e-324j]
+    A = m.complex_input_array(pts, std=[.1, 1e150, .2, .3], pseudo_variance=[0.] * 4, bias=0.)
+    B = ec.log(A)
+    for i in range(4):
+        q = ec.log(A[i])
+        assert B[i] == q                                                  # value, sharps and bias, bit for bit
+    alone = ec.log(A[::2])                                                # the vectorised path, without them
+    assert np.array_equal(alone.values, B.values[::2]) and np.allclose(alone.bias, B.bias[::2], rtol=1e-13, atol=1e-18)
 
 
 def test_circular_errors_keep_an_exact_zero():
