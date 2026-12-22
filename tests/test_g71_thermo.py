@@ -390,11 +390,42 @@ def test_small_units(pair):
         thermo.fluctuation_table(thermo.ideal_gas(1.0), T=1.0, V=1e160)
 
 
+def test_heat_capacity_at_constant_pressure_at_extreme_scales():
+    t = thermo.fluctuation_table(thermo.ideal_gas(1.0, k=1e-60), T=1e100, V=1e152)      # (∂P/∂T)² underflows
+    assert t.C_P == pytest.approx(2.5e-60, rel=1e-13)
+    assert t.covariance("S", "S") == pytest.approx(1e-60 * t.C_P, rel=1e-12)
+    for args in (dict(N=1e200, k=1e200), dict(N=1e-200, k=1e-200)):
+        with pytest.raises(ec.InputError, match="range of the floats"):
+            thermo.ideal_gas(**args)
+
+
+@pytest.mark.parametrize("V", [0.7, 1.0, 1.3, 2.0, 3.1, 5.3])
+def test_a_maximum_of_density(V):
+    """(∂P/∂T)_V = 0 at T₀ (water at 4 °C): the Maxwell relation compares rounding residues with 0 there."""
+    a, T0, C = 0.1, 4.1, 1000.0
+    d = 2 * a * T0 ** 3 + 5
+    eq = thermo.EquationsOfState(
+        lambda T, V: (a * T ** 3 - 3 * a * T0 ** 2 * T + d) / V,
+        lambda T, V: 3 * a * (T - T0) * (T + T0) * ec.log(V) + C * ec.log(T),
+        lambda T, V: (2 * a * T ** 3 - d) * ec.log(V) + C * T)
+    t = thermo.fluctuation_table(eq, T=T0, V=V)
+    assert abs(t.correlation("P", "T")) < 1e-12 and t.C_P == pytest.approx(t.C_V, rel=1e-12)
+    wrong = thermo.EquationsOfState(eq.pressure, lambda T, V: eq.entropy(T, V) + 1e-3 * V, eq.energy)
+    with pytest.raises(thermo.InconsistentEquationsError, match=r"∂S/∂V"):
+        thermo.fluctuation_table(wrong, T=T0, V=V)
+
+
 def test_equations_on_numbers_and_arrays():
     eq = thermo.van_der_waals(N, a=1.0, b=0.1)
     assert eq.pressure(2.0, 2000.0) == pytest.approx(2000 / 1900 - 0.25, rel=1e-14)
     assert np.allclose(eq.pressure(2.0, np.array([500.0, 2000.0])), [5 - 4, 2000 / 1900 - 0.25], rtol=1e-14)
     assert eq.entropy(1.0, 101.0) == 0 and eq.energy(2.0, 1000.0) == 2000.0
+    exact = 2000 / 49900 - 1e6 / 50000 ** 2
+    assert eq.pressure(2.0, np.array([50000], dtype=np.int32))[0] == pytest.approx(exact, rel=1e-13)       # V² in floats
+    assert eq.pressure(2.0, np.int32(50000)) == pytest.approx(exact, rel=1e-13)
+    assert thermo.ideal_gas(N).energy(2.0, np.array([1.0, 2.0])).tolist() == [3000.0, 3000.0]
+    with pytest.raises(ec.DomainError, match="excluded volume"):
+        eq.energy(2.0, 50.0)
     with pytest.raises(ec.DomainError, match="excluded volume"):
         eq.pressure(2.0, np.array([100.0, 2000.0]))
 
@@ -420,6 +451,7 @@ def test_arrays_as_names_and_a_quantity_of_another_model():
     for call in (lambda: t.covariance(np.array(["T", "V"]), "P"), lambda: t.std(np.array("T")),
                  lambda: t.correlation("T", 3),
                  lambda: thermo.fluctuation_table(eq, T=2.0, V=500.0, bias=np.array(3.0)),
+                 lambda: thermo.fluctuation_table(eq, T=2.0, V=500.0, bias=(0.1, [0.1, 0.2])),
                  lambda: thermo.fluctuation_table(eq, T=2.0, V=500.0, independent=np.array(["P", "S"])),
                  lambda: thermo.fluctuation_table(eq, T=2.0, V=500.0, independent=(np.array(["P", "S"]), "S"))):
         with pytest.raises(ec.InputError):
