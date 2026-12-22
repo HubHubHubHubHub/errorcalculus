@@ -254,6 +254,16 @@ def test_power_with_a_large_imaginary_exponent():
         assert abs(mp.mpc(b) - exact) < 0.01 * abs(exact)                 # |c log z| = 9e12 ulps: 0.2%
 
 
+def test_power_on_the_negative_axis_with_a_tiny_exponent():
+    # z^c = |z|^c (cos πc + i sin πc): Im φ′, Im φ″ are πc times the real parts, and not 0 by symmetry
+    m = ec.Model(order=2)
+    q = ec.complex_quantity(m.input(-1e70, std=1e150, bias=0., name="x"), 0.) ** 1e-100
+    _close(q.real.bias, [-F(1e-100) * F(1e150) ** 2 / F(1e70) ** 2 / 2])
+    _close(q.imag.bias, [-F(math.pi) * F(1e-100) ** 2 * F(1e150) ** 2 / F(1e70) ** 2 / 2])
+    q = ec.complex_quantity(m.input(-1e87, std=6.5e112, bias=0., name="y"), 0.) ** -5e-127
+    _close(q.imag.sharp["y"], [F(math.pi) * F(5e-127) ** 2 * F(6.5e112) / F(-1e87)])
+
+
 def test_circular_errors_keep_an_exact_zero():
     m = ec.Model(order=2)
     q = ec.log(m.complex_input(3e200 + 4e200j, std=1e150, pseudo_variance=0., bias=0.))
