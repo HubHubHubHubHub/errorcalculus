@@ -251,7 +251,7 @@ BINARY = {"atan2": atan2, "hypot": hypot}
 # function of one argument and for x/y, the first one for atan2). For x ** y, the bounds are on f, x and y
 # (``pow_ordinary``); for hypot, on two numbers (``hypot_ordinary``).
 _SMALL = 2.0 ** -1000
-UNARY_BOUND, DIV_BOUND, ATAN2_BOUND = _SMALL, 2.0 ** -500, 2.0 ** -900
+UNARY_BOUND, DIV_BOUND, ATAN2_BOUND = _SMALL, 2.0 ** -474, 2.0 ** -900    # x/y: |y| > 2^500, |fyy| < 2^-475
 HYPOT_BOUNDS = 2.0 ** -480, 2.0 ** -500
 POW_BOUNDS = 2.0 ** -400, 2.0 ** -200, 2.0 ** 200, 2.0 ** -100
 
@@ -268,24 +268,30 @@ def pow_ordinary(x, y, f):
     return (f > POW_BOUNDS[0]) & (x > POW_BOUNDS[1]) & (x < POW_BOUNDS[2]) & (abs(y) > POW_BOUNDS[3])
 
 
-def small_binary(name, x, y, f, fx, fy, fxx, fxy, fyy):
+def small_binary(name, x, y, f, fx, fy, fxx, fxy, fyy, ux=True, uy=True):
     """Where a derivative of x/y, x ** y, hypot or atan2 may be below 2^-1000 or formed from a number that is, apart
-    from the zeros of the formula itself (array-compatible)."""
+    from the zeros of the formula itself (array-compatible). ``ux``, ``uy``: where x and y carry an error: the
+    derivatives with respect to a constant are not used. The answer depends on the element alone, and implies the one
+    comparison that tells the ordinary case."""
     def small(*ds):
         out = np.abs(ds[0]) < _SMALL
         for d in ds[1:]:
             out = out | (np.abs(d) < _SMALL)
         return out
 
+    x, y = np.asarray(x), np.asarray(y)
+    any_, both = np.logical_or(ux, uy), np.logical_and(ux, uy)
     if name == "div":
-        return small(fx, fxy) | ((np.asarray(x) != 0.0) & small(f, fy, fyy))
+        return (np.abs(fyy) < DIV_BOUND) & ((ux & small(fx)) | (both & small(fxy))
+                                            | (uy & (x != 0.0) & small(f, fy, fyy)))
     if name == "pow":
-        return small(f, fx, fy, fxx, fxy, fyy) & ~pow_ordinary(np.asarray(x), y, f)
-    inside = (np.asarray(x) != 0.0) & (np.asarray(y) != 0.0)
+        return ~pow_ordinary(x, y, f) & ((any_ & small(f)) | (ux & small(fx, fxx)) | (uy & small(fy, fyy))
+                                         | (both & small(fxy)))
+    inside = (x != 0.0) & (y != 0.0) & any_
     if name == "hypot":
         return inside & ~hypot_ordinary(fx, fy, fxy)
     # on the diagonals fxy is an exact zero
-    return ((np.abs(x) != np.abs(y)) & small(fxy)) | (inside & (np.abs(fxx) < ATAN2_BOUND))
+    return (np.abs(fxx) < ATAN2_BOUND) & (inside | (both & (np.abs(x) != np.abs(y)) & small(fxy)))
 
 
 def pow_number(x, p):

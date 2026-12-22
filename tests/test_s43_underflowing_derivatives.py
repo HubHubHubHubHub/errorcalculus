@@ -348,3 +348,31 @@ def test_power_of_an_element_does_not_depend_on_its_neighbours():
     v, d = m.input(2. ** -600, std=1., bias=0.), m.input(2., std=0., bias=0.)
     alone, beside = (ec.array([x]) ** ec.array([y]))[0], (ec.array([x, v]) ** ec.array([y, d]))[0]
     assert alone.bias == beside.bias == (x ** y).bias
+
+
+def test_scalar_element_and_neighbours_are_told_apart_alike():
+    m = ec.Model(order=2, bias_breakdown=True)
+    far = m.input(1., std=1., bias=0.)
+    y, c = m.input(2. ** -200 * (2 - 2. ** -52), std=2. ** -540, bias=0.), 2. ** -200 * (2 - 2. ** -51)
+    assert ec.atan2(y, c).bias == ec.atan2(ec.array([y, far]), np.array([c, 2. ** 600]))[0].bias
+    e = m.input(.9, std=2. ** -540, bias=0.)
+    b = 2. ** 1000
+    results = [(b ** e), (b ** ec.array([e]))[0], (np.array([b, 2.]) ** ec.array([e, far - 1100.]))[0],
+               (m.input(b, std=0., bias=0.) ** e)]
+    assert len({q.bias for q in results}) == 1
+
+
+def test_detection_is_implied_by_its_first_comparison():
+    """The one comparison of the ordinary case never hides an element that the full test would retain."""
+    from errorcalculus import _rules
+    rng = np.random.default_rng(43)
+    x = rng.choice([-1., 1.], 200000) * np.ldexp(rng.uniform(1, 2, 200000), rng.integers(-1074, 1024, 200000))
+    y = rng.choice([-1., 1.], 200000) * np.ldexp(rng.uniform(1, 2, 200000), rng.integers(-1074, 1024, 200000))
+    with np.errstate(all="ignore"):
+        d = _rules.div(x, y)
+        finite = np.isfinite(d[0]) & np.isfinite(d[1]) & np.isfinite(d[2]) & np.isfinite(d[4]) & np.isfinite(d[5])
+        tiny = 2. ** -1022
+        lost = (np.abs(d[1]) < tiny) | (np.abs(d[4]) < tiny) | (np.abs(d[0]) < tiny) | (np.abs(d[2]) < tiny) \
+            | (np.abs(d[5]) < tiny)
+        seen = _rules.small_binary("div", x, y, *d)
+    assert np.all(seen[finite & lost])

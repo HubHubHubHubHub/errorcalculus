@@ -686,7 +686,15 @@ def _fit(a, shape):
     return a if a.shape == shape else np.broadcast_to(a, shape)
 
 
-def _small_lanes(name: str, at: tuple, *d):
+def _carries_mask(x: QuantityArray) -> np.ndarray:
+    """The elements with a sharp, a bias or a term of the breakdown (``_core._carries``)."""
+    m = np.any(x._S != 0.0, axis=-1)
+    if x._A is not None:
+        m = m | (x._A != 0.0)
+    return m if x._B is None else m | np.any(x._B != 0.0, axis=-1) | np.any(x._K != 0.0, axis=-1)
+
+
+def _small_lanes(name: str, at: tuple, operands: tuple, *d):
     """The rule of ``_engine`` for a function whose derivatives ``d`` = (f, fx, ...) are partly below 2^-1000:
     (name, nominal values, positions, where a derivative is infinite), or None in the ordinary case, told by one pass
     over a second derivative."""
@@ -705,7 +713,7 @@ def _small_lanes(name: str, at: tuple, *d):
             return None
         if name == "atan2" and np.abs(d[3]).min() >= _rules.ATAN2_BOUND:
             return None
-        small = _rules.small_binary(name, *at, *d)
+        small = np.broadcast_to(_rules.small_binary(name, *at, *d, *(_carries_mask(o) for o in operands)), at[0].shape)
     return _rule_lanes(name, at, small, d)
 
 
@@ -1205,7 +1213,7 @@ def _unary_array(name: str, x: QuantityArray) -> QuantityArray:
                 f = np.where(nd, _rules.VALUE[name](v), f)
             f1 = np.where(nd, 0.0, f1)
             f2 = np.where(nd, 0.0, f2)
-    return _engine(x, None, f, f1, 0.0, f2, 0.0, 0.0, rule=_small_lanes(name, (v,), f, f1, f2))
+    return _engine(x, None, f, f1, 0.0, f2, 0.0, 0.0, rule=_small_lanes(name, (v,), (x,), f, f1, f2))
 
 
 def _binary_fn_array(name: str, x: QuantityArray, y: QuantityArray) -> QuantityArray:
@@ -1238,7 +1246,7 @@ def _binary_fn_array(name: str, x: QuantityArray, y: QuantityArray) -> QuantityA
         if np.any(origin):
             f = np.where(origin, _rules.VALUE[name](xv, yv), f)
             fx, fy, fxx, fxy, fyy = (np.where(origin, 0.0, d) for d in (fx, fy, fxx, fxy, fyy))
-    return _engine(x, y, f, fx, fy, fxx, fxy, fyy, rule=_small_lanes(name, (xv, yv), f, fx, fy, fxx, fxy, fyy))
+    return _engine(x, y, f, fx, fy, fxx, fxy, fyy, rule=_small_lanes(name, (xv, yv), (x, y), f, fx, fy, fxx, fxy, fyy))
 
 
 def _is_exact_operand(o) -> bool:
@@ -1332,7 +1340,7 @@ def _pow_array(xo, yo, m: Model, marked: bool = False) -> QuantityArray:
         return _cert_apply(pts, [x, y], xv.shape)
     with np.errstate(all="ignore"):
         d = _rules.pow_qq(xv, yv)
-    return _engine(x, y, *d, rule=_small_lanes("pow", (xv, yv), *d))
+    return _engine(x, y, *d, rule=_small_lanes("pow", (xv, yv), (x, y), *d))
 
 
 # ======================================================================================================================
@@ -1480,7 +1488,7 @@ def apply_ufunc(ufunc, operands):
         with np.errstate(all="ignore"):
             d = _rules.div(xv, yv)
         return _engine(x, y, *d, linear=not _has_sources(y) and not _has_sources(x),
-                       rule=_small_lanes("div", (xv, yv), *d))
+                       rule=_small_lanes("div", (xv, yv), (x, y), *d))
     if ufunc is np.power:
         return _pow_array(operands[0], operands[1], m, marked)
     if ufunc in _CMP:

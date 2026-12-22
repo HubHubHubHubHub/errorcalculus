@@ -1279,6 +1279,11 @@ def _unary(x: Quantity, f, f1, f2, *, recover_binary=False) -> Quantity:
         raise
 
 
+def _carries(x) -> bool:
+    """x is a quantity with a sharp, a bias or a term of the breakdown."""
+    return isinstance(x, Quantity) and bool(x._s or x._a or x._beta or x._kappa)
+
+
 def _wide_rule(name: str, operands: tuple, at: tuple, f, ordinary, *args) -> Quantity:
     """The result of a rule of which a derivative is below 2^-1000: that of the ordinary engine, ``ordinary(*args)``,
     whose outputs are replaced where they are wrong (``_array.wide_scalar``). ``operands``: quantities or numbers, of
@@ -1595,7 +1600,7 @@ def _apply_binary(name: str, x, y) -> Quantity:
     fxx, fxy = float(fxx), float(fxy)
     # hypot: _rules.hypot_ordinary, on floats
     if ((abs(float(fx) * float(fy)) <= _HYPOT_CS or abs(fxy) <= _HYPOT_XY if name == "hypot" else abs(fxx) < _ATAN2)
-            and _rules.small_binary(name, xv, yv, f, fx, fy, fxx, fxy, fyy)):
+            and _rules.small_binary(name, xv, yv, f, fx, fy, fxx, fxy, fyy, _carries(x), _carries(y))):
         return _wide_rule(name, (x, y), (xv, yv), f, _binary_or_unary, x, y, f, fx, fy, fxx, fxy, fyy)
     return _binary_or_unary(x, y, f, fx, fy, fxx, fxy, fyy)
 
@@ -1970,9 +1975,10 @@ class Quantity:
                 return _cert("div", self, o)
             with np.errstate(all="ignore"):
                 d = _rules.div(self._v, o._v)
-            if -_DIV_BOUND < d[5] < _DIV_BOUND and (                               # _rules.small_binary, on floats
+            if -_DIV_BOUND < d[5] < _DIV_BOUND and (
                     abs(d[1]) < _SMALL or abs(d[4]) < _SMALL
-                    or self._v and (abs(d[0]) < _SMALL or abs(d[2]) < _SMALL or abs(d[5]) < _SMALL)):
+                    or self._v and (abs(d[0]) < _SMALL or abs(d[2]) < _SMALL or abs(d[5]) < _SMALL)
+                    ) and _rules.small_binary("div", self._v, o._v, *d, _carries(self), _carries(o)):
                 return _wide_rule("div", (self, o), (self._v, o._v), d[0], _binary, self, o, *d)
             return _binary(self, o, *d)
         if _is_number(o):
@@ -2020,7 +2026,8 @@ class Quantity:
                 d = _rules.pow_qq(self._v, o._v)
             f = float(d[0])
             if (not (f > _POW_F and _POW_LO < self._v < _POW_HI and abs(o._v) > _POW_Y)     # _rules.pow_ordinary
-                    and _isfinite(f) and _rules.small_binary("pow", self._v, o._v, *d)):
+                    and _isfinite(f)
+                    and _rules.small_binary("pow", self._v, o._v, *d, _carries(self), _carries(o))):
                 return _wide_rule("pow", (self, o), (self._v, o._v), d[0], _binary, self, o, *d)
             return _binary(self, o, *d)
         if _is_number(o):
@@ -2045,9 +2052,12 @@ class Quantity:
             lb = math.log(b)
             with np.errstate(all="ignore"):
                 f = np.power(b, self._v)
-                f2 = float(f * lb * lb)
-            if -_SMALL < f2 < _SMALL and lb:
-                return _wide_rule("pow", (b, self), (b, self._v), f, _unary, self, f, f * lb, f2)
+                f1 = f * lb
+                f2 = f1 * lb
+                f = float(f)
+            if (not (f > _POW_F and _POW_LO < b < _POW_HI and abs(self._v) > _POW_Y) and _isfinite(f)
+                    and _rules.small_binary("pow", b, self._v, f, 0.0, f1, 0.0, 0.0, f2, False, _carries(self))):
+                return _wide_rule("pow", (b, self), (b, self._v), f, _unary, self, f, f1, f2)
             return _unary(self, f, f * lb, f2)
         if _is_arraylike(o):
             return self._delegate(np.power, o, self)
