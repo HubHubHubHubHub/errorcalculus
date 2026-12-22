@@ -38,7 +38,7 @@ def small(name: str, z: complex, f1: complex, f2, *others) -> bool:
         d += (w.real, w.imag)
     zero = set()
     if z.imag == 0.0 and name != "power":                  # a real function on the real axis
-        zero.update((1, 3, 5, 7))
+        zero.update((1, 3, 5, 7, 9))
         if z.real == 0.0:
             zero.update(_AXIS.get(name, ()))
     elif z.real == 0.0:

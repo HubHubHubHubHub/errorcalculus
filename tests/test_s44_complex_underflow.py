@@ -241,6 +241,19 @@ def test_an_element_does_not_depend_on_its_neighbours():
     assert np.array_equal(alone.values, B.values[::2]) and np.allclose(alone.bias, B.bias[::2], rtol=1e-13, atol=1e-18)
 
 
+def test_power_with_a_large_imaginary_exponent():
+    # φ/z² is subnormal, and c(c − 1) of order 1e22 brings φ″ back above 2^-1000
+    mp = pytest.importorskip("mpmath")
+    x, y, c, s = 1.2524944456942247e23, 482030695534200.2, 165619606654.6965j, 1e150
+    with mp.workprec(300):
+        z, e = mp.mpc(x, y), mp.mpc(c)
+        d2 = e * (e - 1) * mp.exp(e * mp.log(z)) / z ** 2
+        m = ec.Model(order=2)
+        b = (ec.complex_quantity(m.input(x, std=s, bias=0., name="x"), y) ** c).bias
+        exact = d2 * mp.mpf(s) ** 2 / 2
+        assert abs(mp.mpc(b) - exact) < 0.01 * abs(exact)                 # |c log z| = 9e12 ulps: 0.2%
+
+
 def test_circular_errors_keep_an_exact_zero():
     m = ec.Model(order=2)
     q = ec.log(m.complex_input(3e200 + 4e200j, std=1e150, pseudo_variance=0., bias=0.))

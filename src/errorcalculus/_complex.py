@@ -989,14 +989,16 @@ def _constant_power(m: Model, pa, c: complex) -> ComplexQuantity:
         f = _exp_value(c * complex(r, t))
         q = _cdiv(f.real, f.imag, u, v)                    # φ/F
         f1 = c * q
-        f2 = c * (c - 1.0) * _cdiv(q.real, q.imag, u, v)
+        p = _cdiv(q.real, q.imag, u, v)                    # φ/F²
+        f2 = c * (c - 1.0) * p
     except (OverflowError, ValueError):
-        f = f1 = f2 = complex(math.inf, 0.0)
+        f = f1 = f2 = complex(math.inf, 0.0)               # refused below
     if not all(_isfinite(w.real) and _isfinite(w.imag) for w in ((f, f1) if m._order == 1 else (f, f1, f2))):
         raise NonFiniteError(f"F ** {c!r} at F = {complex(u, v)!r}: the value or a derivative is not finite (overflow)")
     z, wide = complex(u, v), None
     if (abs(t) < _wide_complex.SMALL and v
-            or _wide_complex.small("power" if c.imag else "real power", z, f1, None if m._order == 1 else f2, f, q)):
+            or _wide_complex.small("power" if c.imag else "real power", z, f1, None if m._order == 1 else f2, f, q,
+                                   *(() if m._order == 1 else (p,)))):
         wide, f = _wide_complex.power_derivatives(z, c, f, r)
     return _pair(*_holomorphic(U, V, f, f1, f2, wide))
 
