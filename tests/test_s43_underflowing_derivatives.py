@@ -320,3 +320,13 @@ def test_breakdown_term_at_the_largest_float_is_not_refused(engine):
     y = h("0x1.bf54b96ea767ap+0") + h("0x1.ca48195026a02p+510") * a + 2. ** 509 * b
     for q in _leaves(lambda s, t: s / t, engine, x, y):
         assert math.isclose(ec.contributions(q, kind="bias")["a"], 1.7976931348623157e308, rel_tol=1e-13)
+    # the other elements of the array are judged on their own scale
+    q = (ec.array([1. + 0. * a, x]) / ec.array([2. ** 600 + 2. ** 394 * a, y]))[0]
+    assert ec.contributions(q, kind="bias") == {"a": 2. ** -1012}
+
+
+@ENGINES
+def test_smallest_float_is_not_left_at_zero(engine):
+    m = ec.Model(order=1)
+    for q in _leaves(lambda t: t ** 502, engine, m.input(0.22445942807224398, std=0.1233084782264899, name="x")):
+        assert dict(q.sharp) == {"x": 5e-324}
