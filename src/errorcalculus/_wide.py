@@ -178,13 +178,15 @@ def total(terms, sizes=None):
 
 
 def merge(old, terms, sizes=None):
-    """``old`` where it is the sum of the terms to 2^-46 of the sum of their absolute values (or to 2^-1074); that sum
+    """``old`` where it is the sum of the terms to 2^-46 of the sum of their absolute values (or to 2^-1074, but for a
+    zero in place of a non-zero sum); that sum
     elsewhere, infinite where it exceeds the floats (the caller then refuses) and ``old`` is not that close. A sum
     that is not a number (a derivative that the formula does not define) keeps ``old``."""
     m, e, size = total(terms, sizes)
     new = _ldexp(m, e)
-    good = np.isfinite(new) & (np.abs(old - new) <= np.maximum(_ldexp(size, e - 46), 2.0 ** -1074))
-    good &= (old != 0.0) | (new == 0.0)
+    gap = np.abs(old - new)
+    good = np.isfinite(new) & ((gap <= _ldexp(size, e - 46))
+                               | (gap <= 2.0 ** -1074) & ((old != 0.0) | (new == 0.0)))
     if np.any(np.isinf(new)):                              # there, the same test on 2^-64 times the values
         m = _ldexp(m, e - 64)
         good |= np.isinf(new) & np.isfinite(m) & (np.abs(_ldexp(old, np.array(-64)) - m) <= _ldexp(size, e - 110))

@@ -330,3 +330,13 @@ def test_smallest_float_is_not_left_at_zero(engine):
     m = ec.Model(order=1)
     for q in _leaves(lambda t: t ** 502, engine, m.input(0.22445942807224398, std=0.1233084782264899, name="x")):
         assert dict(q.sharp) == {"x": 5e-324}
+
+
+def test_exact_cancellation_keeps_its_zero():
+    # the ordinary scalar arithmetic gives the exact 0 here (the array sums its squares in another order)
+    h = float.fromhex
+    m = ec.Model(order=2)
+    x = m.input(2. ** 505, std=0., bias=h("0x1.ea3c80001c775p+493"))
+    for c in ("0x1.95p-24", "0x1.f5p-6", "0x1.07p-24"):
+        x = x + 2. ** 505 * h(c) * m.input(0., std=1., bias=0.)
+    assert ec.log(x).bias == 0.

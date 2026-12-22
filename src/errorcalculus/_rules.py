@@ -246,7 +246,7 @@ BINARY = {"atan2": atan2, "hypot": hypot}
 
 
 # --- derivatives that may leave the normal floats although their products with the sharps do not (``_wide``) ---------
-# One comparison per operation tells the ordinary case: every derivative below 2^-1000 in modulus, and every normal one
+# One comparison per operation tells the ordinary case: every subnormal derivative, and every normal one
 # formed from an intermediate that is, comes with a second derivative below the bound given here (its last one for a
 # function of one argument and for x/y, the first one for atan2). For x ** y, the bounds are on f, x and y
 # (``pow_ordinary``); for hypot, on two numbers (``hypot_ordinary``).
