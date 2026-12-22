@@ -426,6 +426,8 @@ def test_equations_on_numbers_and_arrays():
     assert thermo.ideal_gas(N).energy(2.0, np.array([1.0, 2.0])).tolist() == [3000.0, 3000.0]
     with pytest.raises(ec.DomainError, match="excluded volume"):
         eq.energy(2.0, 50.0)
+    v = ec.Model(order=2).input_array([50.0, 60.0], std=[1.0, 1.0], bias=[0.0, 0.0], name="v")
+    assert thermo.ideal_gas(10.0).energy(2.0, v).values.tolist() == [30.0, 30.0]
     with pytest.raises(ec.DomainError, match="excluded volume"):
         eq.pressure(2.0, np.array([100.0, 2000.0]))
 
@@ -442,6 +444,11 @@ def test_tables_and_equations_can_be_copied(copy_of):
             table.gamma.setflags(write=True)
         with pytest.raises(TypeError):
             table.values["T"] = 1.0
+
+
+def test_deduced_biases_that_overflow():
+    with pytest.raises(ec.NonFiniteError, match="deduced from those of P and S"):
+        thermo.fluctuation_table(thermo.ideal_gas(N), T=2.0, V=500.0, independent=("P", "S"), bias=(1e308, 1e308))
 
 
 def test_arrays_as_names_and_a_quantity_of_another_model():

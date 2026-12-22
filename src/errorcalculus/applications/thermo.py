@@ -31,7 +31,7 @@ import numpy as np
 from .._array import QuantityArray
 from .._core import Model, Quantity, _finite_real, covariance_matrix
 from .._functions import log
-from ..errors import DomainError, InputError
+from ..errors import DomainError, InputError, NonFiniteError
 
 __all__ = ["EquationsOfState", "ideal_gas", "van_der_waals", "fluctuation_table", "FluctuationTable",
            "StabilityError", "InconsistentEquationsError"]
@@ -104,7 +104,8 @@ def ideal_gas(N, *, C_V=None, k=1.0, entropy_constant=0.0, energy_constant=0.0) 
 def van_der_waals(N, *, a, b, C_V=None, k=1.0, entropy_constant=0.0, energy_constant=0.0) -> EquationsOfState:
     """N molecules of a van der Waals gas: P = NkT/(V − Nb) − aN²/V², S = Nk log(V − Nb) + C_V log T + constant,
     E = C_V T − aN²/V + constant, with a constant heat capacity ``C_V`` (3Nk/2 by default). The fluctuations of F and G
-    depend on ``entropy_constant``, as for :func:`ideal_gas`. The three functions also accept numbers and arrays."""
+    depend on ``entropy_constant``, as for :func:`ideal_gas`. The three functions also accept real numbers and
+    arrays of them."""
     N, k = _positive(N, "N"), _positive(k, "k")
     a, b = _nonnegative(a, "a"), _nonnegative(b, "b")
     C = 1.5 * N * k if C_V is None else _positive(C_V, "C_V")
@@ -147,7 +148,9 @@ class _Gas:
     def energy(self, T, V):
         V, _ = self.volumes(V)
         E = self.C * T + self.e0
-        return E - self.aN2 / V if self.aN2 else E if isinstance(V, (Quantity, QuantityArray)) else E + 0.0 * V
+        if self.aN2:
+            return E - self.aN2 / V
+        return E if isinstance(V, Quantity) else E + 0.0 * V                         # of the shape of V
 
 
 @dataclass(frozen=True, eq=False)
@@ -283,7 +286,8 @@ def fluctuation_table(equations: EquationsOfState, *, T, V, independent=("T", "V
     StabilityError
         C_V ≤ 0, or (∂P/∂V)_T ≥ 0, or (∂P/∂V)_T of modulus at most 1e-10 times the larger of P/V and T(∂P/∂T)_V/V (in
         modulus): near a critical point it could then be a rounding residue. A body whose slope is that small without any
-        cancellation (a pressure that hardly depends on V) is refused too.
+        cancellation (a pressure that hardly depends on V) is refused too. Where P and (∂P/∂T)_V both vanish, only a
+        slope that is not negative is refused.
     InconsistentEquationsError
         One of (∂E/∂T)_V = T(∂S/∂T)_V, (∂S/∂V)_T = (∂P/∂T)_V, (∂E/∂V)_T = T(∂S/∂V)_T − P fails at the point by more
         than 1e-6 of its largest term, or of the scale r = √(−(∂S/∂T)_V (∂P/∂V)_T) for the second and T r for the third
@@ -338,8 +342,10 @@ def fluctuation_table(equations: EquationsOfState, *, T, V, independent=("T", "V
         p, s = max(abs(a), abs(b)), max(abs(c), abs(d))
         a, b, c, d, r_P, r_S = a / p, b / p, c / s, d / s, (r_P - q["P"].bias) / p, (r_S - q["S"].bias) / s
         det = a * d - b * c
-        q = _evaluate(equations, T, V, var_T, var_V, 2,
-                      ((r_P * d - b * r_S) / det * T, (a * r_S - c * r_P) / det * V))
+        given = (r_P * d - b * r_S) / det * T, (a * r_S - c * r_P) / det * V
+        if not all(map(math.isfinite, given)):
+            raise NonFiniteError("the biases of T and V deduced from those of P and S overflow")
+        q = _evaluate(equations, T, V, var_T, var_V, 2, given)
     q["H"] = q["E"] + q["P"] * q["V"]
     TS = q["T"] * q["S"]
     q["F"], q["G"] = q["E"] - TS, q["H"] - TS
