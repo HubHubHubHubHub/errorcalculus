@@ -280,7 +280,7 @@ def small_binary(name, x, y, f, fx, fy, fxx, fxy, fyy):
     if name == "div":
         return small(fx, fxy) | ((np.asarray(x) != 0.0) & small(f, fy, fyy))
     if name == "pow":
-        return small(f, fx, fy, fxx, fxy, fyy)
+        return small(f, fx, fy, fxx, fxy, fyy) & ~pow_ordinary(np.asarray(x), y, f)
     inside = (np.asarray(x) != 0.0) & (np.asarray(y) != 0.0)
     if name == "hypot":
         return inside & ~hypot_ordinary(fx, fy, fxy)

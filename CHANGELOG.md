@@ -23,7 +23,7 @@ signatures, and says so below.
 ### Known limits
 
 - In the bias breakdown of a scalar curvature of two arguments whose derivatives are all well above the subnormals, a product of a half second derivative with a small sharp can round among the subnormals before the second sharp amplifies it: that term keeps its historical rounding (the bias is computed from the contracted form). The second derivatives of `wrap` with a Hessian keep their historical rounding, in the bias and in its breakdown.
-- An operation with a derivative close to the subnormals costs more than the others, and in an array this cost grows with the number of sources; powers with a number as exponent are then computed element by element where an output of the ordinary formula is wrong.
+- An operation with a derivative close to the subnormals costs more than the others; powers with a number as exponent are then computed element by element where an output of the ordinary formula is wrong.
 - Products of two sharps that underflow while every derivative is an ordinary float are still lost (the bias of `sqrt(x)` at x = 3e-181 with std 3e-204 is 0). A square of a sharp that overflows can still be refused: `log(x)` at x = 1e150 with std 1e157 raises `NonFiniteError`, and at x = 1e151 with std 1e158 has the bias −5e13.
 - The elementary functions of a complex quantity keep their arithmetic: the bias of `log(z)` at z = 3e200 + 4e200j with standard deviations near 1e150 is 0, where `angle(z)` and `log(abs(z))` are now right.
 - The sign of a zero bias is not that of its exact value: where a nonzero term rounds to zero, the zero follows the IEEE arithmetic of the path taken and can differ between a scalar and an array.

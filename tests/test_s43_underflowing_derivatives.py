@@ -340,3 +340,11 @@ def test_exact_cancellation_keeps_its_zero():
     for c in ("0x1.95p-24", "0x1.f5p-6", "0x1.07p-24"):
         x = x + 2. ** 505 * h(c) * m.input(0., std=1., bias=0.)
     assert ec.log(x).bias == 0.
+
+
+def test_power_of_an_element_does_not_depend_on_its_neighbours():
+    m = ec.Model(order=2, bias_breakdown=True)
+    x, y = m.input(1., std=1e-170, bias=0.), m.input(1e40, std=0., bias=0.)      # log x is an exact zero
+    v, d = m.input(2. ** -600, std=1., bias=0.), m.input(2., std=0., bias=0.)
+    alone, beside = (ec.array([x]) ** ec.array([y]))[0], (ec.array([x, v]) ** ec.array([y, d]))[0]
+    assert alone.bias == beside.bias == (x ** y).bias
