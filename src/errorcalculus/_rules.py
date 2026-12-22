@@ -356,7 +356,8 @@ def pow_number_scaled(x, p, *, original=None, scaled=None):
     is.
 
     Guard digits retain ordinary derivative precision before exact binary scaling.
-    Public real paths only: internal bounded arithmetic keeps ``pow_number``.
+    Public real paths and the dual numbers of ``_diagnostics`` only: internal bounded arithmetic keeps
+    ``pow_number``.
     If supplied, ``scaled`` receives normalized mantissa/exponent pairs before
     subnormal rounding, keyed by flat position and derivative order.
     """

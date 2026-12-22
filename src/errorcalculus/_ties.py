@@ -430,6 +430,11 @@ class _J:
         p = float(np.asarray(o, dtype=float))
         if self.dep and self.x == 0.0 and p != math.floor(p) and not (self.r.powers and p > self.r.powers):
             raise _Unsupported           # (with ``powers``: x^p at 0 for p above the order, a one-sided jet)
+        if self.x < 0.0 and (2.0 ** 53 < p < math.inf or -math.inf < p < 2.0 - 2.0 ** 53):
+            # an integer whose p − 1 or p − 2 would be rounded to the other parity (_rules.pow_far_negative): x^p is
+            # (−x)^p or −(−x)^p. The engine refuses these powers, but only on the branch that it runs
+            q = (-self) ** p
+            return q if p % 2.0 == 0.0 else -q
         with np.errstate(all="ignore"):
             if not self.r.track:
                 return self._un(*(float(t) for t in _rules.pow_number(self.x, p)))
