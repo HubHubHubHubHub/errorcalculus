@@ -27,7 +27,7 @@ signatures, and says so below.
 - Products of two sharps that underflow while every derivative is an ordinary float are still lost (the bias of `sqrt(x)` at x = 3e-181 with std 3e-204 is 0). A square of a sharp that overflows can still be refused: `log(x)` at x = 1e150 with std 1e157 raises `NonFiniteError`, and at x = 1e151 with std 1e158 has the bias −5e13.
 - The elementary functions of a complex quantity keep their arithmetic: the bias of `log(z)` at z = 3e200 + 4e200j with standard deviations near 1e150 is 0, where `angle(z)` and `log(abs(z))` are now right.
 - The sign of a zero bias is not that of its exact value: where a nonzero term rounds to zero, the zero follows the IEEE arithmetic of the path taken.
-- A derivative recovered in `FormEvaluation` is rounded to a float, possibly subnormal, before the factors that follow. A tie decided through a power whose derivatives underflow, such as `x**-1074.0 >= 2.0**-1074` at x = 2, is still refused as undecided. On a box with the reflecting closure, `bias` does not refute a conormal flux below the rounding floor of an underflowing power.
+- In `FormEvaluation`, each derivative is rounded to a float before the factors that follow: one that underflows is lost, or keeps few digits. A tie decided through a power whose derivatives underflow, such as `x**-1074.0 >= 2.0**-1074` at x = 2, is still refused as undecided. On a box with the reflecting closure, `bias` does not refute a conormal flux below the rounding floor of an underflowing power.
 
 ## 0.4.1 — 2026-12-21
 

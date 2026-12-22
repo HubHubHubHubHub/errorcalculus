@@ -135,8 +135,9 @@ The edge cases found by reviews are kept as tests: `tests/test_review_replays.py
   checked to be finite, not to keep their digits through every intermediate result.
   A product of two sharps below the floating-point range can make a result wrong without an error (`sqrt` or `log`
   with standard deviations below about 2^-500; `wrap` and `matmul` with products that underflow), as can a derivative
-  below that range in a function of a complex quantity; in the real arithmetic and elementary functions, such a
-  derivative keeps its digits until its product with the sharps (0.4.2). `linalg.det` computes its
+  below that range in a function of a complex quantity or in a `FormEvaluation`. In the arithmetic
+  and the elementary functions of real quantities and arrays, such a derivative keeps its digits until its product
+  with the sharps (0.4.2). `linalg.det` computes its
   derivatives exactly, each rounded once, when an intermediate result of its formulas is not a normal number (an
   entry of the inverse of the equilibrated matrix, a scaled sharp or bias, a product of a trace, judged by the
   exponents of its factors, a trace, the curvature, a product by the determinant); up to order 32 whatever the
