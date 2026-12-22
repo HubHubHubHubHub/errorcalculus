@@ -4,6 +4,7 @@ behaves as the real array at the same entry point; the real twins are tested too
 import decimal
 import fractions
 import math
+import warnings
 
 import numpy as np
 import pytest
@@ -429,8 +430,12 @@ def test_equality_with_a_sequence_gives_what_the_scalar_equality_gives_for_each_
 ])
 def test_equality_with_an_array_of_strings_of_another_shape_raises_input_error(label, fn):
     S = _scope()
-    with pytest.raises(ec.InputError, match="cannot be broadcast"):
-        fn(S["ca"])
+    # NumPy 1.x array operators announce, by a DeprecationWarning of NumPy itself, the refusal they then propagate;
+    # the operator under test stays the same on every version.
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "elementwise comparison failed", DeprecationWarning)
+        with pytest.raises(ec.InputError, match="cannot be broadcast"):
+            fn(S["ca"])
 
 
 def test_equality_with_an_array_of_strings_that_broadcasts_is_false_element_by_element():
