@@ -13,13 +13,13 @@ A[F] = \sum_i \partial_i F\, A[x_i] + \tfrac12 \sum_{i,j} \partial_{ij} F\, \Gam
 $$
 
 ```{note}
-Version 0.3.0 is an alpha release with three layers: the calculus in finite dimension, with a
+Version 0.5.0 is an alpha release with three layers: the calculus in finite dimension, with a
 certified mode (`Model(certified=True)`: each output the floating-point number nearest to the exact value of its
 rule); the limits, `errorcalculus.limits` (from an error germ to Γ and A as the scale goes to 0, {doc}`tutorial-limits`;
 the averaged biases and the energy, {doc}`four-biases`); and the error structures, `errorcalculus.structures` (a law
 with its Γ, the generator deduced: {doc}`choosing-gamma-and-a`, {doc}`three-biases`, {doc}`images-and-products`,
-{doc}`examples-thermodynamics`), with an optional formal layer, `errorcalculus.symbolic`. The APIs of layers 2 and 3
-are provisional: they may still change in a minor version, with a migration note. The API of the 0.x series is not stable: names and
+{doc}`examples-thermodynamics`), with an optional formal layer, `errorcalculus.symbolic`; and a first application,
+`errorcalculus.applications.thermo`. The APIs of layers 2 and 3 and of the applications are provisional: they may still change in a minor version, with a migration note. The API of the 0.x series is not stable: names and
 signatures may still change, and every change is listed in the {doc}`changelog`.
 ```
 

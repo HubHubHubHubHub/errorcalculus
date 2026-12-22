@@ -1,5 +1,5 @@
 """Functions of a complex quantity whose derivatives leave the normal floats although their products with the sharps do
-not (0.4.3). Oracles: rational arithmetic for log z, mpmath (300 bits) elsewhere, the sharps contracted exactly."""
+not (0.5.0). Oracles: rational arithmetic for log z, mpmath (300 bits) elsewhere, the sharps contracted exactly."""
 import math
 from fractions import Fraction as F
 

@@ -12,10 +12,10 @@ F♯   = Σᵢ ∂ᵢF · xᵢ♯                                    (the "sharp
 A[F] = Σᵢ ∂ᵢF A[xᵢ] + ½ Σᵢⱼ ∂ᵢⱼF Γ[xᵢ, xⱼ]
 ```
 
-> **Status: 0.3.0, alpha.** Three layers: the calculus in finite dimension, with a certified mode; the limits
+> **Status: 0.5.0, alpha.** Three layers: the calculus in finite dimension, with a certified mode; the limits
 > (`errorcalculus.limits`, from an error germ to Γ and A); and the error structures (`errorcalculus.structures`, a law
-> with its Γ and the generator it determines), with an optional formal layer (`errorcalculus.symbolic`). The APIs of
-> layers 2 and 3 are provisional. The API of the 0.x series is not stable: names and signatures may still change, and
+> with its Γ and the generator it determines), with an optional formal layer (`errorcalculus.symbolic`); and a first
+> application (`errorcalculus.applications.thermo`). The APIs of layers 2 and 3 and of the applications are provisional. The API of the 0.x series is not stable: names and signatures may still change, and
 > every change is listed in the [changelog](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/CHANGELOG.md).
 
 ## Install
@@ -84,7 +84,7 @@ The interior expression of the identity is ½ u″ = 0, but its weak bias is car
 1 there): `bias` refuses rather than return the interior value, and `check_generator` gives the weak form with its
 boundary part.
 
-## What is in 0.3
+## What is in 0.5
 
 Layer 1, the calculus in finite dimension:
 
@@ -95,6 +95,8 @@ Layer 1, the calculus in finite dimension:
   sharp, the bias) is the floating-point number nearest to the exact value of its rule, computed on integers; the
   arithmetic, `sum`, `mean`, `@`, the elementary functions and the powers listed in guarantee G41, `wrap` given its
   derivatives and `linalg` are certified, and any other operation raises `UncertifiedError`;
+- complex quantities (`complex_quantity`, `Model.complex_input`, `ComplexQuantityArray`): arithmetic, holomorphic functions,
+  hermitian variance and pseudo-variance;
 - user functions: `wrap` (with given or numerical derivatives, checked by step halving) and `sensitivities` (exact
   gradient and Hessian);
 - readings: `gamma`, `covariance_matrix`, `correlation_matrix`, `contributions` (of the error variance, and of the
@@ -126,7 +128,10 @@ Layer 3, the error structures (`errorcalculus.structures`, provisional API), aft
 - the formal layer `errorcalculus.symbolic` (optional, SymPy): `LocalOperator`, `structure_from_density`,
   `structure_from_drift`, with exact Γ and A, and a conversion to the numerical structures.
 
-Every guarantee is tested; the register of the 54 guarantees, each with its test file, is
+Applications (`errorcalculus.applications`, provisional API): `thermo.fluctuation_table`, the variances, covariances and
+biases of eight thermodynamic quantities of a body at equilibrium, from its equations of state.
+
+Every guarantee is tested; the register of the guarantees, each with its test file, is
 [docs/GUARANTEES.md](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/docs/GUARANTEES.md).
 
 ## Relation to other libraries
