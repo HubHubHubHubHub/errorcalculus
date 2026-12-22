@@ -116,23 +116,20 @@ def _exp(x):
 
 def _power(x, y):
     """x ** y for x > 0 with an unbounded exponent (np.power itself inside its range)."""
-    x, y = np.broadcast_arrays(x, y)
-    f = np.asarray(np.power(x, y))
-    m, e = _frexp(f)
-    m, e = np.array(m), np.array(e)
-    for i in np.flatnonzero(np.abs(f) < SMALL):
-        pair = _rules._scaled_power_derivative(float(x.flat[i]), float(y.flat[i]), 0) if x.flat[i] > 0.0 else None
-        if pair is not None:
-            m.flat[i], e.flat[i] = pair
-    return Wide(m, e)
+    f = np.power(x, y)
+    g = Wide(np.power(x, 0.125 * y))                       # y/8 is exact; f = g^8 is not lost above 2^-8000
+    for _ in range(3):
+        g = g * g
+    small = f < SMALL
+    return Wide(np.where(small, g.m, f), np.where(small, g.e, 0))
 
 
 def derivatives(name, *at):
     """([first derivatives], {(i, j): second derivative}) of a rule at the floats ``at`` (N,), as Wide numbers."""
     at = [Wide(v) for v in at]
     with np.errstate(all="ignore"):
-        d = _BINARY[name](*at) if len(at) == 2 else _rules.UNARY[name][0](*at)
-    d = [_wide(t) for t in d[1:]]
+        d = _RULES[name](*at) if name in _RULES else _rules.UNARY[name][0](*at)
+    d = [_wide(t) for t in d[1:]]                           # the value itself is not used
     n = at[0].m.shape
     d = [Wide(np.broadcast_to(t.m, n), np.broadcast_to(t.e, n)) for t in d]
     if len(at) == 1:
@@ -140,26 +137,45 @@ def derivatives(name, *at):
     return d[:2], {(0, 0): d[2], (0, 1): d[3], (1, 1): d[4]}
 
 
-_BINARY = {"div": _rules.div, "pow": _rules.pow_qq, **_rules.BINARY}
+def contract(s, p):
+    """Σ_k s_k·p_k over the last axis of two Wide arrays, and the same sum of absolute values."""
+    w = s * p
+    e = np.max(np.where(w.m == 0.0, -(1 << 40), w.e), axis=-1, initial=-(1 << 40))
+    e = np.where(e == -(1 << 40), 0, e)
+    m = _ldexp(w.m, w.e - e[..., None])
+    return Wide(np.sum(m, axis=-1), e), Wide(np.sum(np.abs(m), axis=-1), e)
 
 
-def total(terms):
-    """(m, e, size): the sum m·2^e of Wide terms, and the sum size·2^e of their absolute values."""
+def _erf(x, sign=1.0):
+    """``_rules._erf`` without the value (its function may not be a ufunc)."""
+    g = sign * _rules._TWO_OVER_SQRT_PI * np.exp(-x * x)
+    return None, g, -2.0 * x * g
+
+
+_RULES = {"div": _rules.div, "pow": _rules.pow_qq, **_rules.BINARY, "erf": _erf, "erfc": lambda x: _erf(x, -1.0)}
+
+
+def total(terms, sizes=None):
+    """(m, e, size): the sum m·2^e of Wide terms, and the sum size·2^e of their absolute values (of ``sizes`` where
+    the terms are themselves sums)."""
+    n = len(terms)
+    terms = [*terms, *(sizes or ())]
     es = [np.where(t.m == 0.0, -(1 << 40), t.e) for t in terms]
     e = es[0]
     for k in es[1:]:
         e = np.maximum(e, k)
     e = np.where(e == -(1 << 40), 0, e)
     parts = [_ldexp(t.m, t.e - e) for t in terms]
-    return sum(parts), e, sum(np.abs(p) for p in parts)
+    return sum(parts[:n]), e, sum(np.abs(p) for p in (parts[n:] if sizes else parts))
 
 
-def merge(old, terms):
-    """``old`` where it is the sum of the terms to 2^-46 of the sum of their absolute values (or to 2^-1073); that sum
-    elsewhere. A sum that is not a number (a derivative that the formula does not define) keeps ``old``."""
-    m, e, size = total(terms)
+def merge(old, terms, sizes=None):
+    """``old`` where it is the sum of the terms to 2^-46 of the sum of their absolute values (or to 2^-1074); that sum
+    elsewhere, infinite where it exceeds the floats (the caller then refuses). A sum that is not a number (a
+    derivative that the formula does not define) keeps ``old``."""
+    m, e, size = total(terms, sizes)
     new = _ldexp(m, e)
-    good = np.abs(old - new) <= np.maximum(_ldexp(size, e - 46), 2.0 ** -1073)
+    good = np.isfinite(new) & (np.abs(old - new) <= np.maximum(_ldexp(size, e - 46), 2.0 ** -1074))
     return np.where(good | np.isnan(new), old, new)
 
 
@@ -183,13 +199,13 @@ def _propagate(d1, d2, S, P, A, B, K, old):
     nS = merge(oS, [col(d1[i]) * WS[i] for i in n])
     if oA is None:
         return nS, None, None, None
-    # each sharp is scaled by a power of 2, so that no square overflows or underflows as a whole
-    ks = [np.max(np.where(w.m == 0.0, -4000, w.e), axis=1, initial=-4000) for w in WS]
-    T = [_ldexp(s, -k[:, None]) for s, k in zip(S, ks)]
-    Q = [_ldexp(p, -k[:, None]) for p, k in zip(P, ks)]
-    lin = [d1[i] * Wide(A[i]) for i in n]
-    # half a diagonal term, twice half a cross term
-    nA = merge(oA, lin + [d * Wide(np.sum(T[i] * Q[j], axis=1), ks[i] + ks[j] - (i == j)) for (i, j), d in d2.items()])
+    terms = [d1[i] * Wide(A[i]) for i in n]
+    sizes = list(terms)
+    for (i, j), d in d2.items():                            # half a diagonal term, twice half a cross term
+        half = Wide(d.m, d.e - (i == j))
+        for out, g in zip((terms, sizes), contract(WS[i], Wide(P[j]))):
+            out.append(half * g)
+    nA = merge(oA, terms, sizes)
     if oB is None:
         return nS, nA, None, None
     nB = merge(oB, [col(d1[i]) * Wide(B[i]) for i in n])

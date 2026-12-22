@@ -692,13 +692,13 @@ def _small_lanes(name: str, at: tuple, *d):
     if not at[0].size:
         return None
     if len(at) == 1:
-        if np.abs(d[2]).min() >= _rules.UNARY_BOUND or name not in _rules.UNDERFLOWS:
+        if np.abs(d[2]).min() >= _rules.UNARY_BOUND or name == "abs":
             return None
         small = (np.abs(d[2]) < _rules.UNARY_BOUND) & (at[0] != 0.0)
     else:
         if name == "div" and np.abs(d[5]).min() >= _rules.DIV_BOUND:
             return None
-        if name == "hypot" and np.abs(d[4]).min() >= _rules.HYPOT_BOUND:
+        if name == "hypot" and np.all(_rules.hypot_ordinary(d[1], d[2], d[4])):
             return None
         if name == "pow" and np.all(_rules.pow_ordinary(*at, d[0])):
             return None
@@ -877,7 +877,7 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
             K = _m0(fx[..., None], Kx)
         if not linear:
             recovering = y is not None and np.any(~np.isfinite(curv))
-            with np.errstate(**({"all": "ignore"} if recovering else {})):
+            with np.errstate(**({"all": "ignore"} if recovering or rule is not None else {})):
                 curvK = _m0(fxx[..., None], Sx * Sx, Sx != 0.0)
                 if two:
                     curvK = (curvK + 2.0 * _m0(fxy[..., None], Sx * Sy, (Sx != 0.0) & (Sy != 0.0))

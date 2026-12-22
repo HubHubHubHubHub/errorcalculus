@@ -53,7 +53,9 @@ from .errors import (
 
 _EMPTY = frozenset()
 _isfinite = math.isfinite
-_SMALL, _DIV_BOUND = _rules.UNARY_BOUND, _rules.DIV_BOUND
+_SMALL, _DIV_BOUND, _ATAN2 = _rules.UNARY_BOUND, _rules.DIV_BOUND, _rules.ATAN2_BOUND
+_HYPOT_CS, _HYPOT_XY = _rules.HYPOT_BOUNDS
+_POW_F, _POW_LO, _POW_HI, _POW_Y = _rules.POW_BOUNDS
 
 
 # ======================================================================================================================
@@ -1588,7 +1590,9 @@ def _apply_binary(name: str, x, y) -> Quantity:
                              "discontinuous there)")
     with np.errstate(all="ignore"):
         f, fx, fy, fxx, fxy, fyy = _rules.BINARY[name](np.float64(xv), np.float64(yv))
-    if ((abs(fxy) < _rules.HYPOT_BOUND if name == "hypot" else abs(fxx) < _rules.ATAN2_BOUND)
+    fxx, fxy = float(fxx), float(fxy)
+    # hypot: _rules.hypot_ordinary, on floats
+    if ((abs(float(fx) * float(fy)) <= _HYPOT_CS or abs(fxy) <= _HYPOT_XY if name == "hypot" else abs(fxx) < _ATAN2)
             and _rules.small_binary(name, xv, yv, f, fx, fy, fxx, fxy, fyy)):
         return _wide_rule(name, (x, y), (xv, yv), f, _binary_or_unary, x, y, f, fx, fy, fxx, fxy, fyy)
     return _binary_or_unary(x, y, f, fx, fy, fxx, fxy, fyy)
@@ -1627,37 +1631,41 @@ def _cert_array(kind: str, name, a, b=None) -> Quantity:
 def _power_recovered(x, result, f1, f2, scaled):
     """Propagate recovered subnormal derivatives before rounding their products.
 
-    ``result`` gives the value and the structure only. The rational
-    products retain the scaled floating mantissas, not an already rounded
-    subnormal derivative; ordinary powers never enter this path.
+    ``result`` gives the value and the structure only. The integer products
+    retain the scaled floating mantissas, not an already rounded subnormal
+    derivative, and each output is rounded once; ordinary powers never enter
+    this path.
     """
-    from fractions import Fraction
+    def exact(v):
+        return _ext._int53(float(v), 0)
 
-    def derivative(order, value):
-        if order not in scaled:
-            return Fraction(float(value))
-        mantissa, exponent = scaled[order]
-        return Fraction(mantissa) * (Fraction(2) ** exponent)
+    def rounded(*terms):
+        """Σ n 2^e of the products of (n, e) pairs, nearest float (infinite beyond them: refused by _new)."""
+        out = []
+        for factors in terms:
+            n, e = 1, 0
+            for m, k in factors:
+                n, e = n * m, e + k
+            if n:
+                out.append((n, e))
+        if not out:
+            return 0.0
+        lo = min(e for _, e in out)
+        return _ext.xval(_ext.xdiv(sum(n << (e - lo) for n, e in out), 1, lo))
 
-    def rounded(q):
-        try:
-            return float(q)
-        except OverflowError:
-            return math.inf if q > 0 else -math.inf         # refused by _new
-
-    d1 = derivative(1, f1)
-    s = {k: rounded(d1 * Fraction(v)) for k, v in x._s.items()}
+    d1, d2 = (_ext._int53(*scaled[order]) if order in scaled else exact(v) for order, v in ((1, f1), (2, f2)))
+    s = {k: rounded((d1, exact(v))) for k, v in x._s.items()}
     s = {k: v for k, v in s.items() if v}
     a = beta = kappa = None
     if x._m._order == 2:
-        d2 = derivative(2, f2)
-        form = sum(Fraction(u) * Fraction(v) for u, v in _form_products(x._m, x._s, x._s))
-        a = rounded(d1 * Fraction(x._a) + d2 * form / 2)
+        half = d2[0], d2[1] - 1
+        a = rounded((d1, exact(x._a)), *((half, exact(u), exact(v)) for u, v in _form_products(x._m, x._s, x._s)))
         if x._m._bb:
-            beta = {k: rounded(d1 * Fraction(v)) for k, v in x._beta.items()}
-            kappa = {k: rounded(d1 * Fraction(x._kappa.get(k, 0.))
-                              + d2 * Fraction(x._s.get(k, 0.)) ** 2 / 2)
-                     for k in x._kappa.keys() | x._s.keys()}
+            beta = {k: rounded((d1, exact(v))) for k, v in x._beta.items()}
+            kappa = {}
+            for k in x._kappa.keys() | x._s.keys():
+                c = exact(x._s.get(k, 0.))
+                kappa[k] = rounded((d1, exact(x._kappa.get(k, 0.))), (half, c, c))
             beta = {k: v for k, v in beta.items() if v}
             kappa = {k: v for k, v in kappa.items() if v}
     return _new(x._m, result._v, s, a, result._z, beta, kappa, d=result._d)
@@ -1697,7 +1705,8 @@ def _pow_number(x: Quantity, p: float, not_integer=None) -> Quantity:
     with np.errstate(all="ignore"):
         original = _rules.pow_number(x._v, p)
         f, f1, f2 = original
-        if ((abs(float(f1)) <= abs(p) * _SMALL or abs(float(f2)) <= abs(p * (p - 1.0)) * _SMALL)   # _rules.small_power
+        # the test of _rules.small_power, on floats
+        if ((abs(float(f1)) <= max(abs(p), 1.0) * _SMALL or abs(float(f2)) <= max(abs(p * (p - 1.0)), 1.0) * _SMALL)
                 and x._v and (x._s or x._a or x._beta or x._kappa)):
             scaled = {}
             f, f1, f2 = _rules.pow_number_scaled(x._v, p, original=original, scaled=scaled)
@@ -1997,8 +2006,8 @@ class Quantity:
             with np.errstate(all="ignore"):
                 d = _rules.pow_qq(self._v, o._v)
             f = float(d[0])
-            if not _rules.pow_ordinary(self._v, o._v, f) and _isfinite(f) and _rules.small_binary(
-                    "pow", self._v, o._v, *d):
+            if (not (f > _POW_F and _POW_LO < self._v < _POW_HI and abs(o._v) > _POW_Y)     # _rules.pow_ordinary
+                    and _isfinite(f) and _rules.small_binary("pow", self._v, o._v, *d)):
                 return _wide_rule("pow", (self, o), (self._v, o._v), d[0], _binary, self, o, *d)
             return _binary(self, o, *d)
         if _is_number(o):

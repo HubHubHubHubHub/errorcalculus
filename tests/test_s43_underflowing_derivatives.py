@@ -208,3 +208,70 @@ def test_wide_numbers_follow_the_floats_inside_their_range():
             ref = _rules.UNARY[name][0](t)[1:]
         for w, r in zip([d1[0], d2[0, 0]], ref):
             np.testing.assert_allclose(w.value(), r, rtol=1e-14, atol=0.)
+
+
+@ENGINES
+def test_cross_product_of_two_small_components(engine):
+    # the only shared source is small in both sharps: its product must not be scaled by the large ones
+    m = ec.Model(order=2, bias_breakdown=True)
+    a, b, c = (m.input(0., std=1., bias=0., name=n) for n in "abc")
+    x = 2. ** 1000 * a + 2. ** 460 * b
+    y = 2. ** 505 + 2. ** 460 * b + 2. ** 1000 * c
+    # the curvature in c is 0 here (nominal value 0 of x); fxy = -2^-1010
+    for q in _leaves(lambda s, t: s / t, engine, x, y):
+        _close(q.bias, -F(1, 2 ** 90))
+
+
+@ENGINES
+def test_bias_far_beyond_the_floats_is_refused(engine):
+    m = ec.Model(order=2)
+    x, y = m.input(2. ** -1000, std=2. ** 700, bias=0.), m.input(2., std=0., bias=0.)
+    with pytest.raises(ec.NonFiniteError):
+        _leaves(lambda s, t: s ** t, engine, x, y)
+
+
+@ENGINES
+@pytest.mark.parametrize("x,s,y", [(2. ** -300, 2. ** 300, 2. ** -840), (1e-100, 1e200, 1e-270)])
+def test_hypot_of_lengths_of_very_different_sizes(engine, x, s, y):
+    m = ec.Model(order=2)
+    exact = F(y) ** 2 / F(x) ** 3 * F(s) ** 2 / 2                 # to 2^-1000 in relative terms
+    for q in _leaves(lambda t: ec.hypot(t, y), engine, m.input(x, std=s, bias=0.)):
+        _close(q.bias, exact)
+
+
+@ENGINES
+def test_power_with_a_tiny_exponent(engine):
+    m = ec.Model(order=2)
+    d2 = F(-1e-200) * (F(-1e-200) - 1) / F(1.2e60) ** 2            # x**p is 1 to 1e-198
+    for q in _leaves(lambda t: t ** -1e-200, engine, m.input(1.2e60, std=1.2e59, bias=0.)):
+        _close(q.bias, d2 * F(1.2e59) ** 2 / 2)
+
+
+@ENGINES
+@pytest.mark.parametrize("name", ["erf", "erfc"])
+def test_error_function_without_a_ufunc(monkeypatch, engine, name):
+    from errorcalculus import _rules
+    monkeypatch.setattr(_rules, "_erf_np", np.vectorize(math.erf, otypes=[float]))
+    monkeypatch.setattr(_rules, "_erfc_np", np.vectorize(math.erfc, otypes=[float]))
+    m = ec.Model(order=2, bias_breakdown=True)
+    with localcontext() as ctx:
+        ctx.prec = 60
+        g = F((-Decimal(900)).exp()) * F(2 / math.sqrt(math.pi))
+    for q in _leaves(getattr(ec, name), engine, m.input(30., std=1e150, bias=0., name="x")):
+        _close(abs(q.sharp["x"]), g * F(1e150), 1e-14)
+        _close(abs(q.bias), 30 * g * F(1e150) ** 2, 1e-14)
+
+
+@ENGINES
+def test_subnormal_value_with_a_sharp_whose_square_overflows(engine):
+    m = ec.Model(order=2)
+    for q in _leaves(ec.sin, engine, m.input(5e-310, std=1e200, bias=0.)):
+        _close(q.bias, -F(5e-310) * F(1e200) ** 2 / 2)
+
+
+def test_underflowing_powers_of_a_large_array_are_vectorised(monkeypatch):
+    from errorcalculus import _rules
+    monkeypatch.setattr(_rules, "_scaled_power_derivative", lambda *a: pytest.fail("element by element"))
+    m = ec.Model(order=1)
+    q = 2. ** (ec.array([m.input(-1100., std=1e100)] * 3) - np.arange(3.))
+    np.testing.assert_allclose(q.std, math.log(2.) * 1e100 * 2. ** -1000 * 2. ** (-100. - np.arange(3.)), rtol=1e-13)

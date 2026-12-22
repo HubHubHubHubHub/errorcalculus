@@ -248,23 +248,29 @@ BINARY = {"atan2": atan2, "hypot": hypot}
 # --- derivatives that may leave the normal floats although their products with the sharps do not (``_wide``) ---------
 # One comparison per operation tells the ordinary case: every derivative below 2^-1000 in modulus, and every normal one
 # formed from an intermediate that is, comes with a second derivative below the bound given here (its last one for a
-# function of one argument and for x/y, d²/dxdy for hypot, the first one for atan2); for x ** y, the bounds are on f, x
-# and y (``pow_ordinary``).
-UNDERFLOWS = frozenset(("exp", "expm1", "log", "log1p", "log2", "log10", "sqrt", "atan", "asinh", "acosh", "tanh",
-                        "erf", "erfc"))
+# function of one argument and for x/y, the first one for atan2). For x ** y, the bounds are on f, x and y
+# (``pow_ordinary``); for hypot, on two numbers (``hypot_ordinary``).
 _SMALL = 2.0 ** -1000
-UNARY_BOUND, DIV_BOUND, HYPOT_BOUND, ATAN2_BOUND = _SMALL, 2.0 ** -500, 2.0 ** -300, 2.0 ** -900
+UNARY_BOUND, DIV_BOUND, ATAN2_BOUND = _SMALL, 2.0 ** -500, 2.0 ** -900
+HYPOT_BOUNDS = 2.0 ** -480, 2.0 ** -500
+POW_BOUNDS = 2.0 ** -400, 2.0 ** -200, 2.0 ** 200, 2.0 ** -100
+
+
+def hypot_ordinary(fx, fy, fxy):
+    """True where no square of c = fx or s = fy is below 2^-960 (one of them is at least 0.7), nor any derivative c²/r,
+    s²/r below 2^-1000: s²/r < 2^-1000 and s > 2^-480 give cs/r < 2^-520."""
+    return (abs(fx * fy) > HYPOT_BOUNDS[0]) & (abs(fxy) > HYPOT_BOUNDS[1])
 
 
 def pow_ordinary(x, y, f):
     """True where no derivative of f = x ** y (x > 0) can be below 2^-1000, but for the zeros of the formula: log x and
     y − 1 are zero or at least 2^-53 in modulus."""
-    return (f > 2.0 ** -400) & (x > 2.0 ** -200) & (x < 2.0 ** 200) & (abs(y) > 2.0 ** -100)
+    return (f > POW_BOUNDS[0]) & (x > POW_BOUNDS[1]) & (x < POW_BOUNDS[2]) & (abs(y) > POW_BOUNDS[3])
 
 
 def small_binary(name, x, y, f, fx, fy, fxx, fxy, fyy):
-    """Where a derivative of x/y, x ** y, hypot or atan2 is below 2^-1000, apart from the zeros of the formula itself
-    (array-compatible)."""
+    """Where a derivative of x/y, x ** y, hypot or atan2 may be below 2^-1000 or formed from a number that is, apart
+    from the zeros of the formula itself (array-compatible)."""
     def small(*ds):
         out = np.abs(ds[0]) < _SMALL
         for d in ds[1:]:
@@ -277,9 +283,9 @@ def small_binary(name, x, y, f, fx, fy, fxx, fxy, fyy):
         return small(f, fx, fy, fxx, fxy, fyy)
     inside = (np.asarray(x) != 0.0) & (np.asarray(y) != 0.0)
     if name == "hypot":
-        return inside & small(fx, fy, fxx, fxy, fyy)
+        return inside & ~hypot_ordinary(fx, fy, fxy)
     # on the diagonals fxy is an exact zero
-    return ((np.abs(x) != np.abs(y)) & small(fxy)) | (inside & small(fx, fy, fxx, fyy))
+    return ((np.abs(x) != np.abs(y)) & small(fxy)) | (inside & (np.abs(fxx) < ATAN2_BOUND))
 
 
 def pow_number(x, p):
@@ -301,14 +307,14 @@ _TINY = 2.0 ** -1022
 def small_power(p, f1, f2):  # the scalar engine writes the same test on floats (_core._pow_number)
     """Whether a derivative of x ** p (p a number other than 0 and 1, or an array) may be zero or subnormal, or formed
     from a power that is."""
-    return bool(np.any(np.abs(f1) <= np.abs(p) * _SMALL) or np.any(np.abs(f2) <= np.abs(p * (p - 1.0)) * _SMALL))
+    return bool(np.any(np.abs(f1) <= np.maximum(np.abs(p), 1.0) * _SMALL)
+                or np.any(np.abs(f2) <= np.maximum(np.abs(p * (p - 1.0)), 1.0) * _SMALL))
 
 
 def _scaled_power_derivative(base, power, shift):
     """One power evaluation, with guard digits before binary normalization.
 
-    Only zero or subnormal powers reach this slow path. With ``shift`` 0, 1 or 2:
-    the power, its first or its second derivative. The logarithm selects
+    Only zero or subnormal powers reach this slow path. The logarithm selects
     a scale, never a significand. Beyond this range even two maximal float
     coefficients cannot recover a derivative; the historical zero is kept.
     Powers of two with integer exponents use exact binary scaling throughout.
@@ -319,7 +325,7 @@ def _scaled_power_derivative(base, power, shift):
     binary_base, binary_exponent = math.frexp(abs(base))
     if binary_base == .5 and power.is_integer():
         exponent = (binary_exponent - 1) * (int(power) - shift)
-        coefficient = int(power) if shift else 1
+        coefficient = int(power)
         if shift == 2:
             coefficient *= int(power) - 1
         mantissa, ce = math.frexp(coefficient)
@@ -340,8 +346,7 @@ def _scaled_power_derivative(base, power, shift):
             exponent = math.floor(magnitude)
             value = Decimal(abs(base)) ** (p - shift)
             value *= Decimal(2) ** -exponent
-            if shift:
-                value *= p
+            value *= p
             if shift == 2:
                 value *= p - 1
             mantissa, ce = math.frexp(float(value))
