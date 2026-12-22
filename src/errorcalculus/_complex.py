@@ -678,7 +678,7 @@ def _power(m: Model, base, k: int) -> ComplexQuantity:
     re, im = _part(m, r[0]), _part(m, r[1])
     if (n0 > 2 or k < 0) and m._pair is None:
         z = complex(br._v, bi._v)
-        if _wide_complex.small_power(z, complex(re._v, im._v)):  # an intermediate power may have underflowed
+        if _wide_complex.small_power(z, complex(re._v, im._v)):  # an intermediate power may have underflowed: outputs checked
             (a, b), (c, d) = _wide_complex.integer_power_derivatives(z, k)
             re, im = _replaced(br, bi, re, a, _minus(b), c, _minus(d)), _replaced(br, bi, im, b, a, d, c)
     return _pair(re, im)

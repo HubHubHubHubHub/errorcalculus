@@ -103,7 +103,7 @@ def _check(mp, engine, order, u, v, f1, f2, op, rel, scale=1.):
 
 
 @ENGINES
-@pytest.mark.parametrize("u,v,c", [(1e-200, 2e-200, 1.7), (1e-212, -9e-213, 1.7 + 0.5j), (-3e-250, 1e-250, 2.5),
+@pytest.mark.parametrize("u,v,c", [(1e-200, 2e-200, 1.7), (1e-207, 2e-207, 1.5), (1e-212, -9e-213, 1.7 + 0.5j), (-3e-250, 1e-250, 2.5),
                                    (1e260, 7e259, .5), (3e200, -1e200, -1.3), (1e200, 1e-200, .5), (2e180, 1e180, 1e-3)])
 def test_power_whose_value_or_derivatives_underflow(engine, u, v, c):
     # (1e-200 + 2e-200i)^1.7 is zero in floating point, its second derivative is of order 1e60
@@ -134,7 +134,9 @@ def test_power_at_a_point_whose_argument_underflows(engine, u, v, c, s):
 @ENGINES
 @pytest.mark.parametrize("u,v,k,s", [(1e-170, 2e-170, 3, 1e120), (1e-170, 2e-170, 4, 1e120), (1e-161, 2e-161, 4, 1e100),
                                      (3e-150, -1e-150, 7, 1e150), (1e200, -2e200, -3, 1e220), (4e160, 1e160, -1, 1e200),
-                                     (0., 1e-170, 5, 1e150), (1.5, 1e-310, 5, 1e130), (7e-300, 7e-300, 6, 1e150)])
+                                     (0., 1e-170, 5, 1e150), (1.5, 1e-310, 5, 1e130), (7e-300, 7e-300, 6, 1e150),
+                                     (1.5, 5e-324, 20, .1), (1000., 5e-324, 9, .1), (1e-100, 1e-250, 3, 1e-20),
+                                     (-2.952562984642752e-293, 1.4277539569967584e-43, -1, 1e-85)])
 def test_integer_powers_whose_intermediate_powers_underflow(engine, u, v, k, s):
     def power(n):
         a, b = (F(u), F(v)) if n >= 0 else (F(u) / (F(u) ** 2 + F(v) ** 2), -F(v) / (F(u) ** 2 + F(v) ** 2))
@@ -152,6 +154,14 @@ def test_integer_powers_whose_intermediate_powers_underflow(engine, u, v, k, s):
             _close(part.sharp.get("x", 0.), [a * S])
             _close(part.sharp.get("y", 0.), [b * T])
             _close(part.bias, [a * B, h * S * S / 2, -h * T * T / 2])
+
+
+@pytest.mark.parametrize("z,k", [(.5 + .1j, 2 ** 60), (.5 + .1j, 10 ** 18), (.5 + .1j, 2 ** 1000), (2 + 1j, -2 ** 60),
+                                 (.5 + .1j, 10 ** 6), (.999 + .001j, 10 ** 9)])
+def test_huge_integer_exponents(z, k):
+    m = ec.Model(order=2, bias_breakdown=True)
+    for q in _leaves(lambda w: w ** k, "scalar", m.complex_input(z, std=.1, pseudo_variance=0., bias=1.)):
+        assert q.value == 0 and q.bias == 0 and not q.real.sharp and not q.imag.sharp
 
 
 def test_symmetric_integer_powers_stay_ordinary(monkeypatch):

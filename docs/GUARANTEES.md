@@ -134,7 +134,8 @@ The edge cases found by reviews are kept as tests: `tests/test_review_replays.py
 - **Extreme scales.** Except in `linalg.solve`, `linalg.inv` and the readings `std`, `summary` and `contributions` (G17), results are
   checked to be finite, not to keep their digits through every intermediate result.
   A product of two sharps below the floating-point range can make a result wrong without an error (`sqrt` or `log`
-  with standard deviations below about 2^-500; `wrap` and `matmul` with products that underflow), as can a derivative
+  with standard deviations below about 2^-500; `wrap`, `matmul` and the integer powers of complex quantities with
+  products that underflow), as can a derivative
   below that range in a quotient of complex quantities or in a complex power whose exponent is a quantity, in the Hessian given to `wrap` or in a
   `FormEvaluation`. In the arithmetic
   and the elementary functions of real quantities and arrays (0.4.2), and in the functions of complex

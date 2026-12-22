@@ -177,7 +177,9 @@ def power_derivatives(z: complex, c: complex, f: complex, log_modulus: float):
 
 def small_power(z: complex, f: complex) -> bool:
     """Whether an intermediate power of z may be below 2^-1000 in the product that gives ``f`` = z^k: |f| is then small,
-    or a part of f is, but for a zero by symmetry."""
+    or a part of z or of f is, but for a zero by symmetry."""
+    if 0.0 < abs(z.imag) < SMALL or 0.0 < abs(z.real) < SMALL:
+        return True
     a, b = abs(f.real), abs(f.imag)
     if a >= SMALL and b >= SMALL:
         return False
@@ -223,11 +225,17 @@ def _settle(old, terms) -> float:
     return xval(xdiv(n, 1, lo))
 
 
+def _factor(p):
+    """A pair as (integer, exponent); 0 below 2^-6000, whose product with two sharps is below 2^-3900. This bounds the
+    integers of the sums (z^(10^18) has an exponent of that order)."""
+    return _int53(*p) if p[1] > -6000 else (0, 0)
+
+
 def part(x, y, q, a, b, p, r):
     """(S, A, β, κ) of one part of φ(x + iy): the linear part a·dx + b·dy and the half curvature
     ½p·(Γ[x] − Γ[y]) + r·Γ[x, y], from the pairs a, b, p, r (p and r None at order 1). ``q``: the result of the
     ordinary calculus, whose right outputs are kept, or None. A is None at order 1, β and κ without the breakdown."""
-    (na, ea), (nb, eb) = _int53(*a), _int53(*b)
+    (na, ea), (nb, eb) = _factor(a), _factor(b)
 
     def linear(dx, dy, k):
         out = []
@@ -250,7 +258,7 @@ def part(x, y, q, a, b, p, r):
     S = settle(old_s, {k: linear(sx, sy, k) for k in keys(sx, sy)})
     if p is None:
         return S, None, None, None
-    (n2, e2), (n3, e3) = _int53(*p), _int53(*r)
+    (n2, e2), (n3, e3) = _factor(p), _factor(r)
     curv = {}
     for k in keys(sx, sy):
         (i, ei), (j, ej) = _int53(sx.get(k, 0.0), 0), _int53(sy.get(k, 0.0), 0)
