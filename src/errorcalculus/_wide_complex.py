@@ -71,10 +71,11 @@ def _scale(a, r):
 
 
 def _exp(x: float):
-    """e^x as a pair (0 below e^-3000: no product with the largest floats is then a float)."""
+    """e^x as a pair (0 below e^-8000 = 2^-11541: a power divides it by z², at most 2^2148, and multiplies it by two
+    exponents and two sharps, at most 2^4096: nothing is left above 2^-1074)."""
     if abs(x) <= 700.0:
         return xf(math.exp(x))
-    if x < -3000.0:
+    if x < -8000.0:
         return 0.0, 0
     x = min(x, 1e5)                                        # its inverse square is then far below the floats
     n = round(x / math.log(2.0))
@@ -172,6 +173,36 @@ def power_derivatives(z: complex, c: complex, f: complex, log_modulus: float):
     w = _scale((U, _neg(V)), r)                            # 1/z
     f1 = _cmul(_cmul((xf(c.real), xf(c.imag)), F), w)
     return (f1, _cmul(_cmul((xf(c.real - 1.0), xf(c.imag)), f1), w)), f
+
+
+def small_power(z: complex, f: complex) -> bool:
+    """Whether an intermediate power of z may be below 2^-1000 in the product that gives ``f`` = z^k: |f| is then small,
+    or a part of f is, but for a zero by symmetry."""
+    a, b = abs(f.real), abs(f.imag)
+    if a >= SMALL and b >= SMALL:
+        return False
+    if (a == 0.0 or b == 0.0) and max(a, b) >= SMALL:
+        return not (z.real == 0.0 or z.imag == 0.0 or abs(z.real) == abs(z.imag))
+    return True
+
+
+def integer_power_derivatives(z: complex, k: int):
+    """kz^(k−1) and k(k − 1)z^(k−2), by iterated squaring (of 1/z for k < 0)."""
+    w = xf(z.real), xf(z.imag)
+    n = k - 2
+    if k < 0:
+        d = _div(xf(1.0), xsum([xmul(w[0], w[0]), xmul(w[1], w[1])]))
+        w, n = _scale((w[0], _neg(w[1])), d), 1 - k
+    p, s, low = (xf(1.0), (0.0, 0)), w, n                  # z^(k−2) = w^(1 + |k|)·w for k < 0
+    while low:
+        if low & 1:
+            p = _cmul(p, s)
+        low >>= 1
+        if low:
+            s = _cmul(s, s)
+    q = _cmul(p, w)                                        # w^n and w^(n+1)
+    lo, hi = (p, q) if k > 0 else (q, p)                   # z^(k−2), z^(k−1)
+    return _scale(hi, xf(float(k))), _scale(lo, xmul(xf(float(k)), xf(float(k - 1))))
 
 
 # --- contraction -------------------------------------------------------------------------------------------------------

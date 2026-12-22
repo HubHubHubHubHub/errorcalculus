@@ -574,8 +574,14 @@ def _wide_part(x: Quantity, y: Quantity, f: float, d: tuple, a, b, p, r) -> Quan
         q = _binary(x, y, f, *d, wide=True)
     except NonFiniteError:
         q = None
+    return _replaced(x, y, q, a, b, p, r, f)
+
+
+def _replaced(x: Quantity, y: Quantity, q, a, b, p, r, f=None) -> Quantity:
+    """``q`` (None where it was refused, then of value ``f``) with its wrong outputs replaced."""
     s, bias, beta, kappa = _wide_complex.part(x, y, q, a, b, *((None, None) if x._m._order == 1 else (p, r)))
-    return _new(x._m, f, s, bias, _EMPTY if bias is None else _zunion(x, y), beta, kappa, d=x._d or y._d)
+    return _new(x._m, f if q is None else q._v, s, bias, _EMPTY if bias is None else _zunion(x, y), beta, kappa,
+                d=x._d or y._d)
 
 
 def _is_zero_const(p) -> bool:
@@ -660,7 +666,7 @@ def _power(m: Model, base, k: int) -> ComplexQuantity:
             sign = -sign                                   # the sign of x^(k-1)
         im = _const(m, math.copysign(0.0, sign), _EMPTY)
         return _pair(_keep_groups(m, br ** k, bi), _keep_groups(m, im, bi))
-    n = abs(k)
+    n = n0 = abs(k)
     r, p = None, ((br, bi) if k > 0 else _divide(m, 1.0, 0.0, br, bi))
     while True:
         if n & 1:
@@ -669,7 +675,13 @@ def _power(m: Model, base, k: int) -> ComplexQuantity:
         if not n:
             break
         p = _mul_parts(*p, *p)
-    return _pair(_part(m, r[0]), _part(m, r[1]))
+    re, im = _part(m, r[0]), _part(m, r[1])
+    if (n0 > 2 or k < 0) and m._pair is None:
+        z = complex(br._v, bi._v)
+        if _wide_complex.small_power(z, complex(re._v, im._v)):  # an intermediate power may have underflowed
+            (a, b), (c, d) = _wide_complex.integer_power_derivatives(z, k)
+            re, im = _replaced(br, bi, re, a, _minus(b), c, _minus(d)), _replaced(br, bi, im, b, a, d, c)
+    return _pair(re, im)
 
 
 def _pow(pa, pb, a, b):

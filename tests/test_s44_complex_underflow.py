@@ -131,6 +131,94 @@ def test_power_at_a_point_whose_argument_underflows(engine, u, v, c, s):
         _close(q.imag.bias, [p * C_ * (C_ - 1) * (C_ - 2) * V / U ** 3 * F(s) ** 2 / 2])
 
 
+@ENGINES
+@pytest.mark.parametrize("u,v,k,s", [(1e-170, 2e-170, 3, 1e120), (1e-170, 2e-170, 4, 1e120), (1e-161, 2e-161, 4, 1e100),
+                                     (3e-150, -1e-150, 7, 1e150), (1e200, -2e200, -3, 1e220), (4e160, 1e160, -1, 1e200),
+                                     (0., 1e-170, 5, 1e150), (1.5, 1e-310, 5, 1e130), (7e-300, 7e-300, 6, 1e150)])
+def test_integer_powers_whose_intermediate_powers_underflow(engine, u, v, k, s):
+    def power(n):
+        a, b = (F(u), F(v)) if n >= 0 else (F(u) / (F(u) ** 2 + F(v) ** 2), -F(v) / (F(u) ** 2 + F(v) ** 2))
+        p = F(1), F(0)
+        for _ in range(abs(n)):
+            p = p[0] * a - p[1] * b, p[0] * b + p[1] * a
+        return p
+
+    f1, f2 = [k * t for t in power(k - 1)], [k * (k - 1) * t for t in power(k - 2)]
+    m = ec.Model(order=2, bias_breakdown=True)
+    S, T, B = F(s), F(3 * s), F(s) / 2
+    z = ec.complex_quantity(m.input(u, std=s, bias=s / 2, name="x"), m.input(v, std=3 * s, bias=0., name="y"))
+    for q in _leaves(lambda w: w ** k, engine, z):
+        for part, a, b, h in ((q.real, f1[0], -f1[1], f2[0]), (q.imag, f1[1], f1[0], f2[1])):
+            _close(part.sharp.get("x", 0.), [a * S])
+            _close(part.sharp.get("y", 0.), [b * T])
+            _close(part.bias, [a * B, h * S * S / 2, -h * T * T / 2])
+
+
+def test_symmetric_integer_powers_stay_ordinary(monkeypatch):
+    monkeypatch.setattr(_wide_complex, "integer_power_derivatives", lambda *a: 1 / 0)
+    m = ec.Model(order=2)
+    for z in (1j, -2j, 1 + 1j, 3 - 3j, .5 + 2j):
+        for k in (3, 4, 5, -1, -2, -4):
+            m.complex_input(z, std=.1, pseudo_variance=0., bias=0.) ** k
+
+
+@ENGINES
+@pytest.mark.parametrize("name,u,v", [("tanh", 710., .3), ("tan", -.7, -720.), ("exp", -1400., 2.)])
+def test_derivatives_far_below_the_smallest_float(engine, name, u, v):
+    mp = pytest.importorskip("mpmath")
+    with mp.workprec(300):
+        f1, f2 = _functions(mp)[name](mp.mpc(u, v))
+        assert abs(f1) < mp.mpf(2) ** -1500
+        assert abs(f2) * mp.mpf(10) ** 480 > mp.mpf(2) ** -1000          # the bias is an ordinary float
+        _check(mp, engine, 2, u, v, f1, f2, getattr(ec, name), 2.0 ** -44, 1e100)
+
+
+def test_power_far_below_the_smallest_float():
+    mp = pytest.importorskip("mpmath")                                   # |z|^4.5 = 1e-1348, φ″ = 1e-748
+    with mp.workprec(300):
+        z = mp.mpc(1e-300, 2e-300)
+        d2 = 4.5 * 3.5 * mp.exp(2.5 * mp.log(z))
+        m = ec.Model(order=2)
+        q = ec.complex_quantity(m.input(1e-300, std=1e250, bias=0., name="x"), 2e-300) ** 4.5
+        _close(q.real.bias, [d2.real * mp.mpf(1e250) ** 2 / 2], 2. ** -40)
+        assert q.real.bias != 0
+
+
+@ENGINES
+def test_curved_inputs_with_declared_and_assumed_biases(engine):
+    """The breakdown sums to the bias, group by group, and the groups of an assumed zero bias are kept."""
+    m = ec.Model(order=2, bias_breakdown=True)
+    a, b = m.input(1., std=.1, bias=.3, name="a"), m.input(2., std=.2, bias=-.7, name="b")
+    c = m.input(1., std=.1, name="c")
+    x, y = 3e200 * a * a, 4e200 * a * b * c
+    A, B, one = F(.1), F(.2), F(1)
+    # jets: x = 3e200 a², y = 4e200 a b c at (1, 2, 1)
+    sx, sy = {"a": 2 * F(3e200) * A}, {"a": 2 * F(4e200) * A, "b": F(4e200) * B, "c": 2 * F(4e200) * A}
+    lx = {"a": 2 * F(3e200) * F(.3)}
+    ly = {"a": 2 * F(4e200) * F(.3), "b": F(4e200) * F(-.7)}
+    U, V = F(x.value), F(y.value)
+    n = U * U + V * V
+    f1, f2 = (U / n, -V / n), ((V * V - U * U) / n ** 2, 2 * U * V / n ** 2)
+    for q in _leaves(ec.log, engine, ec.complex_quantity(x, y)):
+        for part, d, e, h, k in ((q.real, f1[0], -f1[1], f2[0], -f2[1]), (q.imag, f1[1], f1[0], f2[1], f2[0])):
+            assert part.summary().assumed_zero_bias == ("c",)
+            terms = ec.contributions(part, kind="bias")
+            for s in "abc":
+                X, Y = sx.get(s, 0 * one), sy.get(s, 0 * one)
+                _close(terms.get(s + ":bias", 0.), [d * lx.get(s, 0 * one), e * ly.get(s, 0 * one)], 2. ** -40)
+                curved = 3 * F(1e200) * A * A if s == "a" else 0 * one                    # half of x'' Γ[a]
+                _close(terms.get(s, 0.), [d * curved, h * (X * X - Y * Y) / 2, k * X * Y], 2. ** -40)
+
+
+def test_right_outputs_keep_their_bits():
+    settle = _wide_complex._settle
+    exact = [(3, 0), (1, -60)]                                            # 3 + 2^-60
+    near = math.nextafter(3., 4.)
+    assert settle(near, exact) == near and settle(None, exact) == 3. and settle(3. + 2. ** -40, exact) == 3.
+    assert settle(0., [(1, -1074)]) == 5e-324 and settle(1e-323, [(1, -1074)]) == 1e-323       # a zero is replaced
+    assert math.copysign(1., settle(-0., [(1, 5), (-1, 5)])) == -1.
+
+
 def test_an_element_does_not_depend_on_its_neighbours():
     m = ec.Model(order=2)
     pts = [.7 + .3j, 3e200 + 4e200j, -2. + 1j, 1.2 + 5e-324j]
