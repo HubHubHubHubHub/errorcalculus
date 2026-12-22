@@ -132,7 +132,7 @@ def derivatives(name, *at):
     d = [_wide(t) for t in d[1:]]                           # the value itself is not used
     n = at[0].m.shape
     d = [Wide(np.broadcast_to(t.m, n), np.broadcast_to(t.e, n)) for t in d]
-    if len(at) == 1:
+    if len(d) == 2:
         return d[:1], {(0, 0): d[1]}
     return d[:2], {(0, 0): d[2], (0, 1): d[3], (1, 1): d[4]}
 
@@ -152,7 +152,15 @@ def _erf(x, sign=1.0):
     return None, g, -2.0 * x * g
 
 
-_RULES = {"div": _rules.div, "pow": _rules.pow_qq, **_rules.BINARY, "erf": _erf, "erfc": lambda x: _erf(x, -1.0)}
+def _powers(x, p):
+    """The derivatives of x ** p, p a number (an integer where x < 0); the value is not used."""
+    x, q = x.value(), p.value()
+    odd = np.where((x < 0.0) & (np.fmod(q, 2.0) != 0.0), -1.0, 1.0)            # the sign of x^p and of x^(p − 2)
+    a = np.abs(x)
+    return None, p * _power(a, q - 1.0) * (odd * np.sign(x)), p * (p - 1.0) * _power(a, q - 2.0) * odd
+
+
+_RULES = {"powers": _powers, "div": _rules.div, "pow": _rules.pow_qq, **_rules.BINARY, "erf": _erf, "erfc": lambda x: _erf(x, -1.0)}
 
 
 def total(terms, sizes=None):

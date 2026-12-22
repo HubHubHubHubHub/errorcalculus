@@ -305,10 +305,10 @@ _TINY = 2.0 ** -1022
 
 
 def small_power(p, f1, f2):  # the scalar engine writes the same test on floats (_core._pow_number)
-    """Whether a derivative of x ** p (p a number other than 0 and 1, or an array) may be zero or subnormal, or formed
-    from a power that is."""
-    return bool(np.any(np.abs(f1) <= np.maximum(np.abs(p), 1.0) * _SMALL)
-                or np.any(np.abs(f2) <= np.maximum(np.abs(p * (p - 1.0)), 1.0) * _SMALL))
+    """Where a derivative of x ** p (p a number other than 0 and 1) may be zero or subnormal, or formed from a power
+    that is."""
+    return ((np.abs(f1) <= np.maximum(np.abs(p), 1.0) * _SMALL)
+            | (np.abs(f2) <= np.maximum(np.abs(p * (p - 1.0)), 1.0) * _SMALL))
 
 
 def _scaled_power_derivative(base, power, shift):
@@ -343,14 +343,15 @@ def _scaled_power_derivative(base, power, shift):
                                   Emin=-999999, Emax=999999, capitals=1,
                                   clamp=0, flags=[], traps=[])):
             p = Decimal(power)
+            pm, pe = math.frexp(power)           # power may be subnormal: only its mantissa enters the float below
             exponent = math.floor(magnitude)
             value = Decimal(abs(base)) ** (p - shift)
             value *= Decimal(2) ** -exponent
-            value *= p
+            value *= Decimal(pm)
             if shift == 2:
                 value *= p - 1
             mantissa, ce = math.frexp(float(value))
-            exponent += ce
+            exponent += ce + pe
     if base < 0. and (int(power) - shift) % 2:
         mantissa = -mantissa
     return mantissa, exponent

@@ -160,7 +160,7 @@ def test_exact_output_beyond_the_floats_is_refused_not_zero(engine):
     # f'' is subnormal; half of its product with the square of the two sharps exceeds the largest float
     m = ec.Model(order=2)
     x = m.input(.5, std=1.9 * 2. ** 1023, bias=0.) + m.input(0., std=1.9 * 2. ** 1023, bias=0.)
-    with pytest.raises(ec.NonFiniteError, match="bias"):
+    with pytest.raises(ec.NonFiniteError):
         _leaves(lambda t: t ** 1045, engine, x)
     y = m.input(.5, std=2. ** 512, bias=0.)                       # the square of the sharp overflows, the bias does not
     for q in _leaves(lambda t: t ** 1077, engine, y):
@@ -275,3 +275,36 @@ def test_underflowing_powers_of_a_large_array_are_vectorised(monkeypatch):
     m = ec.Model(order=1)
     q = 2. ** (ec.array([m.input(-1100., std=1e100)] * 3) - np.arange(3.))
     np.testing.assert_allclose(q.std, math.log(2.) * 1e100 * 2. ** -1000 * 2. ** (-100. - np.arange(3.)), rtol=1e-13)
+
+
+@ENGINES
+@pytest.mark.parametrize("p", [5e-324, 1.5e-323, 1e-320, 1e-310])
+@pytest.mark.parametrize("order", [1, 2])
+def test_power_with_a_subnormal_exponent(engine, p, order):
+    x, s = .7e-10, 1e290 if order == 1 else 1e150
+    m = ec.Model(order=order)
+    for q in _leaves(lambda t: t ** p, engine, m.input(x, std=s, name="x", **({"bias": 0.} if order == 2 else {}))):
+        _close(q.sharp["x"], F(p) / F(x) * F(s))                  # x**p is 1 to 1e-300
+
+
+def test_powers_that_are_right_keep_their_bits_without_a_loop(monkeypatch):
+    from errorcalculus import _rules
+    monkeypatch.setattr(_rules, "_scaled_power_derivative", lambda *a: pytest.fail("element by element"))
+    m = ec.Model(order=2, bias_breakdown=True)
+    x = m.input(1e-160, std=1e-165, bias=0., name="x")
+    for q in [x ** 3, (ec.array([x] * 3) ** 3)[1]]:
+        assert q.sharp == {} or abs(q.sharp["x"]) <= 2. ** -1074
+
+
+@ENGINES
+def test_no_new_warning_and_no_new_answer_where_a_derivative_is_infinite(engine):
+    import warnings
+    m = ec.Model(order=2, bias_breakdown=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        x, y = m.input(2., std=1e160, bias=0.), m.input(3., std=1., bias=0.)
+        q = ec.array([x, y]) ** np.array([1., 2.])
+        assert q.bias.tolist() == [0., 1.]
+        warnings.simplefilter("ignore")
+        with pytest.raises(ec.NonFiniteError):                    # f·log b overflows, as in 0.4.1
+            _leaves(lambda t: 1e306 ** t, engine, m.input(1., std=1e-3, bias=0.))

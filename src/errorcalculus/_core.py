@@ -1288,6 +1288,8 @@ def _wide_rule(name: str, operands: tuple, at: tuple, f, ordinary, *args) -> Qua
     try:
         q, error = ordinary(*args), None
     except NonFiniteError as exc:
+        if not all(isinstance(t, Quantity) or _isfinite(t) for t in args):
+            raise                                            # a derivative beyond the floats is refused, as elsewhere
         q, error = None, exc
     return wide_scalar(name, operands, at, f, q, error)
 
@@ -1707,11 +1709,20 @@ def _pow_number(x: Quantity, p: float, not_integer=None) -> Quantity:
         f, f1, f2 = original
         # the test of _rules.small_power, on floats
         if ((abs(float(f1)) <= max(abs(p), 1.0) * _SMALL or abs(float(f2)) <= max(abs(p * (p - 1.0)), 1.0) * _SMALL)
-                and x._v and (x._s or x._a or x._beta or x._kappa)):
+                and x._v and p != 2.0 and (x._s or x._a or x._beta or x._kappa)):
+            ordinary = []
+
+            def historical(*args):
+                ordinary.append(_unary(*args))
+                return ordinary[0]
+
+            q = _wide_rule("powers", (x, p), (x._v, p), f, historical, x, f, f1, f2)
+            if ordinary and q is ordinary[0]:
+                return q
+            # an output was wrong: each one is computed exactly from derivatives of guarded precision, rounded once
             scaled = {}
             f, f1, f2 = _rules.pow_number_scaled(x._v, p, original=original, scaled=scaled)
-            if scaled:
-                return _power_recovered(x, _unary(x, f, 0., 0.), f1, f2, scaled[0])
+            return _power_recovered(x, q, f1, f2, scaled[0]) if scaled else q
     return _unary(x, f, f1, f2)
 
 
@@ -1959,7 +1970,9 @@ class Quantity:
                 return _cert("div", self, o)
             with np.errstate(all="ignore"):
                 d = _rules.div(self._v, o._v)
-            if -_DIV_BOUND < d[5] < _DIV_BOUND and _rules.small_binary("div", self._v, o._v, *d):
+            if -_DIV_BOUND < d[5] < _DIV_BOUND and (                               # _rules.small_binary, on floats
+                    abs(d[1]) < _SMALL or abs(d[4]) < _SMALL
+                    or self._v and (abs(d[0]) < _SMALL or abs(d[2]) < _SMALL or abs(d[5]) < _SMALL)):
                 return _wide_rule("div", (self, o), (self._v, o._v), d[0], _binary, self, o, *d)
             return _binary(self, o, *d)
         if _is_number(o):

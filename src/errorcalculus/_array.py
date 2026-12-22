@@ -688,7 +688,8 @@ def _fit(a, shape):
 
 def _small_lanes(name: str, at: tuple, *d):
     """The rule of ``_engine`` for a function whose derivatives ``d`` = (f, fx, ...) are partly below 2^-1000:
-    (name, nominal values, positions), or None in the ordinary case, told by one pass over a second derivative."""
+    (name, nominal values, positions, where a derivative is infinite), or None in the ordinary case, told by one pass
+    over a second derivative."""
     if not at[0].size:
         return None
     if len(at) == 1:
@@ -705,15 +706,24 @@ def _small_lanes(name: str, at: tuple, *d):
         if name == "atan2" and np.abs(d[3]).min() >= _rules.ATAN2_BOUND:
             return None
         small = _rules.small_binary(name, *at, *d)
+    return _rule_lanes(name, at, small, d)
+
+
+def _rule_lanes(name, at, small, d):
     lanes = np.flatnonzero(small)
-    return (name, at, lanes) if len(lanes) else None
+    if not len(lanes):
+        return None
+    finite = np.ones(small.shape, dtype=bool)
+    for t in d:
+        finite = finite & np.isfinite(t)
+    return name, at, lanes, ~finite.reshape(-1)[lanes]
 
 
-def _wide_lanes(m: Model, rule, sup, operands, old):
+def _wide_lanes(m: Model, rule, sup, operands, old, changed=None):
     """The outputs (S, A, B, K) of ``_engine`` with those of the positions of ``rule`` recomputed from derivatives of
     unbounded exponent (``_wide``) and replaced where they are wrong. ``operands``: (S, A, B, K) of each operand, in
-    the shape and the supports of the result."""
-    name, at, lanes = rule
+    the shape and the supports of the result. An output refused because a derivative is infinite stays refused."""
+    name, at, lanes, infinite = rule
     N = old[0].size // old[0].shape[-1] if old[0].size else int(np.prod(old[0].shape[:-1]))
 
     def rows(t, vector):
@@ -728,11 +738,21 @@ def _wide_lanes(m: Model, rule, sup, operands, old):
     S, A, B, K = ([p[i] for p in parts] for i in range(4))
     new = _wide.propagate(d1[:n], d2, S, [_partner(m, s, sup) for s in S], A, B, K,
                           [rows(t, i != 1) for i, t in enumerate(old)])
+    if changed is not None:
+        differ = np.zeros(len(lanes), dtype=bool)
+        for i, r in enumerate(new):
+            if r is not None:
+                d = r != rows(old[i], i != 1)
+                differ |= d if i == 1 else d.any(axis=1)
+        changed.append(lanes[differ])
     out = []
     for i, (t, r) in enumerate(zip(old, new)):
         if t is not None:
             shape = t.shape
             t = np.array(t).reshape((N, shape[-1]) if i != 1 else (N,))
+            if np.any(infinite):
+                w = infinite[:, None] if i != 1 else infinite
+                r = np.where(w & ~np.isfinite(t[lanes]), t[lanes], r)
             t[lanes] = r
             t = t.reshape(shape)
         out.append(t)
@@ -784,10 +804,11 @@ def wide_scalar(name: str, operands: tuple, at: tuple, f, q: Quantity | None, er
 
 
 def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy, linear=False,
-            exact=False, rule=None) -> QuantityArray:
+            exact=False, rule=None, changed=None) -> QuantityArray:
     """f(x, y) element by element (y None: one argument), with the propagation rules of the sharp and the bias (and of its breakdown).
     ``exact``: every output is one rounding of an exact sum or product (certified mode; see ``apply_ufunc``);
-    ``rule``: the positions where a derivative may be inaccurate (``_small_lanes``)."""
+    ``rule``: the positions where a derivative may be inaccurate (``_small_lanes``); ``changed`` receives those where
+    an output was replaced."""
     m = x._m
     f = np.asarray(f, dtype=float)
     shape = f.shape
@@ -816,7 +837,7 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
         Zs = np.zeros(shape + (0,), dtype=bool)
         if rule is not None:
             S = _wide_lanes(m, rule, sup, [(t, None, None, None) for t in ((Sx, Sy) if two else (Sx,))],
-                            (S, None, None, None))[0]
+                            (S, None, None, None), changed)[0]
         return QuantityArray._make(m, f, S, sup, None, Zs, _EMPTY_IDX, None, _EMPTY_IDX, None, exact=exact, D=D)
     Ax = _fit(x._A, shape)
     A = _m0(fx, Ax)
@@ -896,7 +917,7 @@ def _engine(x: QuantityArray, y: QuantityArray | None, f, fx, fy, fxx, fxy, fyy,
         elif not two:
             Bx = _fit(x._B, shape + (len(bg),))
         S, A, B, K = _wide_lanes(m, rule, sup, [(Sx, Ax, Bx, Kx)]
-                                 + ([(Sy, _fit(y._A, shape), By, Ky)] if two else []), (S, A, B, K))
+                                 + ([(Sy, _fit(y._A, shape), By, Ky)] if two else []), (S, A, B, K), changed)
     return QuantityArray._make(m, f, S, sup, A, np.ascontiguousarray(Z), zg, B, bg, K, exact=exact, D=D)
 
 
@@ -1231,13 +1252,17 @@ def _is_constant(x: QuantityArray) -> bool:
             and (x._B is None or not np.any(x._B)) and (x._K is None or not np.any(x._K)))
 
 
-def _power_recovered_array(x, result, f1, f2, scaled):
-    """Replace only recovered subnormal lanes, preserving dense broadcasting and structure."""
+def _power_recovered_array(x, result, original, at, lanes):
+    """Among the positions ``lanes``, those with an output that differs from the ordinary engine's: compute them exactly
+    from derivatives of guarded precision (``_core._power_recovered``), preserving dense broadcasting and structure."""
     S, A, B, K = [None if v is None else v.copy() for v in (result._S, result._A, result._B, result._K)]
     positions = np.broadcast_to(np.arange(x.size).reshape(x.shape), result.shape)
-    for i, derivatives in scaled.items():
-        q = _power_recovered(x._element(int(positions.flat[i])), result._element(i),
-                             f1.flat[i], f2.flat[i], derivatives)
+    scaled = {}
+    f, f1, f2 = (np.broadcast_to(t, result.shape).reshape(-1)[lanes] for t in original)
+    _, f1, f2 = _rules.pow_number_scaled(*(v.reshape(-1)[lanes] for v in at), original=(f, f1, f2), scaled=scaled)
+    for j, derivatives in scaled.items():
+        i = int(lanes[j])
+        q = _power_recovered(x._element(int(positions.flat[i])), result._element(i), f1[j], f2[j], derivatives)
         S.reshape(result.size, len(result._sup))[i] = [q._s.get(int(k), 0.) for k in result._sup]
         if A is not None:
             A.flat[i] = q._a
@@ -1280,17 +1305,16 @@ def _pow_array(xo, yo, m: Model, marked: bool = False) -> QuantityArray:
         with np.errstate(all="ignore"):
             original = _rules.pow_number(xv, pv)
             f, f1, f2 = original
-            if not (p.ndim == 0 and (p == 0. or p == 1.)) and _rules.small_power(p, f1, f2):
-                scaled = {}
-                f, f1, f2 = _rules.pow_number_scaled(xv, pv, original=original, scaled=scaled)
-                if scaled:
-                    # the recovered positions are propagated apart; the others by the ordinary engine
-                    other = np.ones(xv.shape, dtype=bool)
-                    other.flat[list(scaled)] = False
-                    other &= ~nondiff
-                    result = _engine(x, None, np.where(nondiff, 0., f), np.where(other, f1, 0.), 0.,
-                                     np.where(other, f2, 0.), 0., 0.)
-                    return _power_recovered_array(x, result, f1, f2, scaled)
+            small = _rules.small_power(p, f1, f2) if not (p.ndim == 0 and (p == 0. or p == 1.)) else np.False_
+            if small.any():
+                # the derivatives are exact for the exponents 0, 1 and 2
+                small = small & (xv != 0.) & (pv != 0.) & (pv != 1.) & (pv != 2.) & ~nondiff
+                rule, changed = _rule_lanes("powers", (xv, pv), small, original), []
+                result = _engine(x, None, *(np.where(nondiff, 0., t) for t in (f, f1)), 0., np.where(nondiff, 0., f2),
+                                 0., 0., rule=rule, changed=changed)
+                if changed and len(changed[0]):
+                    return _power_recovered_array(x, result, original, (xv, pv), changed[0])
+                return result
         f1 = np.where(nondiff, 0.0, f1)
         f2 = np.where(nondiff, 0.0, f2)
         f = np.where(nondiff, 0.0, f)
