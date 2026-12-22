@@ -14,6 +14,19 @@ signatures, and says so below.
 - A notebook of day 5 (`docs/notebook-day5.md`: the errors of a simulation, finite forms and the domain, images and
   products), each printed value checked by a test.
 
+## 0.4.3 — unreleased
+
+### Fixed (complex quantities)
+
+- Functions of a complex quantity (`exp`, `log`, `sqrt`, `sin`, `cos`, `tan`, `sinh`, `cosh`, `tanh`, powers with a number as exponent) could give a sharp, a bias or a breakdown term wrong, or zero, without a message where a component of a derivative underflows although its product with the sharps is a float: the bias of `log(z)` at z = 3e200 + 4e200j with standard deviations 1e150 and 2e150 was 0 and is now −1.68e-102 − 5.76e-102j; that of `z**1.7` at z = 1e-200 + 2e-200j was 0, for a second derivative of order 1e60; and the sharp of `z**3` at z = 1e-170 + 2e-170j, where z² underflows, was wrong by a third. Where such a loss is possible, the derivatives are now evaluated with an unbounded exponent and contracted exactly with the sharps; the outputs that were wrong are replaced (refused with `NonFiniteError` where the exact one exceeds the floats), and those within 2**-46 of the sum of the absolute values of their terms keep their bits. The imaginary part of the value of `z**c`, c real, was 0 for a z so close to the positive axis that its argument underflows, as at z = 1e200 + 1e-150j with c = 1.5; it is now 1.5e-50. An array that holds such an element is computed element by element, which is 30 to 90 times slower (`log` and `exp`, 2000 elements, 50 to 100 sources).
+
+### Known limits
+
+- Powers with a quantity as exponent are computed as exp(h log z): log z may have sharps or a bias that underflow before the exponential amplifies them, and an argument that underflows. With h = 1.5 without error, the bias of `z**h` at z = 3e200 + 4e200j with standard deviations 1e20 and 2e20 is wrong by a factor 3, where that of `z**1.5` is right. Pass a number for an exponent without error.
+- The value of an integer power, and the products of a part of z, of an intermediate power or of a sharp with a sharp, are products of floats: what underflows there is lost. At z = 1e-200 + 1e30j with an error 1e-130 on the imaginary part, the sharp of the real part of `z**3` is −4e-300 instead of −6e-300.
+- In the quotient of two complex quantities, a part of an operand, or one of its sharps, that lies far below the largest part of the divisor (by about 2**-500 or more) can still be lost to an underflow.
+- Products of two sharps that underflow are still lost in `abs` and `angle`, as in the real functions that they use.
+
 ## 0.4.2 — unreleased
 
 ### Added

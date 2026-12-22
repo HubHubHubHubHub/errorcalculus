@@ -23,7 +23,7 @@ from fractions import Fraction
 
 import numpy as np
 
-from . import _ext, _real
+from . import _ext, _real, _wide_complex
 from ._core import (
     _EMPTY,
     ErrorSummary,
@@ -41,6 +41,7 @@ from ._core import (
     _new_input,
     _std_arg,
     _times,
+    _zunion,
 )
 from .errors import (
     CovarianceError,
@@ -549,12 +550,38 @@ def _inverse(m: Model, x, y):
     return _holomorphic(_part(m, x), _part(m, y), w, -w * w, 2.0 * w * w * w)
 
 
-def _holomorphic(x: Quantity, y: Quantity, f: complex, f1: complex, f2: complex):
+def _holomorphic(x: Quantity, y: Quantity, f: complex, f1: complex, f2: complex, wide=None):
     """The two parts of φ(x + iy), φ holomorphic, from φ, φ′, φ″ at the nominal value: ∂/∂x = φ′, ∂/∂y = iφ′,
-    ∂²/∂x² = φ″, ∂²/∂x∂y = iφ″, ∂²/∂y² = −φ″ (the real engine's rule of two arguments, for each part)."""
+    ∂²/∂x² = φ″, ∂²/∂x∂y = iφ″, ∂²/∂y² = −φ″ (the real engine's rule of two arguments, for each part). ``wide``: φ′ and
+    φ″ with an unbounded exponent, where a component of ``f1`` or ``f2`` is below 2^-1000 (``_wide_complex``)."""
+    if wide is not None and x._m._pair is None:
+        (a, b), (p, r) = wide
+        return (_wide_part(x, y, f.real, (f1.real, -f1.imag, f2.real, -f2.imag, -f2.real), a, _minus(b), p, _minus(r)),
+                _wide_part(x, y, f.imag, (f1.imag, f1.real, f2.imag, f2.real, -f2.imag), b, a, r, p))
     re = _binary(x, y, f.real, f1.real, -f1.imag, f2.real, -f2.imag, -f2.real, wide=True)
     im = _binary(x, y, f.imag, f1.imag, f1.real, f2.imag, f2.real, -f2.imag, wide=True)
     return re, im
+
+
+def _minus(a):
+    return -a[0], a[1]
+
+
+def _wide_part(x: Quantity, y: Quantity, f: float, d: tuple, a, b, p, r) -> Quantity:
+    """A part of φ(x + iy) from the pairs a = ∂/∂x, b = ∂/∂y, p = ∂²/∂x², r = ∂²/∂x∂y: the ordinary result (from the
+    floats ``d``) where it is right, the exact contraction elsewhere, also where the ordinary one overflows."""
+    try:
+        q = _binary(x, y, f, *d, wide=True)
+    except NonFiniteError:
+        q = None
+    return _replaced(x, y, q, a, b, p, r, f)
+
+
+def _replaced(x: Quantity, y: Quantity, q, a, b, p, r, f=None) -> Quantity:
+    """``q`` (None where it was refused, then of value ``f``) with its wrong outputs replaced."""
+    s, bias, beta, kappa = _wide_complex.part(x, y, q, a, b, *((None, None) if x._m._order == 1 else (p, r)))
+    return _new(x._m, f if q is None else q._v, s, bias, _EMPTY if bias is None else _zunion(x, y), beta, kappa,
+                d=x._d or y._d)
 
 
 def _is_zero_const(p) -> bool:
@@ -639,7 +666,7 @@ def _power(m: Model, base, k: int) -> ComplexQuantity:
             sign = -sign                                   # the sign of x^(k-1)
         im = _const(m, math.copysign(0.0, sign), _EMPTY)
         return _pair(_keep_groups(m, br ** k, bi), _keep_groups(m, im, bi))
-    n = abs(k)
+    n = n0 = abs(k)
     r, p = None, ((br, bi) if k > 0 else _divide(m, 1.0, 0.0, br, bi))
     while True:
         if n & 1:
@@ -648,7 +675,13 @@ def _power(m: Model, base, k: int) -> ComplexQuantity:
         if not n:
             break
         p = _mul_parts(*p, *p)
-    return _pair(_part(m, r[0]), _part(m, r[1]))
+    re, im = _part(m, r[0]), _part(m, r[1])
+    if (n0 > 2 or k < 0) and m._pair is None:
+        z = complex(br._v, bi._v)
+        if _wide_complex.small_power(z, complex(re._v, im._v)):  # an intermediate power may have underflowed: outputs checked
+            (a, b), (c, d) = _wide_complex.integer_power_derivatives(z, k)
+            re, im = _replaced(br, bi, re, a, _minus(b), c, _minus(d)), _replaced(br, bi, im, b, a, d, c)
+    return _pair(re, im)
 
 
 def _pow(pa, pb, a, b):
@@ -873,8 +906,12 @@ def function(name: str, F: ComplexQuantity) -> ComplexQuantity:
             r = _apply_unary("sqrt", -U)
             return _on_axis(m, 0.0, r if math.copysign(1.0, v) > 0 else -r, V)
         return _on_axis(m, _apply_unary(name, U), math.copysign(1.0, _slope_sign(name, u)) * v, V)
-    f, f1, f2 = _finite_derivs(name, complex(u, v), m._order)
-    return _pair(*_holomorphic(U, V, f, f1, f2))
+    z = complex(u, v)
+    f, f1, f2 = _finite_derivs(name, z, m._order)
+    wide = None
+    if _wide_complex.small(name, z, f1, None if m._order == 1 else f2):
+        wide = _wide_complex.derivatives(name, z)
+    return _pair(*_holomorphic(U, V, f, f1, f2, wide))
 
 
 def angle(f):
@@ -947,16 +984,23 @@ def _constant_power(m: Model, pa, c: complex) -> ComplexQuantity:
     u, v = U._v, V._v
     if _is_zero_const(V) and u > 0.0 and c.imag == 0.0:
         return _on_axis(m, U ** c.real, math.copysign(1.0, c.real) * v, V)
+    r, t = _log_modulus(u, v), math.atan2(v, u)
     try:
-        f = _exp_value(c * complex(_log_modulus(u, v), math.atan2(v, u)))
+        f = _exp_value(c * complex(r, t))
         q = _cdiv(f.real, f.imag, u, v)                    # φ/F
         f1 = c * q
-        f2 = c * (c - 1.0) * _cdiv(q.real, q.imag, u, v)
+        p = _cdiv(q.real, q.imag, u, v)                    # φ/F²
+        f2 = c * (c - 1.0) * p
     except (OverflowError, ValueError):
-        f = f1 = f2 = complex(math.inf, 0.0)
+        f = f1 = f2 = complex(math.inf, 0.0)               # refused below
     if not all(_isfinite(w.real) and _isfinite(w.imag) for w in ((f, f1) if m._order == 1 else (f, f1, f2))):
         raise NonFiniteError(f"F ** {c!r} at F = {complex(u, v)!r}: the value or a derivative is not finite (overflow)")
-    return _pair(*_holomorphic(U, V, f, f1, f2))
+    z, wide = complex(u, v), None
+    if (abs(t) < _wide_complex.SMALL and v
+            or _wide_complex.small("power" if c.imag else "real power", z, f1, None if m._order == 1 else f2, f, q,
+                                   *(() if m._order == 1 else (p,)))):
+        wide, f = _wide_complex.power_derivatives(z, c, f, r)
+    return _pair(*_holomorphic(U, V, f, f1, f2, wide))
 
 
 def _quantity_power(m: Model, pa, h) -> ComplexQuantity:
