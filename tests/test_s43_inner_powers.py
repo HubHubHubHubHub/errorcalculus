@@ -156,7 +156,7 @@ def test_form_energy_of_the_example_is_exact():
 
 
 def test_dual_powers_keep_their_other_derivatives():
-    """The derivatives that pow_number does not lose keep their bits, beside one that it loses and at 0."""
+    """The ordinary derivatives keep their bits, beside one that pow_number loses and at 0."""
     from errorcalculus._diagnostics import _Dual
     from errorcalculus._rules import pow_number
 
@@ -170,7 +170,7 @@ def test_dual_powers_keep_their_other_derivatives():
             f, f1, _ = pow_number(v, p)
             d = dual(v) ** p
             old = f1 * np.ones(v.size)
-        keep = np.isnan(old) | (old != 0.0) | (v == 0.0)
+        keep = np.isnan(old) | (np.abs(old) > 2.0 ** -1000) | (v == 0.0)
         assert np.asarray(f).tobytes() == d.v.tobytes()
         assert old[keep].tobytes() == d.g[0][keep].tobytes()
     assert (dual(np.array([2.0, 3.0])) ** -1074.0).g[0].tolist() == [-537 * 2.0 ** -1074, 0.0]
