@@ -14,7 +14,9 @@ the chosen pair of independent variables, by the curvature of the equations of s
 coexistence curve and the spinodal) is locally stable: it is described as such, and nothing reports it. Close to a
 critical point the variance of V grows without bound: compare √Γ[V] with V before using the first order.
 
-Units are free but must be coherent; Boltzmann's constant k belongs to the equations of state (1 by default).
+Units are free but must be coherent; Boltzmann's constant k belongs to the equations of state (1 by default). The
+fluctuations of F and G depend on the constant of the entropy: they mean something only with an absolute entropy. In
+S = Nk log V + C_V log T + constant, a change of the units of V or T changes that constant, hence F and G.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from types import MappingProxyType
 
 import numpy as np
 
+from .._array import QuantityArray
 from .._core import Model, Quantity, _finite_real, covariance_matrix
 from .._functions import log
 from ..errors import DomainError, InputError
@@ -36,12 +39,12 @@ __all__ = ["EquationsOfState", "ideal_gas", "van_der_waals", "fluctuation_table"
 NAMES = ("T", "V", "P", "S", "E", "H", "F", "G")
 _PAIRS = (("T", "V"), ("P", "S"))
 _CONSISTENCY = 1e-6      # relative mismatch of a thermodynamic relation above which the equations of state are refused
-_FLAT = 1e-10            # |(∂P/∂V)_T| below _FLAT·max(|P|, T|(∂P/∂T)_V|)/V is not told from 0
+_FLAT = 1e-10            # |(∂P/∂V)_T| below _FLAT·max(|P|, T|(∂P/∂T)_V|)/V is refused: it may be a rounding residue
 
 
 class StabilityError(DomainError):
-    """The state is not thermodynamically stable (C_V ≤ 0, or (∂P/∂V)_T ≥ 0), or (∂P/∂V)_T cannot be told from 0 (a
-    critical point, the edge of the spinodal): the Gaussian theory of fluctuations does not apply."""
+    """The state is not thermodynamically stable (C_V ≤ 0, or (∂P/∂V)_T ≥ 0), or (∂P/∂V)_T is too small to
+    be told from 0 (a critical point, the edge of the spinodal): the Gaussian theory of fluctuations does not apply."""
 
 
 class InconsistentEquationsError(InputError):
@@ -96,7 +99,7 @@ def ideal_gas(N, *, C_V=None, k=1.0, entropy_constant=0.0, energy_constant=0.0) 
     E = C_V T + constant.
 
     ``C_V`` is the heat capacity of the whole body, 3Nk/2 (monatomic) by default. The fluctuations of F and G depend on
-    ``entropy_constant`` (see :func:`fluctuation_table`).
+    ``entropy_constant``, which depends on the units of V and T (see :func:`fluctuation_table`).
     """
     return van_der_waals(N, a=0.0, b=0.0, C_V=C_V, k=k, entropy_constant=entropy_constant,
                          energy_constant=energy_constant)
@@ -104,30 +107,43 @@ def ideal_gas(N, *, C_V=None, k=1.0, entropy_constant=0.0, energy_constant=0.0) 
 
 def van_der_waals(N, *, a, b, C_V=None, k=1.0, entropy_constant=0.0, energy_constant=0.0) -> EquationsOfState:
     """N molecules of a van der Waals gas: P = NkT/(V − Nb) − aN²/V², S = Nk log(V − Nb) + C_V log T + constant,
-    E = C_V T − aN²/V + constant, with a constant heat capacity ``C_V`` (3Nk/2 by default)."""
+    E = C_V T − aN²/V + constant, with a constant heat capacity ``C_V`` (3Nk/2 by default). The fluctuations of F and G
+    depend on ``entropy_constant``, as for :func:`ideal_gas`. The three functions also accept numbers and arrays."""
     N, k = _positive(N, "N"), _positive(k, "k")
     a, b = _nonnegative(a, "a"), _nonnegative(b, "b")
     C = 1.5 * N * k if C_V is None else _positive(C_V, "C_V")
     s0, e0 = _finite_real(entropy_constant, "entropy_constant"), _finite_real(energy_constant, "energy_constant")
-    Nk, Nb, aN2 = N * k, N * b, a * N * N
+    gas = _Gas(N * k, N * b, a * N * N, C, s0, e0)
+    return EquationsOfState(gas.pressure, gas.entropy, gas.energy, k=k)
 
-    def free_volume(V):
-        if not V.value > Nb:
-            raise DomainError(f"van der Waals gas: V = {V.value!r} must exceed the excluded volume N b = {Nb!r}")
-        return V - Nb if Nb else V
 
-    def pressure(T, V):
-        P = Nk * T / free_volume(V)
-        return P - aN2 / (V * V) if aN2 else P
+@dataclass(frozen=True)
+class _Gas:
+    """The van der Waals equations of state (a class of the module, so that they can be pickled)."""
 
-    def entropy(T, V):
-        return Nk * log(free_volume(V)) + C * log(T) + s0
+    Nk: float
+    Nb: float
+    aN2: float
+    C: float
+    s0: float
+    e0: float
 
-    def energy(T, V):
-        E = C * T + e0
-        return E - aN2 / V if aN2 else E
+    def free_volume(self, V):
+        v = V.value if isinstance(V, Quantity) else V.values if isinstance(V, QuantityArray) else V
+        if not np.all(np.asarray(v) > self.Nb):
+            raise DomainError(f"van der Waals gas: V = {v!r} must exceed the excluded volume N b = {self.Nb!r}")
+        return V - self.Nb if self.Nb else V
 
-    return EquationsOfState(pressure, entropy, energy, k=k)
+    def pressure(self, T, V):
+        P = self.Nk * T / self.free_volume(V)
+        return P - self.aN2 / (V * V) if self.aN2 else P
+
+    def entropy(self, T, V):
+        return self.Nk * log(self.free_volume(V)) + self.C * log(T) + self.s0
+
+    def energy(self, T, V):
+        E = self.C * T + self.e0
+        return E - self.aN2 / V if self.aN2 else E
 
 
 @dataclass(frozen=True, eq=False)
@@ -142,13 +158,14 @@ class FluctuationTable:
         The value at the mean point and the bias A of each quantity.
     gamma : numpy.ndarray
         The 8 × 8 matrix Γ[X, Y] (read-only). An entry that vanishes in theory, such as Γ[S, P], can be a rounding
-        residue, small against √(Γ[X] Γ[Y]).
+        residue, small against √(Γ[X] Γ[Y]); so can a bias.
     C_V, C_P : float
         The heat capacities at the point.
     independent : tuple of str
         The pair whose biases are declared.
     assumed_zero_bias : tuple of str
-        The members of the pair whose bias was taken as 0 because none was given.
+        The members of the pair whose bias was taken as 0 because none was given. For ("P", "S") only the table says it:
+        the ``quantities`` then carry the biases of T and V deduced from this assumption as declared ones.
     quantities : Mapping[str, Quantity]
         The eight quantities themselves (second-order model): any function of them can be propagated further.
     """
@@ -163,8 +180,15 @@ class FluctuationTable:
     assumed_zero_bias: tuple
     quantities: Mapping[str, Quantity]
 
+    def __getstate__(self):                                  # a mapping proxy cannot be pickled, nor copied in depth
+        return {k: dict(v) if isinstance(v, MappingProxyType) else v for k, v in self.__dict__.items()}
+
+    def __setstate__(self, state):
+        self.__dict__.update({k: MappingProxyType(v) if isinstance(v, dict) else _read_only(v) if k == "gamma" else v
+                              for k, v in state.items()})
+
     def _index(self, name) -> int:
-        if name not in self.names:
+        if not isinstance(name, str) or name not in self.names:
             raise InputError(f"unknown quantity {name!r}: expected one of {', '.join(self.names)}")
         return self.names.index(name)
 
@@ -179,10 +203,12 @@ class FluctuationTable:
 
     def correlation(self, x: str, y: str) -> float:
         """Γ[x, y]/√(Γ[x] Γ[y]); :class:`~errorcalculus.InputError` if one of them has no fluctuation."""
-        c, sx, sy = self.covariance(x, y), self.std(x), self.std(y)
-        if not (sx and sy):
-            raise InputError(f"the correlation of {x} and {y} is undefined: {x if not sx else y} has no fluctuation")
-        return c / sx / sy
+        self._index(x), self._index(y)
+        X, Y = self.quantities[x], self.quantities[y]
+        if not (X.std and Y.std):
+            raise InputError(f"the correlation of {x} and {y} is undefined: {x if not X.std else y} has no fluctuation")
+        sx, sy = X.sharp, Y.sharp                            # the sharps are scaled first: no product underflows
+        return math.fsum((sx[n] / X.std) * (sy[n] / Y.std) for n in ("T", "V") if n in sx and n in sy)
 
     def __str__(self) -> str:
         rows = [f"{'':>2} {'value':>13} {'std':>13} {'bias':>13}"]
@@ -202,6 +228,11 @@ def _evaluate(eq: EquationsOfState, T: float, V: float, var_T: float, var_V: flo
             raise InputError(f"{what}(T, V) must return a quantity computed from T and V, got {type(r).__name__}")
         q[name] = r
     return q
+
+
+def _read_only(a: np.ndarray) -> np.ndarray:
+    """A copy of a matrix of floats on an immutable buffer."""
+    return np.frombuffer(np.ascontiguousarray(a).tobytes(), dtype=float).reshape(a.shape)
 
 
 def _check_relation(left: float, right: float, terms: tuple, relation: str) -> None:
@@ -229,7 +260,8 @@ def fluctuation_table(equations: EquationsOfState, *, T, V, independent=("T", "V
     Notes
     -----
     Adding a constant to the energy changes no fluctuation. Adding a constant to the entropy changes those of F and G,
-    since dF = −S dT − P dV: they mean something only with an absolute entropy.
+    since dF = −S dT − P dV: they mean something only with an absolute entropy (a change of the units of V or T in
+    log V or log T is such a constant).
 
     For every body, the biases satisfy A[E] = T A[S] − P A[V] + kT, A[H] = T A[S] + V A[P],
     A[F] = −S A[T] − P A[V] and A[G] = −S A[T] + V A[P] − kT.
@@ -237,19 +269,22 @@ def fluctuation_table(equations: EquationsOfState, *, T, V, independent=("T", "V
     Raises
     ------
     StabilityError
-        C_V ≤ 0, or (∂P/∂V)_T ≥ 0 or not told from 0 (a critical point).
+        C_V ≤ 0, or (∂P/∂V)_T ≥ 0, or |(∂P/∂V)_T| ≤ 1e-10·max(|P|, T|(∂P/∂T)_V|)/V: near a critical point the slope
+        is a difference, which could then be a rounding residue. A body whose slope is that small without any
+        cancellation (a pressure that hardly depends on V) is refused too.
     InconsistentEquationsError
-        The three equations of state contradict each other at the point.
+        One of (∂E/∂T)_V = T(∂S/∂T)_V, (∂S/∂V)_T = (∂P/∂T)_V, (∂E/∂V)_T = T(∂S/∂V)_T − P fails at the point by more
+        than 1e-6 of its largest term. A smaller inconsistency is not seen.
     """
     if not isinstance(equations, EquationsOfState):
         raise InputError(f"equations must be an EquationsOfState, got {type(equations).__name__}")
     T, V = _positive(T, "T"), _positive(V, "V")
     pair = tuple(independent) if isinstance(independent, (tuple, list)) else independent
-    if pair not in _PAIRS:
+    if not isinstance(pair, tuple) or not all(isinstance(n, str) for n in pair) or pair not in _PAIRS:
         raise InputError(f"independent must be ('T', 'V') or ('P', 'S'), the uncorrelated pairs, got {independent!r}")
     given = (None, None)
     if bias is not None:
-        if not isinstance(bias, (tuple, list, np.ndarray)) or len(bias) != 2:
+        if not isinstance(bias, (tuple, list, np.ndarray)) or np.ndim(bias) == 0 or len(bias) != 2:
             raise InputError(f"bias must be a pair: the biases of {pair[0]} and {pair[1]}")
         given = tuple(_finite_real(b, f"the bias of {n}") for b, n in zip(bias, pair))
 
@@ -265,8 +300,9 @@ def fluctuation_table(equations: EquationsOfState, *, T, V, independent=("T", "V
     if not C_V > 0:
         raise StabilityError(f"unstable state: C_V = T (∂S/∂T)_V = {C_V!r} is not positive")
     if abs(P_V) <= _FLAT * max(abs(P), T * abs(P_T)) / V:
-        raise StabilityError(f"(∂P/∂V)_T = {P_V!r} cannot be told from 0 at this state (critical point, or edge of the "
-                             "spinodal): the fluctuation of the volume diverges in the Gaussian theory")
+        raise StabilityError(f"(∂P/∂V)_T = {P_V!r} is too small against P/V and T (∂P/∂T)_V/V to be told from 0 at this "
+                             "state (critical point, edge of the spinodal, or a pressure that hardly depends on V): "
+                             "the fluctuation of the volume diverges there in the Gaussian theory")
     if P_V > 0:
         raise StabilityError(f"unstable state: (∂P/∂V)_T = {P_V!r} is positive")
     var_T, var_V = k * T * T / C_V, k * T / -P_V
@@ -277,17 +313,22 @@ def fluctuation_table(equations: EquationsOfState, *, T, V, independent=("T", "V
     q = _evaluate(equations, T, V, var_T, var_V, 2, given if pair == ("T", "V") else (0.0, 0.0))
     if pair == ("P", "S"):
         # A[X] = X_T A[T] + X_V A[V] + (curvature part): solve for (A[T], A[V]). The determinant is
-        # (∂P/∂T)² − (∂P/∂V)(∂S/∂T) > 0 at a stable state.
+        # (∂P/∂T)² − (∂P/∂V)(∂S/∂T) > 0 at a stable state. The unknowns are A[T]/T and A[V]/V and each equation is
+        # divided by its largest coefficient, so that no product leaves the floats.
         r_P, r_S = (0.0 if b is None else b for b in given)
-        r_P, r_S = r_P - q["P"].bias, r_S - q["S"].bias
-        det = P_T * S_V - P_V * S_T
+        a, b, c, d = P_T * T, P_V * V, S_T * T, S_V * V
+        p, s = max(abs(a), abs(b)), max(abs(c), abs(d))
+        a, b, c, d, r_P, r_S = a / p, b / p, c / s, d / s, (r_P - q["P"].bias) / p, (r_S - q["S"].bias) / s
+        det = a * d - b * c
         q = _evaluate(equations, T, V, var_T, var_V, 2,
-                      ((r_P * S_V - P_V * r_S) / det, (P_T * r_S - S_T * r_P) / det))
+                      ((r_P * d - b * r_S) / det * T, (a * r_S - c * r_P) / det * V))
     q["H"] = q["E"] + q["P"] * q["V"]
     TS = q["T"] * q["S"]
     q["F"], q["G"] = q["E"] - TS, q["H"] - TS
     gamma = covariance_matrix([q[n] for n in NAMES])
-    gamma.setflags(write=False)
+    if any(q[n].sharp and gamma[i, i] < np.finfo(float).tiny for i, n in enumerate(NAMES)):
+        raise InputError("a variance of the table is below the range of the floats: choose other units")
+    gamma = _read_only(gamma)
     return FluctuationTable(names=NAMES, values=MappingProxyType({n: q[n].value for n in NAMES}), gamma=gamma,
                             bias=MappingProxyType({n: q[n].bias for n in NAMES}), C_V=C_V,
                             C_P=C_V - T * P_T * P_T / P_V, independent=pair,

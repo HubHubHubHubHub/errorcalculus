@@ -114,9 +114,9 @@ def test_the_refusal_gives_the_reason_of_its_comment(page_run):
 
 
 def test_no_block_warns(page_run):
-    """The page shows no warning: a reader who runs it must see none from the library."""
+    """The page shows no warning: a reader who runs it must see none."""
     caught = page_run[3]
-    assert [str(w.message) for w in caught if issubclass(w.category, ec.ErrorCalculusWarning)] == []
+    assert [str(w.message) for w in caught] == []
 
 
 def test_the_words_printed(page_run):
@@ -329,7 +329,7 @@ def test_the_rates_at_a_finite_gauge():
 
 
 def test_the_statements_on_the_coupling():
-    """The coupling is the only choice α, β ≥ 0; its conditional mean −ε²x/2; the additive errors add up to a mean square
+    """The coupling as the solution α, β ≥ 0; its conditional mean −ε²x/2; the additive errors add up to a mean square
     distance 1 and a variance 2 after 400 steps; integration by parts, ½E[φ′χ′] = −E[(Lφ)χ], on polynomials."""
     sp = pytest.importorskip("sympy")
     x, al, be, eps = sp.symbols("x alpha beta epsilon", nonnegative=True)
@@ -372,7 +372,7 @@ def test_the_finite_forms_of_the_text():
     assert sp.limit(sp.acos(sp.exp(-tau / 2)) / (2 * sp.pi * tau) * 2 * sp.pi * sp.sqrt(tau), tau, 0, "+") == 1
     assert sp.limit(sp.acos(1 - tau ** 2 / 2) / tau, tau, 0, "+") == 1
     text = _text()
-    for right in ("ℰ_τ[f] = arccos(e^{−τ/2})/(2πτ), of the order of 1/(2π√τ)", "arccos(r)/π, equivalent to ε/π when ε → 0"):
+    for right in ("ℰ_τ[f] = arccos(e^{−τ/2})/(2πτ), equivalent to 1/(2π√τ) when τ → 0", "arccos(r)/π, equivalent to ε/π when ε → 0"):
         assert right in text, right
 
 

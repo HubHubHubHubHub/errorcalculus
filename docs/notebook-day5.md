@@ -1,6 +1,6 @@
 # Notebook, day 5: from the errors of a simulation to finite forms, images and products
 
-This page follows the fifth day of a course on the error calculus, and can be read without the days before it. It asks
+This page follows the fifth day of a course on the error calculus, and can be read without the days before it (days 3 and 4 have no page yet). It asks
 how sensitive the result of a simulation is to the errors made on its draws. The quadratic error Γ appears as a limit
 that several models of error share; one of these models, the Mehler coupling, keeps the distribution of the draws at
 every size of the error, and gives exact *finite forms*; their limit defines the functions that have a finite quadratic
@@ -16,7 +16,9 @@ half-lines; their comments say so. The line whose comment begins with `BoundaryE
 it is the last line of its block, and the next block runs as written.
 
 Γ is the error variance (the quadratic error) and A the bias of the error, both without the gauge: at a gauge ε, the
-error has, at leading order, the variance ε²Γ and the mean ε²A ({doc}`concepts`).
+error has, at leading order, the variance ε²Γ and the mean ε²A ({doc}`concepts`). An *error structure* is a
+probability distribution together with its Γ; its *generator*, the operator that gives the bias A of a function, is
+deduced from the two ({doc}`choosing-gamma-and-a`).
 
 ## 1. A simulation whose draws carry errors
 
@@ -32,8 +34,9 @@ The result X_N has the distribution N(m_N, v_N), with v_N = Σ b_k² = (1 − q^
 simulation consumes draws ξ_k + δ_k, close to the ideal ones. The error on X_N studied here is the one caused by the δ_k
 at a fixed N, not the discretization error of the scheme. Two models of independent errors:
 
-- the additive one, δ_k = εG_k, with G_k standard Gaussian: Γ[ξ_k] = 1 and A[ξ_k] = 0;
-- the Mehler coupling, δ_k = (r − 1)ξ_k + √(1 − r²) G_k with r = 1 − ε²/2: its mean given ξ_k is −ε²ξ_k/2, so that
+- the additive one, δ_k = εG_k, with G_k standard Gaussian, independent of each other and of the draws: Γ[ξ_k] = 1 and
+  A[ξ_k] = 0;
+- the Mehler coupling, δ_k = (r − 1)ξ_k + √(1 − r²) G_k with the same G_k and r = 1 − ε²/2: its mean given ξ_k is −ε²ξ_k/2, so that
   Γ[ξ_k] = 1 and A[ξ_k] = −ξ_k/2.
 
 With N = 4 steps, the limits of E[Δ²]/ε² and of E[Δ]/ε², where Δ is the error on X_N², at four given draws:
@@ -108,8 +111,10 @@ print(2 * expo.energy)                            # 4.0, within the error indica
 print(2 * mehler.energy)                          # 4.0, within the error indicator of the limit
 ```
 
-For φ smooth and an error whose fourth moment is of order ε⁴, as here, the limit depends on the error only through the
-leading term of its second moment given X. The bias is different: tested against χ(x) = x², the limit of E[Δφ χ(X)]/ε²
+For φ with bounded first and second derivatives and an error whose fourth moment given X is at most a constant times
+ε⁴, the limit depends on the error only through the leading term of its second moment given X; so it does for a
+polynomial φ and the three errors above, which have moments of every order. The bias is different ({doc}`four-biases`
+names the limits that the next block prints): tested against χ(x) = x², the limit of E[Δφ χ(X)]/ε²
 is E[φ″χ]/2 = 1 for the additive error, and E[(φ″ − Xφ′)χ]/2 = E[(1 − X²)X²] = −2 for the Mehler coupling.
 
 ```python
@@ -121,12 +126,12 @@ print(gauss.symmetric)        # -2.0, within the error indicator of the limit
 The third number is minus the energy of φ against χ, −½E[φ′χ′], for the additive error. An integration by parts against
 the Gaussian density writes it −½E[φ′χ′] = E[(Lφ)χ] with Lφ = ½(φ″ − xφ′), the generator of the Ornstein–Uhlenbeck
 structure. The additive error contains no return to the mean: the term −xφ′/2 comes from the distribution of X, through
-the integration by parts. The Mehler coupling has this drift from the start, and its bias is Lφ itself
-({doc}`four-biases` names these limits).
+the integration by parts. The Mehler coupling has this drift from the start, and its bias is Lφ itself.
 
 ## 3. The Mehler coupling
 
-The additive error changes the distribution of what it perturbs: X + εG has the variance 1 + ε². Among the pairs
+Let G be standard Gaussian, independent of X. The additive error changes the distribution of what it perturbs: X + εG
+has the variance 1 + ε². Among the pairs
 X̃ = αX + βG with α, β ≥ 0, only one keeps X̃ in the distribution N(0, 1) with E[(X̃ − X)²] = ε² (for ε² ≤ 2): α² + β²
 = 1 and 2(1 − α) = ε², so α = r = 1 − ε²/2 and β = √(1 − r²). It has two natural gauges: the mean square distance ε² =
 2(1 − r), and the time τ = −2 log r: given X, X̃ has the distribution of the Ornstein–Uhlenbeck process of section 1
@@ -148,7 +153,7 @@ many = once
 for _ in range(399):
     many = many.compose(once)
 print(many.tau / once.tau)                        # 400.0
-print(many.scale)                                 # 0.787318019110702, 2(1 − 0.99875⁴⁰⁰)
+print(many.scale)                                 # 0.787318019111, 2(1 − 0.99875⁴⁰⁰)
 ```
 
 ## 4. Finite forms, and the domain
@@ -168,7 +173,7 @@ print(2 * g.tau * lim.finite_form(square, tau=g))      # 0.1584 = 4ε² − ε�
 ```
 
 The *finite form* ℰ_τ is defined on all square-integrable functions, and 0 ≤ ℰ_τ[f] ≤ E[f(X)²]/τ. On the normalised
-Hermite polynomials h_q, P_τ h_q = e^{−qτ/2} h_q; hence, for f = Σ a_q h_q, ℰ_τ[f] = Σ a_q² (1 − e^{−qτ/2})/τ, which
+Hermite polynomials h_q, an orthonormal basis of the square-integrable functions under N(0, 1), P_τ h_q = e^{−qτ/2} h_q; hence, for f = Σ a_q h_q, ℰ_τ[f] = Σ a_q² (1 − e^{−qτ/2})/τ, which
 increases (for f not constant), when τ decreases to 0, to ℰ[f] = ½ Σ q a_q², finite or not. For x² = 1 + √2 h₂, the
 finite form is 2(1 − e^{−τ})/τ and the limit is 2, the energy ½E[(2X)²]:
 
@@ -182,9 +187,10 @@ print(O.energy(square).value)                          # 2.0
 The functions for which the limit is finite form the domain of the form: those with Σ q a_q² finite, that is, with a
 weak derivative such that E[f′(X)²] is finite. The indicator f(x) = 1 if x > 0, 0 otherwise, is not one of them. The
 square of its error is 1 when X and X̃ have opposite signs, which happens with the probability arccos(r)/π, so that
-ℰ_τ[f] = arccos(e^{−τ/2})/(2πτ), of the order of 1/(2π√τ). The mean square error on the indicator is arccos(r)/π,
-equivalent to ε/π when ε → 0: it is of order ε, not ε², and no Γ describes it. For a function with a jump, the finite
-form is computed from draws:
+ℰ_τ[f] = arccos(e^{−τ/2})/(2πτ), equivalent to 1/(2π√τ) when τ → 0. The mean square error on the indicator is arccos(r)/π,
+equivalent to ε/π when ε → 0: it is of order ε, not ε², and no Γ describes it. The Gauss
+quadrature used by default is not accurate for a function with a jump (the library warns): the finite form is computed
+here from draws:
 
 ```python
 step = lambda x: np.where(x > 0, 1.0, 0.0)

@@ -3,6 +3,17 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## 0.5.0 — unreleased
+
+### Added
+
+- `errorcalculus.applications.thermo` (provisional API, imported by name): `fluctuation_table` gives the variances,
+  covariances and biases of T, V, P, S, E, H, F, G of a body at equilibrium from its equations of state, with
+  `ideal_gas`, `van_der_waals` and `EquationsOfState`; unstable states and inconsistent equations are refused
+  (`StabilityError`, `InconsistentEquationsError`, defined in the module). Examples in `docs/examples-thermodynamics.md`.
+- A notebook of day 5 (`docs/notebook-day5.md`: the errors of a simulation, finite forms and the domain, images and
+  products), each printed value checked by a test.
+
 ## 0.4.2 — unreleased
 
 ### Added

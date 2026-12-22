@@ -78,6 +78,39 @@ print(ec.gamma(s, v))     # 3462.414578587698 = kT (∂V/∂T)_P
 print(ec.gamma(s, p))     # 4.440892098500626e-16, a rounding residue of 0
 ```
 
+### The whole table at once
+
+`errorcalculus.applications.thermo` (provisional API) does these steps from the equations of state: it takes the partial
+derivatives itself, checks that the equations are consistent and the state stable, and gives the covariances and the
+biases of T, V, P, S, E, H = E + PV, F = E − TS and G = H − TS.
+
+```python
+from errorcalculus.applications import thermo
+
+gas = thermo.van_der_waals(1000.0, a=1.0, b=0.1)             # k = 1 and C_V = 3Nk/2 by default
+table = thermo.fluctuation_table(gas, T=2.0, V=2000.0)
+print(round(table.covariance("P", "V"), 12))                 # -2.0 = −kT
+print(round(table.covariance("S", "S"), 9))                  # 3322.323462415 = k C_P
+print(table.assumed_zero_bias)                               # ('T', 'V')
+```
+
+The theory gives no bias. T and V are uncorrelated, and so are P and S: "no bias" can be assumed of either pair, and the
+two assumptions differ, because the equations of state are curved. Γ is the same for both. For the ideal gas:
+
+```python
+ideal = thermo.ideal_gas(1000.0)
+tv = thermo.fluctuation_table(ideal, T=2.0, V=500.0)                             # A[T] = A[V] = 0
+ps = thermo.fluctuation_table(ideal, T=2.0, V=500.0, independent=("P", "S"))     # A[P] = A[S] = 0
+print(round(tv.bias["S"], 9), round(tv.bias["P"], 9))        # -1.0 0.004: −k and P/N
+print(round(ps.bias["V"], 9), round(ps.bias["F"], 9))        # 0.5 -2.0: V/N and −kT
+```
+
+Whatever the body and the biases of the pair, the relations Γ[S, T] = kT and Γ[P, V] = −kT, with dE = T dS − P dV, give
+
+  A[E] = T A[S] − P A[V] + kT,  A[H] = T A[S] + V A[P],  A[F] = −S A[T] − P A[V],  A[G] = −S A[T] + V A[P] − kT.
+
+For the first, the curvature part of A[E] is ½(Γ[T, S] − Γ[P, V]) = kT; the others follow by the product rule.
+
 ## Temperature from velocities: the Fisher bound
 
 The velocity of a molecule of mass m in a gas at temperature T has three independent normal components of variance

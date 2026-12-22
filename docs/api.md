@@ -465,6 +465,27 @@ which it holds; nothing is simplified unless asked.
    :members: density, support, boundary_flux, assumptions, to_numeric, image
 ```
 
+## Applications: thermodynamic fluctuations
+
+**Provisional API (0.5).** `from errorcalculus.applications import thermo`; importing `errorcalculus` does not import it.
+Examples: {doc}`examples-thermodynamics`.
+
+```{eval-rst}
+.. automodule:: errorcalculus.applications.thermo
+   :no-members:
+
+.. autoclass:: errorcalculus.applications.thermo.EquationsOfState
+.. autofunction:: errorcalculus.applications.thermo.ideal_gas
+.. autofunction:: errorcalculus.applications.thermo.van_der_waals
+.. autofunction:: errorcalculus.applications.thermo.fluctuation_table
+
+.. autoclass:: errorcalculus.applications.thermo.FluctuationTable
+   :members: covariance, std, correlation
+
+.. autoexception:: errorcalculus.applications.thermo.StabilityError
+.. autoexception:: errorcalculus.applications.thermo.InconsistentEquationsError
+```
+
 ## Exceptions and warnings
 
 ```{eval-rst}

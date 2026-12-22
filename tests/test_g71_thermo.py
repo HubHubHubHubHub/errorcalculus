@@ -4,8 +4,11 @@ Oracles: SymPy from the equations of state (the coefficients of Landau and Lifsh
 explicit inverse T(P, S), V(P, S) of the ideal gas, a numerical inverse at 50 digits (mpmath) for van der Waals, the four
 bias identities, and a short simulation."""
 
+import copy
+import dataclasses
 import itertools
 import math
+import pickle
 import subprocess
 import sys
 
@@ -230,9 +233,9 @@ def test_unstable_and_critical_states_are_refused():
     a, b = 1.0, 0.1
     eq = thermo.van_der_waals(N, a=a, b=b)
     T_c, V_c = 8 * a / (27 * b), 3 * N * b
-    with pytest.raises(thermo.StabilityError, match="cannot be told from 0"):
+    with pytest.raises(thermo.StabilityError, match="to be told from 0"):
         thermo.fluctuation_table(eq, T=T_c, V=V_c)
-    with pytest.raises(thermo.StabilityError, match="cannot be told from 0"):
+    with pytest.raises(thermo.StabilityError, match="to be told from 0"):
         thermo.fluctuation_table(eq, T=T_c * (1 + 1e-12), V=V_c)             # a slope of a few hundred ulps
     with pytest.raises(thermo.StabilityError, match=r"\(∂P/∂V\)_T = .* is positive"):
         thermo.fluctuation_table(eq, T=0.9 * T_c, V=V_c)
@@ -244,6 +247,9 @@ def test_unstable_and_critical_states_are_refused():
                                        lambda T, V: -N * T + 0 * V)
     with pytest.raises(thermo.StabilityError, match="C_V"):
         thermo.fluctuation_table(negative, T=1.0, V=1.0)
+    no_heat = thermo.EquationsOfState(lambda T, V: N * T / V, lambda T, V: N * ec.log(V) + 0 * T, lambda T, V: 0 * T)
+    with pytest.raises(thermo.StabilityError, match="C_V"):
+        thermo.fluctuation_table(no_heat, T=1.0, V=1.0)
     assert issubclass(thermo.StabilityError, ec.DomainError)
 
 
@@ -271,7 +277,8 @@ def test_invalid_arguments():
     with pytest.raises(ec.InputError):
         thermo.fluctuation_table("ideal", T=1.0, V=1.0)
     for make in (lambda: thermo.ideal_gas(0), lambda: thermo.ideal_gas(N, k=-1.0), lambda: thermo.ideal_gas(N, C_V=0),
-                 lambda: thermo.van_der_waals(N, a=-1.0, b=0.1), lambda: thermo.EquationsOfState(1, 2, 3)):
+                 lambda: thermo.van_der_waals(N, a=-1.0, b=0.1),
+                 lambda: thermo.van_der_waals(N, a=1.0, b=-0.1), lambda: thermo.EquationsOfState(1, 2, 3)):
         with pytest.raises(ec.InputError):
             make()
     constant = thermo.EquationsOfState(lambda T, V: 1.0, eq.entropy, eq.energy)
@@ -279,6 +286,147 @@ def test_invalid_arguments():
         thermo.fluctuation_table(constant, T=1.0, V=1.0)
     with pytest.raises(ec.InputError, match="range of the floats"):
         thermo.fluctuation_table(eq, T=1e-170, V=1.0)
+
+
+# --- thresholds, extreme scales, copies ----------------------------------------------------------------------------------
+def _radiation(n):
+    """n molecules with a thermal radiation (P = T⁴/3) that supplies almost all the pressure, at T = V = 1."""
+    return thermo.EquationsOfState(
+        lambda T, V: n * T / V + T ** 4 / 3,
+        lambda T, V: n * ec.log(V) + 1.5 * n * ec.log(T) + 4 * T ** 3 * V / 3,
+        lambda T, V: 1.5 * n * T + T ** 4 * V)
+
+
+def test_the_threshold_of_a_flat_isotherm():
+    # max(|P|, T|P_T|)/V = 4/3 at T = V = 1: the slope −n is refused below 1.33e-10
+    t = thermo.fluctuation_table(_radiation(1.5e-10), T=1.0, V=1.0)
+    assert t.covariance("V", "V") == pytest.approx(1 / 1.5e-10, rel=1e-12)
+    with pytest.raises(thermo.StabilityError, match="hardly depends on V"):
+        thermo.fluctuation_table(_radiation(1.2e-10), T=1.0, V=1.0)
+    # the threshold is relative to P/V: the same body cut in pieces of volume 1e-6 is accepted or refused alike
+    for n, refused in ((1.5e-10, False), (1.2e-10, True)):
+        eq = thermo.EquationsOfState(lambda T, V: n * 1e-6 * T / V + T ** 4 / 3,
+                                     lambda T, V: n * 1e-6 * (ec.log(V) + 1.5 * ec.log(T)) + 4 * T ** 3 * V / 3,
+                                     lambda T, V: 1.5e-6 * n * T + T ** 4 * V)
+        if refused:
+            with pytest.raises(thermo.StabilityError):
+                thermo.fluctuation_table(eq, T=1.0, V=1e-6)
+        else:
+            assert thermo.fluctuation_table(eq, T=1.0, V=1e-6).covariance("V", "V") == pytest.approx(1e-6 / n, rel=1e-9)
+    # a constant pressure, E = −V: P alone gives the scale
+    for n, refused in ((1.2e-10, False), (0.8e-10, True)):
+        eq = thermo.EquationsOfState(lambda T, V: n * T / V + 1.0, lambda T, V: n * ec.log(V) + 1.5 * ec.log(T),
+                                     lambda T, V: 1.5 * T - V)
+        if refused:
+            with pytest.raises(thermo.StabilityError):
+                thermo.fluctuation_table(eq, T=1.0, V=1.0)
+        else:
+            thermo.fluctuation_table(eq, T=1.0, V=1.0)
+    # P = 0 there: T·(∂P/∂T)_V alone gives the scale
+    eq = thermo.EquationsOfState(lambda T, V: 1e-11 * (1 - V) + (T - 1), lambda T, V: 1.5 * ec.log(T) + V,
+                                 lambda T, V: 1.5 * T + V - 1e-11 * (V - V * V / 2))
+    with pytest.raises(thermo.StabilityError, match="hardly depends on V"):
+        thermo.fluctuation_table(eq, T=1.0, V=1.0)
+
+
+@pytest.mark.parametrize("size, refused", [(3e-7, False), (3e-6, True)])
+def test_the_tolerance_of_the_consistency_checks(size, refused):
+    good = dict(pressure=lambda T, V: N * T / V, entropy=lambda T, V: N * ec.log(V) + 1.5 * N * ec.log(T),
+                energy=lambda T, V: 1.5 * N * T + 0 * V)
+    for wrong in (dict(energy=lambda T, V: 1.5 * N * (1 + size) * T),                      # (∂E/∂T)_V
+                  dict(pressure=lambda T, V: N * T / V + size * N * (T - 2.0) / V),        # (∂P/∂T)_V, the same P at T = 2
+                  dict(energy=lambda T, V: 1.5 * N * T + size * 4.0 * V)):                 # (∂E/∂V)_T, against P = 4
+        eq = thermo.EquationsOfState(**{**good, **wrong})
+        if refused:
+            with pytest.raises(thermo.InconsistentEquationsError):
+                thermo.fluctuation_table(eq, T=2.0, V=500.0)
+        else:
+            thermo.fluctuation_table(eq, T=2.0, V=500.0)
+
+
+def test_the_third_relation_is_judged_on_its_largest_term():
+    # a cold liquid, T·S_V and P much larger than (∂E/∂V)_T = 0 for the ideal gas: rounding is not an inconsistency
+    t = thermo.fluctuation_table(thermo.EquationsOfState(
+        lambda T, V: N * T / V, lambda T, V: N * ec.log(V) + 1.5 * N * ec.log(T),
+        lambda T, V: 1.5 * N * T + 1e-9 * V), T=0.3, V=0.7)
+    assert t.C_V == pytest.approx(1500, rel=1e-14)
+    # P ≫ T·S_V: a pressure at zero temperature, −dE/dV
+    cold = thermo.EquationsOfState(lambda T, V: 1e8 / V ** 2 + T / V, lambda T, V: ec.log(V) + 1.5 * ec.log(T),
+                                   lambda T, V: 1.5 * T + 1e8 / V + 1.0 * V)
+    assert thermo.fluctuation_table(cold, T=1.0, V=1.0).covariance("P", "V") == pytest.approx(-1, rel=1e-9)
+
+
+def test_a_given_heat_capacity_and_zero_biases_given():
+    t = thermo.fluctuation_table(thermo.ideal_gas(N, C_V=2500.0), T=2.0, V=500.0, bias=(0.0, 0.0))
+    assert t.C_V == pytest.approx(2500, rel=1e-14) and t.C_P == pytest.approx(3500, rel=1e-13)
+    assert t.covariance("T", "T") == pytest.approx(4 / 2500, rel=1e-13)
+    assert t.assumed_zero_bias == ()
+    assert str(t).splitlines()[-1] == "biases declared for T and V"
+
+
+def test_correlations_and_the_columns_of_the_text():
+    eq, T, V = _gas("van der Waals")
+    t = thermo.fluctuation_table(eq, T=T, V=V)
+    for x, y in itertools.product(NAMES, repeat=2):
+        assert t.correlation(x, y) == pytest.approx(t.covariance(x, y) / (t.std(x) * t.std(y)), rel=1e-12, abs=1e-14)
+    row = str(t).splitlines()[1 + NAMES.index("P")].split()
+    assert row[0] == "P" and [float(c) for c in row[1:]] == pytest.approx([t.values["P"], t.std("P"), t.bias["P"]], rel=1e-5)
+    # no body has an energy without fluctuation: a table changed by hand
+    still = dataclasses.replace(t, quantities={**t.quantities, "E": 0.0 * t.quantities["E"]})
+    with pytest.raises(ec.InputError, match="undefined: E has no fluctuation"):
+        still.correlation("P", "E")
+
+
+@pytest.mark.parametrize("pair", [("T", "V"), ("P", "S")])
+def test_small_units(pair):
+    # k = 1e-150: Γ[S] = 2.5 k² = 2.5e-300; the 2 × 2 system for (P, S) has a determinant of order k²
+    t = thermo.fluctuation_table(thermo.ideal_gas(1.0, k=1e-150), T=1.0, V=1.0, independent=pair)
+    u = thermo.fluctuation_table(thermo.ideal_gas(1.0), T=1.0, V=1.0, independent=pair)
+    assert t.bias["V"] == pytest.approx(u.bias["V"], rel=1e-12, abs=1e-14)
+    assert t.correlation("S", "V") == pytest.approx(u.correlation("S", "V"), rel=1e-12)
+    with pytest.raises(ec.InputError, match="below the range of the floats"):
+        thermo.fluctuation_table(thermo.ideal_gas(1.0, k=1e-170), T=1.0, V=1.0, independent=pair)
+    with pytest.raises(ec.InputError, match="range of the floats"):          # Γ[V] = V²/N alone overflows
+        thermo.fluctuation_table(thermo.ideal_gas(1.0), T=1.0, V=1e160)
+
+
+def test_equations_on_numbers_and_arrays():
+    eq = thermo.van_der_waals(N, a=1.0, b=0.1)
+    assert eq.pressure(2.0, 2000.0) == pytest.approx(2000 / 1900 - 0.25, rel=1e-14)
+    assert np.allclose(eq.pressure(2.0, np.array([500.0, 2000.0])), [5 - 4, 2000 / 1900 - 0.25], rtol=1e-14)
+    assert eq.entropy(1.0, 101.0) == 0 and eq.energy(2.0, 1000.0) == 2000.0
+    with pytest.raises(ec.DomainError, match="excluded volume"):
+        eq.pressure(2.0, np.array([100.0, 2000.0]))
+
+
+@pytest.mark.parametrize("copy_of", [copy.deepcopy, lambda o: pickle.loads(pickle.dumps(o))])
+def test_tables_and_equations_can_be_copied(copy_of):
+    eq, T, V = _gas("van der Waals")
+    t = thermo.fluctuation_table(copy_of(eq), T=T, V=V)
+    u = copy_of(t)
+    assert np.array_equal(t.gamma, u.gamma) and dict(t.bias) == dict(u.bias) and str(t) == str(u)
+    assert u.correlation("S", "V") == t.correlation("S", "V")
+    for table in (t, u):
+        with pytest.raises(ValueError):
+            table.gamma.setflags(write=True)
+        with pytest.raises(TypeError):
+            table.values["T"] = 1.0
+
+
+def test_arrays_as_names_and_a_quantity_of_another_model():
+    eq = thermo.ideal_gas(N)
+    t = thermo.fluctuation_table(eq, T=2.0, V=500.0, bias=np.array([0.1, 0.2]))
+    assert t.bias["T"] == pytest.approx(0.1) and t.bias["V"] == pytest.approx(0.2)
+    for call in (lambda: t.covariance(np.array(["T", "V"]), "P"), lambda: t.std(np.array("T")),
+                 lambda: t.correlation("T", 3),
+                 lambda: thermo.fluctuation_table(eq, T=2.0, V=500.0, bias=np.array(3.0)),
+                 lambda: thermo.fluctuation_table(eq, T=2.0, V=500.0, independent=np.array(["P", "S"])),
+                 lambda: thermo.fluctuation_table(eq, T=2.0, V=500.0, independent=(np.array(["P", "S"]), "S"))):
+        with pytest.raises(ec.InputError):
+            call()
+    other = ec.Model(order=1).input(4.0, std=1.0, name="T")
+    with pytest.raises(ec.InputError, match="pressure"):
+        thermo.fluctuation_table(thermo.EquationsOfState(lambda T, V: other, eq.entropy, eq.energy), T=2.0, V=500.0)
 
 
 def test_public_names_and_import():
