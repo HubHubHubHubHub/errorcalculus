@@ -1468,7 +1468,9 @@ def _equal(ufunc, a, b):
                         r = left[ix] == right[ix] if ufunc is np.equal else left[ix] != right[ix]
                     except Exception:
                         r = None
-                    if not isinstance(r, (bool, np.bool_)):
+                    # a leaf of NumPy (a datetime64, say) answers == by a 0-d array of one boolean, and != by a scalar
+                    if not (isinstance(r, (bool, np.bool_))
+                            or (type(r) is np.ndarray and r.ndim == 0 and r.dtype == bool)):
                         raise exc from None
                     if eq.ndim == 0:
                         return r                 # 0-d: the scalar comparison itself
