@@ -264,7 +264,7 @@ def test_version_and_citation_agree():
     import re
     from datetime import date
     from pathlib import Path
-    assert ec.__version__ == "0.4.1"
+    assert ec.__version__ == "0.4.2"
     root = Path(__file__).parents[1]
     citation = (root / "CITATION.cff").read_text(encoding="utf-8")
     assert f"\nversion: {ec.__version__}\n" in citation
