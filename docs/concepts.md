@@ -123,8 +123,10 @@ The simulation answers this question: if the values declared are the true ones, 
 of ten readings? It is above the true maximum by 0.12 on average, with a standard deviation of 0.06. For two values
 whose true difference d ≥ 0 is read with a Gaussian error of standard deviation θ, the largest is too large by
 θ φ(d/θ) − d Φ(−d/θ) on average, with φ and Φ the density and the distribution function of the normal distribution:
-0.4 θ at d = 0, 0.08 θ at d = θ, less than 0.01 θ from d = 2 θ. For a function that contains `max`, `min` or a branch, a
-gap between the lines of {func}`~errorcalculus.compare_methods` shows that the result depends on the errors in this way.
+0.4 θ at d = 0, 0.08 θ at d = θ, less than 0.01 θ from d = 2 θ (θ is the standard deviation of the error of the
+difference: σ√2 for two independent readings of standard deviation σ). For a function that contains `max`, `min` or a
+branch, a gap between the lines of the table of {func}`~errorcalculus.compare_methods`, `result.table()`, shows that the
+result depends on the errors in this way.
 
 The simulation does not correct the maximum of *measured* values. These already contain their errors, and their largest
 value is already too large on average; a simulation around them adds the errors a second time. For readings of the ten
@@ -132,15 +134,17 @@ values above, the true maximum is within two standard deviations of `max` in 92 
 deviations of the simulated mean in 18 %. To estimate the maximum of a curve a measured at the points x, use several
 readings:
 
-- the mean `a[i:j].mean()` over a window chosen before the readings are seen. The curve must vary there by much less than
-  the standard deviation of this mean, otherwise the result is too low: the mean of the ten values above is 0.045 below
-  their maximum, for a standard deviation of 0.032;
-- the top of a parabola fitted to the readings of such a window: `c[0] - c[1] ** 2 / (4 * c[2])`, where
-  `c = np.linalg.pinv(np.vander(x, 3, increasing=True)) @ a`. The curve must be close to a parabola over the window, and
-  its ends several standard deviations of a reading below the top. On a plateau, the fit gives no usable top.
+- the mean `a[i:j].mean()` over a window that contains the maximum, chosen before the readings are seen. The curve must
+  vary there by much less than the standard deviation of this mean, otherwise the result is too low: the mean of the ten
+  values above is 0.045 below their maximum, for a standard deviation of 0.032;
+- the top of a parabola fitted to the readings of such a window, with x counted from the middle of the window:
+  `c[0] - c[1] ** 2 / (4 * c[2])`, where `c = np.linalg.pinv(np.vander(x, 3, increasing=True)) @ a`. Use it only if
+  `c[2]` is negative by at least three of its standard deviations and if the position of the top,
+  `-c[1] / (2 * c[2])`, lies in the window: this is almost never so on a plateau. The curve must also be close to a
+  parabola over the window: the wider the window, the less this holds.
 
 The position of the largest reading, `a.values.argmax()`, is a number without an error: the library does not give its
-uncertainty, which is large when neighbouring values are close.
+uncertainty, which is large when neighbouring values are close. The position of the top of the parabola has an error.
 
 ## Domains
 

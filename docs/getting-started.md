@@ -157,6 +157,10 @@ middle = ec.wrap(np.median, array_input=True)(P)
 print(middle.value, round(middle.std, 2))         # 131.5 3.38
 ```
 
+At order 2, give the Hessian of a function that is linear by pieces, such as a median or a percentile: it is zero, and
+finite differences between close values do not find it. For one output,
+`ec.wrap(np.median, array_input=True, hessian=lambda v: np.zeros((v.size, v.size)))`.
+
 The gradient and the Hessian of a function are available exactly:
 
 ```python

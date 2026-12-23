@@ -461,8 +461,8 @@ class QuantityArray:
 
     def cumsum(self, axis=None):
         """Cumulative sum (linear, exact rule) along ``axis``; of the flattened array (C order) by default. The elements
-        are added one after the other: the last partial sum equals ``sum`` up to rounding (exactly in a certified model,
-        where each partial sum is rounded once)."""
+        are added one after the other: the last partial sum equals ``sum`` up to rounding (in a certified model, where
+        each partial sum is rounded once, its value, its sharps and its bias are those of ``sum``)."""
         if axis is None:
             return self.ravel().cumsum(0)
         (ax,) = self._axes((axis,), "cumsum")
@@ -611,26 +611,47 @@ class QuantityArray:
         if impl is None:
             name = getattr(func, "__name__", str(func))
             raise UnsupportedOperationError(f"the NumPy function {name} is not supported on quantities with errors; "
-                                            + _INSTEAD.get(name, _WRAP))
+                                            + _instead(name, len(args) + len(kwargs) > 1))
         return impl(*args, **kwargs)
 
 
-# What the refusal of a NumPy function says to write, for an array a of any dimension (each expression is run by G76)
+def _instead(name: str, others: bool) -> str:
+    """What the refusal of the NumPy function ``name`` says to write, for an array a of any dimension (each expression
+    is run by G76); ``others``: the call has other arguments than the array."""
+    if name not in _INSTEAD:
+        return _MOVE if name in _MOVES else _WRAP
+    return _INSTEAD[name] + ("; the other arguments of this call are not read: adapt the expression" if others else "")
+
+
 _WRAP = ("for a differentiable function f of the values, write ec.wrap(f, array_input=True)(a.ravel()): f receives a "
-         "one-dimensional array and returns a number, or k numbers with n_outputs=k")
+         "one-dimensional array and returns a number, or k numbers with n_outputs=k; at order 2, for a function that "
+         "is linear by pieces (np.median, np.percentile), give hessian=lambda v: np.zeros((v.size, v.size))")
+_MOVE = ("it only moves the elements: use a.ravel(), a.reshape, a.transpose or an index; for any such function f, with "
+         "its other arguments, a.ravel()[f(np.arange(a.size).reshape(a.shape))]")
+_MOVES = set("ravel squeeze expand_dims flip flipud fliplr roll rot90 take copy swapaxes moveaxis rollaxis broadcast_to "
+             "atleast_1d atleast_2d atleast_3d repeat tile delete".split())
 _INSTEAD = {
-    "argmax": "a.values.argmax() is the index, a.ravel()[a.values.argmax()] the element",
-    "argmin": "a.values.argmin() is the index, a.ravel()[a.values.argmin()] the element",
-    "argsort": "a.values.argsort() gives the indices",
-    "sort": "a.ravel()[a.values.argsort(axis=None)] gives all the elements in increasing order",
-    "ptp": "write a.max() - a.min()",
-    "diff": "write a[..., 1:] - a[..., :-1]",
-    "trapezoid": "write ((a[..., 1:] + a[..., :-1]) / 2 * np.diff(t)).sum(axis=-1), with t the abscissae",
-    "std": "a.std holds the standard deviations of the errors; that of the elements themselves is "
-           "ec.sqrt(((a - a.mean()) ** 2).mean())",
-    "var": "a.gamma holds the variances of the errors; that of the elements themselves is ((a - a.mean()) ** 2).mean()",
+    "argmax": "a.values.argmax() is the index in the flattened array, a.ravel()[a.values.argmax()] the element",
+    "argmin": "a.values.argmin() is the index in the flattened array, a.ravel()[a.values.argmin()] the element",
+    "argsort": "a.values.argsort() gives the indices along the last axis",
+    "sort": "a.ravel()[a.values.argsort(axis=None)] gives all the elements in increasing order (equal values are not "
+            "reported)",
+    "ptp": "write a.max() - a.min(), over all the elements",
+    "diff": "write a[..., 1:] - a[..., :-1], along the last axis",
+    "trapezoid": "write ((a[..., 1:] + a[..., :-1]) / 2 * np.diff(t)).sum(axis=-1), along the last axis, with a the "
+                 "ordinates and t the abscissae",
+    "std": "a.std holds the standard deviations of the errors; that of the values themselves, over all the elements, "
+           "with ddof=0, is ec.sqrt(((a - a.mean()) ** 2).mean())",
+    "var": "a.gamma holds the variances of the errors; that of the values themselves, over all the elements, "
+           "with ddof=0, is ((a - a.mean()) ** 2).mean()",
 }
 _INSTEAD["trapz"] = _INSTEAD["trapezoid"]                 # its name before NumPy 2
+_INSTEAD.update(dict.fromkeys(("hstack", "vstack", "dstack", "column_stack", "row_stack", "append"),
+                              "write np.concatenate([a, b], axis=0) along an axis of the arrays, "
+                              "np.stack([a, b], axis=0) along a new one"))
+_INSTEAD.update(dict.fromkeys(("round", "around", "round_", "fix"),
+                              "its derivative is zero almost everywhere, and would drop the errors; round the nominal "
+                              "values for display, np.round(a.values, 2)"))
 
 
 # ======================================================================================================================

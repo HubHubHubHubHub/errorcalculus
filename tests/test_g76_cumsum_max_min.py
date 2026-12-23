@@ -370,7 +370,7 @@ def advice(fn, expression, **names):
 
 
 def check(got, F, a):
-    """got, computed from the inputs a (std 0.1), against F on arrays of floats: the values, and Γ by differences of F."""
+    """got, computed from the inputs a (std 0.1), against F on arrays of floats: values, and Γ by differences of F."""
     got = ec.array([got]) if isinstance(got, (ec.Quantity, ec.ComplexQuantity)) else ec.array(got)
     v = a.values
     want = np.asarray(F(v))
@@ -415,11 +415,76 @@ def test_the_wrapping_that_the_other_refusals_print_runs(v):
     for F in (np.median, np.prod, np.linalg.norm, lambda u: np.percentile(u, 30), lambda u: np.average(u, weights=v)):
         check(advice(lambda: F(a), expression, a=a, f=lambda u: F(u.reshape(v.shape))), F, a)
     for F in (lambda u: np.clip(u, 0.45, 3.0), lambda u: np.cumprod(u, axis=0), lambda u: np.where(u > 2.0, u, 0.0),
-              lambda u: np.gradient(u, axis=-1), np.flip):
+              lambda u: np.gradient(u, axis=-1)):
         with pytest.raises(ec.UnsupportedOperationError, match="n_outputs=k"):
             np.clip(a, 0.45, 3.0)
         f = ec.wrap(lambda u: F(u.reshape(v.shape)).ravel(), array_input=True, n_outputs=v.size)
         check(f(a.ravel()), F, a)
+
+
+def test_an_expression_says_what_it_computes_and_that_it_does_not_read_the_other_arguments():
+    a = ec.Model(order=1).input_array(V2, std=0.1)
+    trapezoid = getattr(np, "trapezoid", None) or np.trapz
+    for f, scope in ((np.argmax, "flattened"), (np.argmin, "flattened"), (np.argsort, "last axis"),
+                     (np.sort, "all the elements"), (np.ptp, "all the elements"), (np.diff, "last axis"),
+                     (trapezoid, "last axis"), (np.std, "all the elements, with ddof=0"),
+                     (np.var, "all the elements, with ddof=0")):
+        for kw in ({}, {"axis": 0}):
+            with pytest.raises(ec.UnsupportedOperationError) as e:
+                f(a, **kw)
+            assert scope in str(e.value) and ("other arguments of this call are not read" in str(e.value)) == bool(kw)
+    for call in (lambda: np.std(a, ddof=1), lambda: np.diff(a, 2), lambda: trapezoid(a, dx=0.5)):
+        with pytest.raises(ec.UnsupportedOperationError, match="other arguments of this call are not read: adapt"):
+            call()
+
+
+@pytest.mark.parametrize("v", [V1, V2])
+def test_the_refusal_of_a_function_that_moves_elements_prints_an_exact_indexing(v):
+    a = ec.Model(order=2).input_array(v, std=0.1)
+    b, x = a * a, a.ravel()
+    expression = "a.ravel()[f(np.arange(a.size).reshape(a.shape))]"
+    for F in (np.ravel, np.squeeze, np.flip, np.copy, np.atleast_2d, np.atleast_3d, lambda u: np.expand_dims(u, 0),
+              lambda u: np.roll(u, 2), lambda u: np.take(u, [2, 0], axis=0), lambda u: np.swapaxes(u, 0, -1),
+              lambda u: np.moveaxis(u, 0, -1), lambda u: np.broadcast_to(u, (2, *v.shape)),
+              lambda u: np.repeat(u, 2, axis=0), lambda u: np.tile(u, 2), lambda u: np.delete(u, 1, axis=0)):
+        r = advice(lambda: F(a), expression, a=a, f=F)
+        where = F(np.arange(v.size).reshape(v.shape))
+        assert r.shape == where.shape and all(p is x[int(k)] for p, k in zip(r.ravel(), where.ravel()))
+    for F in (np.hstack, np.vstack, np.dstack, np.column_stack):
+        for two, want in (("np.concatenate([a, b], axis=0)", np.concatenate([v, v * v])),
+                          ("np.stack([a, b], axis=0)", np.stack([v, v * v]))):
+            assert np.array_equal(advice(lambda: F([a, b]), two, a=a, b=b).values, want)
+
+
+def test_the_refusal_of_a_rounding_function_does_not_advise_wrap():
+    a = ec.Model(order=1).input_array(V1, std=0.1)
+    for f in (np.round, np.around, np.fix):
+        assert np.array_equal(advice(lambda: f(a), "np.round(a.values, 2)", a=a), V1)
+        with pytest.raises(ec.UnsupportedOperationError, match="zero almost everywhere") as e:
+            f(a)
+        assert "wrap" not in str(e.value)
+
+
+def test_a_zero_hessian_gives_the_bias_of_a_piecewise_linear_function_of_close_values():
+    v = np.array([293.12, 293.13, 293.16, 293.18, 293.19])                      # kelvins: values closer than a step
+    a = ec.Model(order=2).input_array(v, std=0.02, bias=[0.0, 0.0, 0.003, 0.0, 0.001])
+    with pytest.raises(ec.UnsupportedOperationError, match="order 2.*hessian=lambda v: np.zeros"):
+        np.median(a)
+    zero = eval("lambda v: np.zeros((v.size, v.size))", {"np": np})
+    for F, k in ((np.median, 2), (np.max, 4)):
+        q = silent(lambda: ec.wrap(F, array_input=True, hessian=zero)(a))
+        assert q.value == v[k] and q.std == pytest.approx(0.02, rel=1e-7) and q.bias == pytest.approx(a.bias[k], rel=1e-7)
+
+
+@pytest.mark.parametrize("shape", ["scalar", "array", "complex array", "complex"])
+def test_the_warning_of_a_summary_is_at_the_line_of_the_user(shape):
+    m = ec.Model(order=2)
+    x = m.input_array([0.0, 0.0], std=0.1, bias=0.0) ** 2
+    q = {"scalar": x[0], "array": x, "complex array": x * 1j, "complex": x[0] * 1j}[shape]
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        q.summary()
+    assert rec and all(w.category is ec.DegenerateFirstOrderWarning and w.filename == __file__ for w in rec)
 
 
 @pytest.mark.parametrize("v", [V1, V2])
@@ -483,7 +548,7 @@ def test_a_near_tie_is_silent_and_a_simulation_shows_the_bias():
     assert (q.value, q.std, q.bias) == (1.05, 0.1, 0.0)
     r = silent(lambda: ec.compare_methods(lambda v: np.max(v, axis=0), [x], seed=2, n_samples=200_000,
                                           methods=("calculus", "monte_carlo"))).results
-    want = mean_of_the_larger(0.05, 0.1 * math.sqrt(2))
+    want = mean_of_the_larger(0.05, 0.1 * math.sqrt(2))             # θ = σ√2: the error of the difference
     assert r["calculus"].bias == 0.0 and abs(r["monte_carlo"].bias - want) < 5 * r["monte_carlo"].bias_stderr
     assert want > 0.034 and r["monte_carlo"].bias_stderr < 0.001
 
@@ -519,7 +584,8 @@ def test_the_top_of_a_fitted_parabola_as_the_concepts_page_writes_it():
     """The expression of the page, its standard deviation and its coverage on a parabola (a curve that it describes)."""
     page = open(os.path.join(os.path.dirname(__file__), "..", "docs", "concepts.md"), encoding="utf-8").read()
     fit, top = "c = np.linalg.pinv(np.vander(x, 3, increasing=True)) @ a", "c[0] - c[1] ** 2 / (4 * c[2])"
-    assert fit in page and top in page
+    position = "-c[1] / (2 * c[2])"
+    assert fit in page and top in page and position in page
     x, rng, hits = np.linspace(-0.6, 0.6, 31), np.random.default_rng(4), 0
     for _ in range(300):
         a = ec.Model(order=1).input_array(5.0 - 2.0 * x ** 2 + 0.1 * rng.standard_normal(31), std=0.1)
@@ -530,6 +596,21 @@ def test_the_top_of_a_fitted_parabola_as_the_concepts_page_writes_it():
     assert 0.91 < hits / 300 < 0.99                                          # 95 % for a Gaussian error
     b, k, h = np.polyfit(x, a.values, 2)
     assert q.value == pytest.approx(h - k * k / (4 * b), rel=1e-12)
+    assert eval(position, ns).value == pytest.approx(-k / (2 * b), rel=1e-10)
+
+
+def test_the_criterion_of_the_fitted_parabola():
+    """c[2] negative by at least three of its standard deviations, top in the window: a plateau almost never passes, a
+    parabola whose ends are 5 standard deviations below the top almost always does, with the coverage of ± 2 std."""
+    x, rng = np.linspace(-1, 1, 11), np.random.default_rng(5)
+    P = np.linalg.pinv(np.vander(x, 3, increasing=True))
+    for h, low, high in ((0.0, 0.0, 0.005), (5.0, 0.99, 1.0)):
+        c = (-h * x ** 2 + rng.standard_normal((20000, 11))) @ P.T
+        s = c[:, 1] / (2 * c[:, 2])
+        keep = (c[:, 2] < -3 * np.linalg.norm(P[2])) & (abs(s) < 1)
+        assert low <= keep.mean() <= high
+    std = np.linalg.norm(P[0] - s[:, None] * P[1] + (s ** 2)[:, None] * P[2], axis=1)
+    assert np.mean(abs(c[:, 0] - c[:, 1] * s / 2)[keep] <= 2 * std[keep]) == pytest.approx(0.955, abs=0.01)
 
 
 def test_the_energy_of_the_getting_started_page():
