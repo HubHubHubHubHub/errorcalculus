@@ -668,6 +668,73 @@ class Model:
             return QuantityArray._from_quantities(objs, self)
         return out
 
+    def fitted(self, popt, pcov=None, *, names=None, bias=None, group=None, as_array=False):
+        """Declare the parameters given by a least-squares fit: :meth:`correlated` on ``popt`` and ``pcov``, the
+        estimates and their covariance matrix (``scipy.optimize.curve_fit``, ``np.polyfit(..., cov=True)``).
+
+        ``popt`` may also be the result of a fit by lmfit, or any object with its attributes ``params``,
+        ``var_names`` and ``covar``: the inputs are then the parameters that were varied, in the order of ``var_names``,
+        with their names. A fixed parameter is a number (``result.params["b"].value``), and a parameter tied by an
+        expression is to be computed from the others.
+
+        The matrix is taken as it is, never rescaled: whether it was multiplied by χ²/ν depends on the tool and on its
+        options (see the page *From a fit to a result*). ``bias`` is the mean of the errors of the estimates (estimate
+        minus true value). An asymmetry left by the rounding errors of an inversion is averaged out, up to 1e-4 on the
+        correlation matrix. Refused with :class:`CovarianceError`: a matrix that is not finite, not symmetric, has a
+        negative variance, or is so close to a singular one that the precision of the floats could change the variance
+        of a combination of the parameters by more than a few per cent. Refused with :class:`InputError`: a missing
+        matrix, and a parameter of a result that ended at its bound, whose errors the matrix does not describe.
+        """
+        if hasattr(popt, "params") and hasattr(popt, "var_names"):
+            result, popt = popt, []
+            for name in result.var_names:
+                p = result.params[name]
+                popt.append(p.value)
+                start = getattr(p, "init_value", None)
+                for bound in (getattr(p, "min", -math.inf), getattr(p, "max", math.inf)):
+                    size = max(abs(bound), 0.0 if start is None else abs(start - bound))
+                    if _isfinite(bound) and abs(p.value - bound) <= 1e-8 * size:
+                        raise InputError(f"the parameter {name!r} ended at its bound {bound:g}, where the covariance "
+                                         "matrix does not describe the errors; widen the bound, or fix the parameter "
+                                         "there (vary=False) and fit the others again")
+            names = result.var_names if names is None else names
+            pcov = getattr(result, "covar", None) if pcov is None else pcov
+            if pcov is None:
+                raise InputError("the fit gave no covariance matrix (covar is None): a parameter has no effect on the "
+                                 "model, or the method does not estimate the matrix; fix that parameter (vary=False), "
+                                 "or fit again from this result with method='leastsq'")
+        elif pcov is None:
+            raise InputError("the covariance matrix of the parameters is missing: give two arrays, fitted(popt, pcov), "
+                             "as curve_fit(...) or np.polyfit(..., cov=True) return them, or the result of a fit by lmfit "
+                             f"(params, var_names, covar); got one argument of type {type(popt).__name__}")
+        C, n = _real_array(pcov, "pcov"), np.size(popt)
+        if C.shape != (n, n):
+            raise CovarianceError(f"pcov must have shape ({n}, {n}) for {n} parameters, got {C.shape}: give the "
+                                  "covariance matrix, not the standard deviations")
+        if not np.all(np.isfinite(C)):
+            raise CovarianceError("pcov is not finite: the fit could not estimate it, with as many parameters as "
+                                  "points, or a parameter that has no effect on the model; add points, or remove that "
+                                  "parameter")
+        var = np.diag(C)
+        if np.any(var < 0):
+            raise CovarianceError("pcov has a negative variance: the fit did not stop at a minimum, or the rounding "
+                                  "errors have spoilt the matrix; fit again from other initial values, or centre and "
+                                  "scale the variable of the fit, (x - mean) / range")
+        d = np.sqrt(np.where(var == 0, 1.0, var))
+        R = C / np.outer(d, d) + np.diag(1.0 * (var == 0))      # correlations; 1 for a parameter without error
+        if np.max(np.abs(R - R.T), initial=0.0) > 1e-4:
+            raise CovarianceError("pcov is not symmetric: it is not a covariance matrix, or the rounding errors have "
+                                  "spoilt it; centre and scale the variable of the fit, (x - mean) / range")
+        # Rounding each entry of R changes the variance of a combination by nε/λ at most, relative to it (λ the smallest
+        # eigenvalue of R): beyond 10 %, the covariances that should cancel in that combination are lost.
+        least = np.min(np.linalg.eigvalsh(_symmetrise(R)), initial=1.0)
+        if least < 10 * n * np.finfo(float).eps:
+            raise CovarianceError("pcov is singular, or not positive, within the precision of the floats (smallest "
+                                  f"eigenvalue of the correlation matrix: {least:.1e}): the points do not determine "
+                                  "every parameter separately, or the rounding errors have spoilt the matrix; centre "
+                                  "and scale the variable of the fit, (x - mean) / range, or fit fewer parameters")
+        return self.correlated(popt, cov=_symmetrise(C), names=names, bias=bias, group=group, as_array=as_array)
+
     def _from_factor(self, values, L, bias) -> list:
         """Private: inputs with prescribed sharps (rows of L) and declared biases, in a fresh group.
 

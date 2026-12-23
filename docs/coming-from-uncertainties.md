@@ -59,18 +59,19 @@ a, b = correlated_values([1.2, 0.7], [[0.04, -0.018], [-0.018, 0.01]])
 print(round((a + 2 * b).s, 9))        # 0.089442719
 ```
 
-With `errorcalculus`, {meth}`Model.correlated <errorcalculus.Model.correlated>` takes the same two objects (for
-SciPy, `popt, pcov = curve_fit(...)`):
+With `errorcalculus`, {meth}`Model.fitted <errorcalculus.Model.fitted>` takes the same two objects (for SciPy,
+`m.fitted(*curve_fit(...))`), or the result of a fit by lmfit:
 
 ```python
 m = ec.Model(order=1)
-a, b = m.correlated([1.2, 0.7], cov=[[0.04, -0.018], [-0.018, 0.01]], names=["a", "b"])
+a, b = m.fitted([1.2, 0.7], [[0.04, -0.018], [-0.018, 0.01]], names=["a", "b"])
 print(round((a + 2 * b).std, 9))      # 0.089442719
 print(round(ec.covariance_matrix([a, b])[0, 1], 9))   # -0.018
 ```
 
 The two errors nearly cancel in a + 2b. Declared independent, the same parameters would give 0.283, three times too
-much: never copy the standard deviations of a fit without its covariance matrix.
+much: never copy the standard deviations of a fit without its covariance matrix. Whether this matrix has the right scale
+depends on the options of the fit: see {doc}`from-a-fit`.
 
 ## What the second order adds
 

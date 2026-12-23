@@ -46,5 +46,10 @@
 - **JCGM 101.** JCGM 101:2008, *Evaluation of measurement data — Supplement 1 to the "Guide to the expression of
   uncertainty in measurement" — Propagation of distributions using a Monte Carlo method*. 7.6: the standard
   uncertainty from the centred sample variance (divisor M − 1).
+- **Pázman and Denis 1999.** A. Pázman, J.-B. Denis, "Bias of LS estimators in nonlinear regression models with
+  constraints. Part I: General case", *Applications of Mathematics* 44(5), 359–374, 1999, <http://dml.cz/dmlcz/133891>.
+  Eq. (14), p. 365: the bias of the least-squares estimates (without constraint, the formula of M. J. Box, 1971);
+  eq. (18) and Theorem 6, p. 368: the bias of a function of the parameters, the same for every parametrisation; Proposition 11,
+  p. 373: errors that are not normal.
 
 Software compared in the tests: `uncertainties`, GTC (GUM Tree Calculator), soerp, folx.

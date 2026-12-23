@@ -56,6 +56,7 @@ boundary part ({doc}`three-biases`).
 
 getting-started
 coming-from-uncertainties
+from-a-fit
 external-solver
 concepts
 comparison

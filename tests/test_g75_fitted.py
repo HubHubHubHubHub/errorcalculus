@@ -1,0 +1,299 @@
+"""G75: ``Model.fitted``, the parameters of a least-squares fit. On a sound matrix, the quantities of ``correlated``, bit for
+bit; the matrix is never rescaled; a matrix that is missing, infinite, of the wrong shape, not symmetric, with a negative
+variance, or spoilt by rounding, is refused with its cause, and so is a parameter that ended at its bound."""
+
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+import errorcalculus as ec
+
+P = np.array([10.2, 0.48, 1.1])
+C = np.array([[0.16, 0.011, -0.02], [0.011, 0.0017, 0.0009], [-0.02, 0.0009, 0.03]])
+
+
+def lmfit_result(names=("a", "k", "c"), values=P, covar=C, **others):
+    """The attributes read from a ``ModelResult`` or a ``MinimizerResult`` of lmfit 1.3.4. A fixed parameter and one tied
+    by an expression are in ``params``, not in ``var_names``."""
+    params = {n: SimpleNamespace(value=float(v), vary=True, expr=None, stderr=None) for n, v in zip(names, values)}
+    return SimpleNamespace(params={**others, **params}, var_names=list(names), covar=covar)
+
+
+def same(p, q):
+    """The same inputs, bit for bit, in two models."""
+    for x, y in zip(p, q, strict=True):
+        assert x.value == y.value and dict(x.sharp) == dict(y.sharp)
+        assert x._a == y._a and x._z == y._z
+    assert p[0].model.groups == q[0].model.groups
+    assert p[0].model._names == q[0].model._names
+
+
+@pytest.mark.parametrize("order", [1, 2])
+def test_two_arrays_give_the_quantities_of_correlated(order):
+    for options in ({}, dict(names=["a", "k", "c"], group="fit"), {} if order == 1 else dict(bias=[0.1, 0.01, -0.02])):
+        m, r = ec.Model(order=order), ec.Model(order=order)
+        same(m.fitted(P, C, **options), r.correlated(P, cov=C, **options))
+
+
+def test_the_rounding_of_an_inverse_is_symmetrised_as_correlated_does():
+    x = np.linspace(0, 1, 9)
+    popt, pcov = np.polyfit(x, np.cos(x), 3, cov=True)
+    m, r = ec.Model(order=2), ec.Model(order=2)
+    same(m.fitted(popt, pcov), r.correlated(popt, cov=pcov))
+
+
+def test_as_array_and_assumed_zero_bias():
+    m = ec.Model(order=2)
+    p = m.fitted(P, C, names=["a", "k", "c"], as_array=True)
+    assert isinstance(p, ec.QuantityArray) and p.shape == (3,)
+    assert (p[1] / p[0]).summary().assumed_zero_bias == ("c0",)
+    with pytest.raises(ec.MissingBiasError):
+        ec.Model(order=2, require_bias=True).fitted(P, C)
+
+
+def test_the_matrix_is_never_rescaled():
+    """A factor on pcov is the same factor on every variance: nothing else is read, and nothing is multiplied."""
+    p = ec.Model(order=1).fitted(P, 4 * C)
+    np.testing.assert_allclose(ec.covariance_matrix(p), 4 * C, rtol=1e-14)
+    result = lmfit_result()
+    result.scale_covar, result.redchi, result.nfree = True, 7.0, 5
+    np.testing.assert_allclose(ec.covariance_matrix(ec.Model(order=1).fitted(result)), C, rtol=1e-14)
+
+
+# --- an object with params, var_names and covar -----------------------------------------------------------------------
+def test_a_result_gives_its_varied_parameters_in_the_order_of_covar():
+    m, r = ec.Model(order=2), ec.Model(order=2)
+    fixed = SimpleNamespace(value=0.25, vary=False, expr=None, stderr=0)
+    tied = SimpleNamespace(value=2.2, vary=False, expr="2 * c", stderr=0.3)
+    p = m.fitted(lmfit_result(offset=fixed, twice=tied), bias=[0.0, 0.01, 0.0])
+    same(p, r.correlated(P, cov=C, names=["a", "k", "c"], bias=[0.0, 0.01, 0.0]))
+
+
+def test_other_names_and_another_matrix_for_a_result():
+    m = ec.Model(order=1)
+    first = m.fitted(lmfit_result())
+    with pytest.raises(ec.DuplicateNameError):
+        m.fitted(lmfit_result())
+    second = m.fitted(lmfit_result(covar=None), 2 * C, names=["a2", "k2", "c2"])
+    assert second[0].gamma == pytest.approx(2 * first[0].gamma, rel=1e-14)
+    assert {"a", "k", "c", "a2", "k2", "c2"} <= m._names
+
+
+def test_a_result_without_matrix():
+    with pytest.raises(ec.InputError, match=r"covar is None.*no effect.*vary=False.*leastsq"):
+        ec.Model(order=1).fitted(lmfit_result(covar=None))
+    with pytest.raises(ec.InputError, match="covar is None"):
+        r = lmfit_result()
+        del r.covar
+        ec.Model(order=1).fitted(r)
+
+
+@pytest.mark.parametrize("value,init,low,high,at", [
+    (0.42 - 3e-13, 0.3, -np.inf, 0.42, True), (0.42, 0.42, 0.0, 0.42, True), (3e-13, 0.5, 0.0, np.inf, True),
+    (0.42 - 3e-13, 0.42 - 2e-13, 0.0, 0.42, True), (0.6 + 2e-13, 0.65, 0.6, np.inf, True), (0.42 - 1e-6, 0.3, -np.inf, 0.42, False), (3e-13, 2e-13, 0.0, np.inf, False),
+    (0.3, 0.3, -np.inf, np.inf, False), (3e-7, 0.5, 0.0, 1.0, False)])
+def test_a_parameter_at_its_bound(value, init, low, high, at):
+    r = lmfit_result()
+    r.params["k"] = SimpleNamespace(value=value, vary=True, expr=None, min=low, max=high, init_value=init, stderr=1e-3)
+    if at:
+        refused("'k' ended at its bound 0.*widen.*vary=False", r, error=ec.InputError)
+        refused("ended at its bound", r, C, error=ec.InputError)
+    else:
+        assert ec.Model(order=1).fitted(r)[1].value == value
+
+
+# --- refusals: the cause and the remedy, and nothing registered -------------------------------------------------------
+def refused(match, *args, error=ec.CovarianceError, **options):
+    m = ec.Model(order=1)
+    with pytest.raises(error, match=match):
+        m.fitted(*args, **options)
+    assert not m.inputs and not m.groups
+
+
+@pytest.mark.parametrize("popt", [P, (P, C), object(), SimpleNamespace(x=P, jac=np.eye(3)), None,
+                                  SimpleNamespace(params=P, cov_params=lambda: C)])
+def test_a_missing_matrix(popt):
+    refused(rf"covariance matrix of the parameters is missing.*{type(popt).__name__}", popt, error=ec.InputError)
+    refused("missing", popt, None, error=ec.InputError)
+
+
+def test_an_infinite_matrix():
+    refused("not finite.*as many parameters as points.*no effect", P, np.full((3, 3), np.inf))
+    D = C.copy()
+    D[1, 1] = np.nan
+    refused("not finite", P, D)
+
+
+def test_a_result_read_without_bounds_nor_initial_value():
+    r = lmfit_result()
+    r.params["k"] = SimpleNamespace(value=0.48, min=0.0, max=np.inf, init_value=None)
+    assert ec.Model(order=1).fitted(r)[1].value == 0.48
+
+
+def test_a_wrong_shape():
+    for D in (C[:2, :2], C[:2], np.diag(C), C.ravel(), 0.1):
+        refused(r"shape \(3, 3\)", P, D)
+    refused(r"shape \(3, 3\).*standard deviations", P, np.sqrt(np.diag(C)))
+
+
+def test_not_numbers():
+    refused("real numbers", P, "unscaled", error=ec.InputError)
+    refused("real numbers", P, C * 1j, error=ec.InputError)
+
+
+def test_a_negative_variance():
+    D = C.copy()
+    D[2, 2] = -1e-9
+    refused("negative variance.*minimum.*centre", P, D)
+
+
+def test_a_matrix_that_is_not_symmetric_or_not_positive():
+    D = C.copy()
+    D[0, 1] *= 1 + 1e-3
+    refused("not symmetric", P, D)
+    D[0, 1] = C[0, 1] * (1 + 1e-7)        # what an inversion can leave: the average is taken
+    assert ec.covariance_matrix(ec.Model(order=1).fitted(P, D))[0, 1] == pytest.approx(C[0, 1] * (1 + 5e-8), rel=1e-12)
+    D = C.copy()
+    D[0, 1] = D[1, 0] = 0.02              # a correlation above 1
+    refused("not positive.*centre", P, D)
+    refused("singular.*centre", [1.0, 2.0], [[1.0, 1.0], [1.0, 1.0]])
+    r = 1 - 2e-15                         # the smallest eigenvalue, 1 - r, is 9 times the precision of the floats
+    refused("singular.*centre", [1.0, 2.0], [[1.0, r], [r, 1.0]])
+    r = 1 - 1e-13
+    x, y = ec.Model(order=1).fitted([1.0, 2.0], [[1.0, r], [r, 1.0]])
+    assert (x - y).gamma == pytest.approx(2e-13, rel=0.02)
+
+
+def test_the_certified_mode_refuses_as_correlated_does():
+    with pytest.raises(ec.UncertifiedError):
+        ec.Model(order=1, certified=True).fitted(P, C)
+
+
+def test_a_fixed_parameter_given_with_a_zero_variance():
+    """iminuit keeps the fixed parameters in its matrix, with rows and columns of zeros."""
+    D = np.zeros((4, 4))
+    D[np.ix_([0, 1, 3], [0, 1, 3])] = C
+    p = ec.Model(order=2).fitted([*P[:2], 5.0, P[2]], D)
+    np.testing.assert_allclose(ec.covariance_matrix(p), D, rtol=1e-14, atol=0)
+    assert p[2].std == 0 and p[2].value == 5.0
+
+
+def test_parameters_of_very_different_sizes():
+    """The conditioning is that of the correlation matrix: the units do not count."""
+    s = np.array([1e-9, 1.0, 1e8])
+    p = ec.Model(order=1).fitted(P * s, C * np.outer(s, s))
+    np.testing.assert_allclose(ec.covariance_matrix(p), C * np.outer(s, s), rtol=1e-13)
+
+
+# --- matrices of ill-conditioned fits, against the exact covariance -----------------------------------------------------
+RANGES = {"0-10": np.linspace(0, 10, 25), "20-100": np.linspace(20, 100, 25), "years": np.arange(1990.0, 2021.0),
+          "kelvin": np.linspace(273.15, 373.15, 21), "centred": np.linspace(-1, 1, 25)}
+
+
+def curve_ratios(x, degree):
+    """The standard deviation of the fitted polynomial at x, from np.polyfit and ``fitted``, over the exact one."""
+    popt, pcov = np.polyfit(x, np.sin(x / np.ptp(x)), degree, w=np.full(len(x), 100.0), cov="unscaled")
+    p = ec.Model(order=1).fitted(popt, pcov)
+    mpmath = pytest.importorskip("mpmath")
+    with mpmath.workdps(80):
+        X = mpmath.matrix([[mpmath.mpf(float(t)) ** (degree - j) for j in range(degree + 1)] for t in x])
+        exact = (X.T * X) ** -1 / 10000
+        ratios = []
+        for i in (0, len(x) // 3, len(x) // 2, len(x) - 1):
+            curve = sum(float(X[i, j]) * p[j] for j in range(degree + 1))
+            ratios.append(float(curve.std / mpmath.sqrt((X[i, :] * exact * X[i, :].T)[0])))
+    return np.array(ratios)
+
+
+@pytest.mark.parametrize("name,degree", [("0-10", 6), ("0-10", 8), ("20-100", 6), ("20-100", 8), ("kelvin", 4),
+                                         ("years", 2), ("centred", 8)])
+def test_an_accurate_matrix_is_taken(name, degree):
+    """``correlated`` refuses some of them (0-10, degree 6), for an asymmetry of 1e-11 left by the inversion."""
+    np.testing.assert_allclose(curve_ratios(RANGES[name], degree), 1, atol=5e-3)
+
+
+@pytest.mark.filterwarnings("ignore:Polyfit may be poorly conditioned")
+@pytest.mark.parametrize("name,degree", [("years", 3), ("years", 4), ("20-100", 12)])
+def test_a_matrix_spoilt_by_rounding_is_refused(name, degree):
+    with pytest.raises(ec.CovarianceError, match="centre"):
+        curve_ratios(RANGES[name], degree)
+
+
+# --- the real packages --------------------------------------------------------------------------------------------------
+X = np.arange(8.0)
+Y = np.array([10.31, 5.81, 4.02, 2.05, 1.62, 0.93, 0.20, 0.61])
+
+
+def decay(x, a, k):
+    return a * np.exp(-k * x)
+
+
+def test_scipy_curve_fit():
+    curve_fit = pytest.importorskip("scipy.optimize").curve_fit
+    s = np.full(8, 0.5)
+    absolute = ec.Model(order=1).fitted(*curve_fit(decay, X, Y, [10, 0.5], sigma=s, absolute_sigma=True))
+    popt, pcov = curve_fit(decay, X, Y, [10, 0.5], sigma=s)
+    scaled = ec.Model(order=1).fitted(popt, pcov)
+    reduced = np.sum(((Y - decay(X, *popt)) / 0.5) ** 2) / 6
+    assert scaled[1].gamma == pytest.approx(reduced * absolute[1].gamma, rel=1e-6)
+
+
+@pytest.mark.filterwarnings("ignore:Covariance of the parameters")
+def test_scipy_infinite_matrix():
+    curve_fit = pytest.importorskip("scipy.optimize").curve_fit
+    refused("not finite", *curve_fit(decay, X[:2], Y[:2], [10, 0.5]))
+
+
+def test_lmfit():
+    lmfit = pytest.importorskip("lmfit")
+    model = lmfit.Model(decay)
+    fit = model.fit(Y, x=X, a=10, k=0.5, weights=2.0, scale_covar=False)
+    a, k = ec.Model(order=1).fitted(fit)
+    assert (a.value, k.value) == (fit.params["a"].value, fit.params["k"].value)
+    assert k.std == pytest.approx(fit.params["k"].stderr, rel=1e-12)
+    params = model.make_params(a=10, k=0.5)
+    params["a"].vary = False
+    (k,) = ec.Model(order=1).fitted(model.fit(Y, params, x=X))
+    assert k.std > 0
+
+
+def test_lmfit_tied_parameters_and_minimizer():
+    """A peak: the width at half maximum is tied to sigma, and computed from it with its error."""
+    lmfit = pytest.importorskip("lmfit")
+    x = np.linspace(-3, 3, 21)
+    y = 2 * np.exp(-(x - 0.4)**2 / 2) + 0.03 * np.cos(7 * x)
+    model = lmfit.models.GaussianModel()
+    fit = model.fit(y, model.guess(y, x=x), x=x)
+    amplitude, center, sigma = ec.Model(order=1).fitted(fit)
+    width = 2 * ec.sqrt(2 * ec.log(2.0)) * sigma
+    assert width.std == pytest.approx(fit.params["fwhm"].stderr, rel=1e-6)
+    height = amplitude / (sigma * np.sqrt(2 * np.pi))
+    assert height.std == pytest.approx(fit.params["height"].stderr, rel=1e-6)
+    result = lmfit.minimize(lambda p: decay(X, p["a"], p["k"]) - Y, model_params(lmfit))
+    assert ec.Model(order=1).fitted(result)[1].std == pytest.approx(result.params["k"].stderr, rel=1e-12)
+
+
+def model_params(lmfit, start=0.4, **bounds):
+    p = lmfit.Parameters()
+    p.add("a", 10.0)
+    p.add("k", start, **bounds)
+    return p
+
+
+@pytest.mark.parametrize("start,bounds", [(0.4, dict(max=0.42)), (0.3, dict(max=0.42)), (0.4, dict(min=0, max=0.42)),
+                                          (0.7, dict(min=0.6)), (0.4, dict(max=0.5)), (0.3, dict(max=0.5))])
+def test_lmfit_parameter_at_its_bound(start, bounds):
+    """The minimum is at k = 0.5016. At a bound, lmfit 1.3.4 gives no matrix, or one that depends on the initial value."""
+    lmfit = pytest.importorskip("lmfit")
+    fit = lmfit.minimize(lambda p: decay(X, p["a"], p["k"]) - Y, model_params(lmfit, start, **bounds))
+    refused("'k' ended at its bound", fit, error=ec.InputError)
+
+
+def test_lmfit_method_without_matrix_then_leastsq():
+    lmfit = pytest.importorskip("lmfit")
+    fit = lmfit.Model(decay).fit(Y, x=X, a=10, k=0.4, method="nelder")
+    if fit.covar is None:                 # (lmfit estimates it when numdifftools is installed)
+        refused("covar is None", fit, error=ec.InputError)
+    again = lmfit.Model(decay).fit(Y, fit.params, x=X)
+    assert ec.Model(order=1).fitted(again)[1].std == pytest.approx(0.0245, abs=1e-4)
