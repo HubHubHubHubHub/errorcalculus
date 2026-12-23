@@ -3,7 +3,7 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
-## 0.6.0 — unreleased
+## 0.6.0 — 2026-12-24
 
 ### Added
 

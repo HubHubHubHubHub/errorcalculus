@@ -13,7 +13,7 @@ A[F] = \sum_i \partial_i F\, A[x_i] + \tfrac12 \sum_{i,j} \partial_{ij} F\, \Gam
 $$
 
 ```{note}
-Version 0.5.0 is an alpha release with three layers: the calculus in finite dimension, with a
+Version 0.6.0 is an alpha release with three layers: the calculus in finite dimension, with a
 certified mode (`Model(certified=True)`: each output the floating-point number nearest to the exact value of its
 rule); the limits, `errorcalculus.limits` (from an error germ to Γ and A as the scale goes to 0, {doc}`tutorial-limits`;
 the averaged biases and the energy, {doc}`four-biases`); and the error structures, `errorcalculus.structures` (a law
