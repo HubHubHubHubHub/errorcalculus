@@ -534,12 +534,91 @@ def test_the_message_gives_the_gap_and_the_threshold():
         _, texts = warned(lambda: one(lambda t: math.tanh(t / L) + noise(t), L, 0.05 * L, order, **kw))
         gap, threshold = texts[0].split("relative gap ")[1].split(" (")[0].split(" > ")
         assert float(gap) > float(threshold) and threshold == rtol
-        for word in ("argument(s) number 1", "scale over which the function varies", "tolerance", "explicitly"):
+        for word in ("argument(s) number 1", "scale over which it varies", "tolerance", "explicitly"):
             assert word in texts[0]
     m = ec.Model(order=1)                                                    # the largest gap, not that of the argument 1
     f = ec.wrap(lambda u, t: u + math.tanh(t / L) + noise(t))
     _, texts = warned(lambda: f(m.input(0.01, std=1e-3), m.input(L, std=0.05 * L)))
     assert "argument(s) number 2," in texts[0] and float(texts[0].split("relative gap ")[1].split(" > ")[0]) > 1e-6
+
+
+def test_the_solver_is_named_before_the_step():
+    """A smaller step on a solver of loose tolerance gives a wrong bias without a message: it is not the first advice."""
+    values = lambda t: math.exp(-t) + 1e-5 * math.sin(3e6 * t)  # noqa: E731    (a solver of tolerance 1e-5)
+    slope = lambda t: [-math.exp(-t) + 1e-3 * math.sin(3e6 * t)]  # noqa: E731
+    for kw in ({}, {"gradient": slope}):
+        _, texts = warned(lambda: one(values, 1.2, 0.01, 2, **kw))
+        text = [s for s in texts if s.startswith("numerical Hessian")][0]
+        assert text.index("solver") < text.index("tolerance") < text.index("step=")
+        assert ("or give gradient=" in text) == (not kw) and ("If gradient is a solver" in text) == bool(kw)
+        assert "scale over which it varies" in text
+
+
+def test_the_corner_message_names_the_rounding_and_a_larger_step():
+    """U²/R printed with 6 decimals has no corner; a smaller step makes it worse, a larger one is right."""
+    f = lambda u, r: round(u * u / r, 6)  # noqa: E731
+    q = lambda **kw: (lambda m: ec.wrap(f, **kw)(m.input(12.0, std=0.06), m.input(47.0, std=0.47)))(ec.Model(order=1))  # noqa: E731
+    exact = 144 / 47 * math.hypot(0.01, 0.01)
+    _, texts = warned(q)
+    text = [s for s in texts if "one-sided" in s][0]
+    assert text.index("rounded or noisy") < text.index("larger step=") < text.index("corner")
+    assert "only then" in text and "step below" not in text
+    assert warned(lambda: q(step=[0.06, 0.47]))[0].std == approx(exact, rel=1e-3)
+    assert abs(warned(lambda: q(step=1e-7))[0].std / exact - 1) > 0.5
+
+
+@pytest.mark.parametrize("x", [1e-6, 5.0])
+def test_sensitivities_have_no_standard_deviation(x):
+    """The errors of ``sensitivities`` are 1 by convention: no call at x ± 1, and no message about them."""
+    for f in (lambda t: round(1e3 * t, 2) if t < 1 else 7.0, lambda t: max(t, 5.5)):
+        for hessian in (False, True):
+            seen = []
+            g = silent(lambda: ec.sensitivities(ec.wrap(recorded(f, seen)), at=[x], hessian=hessian))
+            assert np.all(np.array(g[0] if hessian else g) == 0) and max(abs(t - x) for t, in seen) < 1e-3 * max(x, 1)
+    _, texts = warned(lambda: one(lambda t: max(t, 5.5), 5.0, 1.0, order=1))      # an error of 1 of the user is one
+    assert len(texts) == 1
+
+
+def test_the_message_allows_for_a_stationary_point():
+    _, texts = warned(lambda: one(lambda t: 1 + t ** 4, 0.0, 0.01, order=1))
+    assert len(texts) == 1 and "stationary" in texts[0] and "the derivative 0 is then right" in texts[0]
+
+
+def test_an_error_at_a_displaced_point_says_where():
+    """√(1 − β²) at 0.99995 ± 1e-6: the step of the Hessian, 1.2e-4, goes beyond 1. The error is that of the function, with
+    a note (from Python 3.11 on)."""
+    f = lambda b: math.sqrt(1 - b * b)  # noqa: E731
+    df = lambda b: [-b / math.sqrt(1 - b * b)]  # noqa: E731
+    for kw in ({}, {"gradient": df}):
+        with pytest.raises(ValueError) as info:
+            warned(lambda: one(f, 0.99995, 1e-6, 2, **kw))
+        assert type(info.value) is ValueError
+        notes = getattr(info.value, "__notes__", [])
+        assert len(notes) == hasattr(info.value, "add_note")
+        for note in notes:
+            at = float(note.split("number 1 at ")[1].split()[0])
+            assert at >= 1 and "instead of 0.99995" in note and "step=" in note and "0.01*std" in note
+    q = silent(lambda: one(f, 0.99995, 1e-6, 2, step=1e-8))
+    assert q.bias == approx(-0.5e-12 * (1 - 0.99995 ** 2) ** -1.5, rel=1e-3)
+    with pytest.raises(ValueError) as info:                                  # at order 1 as well
+        one(lambda t: math.sqrt(2 - t), 2 - 1e-6, 1e-8, order=1)
+    assert len(getattr(info.value, "__notes__", [])) == hasattr(info.value, "add_note")
+    with pytest.raises(ValueError) as info:                                  # at the point itself, nothing is added
+        one(f, 1.5, 0.1)
+    assert not getattr(info.value, "__notes__", [])
+    with pytest.raises(ValueError) as info:                                  # two arguments displaced at the same time
+        warned(lambda: ec.wrap(lambda a, b: math.sqrt(2.00005 - a - b))(*[ec.Model(order=2).input(1.0, std=1e-6)] * 2))
+    assert all("number 1 at" in n or "number 2 at" in n for n in getattr(info.value, "__notes__", []))
+
+
+def test_the_help():
+    """The example of the docstring gives the value written, and the help is short enough to be read."""
+    text = ec.wrap.__doc__
+    m = ec.Model(order=2)
+    r, c = m.input(1e3, std=10.0, bias=0.0), m.input(1e-6, std=2e-8, bias=0.0)
+    gain = silent(lambda: ec.wrap(lambda r, c: 1 / math.hypot(1, 1e3 * r * c))(r, c))
+    assert f"{gain.value:.5f} ± {gain.std:.5f}" in text and "1 / math.hypot(1, 1e3 * r * c)" in text
+    assert len(text.split()) < 600
 
 
 # ---------------------------------------------------------------------------------------------------------------------

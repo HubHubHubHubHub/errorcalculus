@@ -332,6 +332,9 @@ class Model:
     # Private paired mode: None, or the two source ids (u, v) whose indefinite form replaces Γ in the
     # contractions that feed A. Only internal models of sensitivities and compare set it (never with bias_breakdown).
     _pair = None
+    # Internal models of sensitivities and of the paired mode: the standard deviations are not those of the user (1 by
+    # convention), and wrap does not call the function at one standard deviation.
+    _conventional = False
     _cert = False
     # Internal models of layer 3 set it: their user functions are run on jets at the point, and layer 3 checks the
     # ties itself (the two sides of an interface, structures._no_tie), so the TieWarning of G55 is not given there;

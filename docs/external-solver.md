@@ -100,20 +100,60 @@ print(round(T.value, 6), round(T.std, 6), round(T.bias, 6))      # 1.219512 0.05
 ```
 
 With `array_input=True`, the solver receives one array, as it expects. No Hessian was given: the bias comes from
-differences of the gradient (16 more calls of `gradient` here, half of them to check the step). Their steps are about
-1e-4 · max(|x|, 1). For a parameter much smaller than 1 (a capacitance, a length in metres), such a step can exceed the
-scale of the function: it is then compared with steps proportional to the parameter, at the cost of up to 6 more calls
-of `gradient` for this parameter, and a warning is given when the comparison does not decide. `step=`, one step per
-parameter, avoids these calls when you know the scale over which the function varies: take it small before this scale.
+differences of the gradient (16 more calls of `gradient` here, half of them to check the step). For a solver that is
+expensive, noisy, or already run, [second derivatives along the errors](#second-derivatives-along-the-errors) do without
+these differences.
 
-Without `gradient=`, order 2 takes 8n² + 4n + 1 calls of the solver for n parameters (145 for these four), and up to 4
-times as many when the parameters are small. The values of a solver of loose tolerance can also hide the small changes
-that the differences read: when nothing changes over the steps and the result changes at one standard deviation, a
-warning says so, but a tolerance that lets only some of the changes through can give a wrong standard deviation without a warning.
-Give the gradient, or tighten the tolerance. If the solver does not return for a parameter of the wrong sign,
-`step=0.01*std` keeps the steps within the errors.
+## Without the derivatives
 
-For a solver that is expensive, noisy, or already run, the next section does without these differences.
+`ec.wrap(temperature, array_input=True)` works as well: the gradient is then computed by central differences of the solver,
+and the Hessian by differences of this gradient. They are checked, not proved. Here is what they cost, how the steps are
+chosen, and what the checks can miss.
+
+**The cost.** For n parameters, order 1 takes 4n + 1 calls of the solver (17 for these four) and order 2 takes 8n² + 4n + 1
+(145); with `check=False`, 2n + 1 and 4n² + 2n + 1. With `gradient=`, order 1 takes one call of the solver and one of
+`gradient`, and order 2 one and 4n + 1. For a parameter below 1, each derivative along it takes 4 to 10 evaluations instead of 4
+(of 2 with `check=False`), for the reason below: about twice as many calls in all at order 2, and up to 4 times as many (8
+with `check=False`) when several outputs keep different steps.
+
+**The steps.** They are about 6e-6 · max(|x|, 1) for the gradient and 1.2e-4 · max(|x|, 1) for the Hessian. For a parameter
+much smaller than 1 (a capacitance, a length in metres), such a step can exceed the scale of the function, which then has
+the same values at the step and at half of it. Where the step is above 1e-3 of L = max(|x|, σ), or above the standard
+deviation σ, its difference is therefore compared with those of two smaller steps, about 6e-6 · L (1.2e-4 · L for the
+Hessian), or σ if it is smaller:
+
+- if they agree, the former is kept;
+- if not, the small steps are used when they confirm each other, and the former when they see only the noise of the values;
+- when nothing decides, a warning is given.
+
+A step that would take the parameter beyond 0, while σ < |x|, is tried only if the small steps do not agree closely, or give
+a derivative 0: at order 2, a function linear in this parameter is still called beyond 0. `check=False` does not avoid the
+comparison, on which the values depend; `step=`, one step per parameter, does.
+
+**The checks.** Each derivative is computed again with half the step, and a corner, or a bend sharper than the step, is
+looked for in the same evaluations. If the solver gives exactly the same value at all the points displaced along a
+parameter, of any size, it is also called at x ± σ (not with `check=False`), and a warning is given if the value changes
+there: it is rounded, or comes from a loose tolerance, or the point is stationary or on a plateau. The values do not tell
+which: for 1 + x⁴ at 0, the derivative 0 is right, and the warning is given as well.
+
+**What the checks can miss**, without a warning:
+
+- *A solver of loose tolerance.* The standard deviation can be wrong and, more often, the bias. At order 2 without
+  `gradient=`, an error of 1e-8 in the values is enough.
+- *An output rounded to a few digits*, if the steps move it by one unit of the rounding, or along some parameters only.
+- *An output rounded more coarsely than its own error*: a thermometer read in whole degrees, with an error of 0.1 °C, gives
+  25.0 ± 0.0.
+- *A parameter 1e4 to 1e8 times smaller than the scale of the function*, with σ < |x|: the small steps see only the rounding.
+  cos(1e6·t) at t = 10 ps ± 3 ps has the bias −4.5e-12, and 0 is found.
+- *A structure much narrower than |x| and σ* (than |x| alone if it is 1 or more).
+- *A parameter equal to 0 without error*, or with an error of 1 or more: it has no small scale.
+
+**What to do.** For a solver, tighten the tolerance or give the gradient, and do not reduce the step: with the default
+tolerances of an ODE solver, a step of 0.001 σ can give a bias of the wrong sign without a message. For a rounded output, take a
+larger step, `step=std`. For a formula, take a step small before the scale over which it varies, not only before σ. If the
+function fails, or never returns, beyond 0 or another end of its domain (√(1 − β²) at β = 0.99995), `step=0.01*std` keeps the
+points within the errors, for a formula or a tight tolerance; when σ is 10 % of x, or 1e-6 of it, this step can give a
+warning on a right result.
 
 ## Second derivatives along the errors
 
