@@ -3,6 +3,19 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## 0.7.0 — unreleased
+
+### Added
+
+- `format(q, spec)` and f-strings accept a format specification for a `Quantity`, with the codes of `uncertainties`:
+  `f"{q:.3f}"` and `f"{q:.3e}"` give the value, the standard deviation and, at the second order, the bias with three
+  decimals; `f"{q:S}"` gives the short form 2.70(15), its digits chosen from the standard deviation by the rule of the
+  Particle Data Group, and `f"{q:.2uS}"` keeps two of them. The bias follows in brackets, as in `0.09(30) [bias 0.25]`,
+  and a bias that is not zero is never shown as zero (next to a common exponent it has its own: `4.0(8)e+02 [bias
+  4e+00]`). A width applies to the whole text. A code on a `QuantityArray` is refused, with the loop to write. `str(q)`,
+  `repr(q)` and `f"{q}"` are unchanged. A specification that is not supported raises `InputError` (a `ValueError`);
+  before, every one raised `TypeError`.
+
 ## 0.6.0 — 2026-12-24
 
 ### Added

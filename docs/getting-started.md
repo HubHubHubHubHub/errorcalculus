@@ -54,7 +54,13 @@ print(f)                     # 2.6997176151520064 ± 0.1453842429031768 [bias 0.
 s = f.summary(scale=1.0)
 print(s.corrected_value)     # 2.713756146750797, value + s·A
 print(s.assumed_zero_bias)   # ('y',)
+print(f"{f:.3f}")            # 2.700 ± 0.145 [bias 0.014]
+print(f"{f:S}")              # 2.70(15) [bias 0.01]
 ```
+
+`print(f)` gives all the digits. A format code rounds: `.3f` gives three decimals, and `S` the short form, where the number in
+parentheses is the standard deviation in units of the last digits (2.70(15) is 2.70 ± 0.15). `help(ec.Quantity.__format__)` lists the
+codes.
 
 The bias of `y` was not declared: it is taken as zero, and `summary().assumed_zero_bias` names `y` for every result that
 depends on it (`print` does not show it). With `Model(order=2, require_bias=True)`, an undeclared bias raises {class}`~errorcalculus.MissingBiasError` instead.
