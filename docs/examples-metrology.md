@@ -237,20 +237,69 @@ Independent errors would give 0.0071 g. **Correlated inputs share one line of th
 the correlation: `balance`, of standard deviation 0.005 √0.8, added to both readings, and an error of 0.005 √0.2 for
 each. The standard deviation is the same, and `balance` has no line: its error cancels.
 
-## What the library does not do
+## An interval at 95 %
 
-**Coverage factors and degrees of freedom.** The library knows standard deviations, not how well each is known. The
-effective number of degrees of freedom of the GUM (G.4.1) follows, for independent inputs, from the contributions and
-from the numbers of Table H.1:
+A standard deviation estimated from a few readings is itself uncertain. Its number of degrees of freedom ν says how well it is
+known: n − 1 for n readings, n − p for a fit of p parameters to n points. For one that you judge right to within a fraction r of
+itself, the GUM takes ν = 1/(2r²) (G.4.2), that is 8 for 25 %. Give ν by `df=`; without it, the standard deviation counts as
+known. Five readings and their mean:
+
+```python
+readings = np.array([10.3, 9.8, 10.6, 10.1, 10.2])
+s = readings.std(ddof=1)
+m = ec.Model(order=1)
+x = m.input(readings.mean(), std=s / math.sqrt(5), df=4)
+print(x.interval(0.95))                              # 10.20 ± 0.36 (95 %, k = 2.78, df = 4)
+```
+
+The interval is value ± k·`std`; k is the factor of Student's t for ν degrees of freedom, 1.96 at 95 % when every standard deviation is
+known. `x.interval(0.95)` has the fields `k`, `half_width`, `low`, `high`. The gauge block again, with the numbers of Table H.1:
 
 ```python
 degrees = {"ls": 18, "d_mean": 24, "d1": 5, "d2": 8, "d_alpha": 50, "d_theta": 2}
-effective = length.gamma ** 2 / sum(parts[name] ** 2 / nu for name, nu in degrees.items())
-print(round(effective, 1))                           # 16.7
-print(round(2.92 * length.std))                      # 92
+m = ec.Model(order=1)
+again = [m.input(q.value, std=q.std, df=degrees.get(name, math.inf), name=name) for name, q in zip(names, inputs)]
+block = gauge(*again)
+print(round(block.df, 1))                            # 16.7
+print(block.interval(0.99))                          # 50000838 ± 92 (99 %, k = 2.90, df = 16.7)
 ```
 
-The GUM finds 16.7 as well, reads t₉₉(16) = 2.92 in its Table G.2, and gives U₉₉ = 93 nm, from u_c = 32 nm (H.1.6).
+`block.df` is the effective number of degrees of freedom of the GUM (G.4.1), by the formula of Welch and Satterthwaite,
+ν = u⁴ / Σ (uᵢ⁴/νᵢ), uᵢ² being the contributions to the variance u². The GUM finds 16.7 as well, truncates it to 16, reads
+t₉₉(16) = 2.92 in its Table G.2, and gives U₉₉ = 93 nm, from u_c = 32 nm (H.1.6).
+
+**One estimate counts once.** The formula supposes that the standard deviations were estimated independently of each other. When
+one estimate serves for several inputs, declare them together, with one `df`:
+
+- readings that share one standard deviation: `input_array` with one number `std`. An array `std` means one estimate for each
+  element, and `df` can then be an array;
+- the means of n simultaneous readings of several quantities: `m.correlated(means, cov=np.cov(data) / n, df=n - 1)`, with one row of
+  `data` for each quantity;
+- the parameters of a fit whose matrix was multiplied by χ²/ν: `m.fitted(popt, pcov, df=nu)` ({doc}`from-a-fit`).
+
+```python
+shared = m.input_array(readings, std=s, df=4)
+print(shared.mean().interval())                      # 10.20 ± 0.36 (95 %, k = 2.78, df = 4)
+```
+
+Nothing shows that the same s was given to two calls of `m.input`: the result would then have too many degrees of freedom.
+
+**What the interval supposes.** The errors are normal, or several contributions of comparable size add up; the function is nearly
+linear over the errors. Here is how often `interval(0.95)` holds the true value, in simulations:
+
+| Case | In the interval |
+|---|---|
+| the mean of 3 normal readings | 95 % |
+| the sum of two means, of 4 and 6 readings | 96 % |
+| the mean of 3 readings, plus a rectangular error twice as large | 97 % |
+| exp(x), x being the mean of 5 readings with a standard deviation of 0.3 | 94 % |
+| x² at x = 1, x being the mean of 5 readings with a standard deviation of 0.5 | 88 % |
+
+In the last case, nine misses in ten are intervals that lie too low. The bias, a quarter of the standard deviation there, is the sign to
+look for: at order 2, it is printed beside the interval, `[bias …]`, and is neither added nor subtracted (see above for its sign). At
+x = 0, where the first order gives no error to x², the interval is refused. When the function is curved, simulate.
+
+## What the library does not do
 
 **Distributions.** The first order and the bias depend on the standard deviations and the correlations, not on the shape
 of the distributions. **The second order of the variance depends on the shape** when the effect of an input is not
@@ -295,3 +344,5 @@ degrees of freedom, and widens two rectangular ones. To follow it, declare these
    the simulation differs from `"taylor2"` by more than its own error (`variance_stderr`, `bias_stderr`), keep the
    simulation.
 5. Compare the bias with the standard deviation, and choose its sign by the question that you answer.
+6. For an interval, give `df=` for each standard deviation that comes from a few readings, and read `interval` only if step 4 shows
+   no gap that matters.

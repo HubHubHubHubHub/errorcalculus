@@ -16,6 +16,9 @@ All names below are exported at the root of the package (`import errorcalculus a
 .. autoclass:: errorcalculus.ErrorSummary
    :no-members:
 
+.. autoclass:: errorcalculus.CoverageInterval
+   :no-members:
+
 .. autofunction:: errorcalculus.array
 ```
 

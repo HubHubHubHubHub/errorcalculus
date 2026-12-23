@@ -35,6 +35,7 @@ from ._array import array as _real_array
 from ._array import matmul as _real_matmul
 from ._core import Quantity, _EMPTY, _check_integer_exponents, _const, _is_number, _new, _scaled_half, _symmetrise
 from ._core import _refuse_signaling_nan
+from ._intervals import refused
 from .errors import (
     DomainError,
     ErrorCalculusError,
@@ -248,6 +249,8 @@ class ComplexQuantityArray:
 
     def cov(self, *args, **kwargs):
         raise _c._ambiguous("cov()")
+
+    df, interval = refused("a complex array", "read those of the elements of .real and .imag")
 
     def __repr__(self) -> str:
         return f"ComplexQuantityArray(real={self._u!r}, imag={self._v!r})"

@@ -43,6 +43,7 @@ from ._core import (
     _tie,
     contributions,
 )
+from ._intervals import refused
 from .errors import (
     DomainError,
     FirstOrderError,
@@ -294,6 +295,8 @@ class QuantityArray:
             raise FirstOrderError("a first-order model does not propagate biases: declare the model with order=2 "
                                   "to obtain A")
         return self._A
+
+    df, interval = refused("an array", "read them for each element, as in [q.interval() for q in a]")
 
     def cov(self) -> np.ndarray:
         """Matrix of Γ of the flattened array (N × N), symmetrised explicitly."""

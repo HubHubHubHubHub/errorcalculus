@@ -1,0 +1,111 @@
+"""Degrees of freedom and coverage intervals (internal; ``Quantity.df`` and ``Quantity.interval`` read them here).
+
+A standard deviation that is estimated from data has a number ν of degrees of freedom. A model keeps, for each group of
+error sources whose variances were estimated, the pair (e, ν), e naming the estimate: groups with the same e share one
+estimate. For u² = Σ_e u_e², u_e² being the part of the variance that comes from the estimate e, the Welch–Satterthwaite formula
+(JCGM 100:2008, G.4.1) gives the effective number ν = u⁴ / Σ_e u_e⁴/ν_e.
+
+The parts u_e² must come from independent estimates, each distributed as a multiple of χ²_ν/ν. This is why a group of
+correlated inputs is one part: if S is the empirical covariance matrix of n = ν + 1 normal readings of a vector x, cᵀSc is
+the empirical variance of the n numbers cᵀx, whatever c.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from statistics import NormalDist
+
+import numpy as np
+
+from ._core import _finite_real
+from ._format import _text
+from .errors import InputError, UnsupportedOperationError
+
+
+def student_factor(level: float, nu: float) -> float:
+    """t with P(|T| < t) = level, T of Student's distribution with ν ≥ 1 degrees of freedom (normal if ν is infinite).
+
+    With t = √ν sinh u, the density is proportional to g(u) = cosh(u)^-ν, so that P(|T| < t) = F(u)/F(∞), F(u) = ∫₀ᵘ g. g
+    is analytic and decreasing on [0, ∞): F(u) is computed by the rule of Gauss and Legendre, F(∞) by the trapezoidal rule
+    (g is even: no error at the end 0), up to the point where g = e^-40. F is concave, so that Newton's method started at 0
+    increases to the solution."""
+    if nu == math.inf:
+        return NormalDist().inv_cdf(0.5 + 0.5 * level)
+
+    def g(u):
+        return np.exp(-0.5 * nu * np.log1p(np.sinh(u) ** 2))
+
+    end = math.asinh(math.sqrt(math.expm1(80.0 / nu)))
+    values = g(np.linspace(0.0, end, 201))
+    target = level * (np.sum(values) - 0.5 * values[0]) * end / 200
+    nodes, weights = np.polynomial.legendre.leggauss(60)
+    u = 0.0
+    for _ in range(100):
+        step = (target - 0.5 * u * np.sum(weights * g(0.5 * u * (nodes + 1.0)))) / g(u)
+        u += step
+        if step <= 1e-13 * u:
+            break
+    return float(math.sqrt(nu) * np.sinh(u))
+
+
+@dataclass(frozen=True)
+class CoverageInterval:
+    """The interval ``value ± half_width`` of :meth:`Quantity.interval` (a record, not a computation).
+
+    ``half_width`` = ``k``·``std`` (the expanded uncertainty U of the GUM), k being the factor of Student's t for ``level``
+    and ``df`` degrees of freedom; ``low`` and ``high`` are its ends. ``bias`` is that of the quantity (``None`` at order 1): it
+    is in none of the other fields.
+    """
+
+    value: float
+    std: float
+    df: float
+    level: float
+    k: float
+    half_width: float
+    low: float
+    high: float
+    bias: float | None
+
+    def __str__(self) -> str:
+        df = "" if self.df == math.inf else f", df = {round(self.df, 1):g}"
+        return (f"{_text(self.value, self.half_width, self.bias, 2, 'u', None, None)} "
+                f"({100 * self.level:g} %, k = {self.k:.2f}{df})")
+
+
+def effective_df(q) -> float:
+    """The degrees of freedom of the standard deviation of a scalar quantity."""
+    if not q._s:
+        if q._d:
+            raise UnsupportedOperationError("the first order gives no error to this quantity, which depends on erroneous "
+                                            "inputs (x ** 2 at 0, for instance): its standard deviation has no degrees of "
+                                            "freedom and makes no interval; simulate, or see errorcalculus.compare_methods")
+        return math.inf
+    m, u = q._m, q._std_norm()
+    parts: dict[int, list] = {}
+    for k, c in q._s.items():
+        known = m._df.get(m._src_group[k])
+        if known:
+            parts.setdefault(known, []).append((c / u) ** 2)
+    total = math.fsum(math.fsum(p) ** 2 / nu for (_, nu), p in parts.items())
+    return 1.0 / total if total else math.inf
+
+
+def interval(q, level) -> CoverageInterval:
+    level = _finite_real(level, "level")
+    if not 0.0 < level < 1.0:
+        raise InputError(f"level must be between 0 and 1, both excluded (0.95 for 95 %), got {level:g}")
+    df, s = effective_df(q), q.summary()                                # summary warns of a doubtful first order
+    k = student_factor(level, df)
+    U = k * s.std
+    return CoverageInterval(s.value, s.std, df, level, k, U, s.value - U, s.value + U, s.bias)
+
+
+def refused(what: str, advice: str) -> tuple:
+    """``df`` and ``interval`` of a class of which they are not readings."""
+    def refuse(self, *args, **kwargs):
+        """Refused, as a reading of a real scalar quantity only."""
+        raise UnsupportedOperationError(f"df and interval are readings of a real scalar quantity, not of {what}: {advice}")
+
+    return property(refuse), refuse

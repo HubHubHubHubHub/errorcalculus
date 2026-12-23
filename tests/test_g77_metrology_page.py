@@ -70,7 +70,12 @@ RULES = (
     "means that the first order is not enough. `\"taylor2\"` and the simulation suppose normal errors: if there is a gap and an input is not "
     "normal, simulate with the true distributions (see \"Distributions\" above). Where the simulation differs from `\"taylor2\"` by more than its "
     "own error (`variance_stderr`, `bias_stderr`), keep the simulation.",
-    "5. Compare the bias with the standard deviation, and choose its sign by the question that you answer.")
+    "5. Compare the bias with the standard deviation, and choose its sign by the question that you answer.",
+    "6. For an interval, give `df=` for each standard deviation that comes from a few readings, and read `interval` only if step 4 shows no "
+    "gap that matters.",
+    "**One estimate counts once.** The formula supposes that the standard deviations were estimated independently of each other.",
+    "Nothing shows that the same s was given to two calls of `m.input`: the result would then have too many degrees of freedom.",
+    "it is printed beside the interval, `[bias …]`, and is neither added nor subtracted")
 
 
 @pytest.fixture(scope="module")
@@ -86,7 +91,7 @@ def _block(start):
 
 
 def test_every_printed_value_is_the_one_written(page):
-    assert page[1] == 11
+    assert page[1] == 13
 
 
 @pytest.mark.parametrize("rule", RULES)
@@ -231,7 +236,7 @@ def test_the_standard_deviations_of_the_table():
     rows = [r.split("|") for r in (DOCS / PAGE).read_text(encoding="utf-8").splitlines() if r.startswith("|")]
     for word, variance in variances.items():
         divisor = sp.simplify(a ** 2 / variance)
-        assert [r[2].strip() for r in rows if word in r[1]] == [f"a/√{divisor}"]
+        assert [r[2].strip() for r in rows if word in r[1] and len(r) == 5] == [f"a/√{divisor}"]
     assert [r[2].strip() for r in rows if "95 %" in r[1]] == [f"U/{NormalDist().inv_cdf(0.975):.2f}"]
     # the other rows, and the paragraph of each: read in the two documents
     table = {r[1].strip(): (r[2].strip(), r[3].strip()) for r in rows if len(r) == 5 and "/" in r[2] and "ec." not in r[2]}
@@ -254,7 +259,7 @@ def test_the_paragraphs_cited():
                   "from what H.1.3 says of it", "u_c(l) = 32 nm (H.1.5)", "= 1.7 nm (H.1.7)", "the GUM (5.1.2, note) also has terms with third derivatives",
                   "δY = X₁² + X₂² (JCGM 101, 9.4.1)", '"incorrectly", as the Supplement says (9.4.2.2.1)', "the published value (Table 8)",
                   "analytical results of Tables 8 and 9 of the Supplement", "the GUM has no formula of the second order (9.4.3.1.1)",
-                  "takes l (1 − u²(β)/2) (F.2.4.4)", "degrees of freedom of the GUM (G.4.1)", "in its Table G.2", "u_c = 32 nm (H.1.6)",
+                  "takes l (1 − u²(β)/2) (F.2.4.4)", "the GUM takes ν = 1/(2r²) (G.4.2)", "degrees of freedom of the GUM (G.4.1)", "in its Table G.2", "u_c = 32 nm (H.1.6)",
                   "is [0, 150·10⁻⁶] (Table 8)", "for the gauge block (Table 11)"):
         assert cited in t, cited
 
@@ -386,10 +391,10 @@ def test_the_coverage_factor_and_the_degrees_of_freedom(page):
     c = [1, 1, 1, 1, 50e6 * 0.1, 50e6 * 11.5e-6]                                 # |∂f/∂x| of (H.5)
     parts = [(k * STD[name]) ** 2 for k, name in zip(c, DEGREES)]
     nu = sum(parts) ** 2 / sum(p ** 2 / n for p, n in zip(parts, DEGREES.values()))
-    assert round(nu, 1) == round(page[0]["effective"], 1) == 16.7                 # published in H.1.6
-    assert page[0]["effective"] == pytest.approx(nu, rel=1e-4)
+    assert round(nu, 1) == round(page[0]["block"].df, 1) == 16.7                   # published in H.1.6
+    assert page[0]["block"].df == pytest.approx(nu, rel=1e-4) and page[0]["block"].std == page[0]["length"].std
     assert page[0]["degrees"] == DEGREES and round(2.92 * 32) == 93              # t99(16) = 2.92, U99 = 93 nm in H.1.6
-    assert "finds 16.7 as well, reads t₉₉(16) = 2.92 in its Table G.2, and gives U₉₉ = 93 nm, from u_c = 32 nm" in text(PAGE)
+    assert "finds 16.7 as well, truncates it to 16, reads t₉₉(16) = 2.92 in its Table G.2, and gives U₉₉ = 93 nm, from u_c = 32 nm" in text(PAGE)
 
 
 def test_the_convention_of_the_supplement_for_the_gauge_block(page):

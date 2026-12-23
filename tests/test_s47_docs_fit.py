@@ -40,7 +40,7 @@ def page():
     ns = {}
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        assert run("python", ns) == 12
+        assert run("python", ns) == 13
     return ns
 
 
