@@ -69,6 +69,8 @@ four-biases
 choosing-gamma-and-a
 three-biases
 images-and-products
+examples-metrology
+examples-differential-equation
 examples-thermodynamics
 api
 GUARANTEES
