@@ -196,7 +196,8 @@ The edge cases found by reviews are kept as tests: `tests/test_review_replays.py
   order over the scale, as a gradient near a minimum, is hardly judged: a note says so). An incompatibility is a statement about the function as it is computed, at
   the steps used: exact derivatives can be declared incompatible with a solver whose tolerance is loose enough to
   change its slopes by 45 % (or by 1 %, and its second derivatives by 5 %, if it was declared `converged`), or with a function whose structure, on a scale of about
-  1e-4 of `scale` and below, is too small to be seen in its values.
+  1e-4 of `scale` and below, is too small to be seen in its values, or with a table interpolated
+  linearly, declared `converged`, when they are those of the curve tabulated.
 - **`from_derivatives`** checks the directions, not the second derivatives along them: these are trusted, as the gradient
   is.
 - **Numerical Hessian of `wrap`**: without a Hessian given, the Hessian is a centred difference of the gradient

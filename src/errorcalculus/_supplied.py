@@ -392,7 +392,8 @@ def check_derivatives(func, gradient, hessian=None, *, at, order=2, array_input=
     With ``converged=True``, which declares that ``func`` is a formula or a solver of tight tolerance, a gap beyond
     ``gradient_rtol`` or ``hessian_rtol`` is an incompatibility. A structure of the function on a scale of about 1e-4 of
     ``scale`` and below, too small to be seen in its values, is not seen, and exact derivatives can then be declared
-    incompatible.
+    incompatible. A table interpolated linearly is not the curve tabulated: do not declare it converged when the
+    derivatives are those of the curve.
     """
     for fn, what in ((func, "func"), (gradient, "gradient"), (hessian, "hessian")):
         if not callable(fn) and not (fn is None and what == "hessian"):
