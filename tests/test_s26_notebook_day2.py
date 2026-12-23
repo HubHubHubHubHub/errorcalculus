@@ -294,10 +294,10 @@ def test_the_statements_of_the_text():
     and statements it must not make (they were wrong, misleading or ambiguous when written). A sentence added elsewhere
     is not seen: a change of the prose is read again."""
     text = " ".join(PAGE.read_text(encoding="utf-8").split())
-    for wrong in ("true in the first chaos and only there", "exactly for the law of Y", "in the second Wiener chaos (F",
+    for wrong in ("true in the first chaos and only there", "exactly for the distribution of Y", "in the second Wiener chaos (F",
                   "When the error is not symmetric, the term in ε³ is there", "is the whole error",
                   "A point that is not critical gives no warning", "Two printed values are limits",
-                  "error bar", "wrong by 28 %", "and the two have the same law",
+                  "error bar", "wrong by 28 %", "and the two have the same distribution",
                   "the operations that cannot choose a branch"):
         assert wrong not in text, wrong
     for right in ("E[Δℓ²] = ε² f′(θ)² + O(ε³) and E[Δℓ] = ½ ε² f″(θ) + ⅙ ε³ E[Y³] f‴(θ) + O(ε⁴)",
@@ -306,12 +306,12 @@ def test_the_statements_of_the_text():
                   "A[g(ℓ)] = g′(ℓ) A[ℓ] + ½ g″(ℓ) Γ[ℓ]", "ℓ² = 4 cos²(θ/2) = 2 + 2 cos θ",
                   "E Γ[F] = 2ℰ[F]", "Var F ≤ E Γ[F], holds in the three cases, with equality for F affine only",
                   "E Γ[F] = k Var F", "max² + min² = Y₁² + Y₂²",
-                  "T follows the exponential law of mean 2σ², whose standard deviation is 2σ² as well",
+                  "T follows the exponential distribution of mean 2σ², whose standard deviation is 2σ² as well",
                   "When Y is symmetric, E[Y³] = 0 and both remainders are O(ε⁴)",
                   "Γ vanishes at the mean point while E Γ = 2 Var",
                   "When E[Y³] f‴(θ) is not zero, the term in ε³ is there",
                   "Three printed values are limits", "an estimate, not a certified bound",
-                  "max² and min² have the same law, by symmetry",
+                  "max² and min² have the same distribution, by symmetry",
                   "This bound is a criterion, not a certificate", "Far from a critical point at this scale",
                   "while the error ε²Y₁Y₂ has the variance ε⁴",
                   "for every affine F, that is, for every F whose centred part F − E[F] lies in the first chaos",
