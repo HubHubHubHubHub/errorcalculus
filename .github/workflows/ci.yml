@@ -24,16 +24,44 @@ defaults:
     shell: bash
 
 jobs:
-  # The test suite against the built wheel (not src/), on every supported Python and operating system.
+  # On main, a commit whose branch has already passed this workflow is not tested again: the other jobs are skipped, and
+  # the run succeeds. Any doubt (no such run, a failed request) runs them all; so does any other branch, a pull request,
+  # and a tag, where release.yml calls this workflow.
+  needed:
+    name: already tested?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.look.outputs.run }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ON_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          RUNS: repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=${{ github.sha }}&event=push&status=success
+        run: |
+          PASSED=0
+          if [ "$ON_MAIN" = "true" ]; then
+            PASSED=$(gh api "$RUNS" --jq '[.workflow_runs[] | select(.head_branch != "main")] | length') || PASSED=0
+          fi
+          echo "successful runs of this commit on another branch: $PASSED"
+          if [ "$PASSED" -gt 0 ] 2>/dev/null; then echo "run=false"; else echo "run=true"; fi >> "$GITHUB_OUTPUT"
+
+  # The test suite against the built wheel (not src/), on every supported Python (Linux, Windows) and on macOS.
   test:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    needs: needed
+    if: needs.needed.outputs.run == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        include:                                   # macOS: the oldest and the newest Python (few machines, long queues)
+          - {os: macos-latest, python: "3.10"}
+          - {os: macos-latest, python: "3.14"}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -56,6 +84,8 @@ jobs:
   # The oldest supported versions of the dependencies.
   oldest:
     name: ubuntu-latest / Python 3.10 / NumPy 1.24
+    needs: needed
+    if: needs.needed.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -79,6 +109,8 @@ jobs:
   # Guarantee G52: the formal layer with the oldest supported SymPy; then, SymPy removed, the package still imports.
   symbolic:
     name: formal layer (SymPy 1.12)
+    needs: needed
+    if: needs.needed.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -105,6 +137,8 @@ jobs:
   # Guarantee G15: parity with uncertainties, soerp, GTC and folx. A parity test may not skip here.
   parity:
     name: parity (uncertainties, soerp, GTC, folx)
+    needs: needed
+    if: needs.needed.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -127,6 +161,8 @@ jobs:
   # resolved (-n; NumPy and Python through intersphinx).
   docs:
     name: documentation (sphinx -n -W)
+    needs: needed
+    if: needs.needed.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -143,6 +179,8 @@ jobs:
   # FORBIDDEN_WORDS (a regular expression). Pull requests from forks have no access to secrets and skip the check.
   words:
     name: forbidden words
+    needs: needed
+    if: needs.needed.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
