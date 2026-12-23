@@ -1,8 +1,8 @@
 # Tutorial: from an error germ to (Γ, A)
 
 This page walks through `errorcalculus.limits`, the second layer of the library (a provisional API: see the
-{doc}`api` page for what may still change before 1.0; germs are not picklable, so that separate processes should
-receive the parameters and the seed and rebuild the germ). The first layer takes (Γ, A) of the inputs as given and propagates them; the
+{doc}`api` page for what may still change before 1.0; germs are not picklable, except those of
+`ErrorStructure.germ`: separate processes should receive the parameters and the seed, and rebuild the germ). The first layer takes (Γ, A) of the inputs as given and propagates them; the
 second starts one step earlier, from an *error germ*: a way of perturbing a point x into x̃ at a scale s = ε², with
 the error variance and the bias of F at x defined as the limits
 

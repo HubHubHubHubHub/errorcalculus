@@ -70,6 +70,14 @@ def test_the_first_example_of_the_index():
     assert ns["f"].bias == pytest.approx(0.02 * e * 0.2 ** 2 / 2, rel=1e-13)
 
 
+def test_the_register_has_every_number_and_cites_files_that_exist():
+    text = (DOCS / "GUARANTEES.md").read_text(encoding="utf-8")
+    rows = [int(k) for k in re.findall(r"^\| G(\d+) \|", text, re.M)]
+    assert sorted(rows) == list(range(1, max(rows) + 1))                      # no number missing, none given twice
+    cited = set(re.findall(r"`(tests/[^`]*)`", text))
+    assert cited and not [f for f in cited if not list(ROOT.glob(f))]
+
+
 def test_every_page_is_in_the_table_of_contents_once():
     trees = re.findall(r"```{toctree}\n(.*?)```", (DOCS / "index.md").read_text(encoding="utf-8"), re.S)
     names = [line for tree in trees for line in tree.splitlines() if line and not line.startswith(":")]
