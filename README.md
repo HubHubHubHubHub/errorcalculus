@@ -97,8 +97,11 @@ Layer 1, the calculus in finite dimension:
   derivatives and `linalg` are certified, and any other operation raises `UncertifiedError`;
 - complex quantities (`complex_quantity`, `Model.complex_input`, `ComplexQuantityArray`): arithmetic, holomorphic functions,
   hermitian variance and pseudo-variance;
-- user functions: `wrap` (with given or numerical derivatives, checked by step halving) and `sensitivities` (exact
-  gradient and Hessian);
+- user functions: `wrap` (with given or numerical derivatives, checked by step halving; real or complex outputs, scalar
+  or array arguments) and `sensitivities` (exact gradient and Hessian);
+- external solvers: `check_derivatives` compares the derivatives that you supply (an adjoint gradient) with differences
+  of the function, and `from_derivatives` builds a quantity from a value, a gradient and second derivatives already
+  computed, along the directions of the errors if you like (`error_directions`);
 - readings: `gamma`, `covariance_matrix`, `correlation_matrix`, `contributions` (of the error variance, and of the
   bias by source), `summary(scale=s)` with s = ε² (Bouleau's gauge);
 - `BiasOperator`: the bias operator L as an operator on functions, the identity Γ(φ, ψ) = L(φψ) − φL(ψ) − ψL(φ), and

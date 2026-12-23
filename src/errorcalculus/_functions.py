@@ -210,8 +210,19 @@ def _corner(J1: np.ndarray, J2: np.ndarray, scale: float, strict: bool) -> None:
     warnings.warn(msg, NumericalDerivativeWarning, stacklevel=3)
 
 
+def _complex_values(r, what: str) -> np.ndarray:
+    """The numbers returned by the user's code, as a complex array (real ones have a zero imaginary part)."""
+    try:
+        raw = np.asarray(r)
+        if raw.dtype.kind not in "biufcO":
+            raise TypeError
+        return raw.astype(complex)
+    except (TypeError, ValueError, OverflowError):
+        raise InputError(f"{what} must return numbers") from None
+
+
 def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=True, strict=False,
-         gradient_rtol=1e-6, hessian_rtol=1e-3):
+         gradient_rtol=1e-6, hessian_rtol=1e-3, complex_output=False, array_input=False):
     """Turn ``func(*floats) -> float`` (or a sequence of ``n_outputs`` floats) into a function of quantities.
 
     The wrapped function accepts numbers (it then calls ``func`` directly) or quantities. ``gradient(*floats)``
@@ -226,7 +237,14 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
     (or error) is given; the values are unchanged.
 
     The derivatives given (``gradient``, ``hessian``) are trusted: they are never compared with ``func``; ``check``
-    and ``strict`` concern the numerical derivatives only.
+    and ``strict`` concern the numerical derivatives only. A wrong gradient gives a wrong Γ, and a wrong bias, without
+    a message: compare the derivatives with ``func`` once, at a point or two, with :func:`check_derivatives`.
+
+    With ``array_input=True`` the wrapped function takes one argument, a one-dimensional array (or list) of n
+    quantities, and ``func``, ``gradient`` and ``hessian`` are called with one argument, a new ndarray of n floats; the
+    shapes of the derivatives are the same. With ``complex_output=True``, ``func`` may return a complex number (or
+    ``n_outputs`` of them), and the derivatives given, taken with respect to the real inputs, may be complex; each
+    output is a :class:`ComplexQuantity` (not in a certified model). Without it, a complex number is refused.
     """
     if not callable(func):
         raise InputError("wrap expects a callable")
@@ -239,8 +257,27 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
     _no_complex(gradient_rtol, "gradient_rtol")
     _no_complex(hessian_rtol, "hessian_rtol")
 
+    def call(fn, x):
+        """``fn`` (func, gradient or hessian) at the floats x, in the form of the user's functions."""
+        return fn(np.array(x, dtype=float)) if array_input else fn(*[float(t) for t in x])
+
+    mo_in = 1 if n_outputs is None else n_outputs          # outputs of func
+
+    def two_parts(r, what: str, shape: tuple) -> np.ndarray:
+        """complex_output: the real parts of the outputs, then their imaginary parts, (2·mo_in, *shape)."""
+        c = _complex_values(r, what)
+        if mo_in == 1 and c.shape == shape and (n_outputs is None or shape):
+            c = c[None]
+        if c.shape != (mo_in, *shape):
+            raise InputError(f"{what} must return " + (f"{mo_in} number(s)" if not shape else
+                                                       f"an array of shape {shape} or {(mo_in, *shape)}"))
+        return np.concatenate([c.real, c.imag])
+
     def values(x: np.ndarray) -> np.ndarray:
-        r = _no_complex(func(*[float(t) for t in x]), "the wrapped function")
+        r = call(func, x)
+        if complex_output:
+            return two_parts(r, "the wrapped function", ())
+        r = _no_complex(r, "the wrapped function")
         if n_outputs is None:
             if not _is_number(r):
                 raise InputError("the wrapped function must return a number (or give n_outputs=)")
@@ -273,20 +310,45 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         return np.stack(cols, axis=-1)
 
     def grad_fn(x: np.ndarray) -> np.ndarray:
-        g = np.asarray(_no_complex(gradient(*[float(t) for t in x]), "gradient"), dtype=float)
-        mo = 1 if n_outputs is None else n_outputs
-        if g.shape == (len(x),) and mo == 1:
+        r = call(gradient, x)
+        if complex_output:
+            return two_parts(r, "gradient", (len(x),))
+        g = np.asarray(_no_complex(r, "gradient"), dtype=float)
+        if g.shape == (len(x),) and mo_in == 1:
             g = g[None, :]
-        if g.shape != (mo, len(x)):
-            raise InputError(f"gradient must return an array of shape ({len(x)},) or ({mo}, {len(x)})")
+        if g.shape != (mo_in, len(x)):
+            raise InputError(f"gradient must return an array of shape ({len(x)},) or ({mo_in}, {len(x)})")
         return g
 
+    def elements(args) -> tuple | None:
+        """array_input: the elements of the only argument, or None when it holds no quantity."""
+        if len(args) != 1:
+            raise InputError("with array_input=True, the wrapped function takes one argument, an array")
+        a = args[0]
+        ours = isinstance(a, (Quantity, QuantityArray)) or _is_complex_quantity(a)
+        if not ours:
+            objs = np.array(a, dtype=object) if isinstance(a, (list, tuple)) else a
+            if not isinstance(objs, np.ndarray) or objs.dtype != object or not any(
+                    isinstance(e, (Quantity, QuantityArray)) or _is_complex_quantity(e) for e in objs.reshape(-1)):
+                return None
+            a = objs
+        if getattr(a, "ndim", 0) != 1:
+            raise InputError("with array_input=True, the argument must be a one-dimensional array of quantities (use "
+                             "ravel(), or a list)")
+        return tuple(a.tolist())
+
     def wrapped(*args):
+        if array_input:
+            xs = elements(args)
+            if xs is None:
+                return func(*args)
+            args = xs
         if any(_is_complex_quantity(a) for a in args):
             raise UnsupportedOperationError("a wrapped function takes real quantities: complex quantities are not "
                                             "supported by wrap in this version (pass .real and .imag)")
         if any(isinstance(a, QuantityArray) for a in args):
-            raise UnsupportedOperationError("a wrapped function takes scalar quantities (unpack the array)")
+            raise UnsupportedOperationError("a wrapped function takes scalar quantities: unpack the array, or wrap with "
+                                            "array_input=True a function of one array")
         qs = [a for a in args if isinstance(a, Quantity)]
         if not qs:
             return func(*args)
@@ -320,11 +382,13 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         H = None
         if m._order == 2:
             if hessian is not None:
-                H = np.asarray(_no_complex(hessian(*[float(t) for t in x]), "hessian"), dtype=float)
+                r = call(hessian, x)
+                H = (two_parts(r, "hessian", (n, n)) if complex_output
+                     else np.asarray(_no_complex(r, "hessian"), dtype=float))
                 if H.shape == (n, n) and mo == 1:
                     H = H[None]
                 if H.shape != (mo, n, n):
-                    raise InputError(f"hessian must return an array of shape ({n}, {n}) or ({mo}, {n}, {n})")
+                    raise InputError(f"hessian must return an array of shape ({n}, {n}) or ({mo_in}, {n}, {n})")
                 if _relative_gap(H, np.swapaxes(H, 1, 2)) > hessian_rtol:
                     raise InputError("the Hessian given is not symmetric")
                 H = 0.5 * (H + np.swapaxes(H, 1, 2))
@@ -342,6 +406,10 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
                     H2 = 0.5 * (H2 + np.swapaxes(H2, 1, 2))
                     _report("Hessian", H, H2, fscale / xscale ** 2, hessian_rtol, check, strict)
         outs = [_rule_n(m, list(args), float(y[o]), G[o], None if H is None else H[o]) for o in range(mo)]
+        if complex_output:
+            from ._complex import complex_quantity
+
+            outs = [complex_quantity(outs[o], outs[mo_in + o]) for o in range(mo_in)]
         return outs[0] if n_outputs is None else tuple(outs)
 
     def exact_floats(r, shape, what):
@@ -373,6 +441,9 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         from . import _certmath
         from ._array import _cert_apply
 
+        if complex_output:
+            raise UncertifiedError("certified mode: complex quantities are not supported in a certified model; "
+                                   "declare the model without certified=True")
         if gradient is None or (m._order == 2 and hessian is None):
             raise UncertifiedError("certified mode: a wrapped function needs its gradient (and, at order 2, its "
                                    "Hessian): numerical derivatives are not certified")
@@ -380,15 +451,15 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         xs = [float(t) for t in x]
         n = len(xs)
         mo = 1 if n_outputs is None else n_outputs
-        r = func(*xs)
+        r = call(func, xs)
         y = exact_floats(r if n_outputs is not None else [r], (mo,), "the wrapped function")
-        g = np.asarray(gradient(*xs), dtype=object)
+        g = np.asarray(call(gradient, xs), dtype=object)
         if g.shape == (n,) and mo == 1:
             g = g[None, :]
         G = exact_floats(g, (mo, n), "gradient")
         H = None
         if m._order == 2:
-            h = np.asarray(hessian(*xs), dtype=object)
+            h = np.asarray(call(hessian, xs), dtype=object)
             if h.shape == (n, n) and mo == 1:
                 h = h[None]
             H = exact_floats(h, (mo, n, n), "hessian")

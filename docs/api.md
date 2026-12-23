@@ -256,6 +256,13 @@ half-curvature is then retained; non-finite derivatives and results still raise 
 
 ```{eval-rst}
 .. autofunction:: errorcalculus.wrap
+.. autofunction:: errorcalculus.check_derivatives
+
+.. autoclass:: errorcalculus.DerivativeCheck
+   :no-members:
+
+.. autofunction:: errorcalculus.from_derivatives
+.. autofunction:: errorcalculus.error_directions
 .. autofunction:: errorcalculus.sensitivities
 ```
 
@@ -509,6 +516,7 @@ Examples: {doc}`examples-thermodynamics`.
 .. autoexception:: errorcalculus.UnsupportedOperationError
 .. autoexception:: errorcalculus.NotTrackedError
 .. autoexception:: errorcalculus.NumericalDerivativeError
+.. autoexception:: errorcalculus.SuppliedDerivativeError
 .. autoexception:: errorcalculus.TransportError
 .. autoexception:: errorcalculus.ComparisonError
 .. autoexception:: errorcalculus.UnsupportedDistributionError
@@ -518,6 +526,7 @@ Examples: {doc}`examples-thermodynamics`.
 .. autoexception:: errorcalculus.SymbolicTraceError
 
 .. autoclass:: errorcalculus.NumericalDerivativeWarning
+.. autoexception:: errorcalculus.SuppliedDerivativeWarning
 .. autoclass:: errorcalculus.TieWarning
 .. autoclass:: errorcalculus.DegenerateFirstOrderWarning
 .. autoclass:: errorcalculus.LimitWarning

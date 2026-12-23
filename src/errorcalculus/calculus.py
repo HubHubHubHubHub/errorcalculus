@@ -58,6 +58,7 @@ from ._functions import (
     tanh,
     wrap,
 )
+from ._supplied import DerivativeCheck, check_derivatives, error_directions, from_derivatives
 from .errors import (
     ComparisonError,
     CovarianceError,
@@ -76,6 +77,8 @@ from .errors import (
     NumericalDerivativeError,
     DegenerateFirstOrderWarning,
     NumericalDerivativeWarning,
+    SuppliedDerivativeError,
+    SuppliedDerivativeWarning,
     OrderError,
     TieWarning,
     TransportError,
@@ -97,14 +100,16 @@ __all__ = [
     # elementary functions (23)
     "exp", "expm1", "log", "log1p", "log2", "log10", "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
     "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "hypot", "erf", "erfc",
-    # user functions
-    "wrap",
+    # user functions, and the derivatives that the user supplies
+    "wrap", "check_derivatives", "DerivativeCheck", "from_derivatives", "error_directions",
     # comparison of methods (module errorcalculus.compare)
     "compare_methods",
-    # exceptions and warnings (23)
+    # exceptions and warnings (25)
     "ErrorCalculusError", "ModelError", "ModelMismatchError", "DuplicateNameError", "NotAnInputError", "OrderError",
     "FirstOrderError", "InputError", "CovarianceError", "MissingBiasError", "DomainError", "NonDifferentiableError",
-    "NonFiniteError", "UncertifiedError", "UnsupportedOperationError", "NotTrackedError", "NumericalDerivativeError", "TransportError",
-    "ComparisonError", "UnsupportedDistributionError", "NumericalDerivativeWarning", "TieWarning",
+    "NonFiniteError", "UncertifiedError", "UnsupportedOperationError", "NotTrackedError", "NumericalDerivativeError",
+    "SuppliedDerivativeError", "TransportError",
+    "ComparisonError", "UnsupportedDistributionError", "NumericalDerivativeWarning",
+    "SuppliedDerivativeWarning", "TieWarning",
     "DegenerateFirstOrderWarning",
 ]

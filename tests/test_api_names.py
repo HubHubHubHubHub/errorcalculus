@@ -12,30 +12,31 @@ import errorcalculus.compare as cmp
 import errorcalculus.errors as errs
 
 CLASSES = ["Model", "Quantity", "QuantityArray", "ErrorSummary", "BiasOperator", "Comparison", "MethodResult",
-           "ComplexQuantity", "ComplexMethodResult"]
+           "ComplexQuantity", "ComplexMethodResult", "DerivativeCheck"]
 TOOLS = ["gamma", "gamma_via_bias", "covariance_matrix", "correlation_matrix", "contributions", "sensitivities",
-         "array", "complex_quantity", "hermitian_gamma", "pseudo_gamma", "hermitian_covariance", "pseudo_covariance"]
+         "array", "complex_quantity", "hermitian_gamma", "pseudo_gamma", "hermitian_covariance", "pseudo_covariance",
+         "check_derivatives", "from_derivatives", "error_directions"]
 FUNCTIONS = ["exp", "expm1", "log", "log1p", "log2", "log10", "sqrt", "sin", "cos", "tan", "asin", "acos", "atan",
              "atan2", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "hypot", "erf", "erfc"]
 EXCEPTIONS = ["ErrorCalculusError", "ModelError", "ModelMismatchError", "DuplicateNameError", "NotAnInputError",
               "OrderError", "FirstOrderError", "InputError", "CovarianceError", "MissingBiasError", "DomainError",
               "NonDifferentiableError", "NonFiniteError", "UncertifiedError", "UnsupportedOperationError",
               "NotTrackedError",
-              "NumericalDerivativeError", "TransportError", "ComparisonError", "UnsupportedDistributionError",
-              "NumericalDerivativeWarning", "TieWarning", "DegenerateFirstOrderWarning"]
-WARNINGS = 3                                            # the last three names of EXCEPTIONS
+              "NumericalDerivativeError", "SuppliedDerivativeError", "TransportError", "ComparisonError", "UnsupportedDistributionError",
+              "NumericalDerivativeWarning", "SuppliedDerivativeWarning", "TieWarning", "DegenerateFirstOrderWarning"]
+WARNINGS = 4                                            # the last four names of EXCEPTIONS
 LIMITS_EXCEPTIONS = ["GermError", "LimitWarning"]      # layer 2, at the root too
 STRUCTURES_EXCEPTIONS = ["StructureError", "BoundaryError", "SymbolicTraceError", "StructureWarning"]   # layer 3
 LAYER_EXCEPTIONS = LIMITS_EXCEPTIONS + STRUCTURES_EXCEPTIONS
 
 
 def test_names():
-    assert len(FUNCTIONS) == 23 and len(EXCEPTIONS) == 23
-    assert len(CLASSES) == 9
+    assert len(FUNCTIONS) == 23 and len(EXCEPTIONS) == 25
+    assert len(CLASSES) == 10
     for n in CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS:
         assert hasattr(ec, n), n
         assert getattr(calc, n) is getattr(ec, n)
-    assert len(CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS) + 1 == 70  # + __version__
+    assert len(CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS) + 1 == 76  # + __version__
     for n in EXCEPTIONS + LAYER_EXCEPTIONS:
         assert getattr(errs, n) is getattr(ec, n)
     assert set(errs.__all__) == set(EXCEPTIONS + LAYER_EXCEPTIONS)
@@ -63,6 +64,7 @@ def test_hierarchy():
     assert issubclass(ec.UnsupportedOperationError, TypeError)
     assert issubclass(ec.UnsupportedDistributionError, ec.ComparisonError)
     assert issubclass(ec.NumericalDerivativeWarning, UserWarning)
+    assert issubclass(ec.SuppliedDerivativeError, ArithmeticError)
     assert issubclass(ec.UncertifiedError, ec.NonFiniteError)
     for n in EXCEPTIONS[:-WARNINGS]:
         assert issubclass(getattr(ec, n), ec.ErrorCalculusError)

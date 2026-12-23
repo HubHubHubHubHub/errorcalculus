@@ -3,6 +3,25 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## 0.6.0 — unreleased
+
+### Added
+
+- `check_derivatives(func, gradient, hessian=None, at=...)` compares the derivatives that you supply to `wrap` with
+  differences of the function along a few directions, and gives one of three verdicts: `"agreement"`, `"incompatible"`
+  (with a `SuppliedDerivativeWarning`, or a `SuppliedDerivativeError` with `strict=True`) or `"undetermined"`. `wrap` still
+  trusts its derivatives: a wrong adjoint gradient gives a wrong standard deviation without a message.
+- `wrap(..., array_input=True)`: the function, its gradient and its Hessian receive one array, and the wrapped function
+  takes a one-dimensional array of quantities. `wrap(..., complex_output=True)`: they may return complex numbers, and
+  the result is a `ComplexQuantity`. Without these options nothing changes.
+- `from_derivatives(inputs, value, gradient, ...)` builds a quantity from derivatives already computed, with the Hessian
+  or with the second derivatives along the directions of the errors, given by `error_directions(inputs)`: one by source of
+  error instead of n(n + 1)/2 entries. The directions are compared with the covariance of the inputs, so that the
+  diagonal of the Hessian alone is refused.
+- Documentation: a page on external solvers (`docs/external-solver.md`), a page for users of `uncertainties`
+  (`docs/coming-from-uncertainties.md`), and in *Getting started* the declaration of repeated measurements, the meaning of
+  `std` and "±", and the role of the names.
+
 ## 0.5.0 — 2026-12-23
 
 ### Added

@@ -1,0 +1,111 @@
+# Coming from uncertainties
+
+[uncertainties](https://pythonhosted.org/uncertainties/) propagates standard deviations to the first order, with
+correlations. errorcalculus does the same (the two are compared in the test suite, guarantee G15), and adds the second
+order: the *bias* that a curved function creates. This page translates the usual operations, then shows what is new
+and what is missing.
+
+## The same computation
+
+With `uncertainties`:
+
+```py
+from uncertainties import ufloat, umath
+
+x = ufloat(2.0, 0.1)
+y = ufloat(3.0, 0.2)
+f = x * umath.exp(y / 10)
+print(f.n, f.s)                       # 2.6997176151520064 0.1453842429031768
+```
+
+With `errorcalculus`, the errors belong to a *model*, which fixes the order of the calculus:
+
+```python
+import errorcalculus as ec
+
+m = ec.Model(order=1)                 # first order: standard deviations only
+x = m.input(2.0, std=0.1, name="x")
+y = m.input(3.0, std=0.2, name="y")
+f = x * ec.exp(y / 10)
+print(f.value, f.std)                 # 2.6997176151520064 0.1453842429031768
+```
+
+## Dictionary
+
+| uncertainties | errorcalculus |
+|---|---|
+| `ufloat(2.0, 0.1)` | `m.input(2.0, std=0.1)`, with `m = ec.Model(order=1)` |
+| `ufloat(2.0, 0.1, "x")` (a tag) | `m.input(2.0, std=0.1, name="x")` (a name, unique in the model) |
+| `f.n`, `f.s` | `f.value`, `f.std` |
+| `umath.sin(x)` | `ec.sin(x)`, or `np.sin(x)` |
+| `f.error_components()` (standard deviations) | `ec.contributions(f)` (variances: their sum is `f.std**2`) |
+| `f.derivatives[x]` | `ec.sensitivities(func, at=[2.0, 3.0])`, the gradient of a function |
+| `correlated_values(values, cov)` | `m.correlated(values, cov=cov)` |
+| `correlated_values_norm([(v, s), …], corr)` | `m.correlated(values, std=stds, corr=corr)` |
+| `covariance_matrix([f, g])`, `correlation_matrix([f, g])` | `ec.covariance_matrix([f, g])`, `ec.correlation_matrix([f, g])` |
+| `unumpy.uarray(values, stds)` | `m.input_array(values, std=stds)` |
+| `unumpy.nominal_values(a)`, `unumpy.std_devs(a)` | `a.values`, `a.std` |
+| `unumpy.ulinalg.inv(a)` | `ec.linalg.inv(a)`, and `ec.linalg.solve(a, b)` |
+| `uncertainties.wrap(f)` | `ec.wrap(f)`, with `gradient=` if it is known ({doc}`external-solver`) |
+
+## Correlated values: the result of a fit
+
+A fit returns the parameters and their covariance matrix. With `uncertainties`:
+
+```py
+from uncertainties import correlated_values
+
+a, b = correlated_values([1.2, 0.7], [[0.04, -0.018], [-0.018, 0.01]])
+print(round((a + 2 * b).s, 9))        # 0.089442719
+```
+
+With `errorcalculus`, {meth}`Model.correlated <errorcalculus.Model.correlated>` takes the same two objects (for
+SciPy, `popt, pcov = curve_fit(...)`):
+
+```python
+m = ec.Model(order=1)
+a, b = m.correlated([1.2, 0.7], cov=[[0.04, -0.018], [-0.018, 0.01]], names=["a", "b"])
+print(round((a + 2 * b).std, 9))      # 0.089442719
+print(round(ec.covariance_matrix([a, b])[0, 1], 9))   # -0.018
+```
+
+The two errors nearly cancel in a + 2b. Declared independent, the same parameters would give 0.283, three times too
+much: never copy the standard deviations of a fit without its covariance matrix.
+
+## What the second order adds
+
+Take a length of 10 measured with a standard deviation of 1, and its square. To the first order, the area is 100 ± 20;
+but the mean of (10 + h)² over the errors h is 101, not 100. With `order=2`, the model propagates this shift too:
+
+```python
+m = ec.Model(order=2)
+side = m.input(10.0, std=1.0, bias=0.0, name="side")
+area = side ** 2
+print(area.value, area.std, area.bias)   # 100.0 20.0 1.0
+```
+
+The bias is that of the mean of the results. Its size decides whether it matters: it goes as the variance, so that it is
+small against the standard deviation when the errors are small, but averaging many results reduces the standard
+deviation and not the bias. An input can have a bias of its own (`bias=0.01`); one that is not declared is taken as 0,
+and the summary says so:
+
+```python
+g = ec.log(m.input(2.0, std=0.2, name="r"))
+print(g.summary().assumed_zero_bias)     # ('r',)
+```
+
+See {doc}`concepts` for the rules, and {doc}`comparison` to set the results against a Monte Carlo simulation.
+
+## What differs
+
+- **The model.** Quantities of two models do not combine ({class}`~errorcalculus.ModelMismatchError`). Make one model by
+  problem.
+- **Refusals.** `ec.sqrt(x)` at 0 with an error raises {class}`~errorcalculus.NonDifferentiableError`: the first-order rule
+  does not apply there. `uncertainties` returns nan for the standard deviation.
+- **Comparisons.** `x < y` compares the values; at a tie between two errors that differ, a
+  {class}`~errorcalculus.TieWarning` says that the branch chosen may not carry the error of the result.
+
+## What is missing
+
+errorcalculus does not read or write the short notation (`ufloat_fromstr("1.23(4)")`, `f"{f:.1uS}"`): format `f.value` and
+`f.std` yourself. It has no units and no link with pandas.

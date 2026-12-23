@@ -25,6 +25,7 @@ __all__ = [
     "UnsupportedOperationError",
     "NotTrackedError",
     "NumericalDerivativeError",
+    "SuppliedDerivativeError",
     "TransportError",
     "ComparisonError",
     "UnsupportedDistributionError",
@@ -33,6 +34,7 @@ __all__ = [
     "BoundaryError",
     "SymbolicTraceError",
     "NumericalDerivativeWarning",
+    "SuppliedDerivativeWarning",
     "TieWarning",
     "DegenerateFirstOrderWarning",
     "LimitWarning",
@@ -111,6 +113,11 @@ class NumericalDerivativeError(ErrorCalculusError, ArithmeticError):
     """A numerical derivative failed its step-halving check (``strict=True``)."""
 
 
+class SuppliedDerivativeError(ErrorCalculusError, ArithmeticError):
+    """:func:`~errorcalculus.check_derivatives` with ``strict=True``: the derivatives supplied are incompatible with the
+    differences of the function."""
+
+
 class TransportError(ErrorCalculusError, ValueError):
     """Transport of an operator by a map that is not a diffeomorphism of R^m, or an inconsistent inverse."""
 
@@ -137,6 +144,11 @@ class NumericalDerivativeWarning(UserWarning):
     """A numerical derivative failed its step-halving check (``check=True``), or the derivatives on the right and on the
     left of a point differ by a jump that does not shrink with the step (a corner of the function, or a bend sharper
     than the step can resolve)."""
+
+
+class SuppliedDerivativeWarning(UserWarning):
+    """:func:`~errorcalculus.check_derivatives`: the derivatives supplied are incompatible with the differences of the
+    function."""
 
 
 class TieWarning(UserWarning):

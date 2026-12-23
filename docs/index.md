@@ -55,6 +55,8 @@ boundary part ({doc}`three-biases`).
 :maxdepth: 2
 
 getting-started
+coming-from-uncertainties
+external-solver
 concepts
 comparison
 complex-quantities

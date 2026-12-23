@@ -1,0 +1,545 @@
+"""Derivatives supplied by the user (private; public names in ``calculus``): ``check_derivatives`` compares them with
+differences of the function; ``error_directions`` and ``from_derivatives`` build a quantity from derivatives that are
+already computed."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from . import _scope
+from ._array import QuantityArray
+from ._core import (
+    Quantity,
+    _EMPTY,
+    _finite_real,
+    _is_complex_quantity,
+    _is_number,
+    _new,
+    _sharp_matrix,
+    covariance_matrix,
+)
+from ._functions import _complex_values, _relative_gap, _rule_n
+from ._real import has_complex, refuse_complex as _no_complex
+from .errors import (
+    InputError,
+    ModelMismatchError,
+    NonFiniteError,
+    SuppliedDerivativeError,
+    SuppliedDerivativeWarning,
+    UncertifiedError,
+    UnsupportedOperationError,
+)
+
+_EPS = float(np.finfo(float).eps)
+AGREEMENT, INCOMPATIBLE, UNDETERMINED = "agreement", "incompatible", "undetermined"
+
+# The displacements of check_derivatives, in units of the scale: h and 2h; and, before an incompatibility is declared,
+# a finer step h/_FINER and the coarser steps _COARSER.
+_STEP = {1: 1e-3, 2: 1e-2}
+_FINER = {1: 10.0, 2: 4.0}
+_COARSER = {1: (1e-2, 1e-1), 2: (3e-2, 1e-1)}
+_LOOSE = 0.45           # the relative gap that a loose tolerance of the solver is not taken to explain
+_RESOLVED = {1: (1e-4, 1e-5), 2: (2.5e-3, 1e-3)}       # steps at which the function must vary less than at h
+
+
+# ======================================================================================================================
+# Comparison of supplied derivatives with differences of the function
+# ======================================================================================================================
+@dataclass(frozen=True, eq=False)
+class DerivativeCheck:
+    """The result of :func:`check_derivatives`.
+
+    ``verdict`` is ``"agreement"``, ``"incompatible"`` or ``"undetermined"``; ``first_order`` (the gradient) and
+    ``second_order`` (the Hessian, or the differences of the gradient; ``None`` with ``order=1``) are the verdicts by
+    order, and ``verdict`` is the worst of them, an incompatibility before an undetermined order. ``gradient_gap`` and
+    ``hessian_gap`` are the largest gaps between the supplied and the measured derivatives along the directions, over
+    the outputs, relative to the size of the derivatives of the output. ``directions`` (k, n) are the directions, in units
+    of ``scale``; ``evaluations`` counts the calls of ``func``; ``notes`` say why an order is undetermined.
+
+    The result has no truth value: ``assert check_derivatives(...)`` would always pass. Read ``verdict``, or call with
+    ``strict=True``.
+    """
+
+    verdict: str
+    first_order: str
+    second_order: str | None
+    gradient_gap: float
+    hessian_gap: float | None
+    directions: np.ndarray = field(repr=False)
+    evaluations: int
+    notes: tuple = ()
+
+    def __bool__(self) -> bool:
+        raise TypeError("a DerivativeCheck has no truth value: read its verdict ('agreement', 'incompatible' or "
+                        "'undetermined')")
+
+    def __str__(self) -> str:
+        text = {AGREEMENT: "agreement: no incompatibility seen at this point, along these directions",
+                INCOMPATIBLE: "incompatible: the derivatives supplied are not those of the function as it is computed",
+                UNDETERMINED: "undetermined: the differences of the function do not decide"}[self.verdict]
+        lines = [text, f"  first order:  {self.first_order} (relative gap {self.gradient_gap:.2g})"]
+        if self.second_order is not None:
+            lines.append(f"  second order: {self.second_order} (relative gap {self.hessian_gap:.2g})")
+        lines.append(f"  {len(self.directions)} directions, {self.evaluations} evaluations of the function")
+        lines.extend(f"  note: {n}" for n in self.notes)
+        return "\n".join(lines)
+
+
+def _numbers(o, what: str) -> tuple:
+    """(the point, its length): numbers, or quantities, whose values are taken."""
+    if isinstance(o, QuantityArray):
+        o = o.values
+    elif isinstance(o, (list, tuple)):
+        o = [q.value if isinstance(q, Quantity) else q for q in o]
+    if has_complex(o):
+        raise InputError(f"{what} must be real (a complex number or a complex quantity was given)")
+    try:
+        x = np.array(o, dtype=float)
+    except (TypeError, ValueError, OverflowError):
+        raise InputError(f"{what} must be a sequence of numbers") from None
+    if x.ndim != 1 or not x.size:
+        raise InputError(f"{what} must be a point: a non-empty one-dimensional sequence")
+    if not np.all(np.isfinite(x)):
+        raise InputError(f"{what} must be finite")
+    return x
+
+
+def _tolerance(v, what: str) -> float:
+    r = _finite_real(v, what)
+    if r <= 0:
+        raise InputError(f"{what} must be positive")
+    return r
+
+
+def _directions(directions, n: int, seed) -> np.ndarray:
+    """Unit rows (k, n): k random ones, or those given, normalised. In dimension 1, k lengths instead (the same
+    direction three times would sample the noise of the function once)."""
+    if isinstance(directions, (int, np.integer)) and not isinstance(directions, (bool, np.bool_)):
+        k = int(directions)
+        if k < 2:
+            raise InputError("directions must be at least 2 (the spread between directions measures the noise)")
+        if n == 1:
+            return np.linspace(1.0, 0.5, k)[:, None]
+        z = np.random.default_rng(seed).normal(size=(k, n))
+    else:
+        _no_complex(directions, "directions")
+        try:
+            z = np.array(directions, dtype=float)
+        except (TypeError, ValueError, OverflowError):
+            z = np.zeros(0)
+        if z.ndim != 2 or z.shape[1] != n or not z.shape[0] or not np.all(np.isfinite(z)):
+            raise InputError(f"directions must be an integer, or a finite array of shape (k, {n})")
+    norms = np.linalg.norm(z, axis=1)
+    if np.any(norms == 0):
+        raise InputError("a direction must not be zero")
+    return z / norms[:, None]
+
+
+class _Sampler:
+    """The function along the directions: displaced values, each evaluated once. Outputs as arrays (outputs, parts),
+    parts = 2 when the function or a derivative is complex."""
+
+    def __init__(self, call, x, D, y0, parts):
+        self.call, self.x, self.D, self.y0, self.parts = call, x, D, y0, parts
+        self.count = 1
+        self.memo: dict = {}
+
+    def __call__(self, j: int, t: float) -> np.ndarray:
+        """The values at x + t·D[j]; nan where the function is not defined (an ArithmeticError or a ValueError, a
+        number that is not finite, a real function that becomes complex)."""
+        key = (j, t)
+        if key not in self.memo:
+            self.count += 1
+            try:
+                r = self.call(self.x + t * self.D[j])
+            except (ArithmeticError, ValueError):
+                y = np.full(self.y0.shape, np.nan)
+            else:
+                c = _outputs(r)
+                y = _split(c, self.parts) if c.shape == self.y0.shape[:1] else np.full(self.y0.shape, np.nan)
+                if self.parts == 1 and np.any(c.imag):
+                    y = np.full(self.y0.shape, np.nan)
+            self.memo[key] = y
+        return self.memo[key]
+
+    def differences(self, order: int, h: float) -> np.ndarray:
+        """Centred differences (k, outputs, parts) of the first or second order, of step h along each direction."""
+        k = range(len(self.D))
+        if order == 1:
+            return np.array([(self(j, h) - self(j, -h)) / (2 * h) for j in k])
+        return np.array([((self(j, h) - self.y0) + (self(j, -h) - self.y0)) / h ** 2 for j in k])
+
+    def jump(self, order: int, h: float) -> np.ndarray:
+        """The derivative on the right minus the one on the left, by one-sided differences of step h."""
+        k = range(len(self.D))
+        if order == 1:
+            return np.array([((self(j, h) - self.y0) + (self(j, -h) - self.y0)) / h for j in k])
+        return np.array([((self(j, 2 * h) - 2 * self(j, h) + self.y0) - (self.y0 - 2 * self(j, -h) + self(j, -2 * h)))
+                         / h ** 2 for j in k])
+
+    def variation(self, t: float) -> np.ndarray:
+        """max |F(x ± t d) − F(x)|, by output."""
+        k = range(len(self.D))
+        return _by_output(np.array([self(j, e * t) - self.y0 for j in k for e in (1, -1)]))
+
+    def largest(self) -> np.ndarray:
+        """The largest modulus met, by output."""
+        return _by_output(np.array([self.y0, *self.memo.values()]))
+
+
+def _outputs(r) -> np.ndarray:
+    """The outputs of the function, complex, of shape (outputs,)."""
+    c = _complex_values(r, "the function")
+    if c.ndim > 1:
+        raise InputError("the function must return a number or a one-dimensional sequence of numbers")
+    return c.reshape(-1)
+
+
+def _split(c: np.ndarray, parts: int) -> np.ndarray:
+    return c.real[..., None] if parts == 1 else np.stack([c.real, c.imag], axis=-1)
+
+
+def _by_output(a: np.ndarray) -> np.ndarray:
+    """max |a| over the first axis and the parts: one number by output."""
+    return np.max(np.abs(a), axis=(0, 2))
+
+
+def _confirmed(F: _Sampler, S, order: int, rtol: float, size, U, rounding, D1) -> tuple:
+    """(outputs whose incompatibility is confirmed at other steps, outputs with a corner that may explain the gap).
+
+    An exact derivative can lie far from D(h) when the function is not smooth at the scale of the step. An
+    incompatibility is kept only if all of this holds:
+    - the variations of the function decrease with the step (otherwise it varies on a scale smaller than the step);
+    - no corner explains the gap (the one-sided derivatives differ by as much, whatever the step);
+    - along some direction, the supplied derivative is outside the range of the derivatives measured at all the steps (a
+      solver of loose tolerance can have, at small steps, stable derivatives that are not those of the exact solution,
+      which a coarser step finds)."""
+    h, fine = _STEP[order], _STEP[order] / _FINER[order]
+    D3 = F.differences(order, fine)
+    J1, J3 = _by_output(F.jump(order, h)), _by_output(F.jump(order, fine))
+    margin = np.maximum(U, 3 * _by_output(D3 - D1)) + rounding * _FINER[order] ** order + rtol * size
+    gap = _by_output(S - D3)
+    corner = (J3 > 0.5 * J1) & (J3 >= gap)
+    floor = 8 * _EPS * F.largest()
+    resolved = np.all([F.variation(e) <= 0.35 * F.variation(h) + floor for e in _RESOLVED[order]], axis=0)
+    coarser = (F.differences(order, c) for c in _COARSER[order])       # not defined there: nothing is learnt
+    reach = np.array([D1, D3, *(np.where(np.isfinite(E), E, D1) for E in coarser)])
+    out = np.max(np.maximum(reach.min(axis=0) - S, S - reach.max(axis=0)), axis=(0, 2)) > margin
+    return np.isfinite(gap) & np.isfinite(J3) & ~corner & resolved & out, corner
+
+
+def _judge(F: _Sampler, S: np.ndarray, order: int, rtol: float, converged: bool) -> tuple:
+    """(verdict, relative gap, notes) for the supplied derivatives S (k, outputs, parts) along the directions.
+
+    With D(h) the centred difference, the uncertainty is U = 3 max|D(h) − D(2h)| + rounding, the largest over the
+    directions: it covers the truncation error (a third of the gap between h and 2h) and a noise of the function, which
+    the directions sample. The supplied derivatives are incompatible when a gap exceeds U + rtol·(largest derivative),
+    and when :func:`_confirmed` keeps the accusation at other steps. Unless the function is declared ``converged``, a
+    confirmed gap below ``_LOOSE`` stays undetermined: a solver of loose tolerance computes a smooth function whose
+    derivatives differ by that much from those of the exact solution, and nothing in its values tells it."""
+    h = _STEP[order]
+    D1, D2 = F.differences(order, h), F.differences(order, 2 * h)
+    if not (np.all(np.isfinite(D1)) and np.all(np.isfinite(D2))):
+        return UNDETERMINED, math.nan, ("the function is not defined, or not finite, at a displaced point: give a "
+                                        "smaller scale=",)
+    rounding = {1: 4.0, 2: 8.0}[order] * _EPS * F.largest() / h ** order
+    U = 3 * _by_output(D1 - D2) + rounding
+    # a derivative that vanishes at the point (a minimum) is judged on the size of the other derivative over the scale
+    other = _by_output(F.jump(1, h)) / h if order == 1 else _by_output(F.differences(1, h))
+    size = np.max([_by_output(D1), _by_output(S), 1e-2 * other, 1e-6 * F.largest()], axis=0)
+    size = np.where(size > 0, size, 1.0)
+    gap = _by_output(S - D1)
+    relative = float(np.max(gap / size))
+    accused = gap > U + rtol * size
+    notes = []
+    if np.any(accused):
+        confirmed, corner = _confirmed(F, S, order, rtol, size, U, rounding, D1)
+        if np.any(accused & confirmed & (converged | (gap > _LOOSE * size))):
+            return INCOMPATIBLE, relative, ()
+        if np.any(accused & confirmed):
+            return UNDETERMINED, relative, (
+                f"a gap of {relative:.2g}, larger than the uncertainty of the differences: a small error in the "
+                f"{'gradient' if order == 1 else 'second derivatives'}, or a function computed with a loose tolerance; "
+                "tighten the tolerance, and give converged=True",)
+        if np.any(accused & corner):
+            notes.append("the derivatives on the two sides of the point differ (a corner of the function, or a bend "
+                         "sharper than the step)")
+        else:
+            notes.append("the differences depend on the step: the function varies on a scale smaller than the step, is "
+                         "noisy, or is computed with a loose tolerance; give scale=, the size of a displacement over "
+                         "which it varies, or tighten the tolerance")
+        return UNDETERMINED, relative, tuple(notes)
+    if np.any(U > rtol * size):
+        return UNDETERMINED, relative, ("the differences are too uncertain (a noise of the function, or a scale= that "
+                                        "is not that of its variations)",)
+    return AGREEMENT, relative, ()
+
+
+def _derivative(r, what: str, m: int, shape: tuple) -> np.ndarray:
+    """A supplied derivative as a complex array (outputs, *shape), finite."""
+    c = _complex_values(r, what)
+    if m == 1 and c.shape == shape:
+        c = c[None]
+    if c.shape != (m, *shape):
+        raise InputError(f"{what} must return an array of shape {shape} or {(m, *shape)}, got {c.shape}")
+    if not np.all(np.isfinite(c)):
+        raise NonFiniteError(f"{what} is not finite")
+    return c
+
+
+def check_derivatives(func, gradient, hessian=None, *, at, order=2, array_input=False, directions=3, scale=None,
+                      converged=False, gradient_rtol=1e-2, hessian_rtol=5e-2, strict=False, seed=0) -> DerivativeCheck:
+    """Compare the derivatives supplied for ``func`` with differences of ``func`` at the point ``at``.
+
+    :func:`wrap` and :func:`from_derivatives` trust the derivatives they are given: a wrong adjoint gradient gives a
+    wrong Γ without a message. This function compares them, once, with the function along a few directions, and gives
+    a :class:`DerivativeCheck` with one of three verdicts:
+
+    - ``"agreement"``: no incompatibility seen at this point, along these directions; this is not a proof;
+    - ``"incompatible"``: the gap exceeds what the differences leave uncertain, and other steps confirm it. A
+      :class:`SuppliedDerivativeWarning` is issued, or a :class:`SuppliedDerivativeError` raised (``strict=True``);
+    - ``"undetermined"``: the differences do not decide (noise, a scale that is not that of the function, a corner, a
+      displaced point outside the domain); ``notes`` say why, and no warning is issued.
+
+    ``func``, ``gradient`` and ``hessian`` are those given to :func:`wrap`: called with n floats, or with one array of
+    n floats (``array_input=True``); one or several outputs, real or complex. ``at`` holds n numbers, or quantities,
+    whose values are taken. Without ``hessian``, the second order is checked on the differences of the gradient, from
+    which :func:`wrap` takes the bias; ``order=1`` checks the gradient only.
+
+    ``directions`` is the number of random directions (at least 2, drawn from ``seed``), or an array (k, n): an error
+    in one component among many is seen by a random direction only in proportion to its size, and ``np.eye(n)`` checks
+    every component of the gradient, against the largest. ``scale`` (a number or n numbers, by default ``max(abs(x_i), 1)``) is the size of the
+    displacements over which the function varies: the steps are 1e-3 and 2e-3 of it for the gradient, 1e-2 and 2e-2 for
+    the Hessian. ``gradient_rtol`` and ``hessian_rtol`` are the gaps accepted, for each output, relative to the largest
+    derivative along the directions or, where it is larger (near a minimum, or a linear function), to one hundredth of
+    the derivative of the other order over the scale, or 1e-6 of the value of the function (a derivative far below is
+    not distinguished from 0).
+
+    Cost: 1 + 8k evaluations of ``func`` (1 + 4k with ``order=1``), one of each derivative given, 2k more of the
+    gradient without ``hessian``; up to 16k more evaluations of ``func`` before an incompatibility is declared.
+
+    The function compared is the one that ``func`` computes. The derivatives of a solution computed with a loose
+    tolerance (a relative tolerance of 1e-3 in an adaptive ODE solver, say) can differ by 50 % from those of the exact
+    solution. By default, a gap below 45 % of the largest derivative, or a gap of the second order when the first is
+    undetermined, is therefore ``"undetermined"``, with a note that gives it. With ``converged=True``, which declares that ``func`` is a formula or a solver of tight tolerance, a gap
+    beyond ``gradient_rtol`` or ``hessian_rtol`` is an incompatibility. A structure of the function finer than the
+    smallest step (1e-5 of the scale), and too small to be seen in its values, is not seen.
+    """
+    for fn, what in ((func, "func"), (gradient, "gradient"), (hessian, "hessian")):
+        if not callable(fn) and not (fn is None and what == "hessian"):
+            raise InputError(f"{what} must be a callable")
+    if isinstance(order, bool) or order not in (1, 2):
+        raise InputError("order must be 1 or 2")
+    if not isinstance(converged, (bool, np.bool_)):
+        raise InputError("converged must be True or False")
+    grtol, hrtol = _tolerance(gradient_rtol, "gradient_rtol"), _tolerance(hessian_rtol, "hessian_rtol")
+    x = _numbers(at, "at")
+    n = len(x)
+    if scale is None:
+        s = np.maximum(np.abs(x), 1.0)
+    else:
+        s = _numbers([scale] if _is_number(scale) else scale, "scale")
+        if s.shape not in ((1,), (n,)) or np.any(s <= 0):
+            raise InputError(f"scale must be a positive number, or {n} positive numbers")
+        s = np.broadcast_to(s, (n,))
+    unit = _directions(directions, n, seed)
+    D = unit * s
+
+    def call(fn, p):
+        return fn(np.array(p, dtype=float)) if array_input else fn(*[float(t) for t in p])
+
+    y0 = _outputs(call(func, x))
+    if not np.all(np.isfinite(y0)):
+        raise NonFiniteError("the function is not finite at the point")
+    m = len(y0)
+    G = _derivative(call(gradient, x), "gradient", m, (n,))
+    first = np.einsum("oi,ji->jo", G, D)
+    second = None
+    if order == 2 and hessian is not None:
+        H = _derivative(call(hessian, x), "hessian", m, (n, n))
+        if max(_relative_gap(P, np.swapaxes(P, 1, 2)) for P in (H.real, H.imag)) > 1e-3:
+            raise InputError("the Hessian given is not symmetric")
+        second = np.einsum("ji,oil,jl->jo", D, H, D)
+    elif order == 2:
+        h = _STEP[2]
+        try:
+            gp, gm = ([_derivative(call(gradient, x + e * h * d), "gradient", m, (n,)) for d in D] for e in (1, -1))
+            second = np.array([(p - q) @ d / (2 * h) for p, q, d in zip(gp, gm, D)])
+        except (ArithmeticError, ValueError) as exc:
+            if isinstance(exc, InputError):
+                raise
+    parts = 2 if any(np.any(a.imag) for a in (y0, first) + (() if second is None else (second,))) else 1
+    F = _Sampler(lambda p: call(func, p), x, D, _split(y0, parts), parts)
+    v1, gap1, notes = _judge(F, _split(first, parts), 1, grtol, converged)
+    v2 = gap2 = None
+    if order == 2 and second is None:
+        v2, gap2, notes = UNDETERMINED, math.nan, (*notes, "the gradient is not defined, or not finite, at a displaced "
+                                                           "point: give a smaller scale=")
+    elif order == 2:
+        v2, gap2, more = _judge(F, _split(second, parts), 2, hrtol, converged)
+        if v2 == INCOMPATIBLE and v1 == UNDETERMINED and not converged:
+            v2, more = UNDETERMINED, (f"the second derivatives differ (a gap of {gap2:.2g}), but the first order is "
+                                      "undetermined: they are not judged unless converged=True",)
+        notes += more
+    verdicts = [v for v in (v1, v2) if v is not None]
+    verdict = next(v for v in (INCOMPATIBLE, UNDETERMINED, AGREEMENT) if v in verdicts)
+    unit.setflags(write=False)
+    result = DerivativeCheck(verdict, v1, v2, gap1, gap2, unit, F.count, tuple(dict.fromkeys(notes)))
+    if verdict == INCOMPATIBLE:
+        if strict:
+            raise SuppliedDerivativeError(str(result))
+        _scope.warn(str(result), SuppliedDerivativeWarning)
+    return result
+
+
+# ======================================================================================================================
+# A quantity from its derivatives
+# ======================================================================================================================
+def _inputs(inputs) -> tuple:
+    """(model, elements): quantities of one model, and numbers."""
+    if isinstance(inputs, QuantityArray):
+        if inputs.ndim != 1:
+            raise InputError("inputs must be a one-dimensional array of quantities (use ravel())")
+        xs = inputs.tolist()
+    elif isinstance(inputs, (list, tuple)) or (isinstance(inputs, np.ndarray) and inputs.ndim == 1):
+        xs = list(inputs)
+    else:
+        raise InputError("inputs must be a sequence of quantities")
+    model = None
+    for q in xs:
+        if _is_complex_quantity(q):
+            raise UnsupportedOperationError("the inputs must be real quantities (pass .real and .imag)")
+        if isinstance(q, Quantity):
+            if model is None:
+                model = q._m
+            elif q._m is not model:
+                raise ModelMismatchError("these quantities belong to two different models")
+        elif not _is_number(q):
+            raise InputError("inputs must be a sequence of quantities (or numbers)")
+    if model is None:
+        raise InputError("inputs must hold at least one quantity")
+    return model, xs
+
+
+def _sharps(xs) -> list:
+    return [q._s if isinstance(q, Quantity) else {} for q in xs]
+
+
+def error_directions(inputs) -> np.ndarray:
+    """The directions of the errors of the inputs: a matrix D (n × r), one column by error source, with D Dᵀ the
+    covariance matrix of the inputs (row i is the sharp of input i).
+
+    The curvature term of a bias is ½ Σ_ij H_ij Γ[x_i, x_j] = ½ Σ_k d_kᵀ H d_k, d_k the columns of D: r second
+    derivatives along these directions, d²/dt² F(x + t d_k) at t = 0, replace the n(n + 1)/2 entries of the Hessian;
+    see :func:`from_derivatives`. For independent inputs, d_k is σ_k times the k-th basis vector.
+    """
+    _, xs = _inputs(inputs)
+    return _sharp_matrix(_sharps(xs))
+
+
+def _finite_parts(o, what: str, shape: tuple, complex_output: bool) -> tuple:
+    """The real and imaginary parts of a supplied array of numbers (the second is None without complex_output)."""
+    if not complex_output:
+        _no_complex(o, what, advice="Give complex_output=True for a complex quantity.")
+    c = _complex_values(o, what)
+    if c.shape != shape:
+        raise InputError(f"{what} must have shape {shape}, got {c.shape}")
+    if not np.all(np.isfinite(c)):
+        raise NonFiniteError(f"{what} is not finite")
+    return c.real, (c.imag if complex_output else None)
+
+
+def from_derivatives(inputs, value, gradient, *, hessian=None, directional=None, complex_output=False):
+    """The quantity F(x_1, …, x_n) from its value and its derivatives at the values of the inputs, already computed.
+
+    ``inputs`` are n quantities of one model (inputs or not, correlated or not; a number is a constant), ``gradient``
+    the n derivatives ∂_i F. A second-order model also needs the second derivatives, in one of two forms:
+
+    - ``hessian``: the matrix (n, n);
+    - ``directional=(D, c)``: directions D (n × r) with D Dᵀ the covariance matrix of the inputs, as
+      :func:`error_directions` gives them, and the r second derivatives c_k = d_kᵀ H d_k along its columns. The bias is
+      Σ_i ∂_i F A[x_i] + ½ Σ_k c_k. D is compared with the covariance of the inputs, and refused if it does not rebuild
+      it: the diagonal of the Hessian alone is not enough for correlated inputs, and needs the variances for
+      independent ones. A model with ``bias_breakdown=True`` takes the columns of :func:`error_directions` only.
+
+    At order 1, second derivatives are not used (their form is checked). With ``complex_output=True``, the value and
+    the derivatives with respect to the real inputs may be complex, and the result is a :class:`ComplexQuantity`.
+    The derivatives are trusted: see :func:`check_derivatives`. Not available in a certified model.
+    """
+    m, xs = _inputs(inputs)
+    n = len(xs)
+    if m._cert:
+        raise UncertifiedError("certified mode: a quantity built from its derivatives is not certified; use wrap with "
+                               "its derivatives")
+    if hessian is not None and directional is not None:
+        raise InputError("give either hessian= or directional=, not both")
+    if m._order == 2 and hessian is None and directional is None:
+        raise InputError("a second-order model needs the second derivatives: give hessian=, or directional=(D, c) with "
+                         "the directions of error_directions")
+    f = _finite_parts(value, "value", (), complex_output)
+    g = _finite_parts(gradient, "gradient", (n,), complex_output)
+    H = c = (None, None)
+    if hessian is not None:
+        H = _finite_parts(hessian, "hessian", (n, n), complex_output)
+        for P in H:
+            if P is not None and _relative_gap(P, P.T) > 1e-3:
+                raise InputError("the Hessian given is not symmetric")
+        H = tuple(None if P is None else 0.5 * (P + P.T) for P in H)
+    if directional is not None:
+        if not isinstance(directional, (tuple, list)) or len(directional) != 2:
+            raise InputError("directional must be a pair (D, c): the directions and the second derivatives along them")
+        c = _directional(m, xs, *directional, complex_output)
+    outs = []
+    for part in range(2 if complex_output else 1):
+        v, gp = float(f[part]), g[part]
+        if m._order == 2 and directional is not None:
+            outs.append(_with_curvature(m, _rule_n(m, xs, v, gp, np.zeros((n, n))), xs, c[part]))
+        else:
+            outs.append(_rule_n(m, xs, v, gp, H[part]))
+    if not complex_output:
+        return outs[0]
+    from ._complex import complex_quantity
+
+    return complex_quantity(*outs)
+
+
+def _directional(m, xs, D, c, complex_output: bool) -> tuple:
+    """The second derivatives along the columns of D, after the comparison of D Dᵀ with the covariance."""
+    n = len(xs)
+    _no_complex(D, "the directions")
+    try:
+        D = np.array(D, dtype=float)
+    except (TypeError, ValueError, OverflowError):
+        D = np.zeros(0)
+    if D.ndim != 2 or D.shape[0] != n or not np.all(np.isfinite(D)):
+        raise InputError(f"the directions must be a finite matrix with {n} rows, one column by direction")
+    parts = _finite_parts(c, "the second derivatives along the directions", (D.shape[1],), complex_output)
+    if m._pair is not None:
+        raise UnsupportedOperationError("second derivatives along the directions of the errors give the bias only: "
+                                        "sensitivities and the method taylor2 need hessian=")
+    C = covariance_matrix(xs)
+    sd = np.sqrt(np.diag(C))
+    if np.any(np.abs(D @ D.T - C) > 1e-9 * np.outer(sd, sd)):
+        raise InputError("the directions D do not rebuild the covariance matrix of the inputs (D Dᵀ differs from it): "
+                         "take D = error_directions(inputs), and the second derivatives along its columns; the "
+                         "diagonal of the Hessian is not enough")
+    if m._bb and not np.array_equal(D, _sharp_matrix(_sharps(xs))):
+        raise UnsupportedOperationError("a model with bias_breakdown=True needs the directions of error_directions, "
+                                        "one by error source, in its order")
+    return parts
+
+
+def _with_curvature(m, q, xs, c) -> Quantity:
+    """q (built with a zero Hessian) with the curvature terms ½ c_k added to its bias."""
+    half = [0.5 * float(v) for v in c]
+    terms = [float(b) for b in [q._a, *half]]
+    kappa = q._kappa
+    if m._bb:
+        kappa = dict(kappa)
+        for k, v in zip(sorted(set().union(*_sharps(xs), _EMPTY)), half):
+            if v:
+                kappa[k] = kappa.get(k, 0.0) + v
+    return _new(m, q._v, q._s, math.fsum(terms), q._z, q._beta, kappa, d=q._d)

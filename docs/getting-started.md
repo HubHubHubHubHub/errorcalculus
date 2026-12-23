@@ -1,5 +1,7 @@
 # Getting started
 
+Users of the package `uncertainties` can start from {doc}`coming-from-uncertainties`.
+
 ## Install
 
 ```sh
@@ -27,6 +29,12 @@ print(dict(f.sharp))       # {'x': 0.13498588075760032, 'y': 0.05399435230304014
 print(ec.contributions(f)) # {'x': 0.01822118800390509, 'y': 0.0029153900806248158}
 ```
 
+`std` is the standard deviation σ of the error on the number declared just before it, and "±" is one standard deviation of
+the result, not an interval that contains it: to the first order,
+√((∂f/∂x · 0.1)² + (∂f/∂y · 0.2)²) = 0.145. The contributions are variances: their sum is Γ[f] = `f.std ** 2`. The names are
+optional labels, without effect on the numbers; they are the keys of `contributions` and of `sharp`, and an input without
+a name is called `x0`, `x1`, …
+
 Asking for a bias at order 1 raises {class}`~errorcalculus.FirstOrderError`:
 
 ```python
@@ -49,6 +57,33 @@ print(s.assumed_zero_bias)   # ('y',)
 
 The bias of `y` was not declared: it is taken as zero, and every result that depends on `y` says so. With
 `Model(order=2, require_bias=True)`, an undeclared bias raises {class}`~errorcalculus.MissingBiasError` instead.
+
+## Repeated measurements
+
+Let v₁, …, vₙ be n measurements of the same quantity, repeated independently. Each has a standard deviation, estimated by
+s = √(Σ (vᵢ − v̄)² / (n − 1)); but the number that enters the computation is their **mean** v̄, whose standard deviation
+is √n times smaller (the variance of a mean of n independent errors is σ²/n):
+
+```python
+import numpy as np
+
+v = np.array([5.007, 4.994, 5.005, 4.990, 4.999])
+m = ec.Model(order=2)
+volt = m.input(v.mean(), std=v.std(ddof=1) / np.sqrt(len(v)), bias=0.0, name="volt")
+print(round(volt.value, 6), round(volt.std, 6))   # 4.999 0.003209
+```
+
+`v.std(ddof=1)` is s (without `ddof=1`, NumPy divides by n). The same holds for quantities measured *together*, at each
+repetition: declare their means, with the covariance matrix of the means, which is that of the measurements divided by n.
+
+```python
+amp = np.array([0.01966, 0.01964, 0.01967, 0.01963, 0.01965])        # read at the same times as v
+u, i = m.correlated([v.mean(), amp.mean()], cov=np.cov(v, amp) / len(v), bias=0.0, names=["u", "i"])
+print(round((u / i).value, 3), round((u / i).std, 3))   # 254.402 0.082
+```
+
+The spread of the measurements says nothing of an error that is the same at every repetition (a calibration): declare it
+as another input, or as a `bias`.
 
 ## Correlated inputs
 
@@ -81,7 +116,7 @@ print(x.values, x.std, x.bias)         # [0.2 0.6] [0.004 0.00282843] [-4.e-06  
 
 A function written with the functions of `errorcalculus` (or with the supported NumPy ufuncs) takes quantities as
 it takes numbers. Any other function can be wrapped, with its derivatives or without them (they are then computed by
-centred differences, and checked by step halving):
+centred differences, and checked by step halving). For a solver with its own derivatives, see {doc}`external-solver`:
 
 ```python
 @ec.wrap
