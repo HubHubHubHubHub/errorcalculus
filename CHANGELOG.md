@@ -25,6 +25,14 @@ signatures, and says so below.
   `np.argmax`, `np.sort`, `np.diff`, `np.trapezoid`, `np.std` and their neighbours, for the functions that move elements
   (`np.flip`, `np.roll`, `np.take`, …) or join arrays, and for `keepdims=True`; otherwise `wrap` with `array_input=True`.
   The message says when it does not read the other arguments of the call.
+- Documentation: two pages of worked examples. `docs/examples-metrology.md` computes again two published uncertainty
+  budgets, the gauge block of the GUM (H.1) and the comparison loss of its Supplement 1 (9.4), with what the first order
+  does not see, the sign of the correction by the bias, the budget of correlated inputs and the part of the shape of the
+  distributions. `docs/examples-differential-equation.md` runs a Runge–Kutta integrator on quantities (standard
+  deviation and bias at each time, correlations between times, the error of the integrator apart), names three cases
+  that give a wrong result without a message (an event, the maximum of a solution, a long duration), then wraps a solver
+  that has its own sensitivity equations. Each printed value is checked by a test, and against closed forms or published
+  numbers.
 - `format(q, spec)` and f-strings accept a format specification for a `Quantity`, with the codes of `uncertainties`:
   `f"{q:.3f}"` and `f"{q:.3e}"` give the value, the standard deviation and, at the second order, the bias with three
   decimals; `f"{q:S}"` gives the short form 2.70(15), its digits chosen from the standard deviation by the rule of the

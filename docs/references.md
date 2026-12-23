@@ -42,10 +42,15 @@
 - **Jackson 1999.** J. D. Jackson, *Classical Electrodynamics*, 3rd edition, Wiley, New York, 1999, section 10.1:
   scattering at long wavelengths by a small dielectric sphere, σ = (8π/3) k⁴ a⁶ |(ε − 1)/(ε + 2)|².
 - **GUM.** JCGM 100:2008, *Evaluation of measurement data — Guide to the expression of uncertainty in measurement*.
-  5.1.2, note: the higher-order terms of the combined variance, with third derivatives.
+  5.1.2, note: the higher-order terms of the combined variance, with third derivatives. 3.2.4, 4.2.3, 4.2.4, 4.3.3,
+  4.3.4, 4.3.7, 4.3.9: from the data to a standard uncertainty; 4.1.4: the result is reported as f(x), without the bias;
+  F.2.4.4: a correction that depends on the uncertainty of an input; G.3.2 and Table G.2: Student's t; G.4.1: effective
+  degrees of freedom; H.1: the calibration of an end gauge.
+  <https://www.bipm.org/documents/20126/2071204/JCGM_100_2008_E.pdf>
 - **JCGM 101.** JCGM 101:2008, *Evaluation of measurement data — Supplement 1 to the "Guide to the expression of
   uncertainty in measurement" — Propagation of distributions using a Monte Carlo method*. 7.6: the standard
-  uncertainty from the centred sample variance (divisor M − 1).
+  uncertainty from the centred sample variance (divisor M − 1). 6.4.6: the arcsine distribution; 9.4 and F.1: comparison
+  loss; 9.5: gauge block. <https://www.bipm.org/documents/20126/2071204/JCGM_101_2008_E.pdf>
 - **Pázman and Denis 1999.** A. Pázman, J.-B. Denis, "Bias of LS estimators in nonlinear regression models with
   constraints. Part I: General case", *Applications of Mathematics* 44(5), 359–374, 1999, <http://dml.cz/dmlcz/133891>.
   Eq. (14), p. 365: the bias of the least-squares estimates (without constraint, the formula of M. J. Box, 1971);

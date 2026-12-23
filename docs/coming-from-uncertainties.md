@@ -97,6 +97,9 @@ print(g.summary().assumed_zero_bias)     # ('r',)
 ```
 
 See {doc}`concepts` for the rules, and {doc}`comparison` to set the results against a Monte Carlo simulation.
+The simulation draws normal errors unless you say otherwise. The first-order standard deviation and the bias depend only
+on the standard deviations and the correlations of the inputs; the variance beyond the first order also depends on the
+shape of their distributions, as the example with a rectangular tilt in {doc}`examples-metrology` shows.
 
 ## What differs
 

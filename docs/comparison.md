@@ -47,7 +47,7 @@ variance = s Γ + s² [½ tr((HC)²) + 2 ∇FᵀCHb] + s³ bᵀHCHb,   bias = s 
 
 With b = 0 this is the "second-order variance" s Γ + ½ s² tr((HC)²) computed by soerp and by R `propagate`. It is not
 the s² term of the true variance, which also needs third derivatives ([GUM](references.md), 5.1.2, note). Laws other
-than normal raise {class}`~errorcalculus.UnsupportedDistributionError` in version 0.1.
+than normal raise {class}`~errorcalculus.UnsupportedDistributionError`.
 
 ## Readings
 

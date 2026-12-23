@@ -319,7 +319,7 @@ _FLAG = " (for a complex output, pass complex_output=True)"
 def _scalar_output(F, method: str, model: Model | None = None):
     _no_complex(F, f"{method}: func{_FLAG}", ComparisonError)
     if isinstance(F, QuantityArray) or (isinstance(F, np.ndarray) and F.ndim > 0):
-        raise ComparisonError(f"{method}: func must return a scalar (a vector output is not supported in version 0.1)")
+        raise ComparisonError(f"{method}: func must return a scalar (a vector output is not supported)")
     if isinstance(F, Quantity):
         if model is not None and F._m is not model:
             # a quantity captured from outside the arguments: its sharp is indexed by the sources of another model
@@ -373,8 +373,8 @@ def _eval_points_raw(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method
                                       "reduce with axis=0 (or the axes of the argument), or pass vectorized=False")
             if r.shape != (stop - start,):
                 raise ComparisonError(f"{method}: with vectorized=True, func must return one value per sample (shape "
-                                      f"({stop - start},), got {r.shape}); a vector output is not supported in "
-                                      "version 0.1, or pass vectorized=False")
+                                      f"({stop - start},), got {r.shape}): write func for arrays of samples, or "
+                                      "pass vectorized=False; an output with several components is not supported")
             out[start:stop] = r
     else:
         for t in range(N):
@@ -1083,7 +1083,7 @@ def compare_methods(func, inputs, *, methods=("calculus", "sigma_points", "monte
         raise ComparisonError("a method is requested twice")
     if "taylor2" in methods and distribution != "normal":
         raise UnsupportedDistributionError("taylor2 assumes normal inputs: the terms of skewness and kurtosis need "
-                                           "input moments (not in version 0.1)")
+                                           "input moments (not supported)")
     inp = _Inputs(inputs)
     s = _check_scale(scale)
     out = {}
