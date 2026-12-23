@@ -383,7 +383,8 @@ def _phi(a: _D, b: _D) -> _D:
 
 
 def _rn1(n: int, d: int, e: int) -> float:
-    """The float nearest to (n/d)·2^e (n, d ≠ 0): inf beyond the largest float, 0 below half the smallest one."""
+    """The float nearest to (n/d)·2^e (d ≠ 0; 0 for n = 0 and e ≤ 1025): inf beyond the largest float, 0 below half
+    the smallest one."""
     t = n.bit_length() - abs(d).bit_length() + e
     neg = (n < 0) != (d < 0)
     if t >= 1025:                                   # |n/d|·2^e > 2^(t−1) ≥ 2^1024
@@ -562,6 +563,21 @@ def reduce(parts, axes: tuple, count: int | None = None):
     for P in parts:
         out.append(None if P is None else _sparse_sum(np.asarray(P, dtype=float), axes, 1 if count is None else count))
     return out
+
+
+def cumulate(P: np.ndarray, axis: int) -> np.ndarray:
+    """The partial sums of P along ``axis``, each the float nearest to its exact value; only the nonzero entries are
+    read."""
+    P = np.moveaxis(P, axis, -1)
+    out = np.zeros(P.shape)
+    for ix in map(tuple, np.argwhere(P.any(axis=-1)).tolist()):
+        js = np.flatnonzero(P[ix])
+        n, e = (t.tolist() for t in _odd(P[ix][js]))
+        s, E = 0, min(e)
+        for j, a, b in zip(js.tolist(), n, e):
+            s += a << (b - E)
+            out[ix][j:] = _rn1(s, 1, E)
+    return np.moveaxis(out, -1, axis)
 
 
 def _sparse_sum(P: np.ndarray, axes: tuple, count: int) -> np.ndarray:

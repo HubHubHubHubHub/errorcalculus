@@ -123,11 +123,12 @@ class QuantityArray:
     """An array of quantities with errors (same semantics as :class:`Quantity`, element by element).
 
     Attributes ``values``, ``gamma``, ``std`` and ``bias`` are read-only ``ndarray`` (``bias`` raises
-    :class:`FirstOrderError` at order 1). Arithmetic, the elementary functions, ``@``, ``sum``, ``mean`` and the
-    NumPy functions ``np.sum, np.mean, np.dot, np.matmul, np.stack, np.concatenate, np.reshape, np.transpose,
-    np.ndim, np.shape, np.size, np.linalg.solve, np.linalg.inv, np.linalg.det`` are supported; any other NumPy
-    function raises
-    :class:`UnsupportedOperationError` (never a silent conversion to float).
+    :class:`FirstOrderError` at order 1). Arithmetic, the elementary functions, ``@``, ``sum``, ``mean``, ``cumsum``,
+    ``max``, ``min`` and the NumPy functions ``np.sum, np.mean, np.cumsum, np.max, np.min, np.dot, np.matmul, np.stack,
+    np.concatenate, np.reshape, np.transpose, np.ndim, np.shape, np.size, np.linalg.solve, np.linalg.inv,
+    np.linalg.det`` are supported; any other NumPy function raises :class:`UnsupportedOperationError` (never a silent
+    conversion to float), with what to write instead. ``std`` is the array of the standard deviations of the errors, not
+    a method: that of the elements themselves is ``ec.sqrt(((a - a.mean()) ** 2).mean())``.
     """
 
     __slots__ = ("_m", "_v", "_S", "_sup", "_A", "_Z", "_zg", "_B", "_bg", "_K", "_objs", "_D")
@@ -408,7 +409,7 @@ class QuantityArray:
         return self._gather(np.arange(self.size))
 
     # --- reductions ---------------------------------------------------------------------------------------------
-    def _axes(self, axis) -> tuple:
+    def _axes(self, axis, what="sum/mean") -> tuple:
         nd = self.ndim
         if axis is None:
             return tuple(range(nd))
@@ -416,17 +417,28 @@ class QuantityArray:
             axis = (axis,)
         out = []
         for a in axis:
-            a = _axis_index(a, "sum/mean")
+            a = _axis_index(a, what)
             if not -nd <= a < nd:
                 raise InputError(f"axis {a} is out of bounds for an array of dimension {nd}")
             a %= nd
             if a in out:
-                raise InputError("sum/mean: duplicate axis")
+                raise InputError(f"{what}: duplicate axis")
             out.append(a)
         return tuple(sorted(out))
 
-    def sum(self, axis=None):
+    def _no_keepdims(self, name, axis, keepdims):
+        """Refuses ``keepdims=True``; the message gives the indexing that puts the axes back."""
+        if keepdims:
+            ax = self._axes(axis)
+            r = f"a.{name}({'' if axis is None else f'axis={axis!r}'})"
+            r = r if len(ax) < self.ndim else f"ec.array({r})"
+            index = ", ".join("None" if d in ax else ":" for d in range(self.ndim)) or "..."
+            raise UnsupportedOperationError(f"keepdims is not supported on quantities with errors: {r}[{index}] keeps "
+                                            "the axes")
+
+    def sum(self, axis=None, keepdims=False):
         """Sum (linear, exact rule) over the given axes (all by default)."""
+        self._no_keepdims("sum", axis, keepdims)
         ax = self._axes(axis)
         if self._m._cert:
             res = _cert_reduce(self, ax, None)
@@ -437,8 +449,9 @@ class QuantityArray:
                                   red(self._B), self._bg, red(self._K), D=_dep_mask(self).any(axis=ax))
         return res._element(0) if res.ndim == 0 else res
 
-    def mean(self, axis=None):
+    def mean(self, axis=None, keepdims=False):
         """Mean (linear, exact rule) over the given axes (all by default)."""
+        self._no_keepdims("mean", axis, keepdims)
         ax = self._axes(axis)
         count = int(np.prod([self.shape[a] for a in ax])) if ax else 1
         if count == 0:
@@ -451,6 +464,58 @@ class QuantityArray:
         res = QuantityArray._make(self._m, v, red(self._S), self._sup, red(self._A), self._Z.any(axis=ax), self._zg,
                                   red(self._B), self._bg, red(self._K), D=_dep_mask(self).any(axis=ax))
         return res._element(0) if res.ndim == 0 else res
+
+    def cumsum(self, axis=None):
+        """Cumulative sum (linear, exact rule) along ``axis``; of the flattened array (C order) by default. The elements
+        are added one after the other: the last partial sum equals ``sum`` up to rounding (in a certified model, where
+        each partial sum is rounded once, its value, its sharps and its bias are those of ``sum``)."""
+        if axis is None:
+            return self.ravel().cumsum(0)
+        (ax,) = self._axes((axis,), "cumsum")
+        if self._m._cert:
+            from ._certified import cumulate
+
+            _cert_check(self._m)
+        else:
+            cumulate = np.cumsum
+        run = lambda C: None if C is None else cumulate(C, ax)  # noqa: E731
+        return QuantityArray._make(self._m, run(self._v), run(self._S), self._sup, run(self._A),
+                                   np.logical_or.accumulate(self._Z, axis=ax), self._zg, run(self._B), self._bg,
+                                   run(self._K), exact=True, D=np.logical_or.accumulate(_dep_mask(self), axis=ax))
+
+    def max(self, axis=None, keepdims=False):
+        """The element of largest value over the given axes (all by default), with all its errors. Among elements of
+        equal value, the first one (C order), with a :class:`~errorcalculus.TieWarning` when their errors differ. The
+        bias is that of the element: where several values lie within their errors, the largest of them is too large on
+        average, by an amount that no local calculus gives (see *Concepts*)."""
+        return self._extremum("max", axis, keepdims)
+
+    def min(self, axis=None, keepdims=False):
+        """The element of smallest value over the given axes (all by default): the rules of ``max``."""
+        return self._extremum("min", axis, keepdims)
+
+    def _extremum(self, name: str, axis, keepdims):
+        self._no_keepdims(name, axis, keepdims)
+        ax = self._axes(axis, name)
+        keep = tuple(a for a in range(self.ndim) if a not in ax)
+        count = math.prod(self.shape[a] for a in ax)
+        if count == 0:
+            raise DomainError(f"{name} of an empty array")
+        pos = self._positions().transpose(keep + ax).reshape(tuple(self.shape[a] for a in keep) + (count,))
+        flat = self._v.ravel()
+        v = flat[pos]
+        first = np.asarray(getattr(np, "arg" + name)(v, axis=-1))[..., None]
+        pick = np.take_along_axis(pos, first, axis=-1)
+        tied = (v == flat[pick]) & (pos != pick)
+        if tied.any():                                   # equal values: the errors compared as by a scalar < (G55)
+            i, j = pos[tied], np.broadcast_to(pick, pos.shape)[tied]
+            S = self._S.reshape(self.size, -1)
+            differ = np.any(S[i] != S[j], axis=1)
+            if self._A is not None:
+                differ |= self._A.ravel()[i] != self._A.ravel()[j]
+            if differ.any():
+                _tie(self._m, float(flat[j[differ][0]]))
+        return self._gather(pick[..., 0])
 
     # --- operators ----------------------------------------------------------------------------------------------
     def __add__(self, o):
@@ -550,9 +615,49 @@ class QuantityArray:
                 return _COMPLEX_HANDLED[func](*args, **kwargs)
         impl = _HANDLED.get(func)
         if impl is None:
-            raise UnsupportedOperationError(f"the NumPy function {getattr(func, '__name__', func)} is not supported "
-                                            "on quantities with errors")
+            name = getattr(func, "__name__", str(func))
+            raise UnsupportedOperationError(f"the NumPy function {name} is not supported on quantities with errors; "
+                                            + _instead(name, len(args) + len(kwargs) > 1))
         return impl(*args, **kwargs)
+
+
+def _instead(name: str, others: bool) -> str:
+    """What the refusal of the NumPy function ``name`` says to write, for an array a of any dimension (each expression
+    is run by G76); ``others``: the call has other arguments than the array."""
+    if name not in _INSTEAD:
+        return _MOVE if name in _MOVES else _WRAP
+    return _INSTEAD[name] + ("; the other arguments of this call are not read: adapt the expression" if others else "")
+
+
+_WRAP = ("for a differentiable function f of the values, write ec.wrap(f, array_input=True)(a.ravel()): f receives a "
+         "one-dimensional array and returns a number, or k numbers with n_outputs=k; at order 2, for a function that "
+         "is linear by pieces (np.median, np.percentile), give hessian=lambda v: np.zeros((v.size, v.size))")
+_MOVE = ("it only moves the elements: use a.ravel(), a.reshape, a.transpose or an index; for any such function f, with "
+         "its other arguments, a.ravel()[f(np.arange(a.size).reshape(a.shape))]")
+_MOVES = set("ravel squeeze expand_dims flip flipud fliplr roll rot90 take copy swapaxes moveaxis rollaxis broadcast_to "
+             "atleast_1d atleast_2d atleast_3d repeat tile delete".split())
+_INSTEAD = {
+    "argmax": "a.values.argmax() is the index in the flattened array, a.ravel()[a.values.argmax()] the element",
+    "argmin": "a.values.argmin() is the index in the flattened array, a.ravel()[a.values.argmin()] the element",
+    "argsort": "a.values.argsort() gives the indices along the last axis",
+    "sort": "a.ravel()[a.values.argsort(axis=None)] gives all the elements in increasing order (equal values are not "
+            "reported)",
+    "ptp": "write a.max() - a.min(), over all the elements",
+    "diff": "write a[..., 1:] - a[..., :-1], along the last axis",
+    "trapezoid": "write ((a[..., 1:] + a[..., :-1]) / 2 * np.diff(t)).sum(axis=-1), along the last axis, with a the "
+                 "ordinates and t the abscissae",
+    "std": "a.std holds the standard deviations of the errors; that of the values themselves, over all the elements, "
+           "with ddof=0, is ec.sqrt(((a - a.mean()) ** 2).mean())",
+    "var": "a.gamma holds the variances of the errors; that of the values themselves, over all the elements, "
+           "with ddof=0, is ((a - a.mean()) ** 2).mean()",
+}
+_INSTEAD["trapz"] = _INSTEAD["trapezoid"]                 # its name before NumPy 2
+_INSTEAD.update(dict.fromkeys(("hstack", "vstack", "dstack", "column_stack", "row_stack", "append"),
+                              "write np.concatenate([a, b], axis=0) along an axis of the arrays, "
+                              "np.stack([a, b], axis=0) along a new one"))
+_INSTEAD.update(dict.fromkeys(("round", "around", "round_", "fix"),
+                              "its derivative is zero almost everywhere, and would drop the errors; round the nominal "
+                              "values for display, np.round(a.values, 2)"))
 
 
 # ======================================================================================================================
@@ -1508,8 +1613,7 @@ def apply_ufunc(ufunc, operands):
         _broadcast_shape(np.shape(av), np.shape(bv))
         warn_ties(a, b, av, bv)
         return _CMP[ufunc](av, bv)
-    raise UnsupportedOperationError(f"the NumPy function {ufunc.__name__} is not supported on quantities with "
-                                    "errors")
+    raise _unsupported_ufunc(ufunc)
 
 
 def _real_values(v):
@@ -1569,7 +1673,7 @@ def warn_ties(a, b, av, bv) -> None:
     differ = np.any(Da != Db, axis=1) | (Aa != Ab)
     if np.any(differ):
         v = np.broadcast_to(av if isinstance(a, ours) else bv, tie.shape)[pos][differ][0]   # a float of the engine
-        _tie(m, float(v), stacklevel=5)
+        _tie(m, float(v))
 
 
 def _equal(ufunc, a, b):
@@ -1707,8 +1811,15 @@ def _apply_scalar(ufunc, scal):
         return scal[0] == scal[1] if isinstance(scal[0], Quantity) else scal[1] == scal[0]
     if ufunc is np.not_equal:
         return scal[0] != scal[1] if isinstance(scal[0], Quantity) else scal[1] != scal[0]
-    raise UnsupportedOperationError(f"the NumPy function {ufunc.__name__} is not supported on quantities with "
-                                    "errors")
+    raise _unsupported_ufunc(ufunc)
+
+
+def _unsupported_ufunc(ufunc) -> UnsupportedOperationError:
+    name = {np.maximum: "max", np.fmax: "max", np.minimum: "min", np.fmin: "min"}.get(ufunc)
+    hint = (f"; use {name}(x, y) for two quantities, np.stack([a, b]).{name}(axis=0) for two arrays of the same shape, "
+            f"np.stack([a, np.full(a.shape, c)]).{name}(axis=0) for an array and a number or a quantity c") if name else ""
+    return UnsupportedOperationError(f"the NumPy function {ufunc.__name__} is not supported on quantities with "
+                                     f"errors{hint}")
 
 
 # ======================================================================================================================
@@ -1853,15 +1964,29 @@ def array(seq) -> QuantityArray:
 
 
 def _np_sum(a, axis=None, dtype=None, out=None, keepdims=False, **kwargs):
-    if dtype is not None or out is not None or keepdims or kwargs:
+    if dtype is not None or out is not None or kwargs:
         raise UnsupportedOperationError("np.sum on quantities supports only the argument axis")
-    return _as_qa(a, _model_of((a,))).sum(axis=axis)
+    return _as_qa(a, _model_of((a,))).sum(axis=axis, keepdims=keepdims)
 
 
 def _np_mean(a, axis=None, dtype=None, out=None, keepdims=False, **kwargs):
-    if dtype is not None or out is not None or keepdims or kwargs:
+    if dtype is not None or out is not None or kwargs:
         raise UnsupportedOperationError("np.mean on quantities supports only the argument axis")
-    return _as_qa(a, _model_of((a,))).mean(axis=axis)
+    return _as_qa(a, _model_of((a,))).mean(axis=axis, keepdims=keepdims)
+
+
+def _np_cumsum(a, axis=None, dtype=None, out=None):
+    if dtype is not None or out is not None:
+        raise UnsupportedOperationError("np.cumsum on quantities supports only the argument axis")
+    return _as_qa(a, _model_of((a,))).cumsum(axis=axis)
+
+
+def _np_extremum(name):
+    def impl(a, axis=None, out=None, keepdims=False, **kwargs):
+        if out is not None or kwargs:
+            raise UnsupportedOperationError(f"np.{name} on quantities supports only the argument axis")
+        return getattr(_as_qa(a, _model_of((a,))), name)(axis=axis, keepdims=keepdims)
+    return impl
 
 
 def _np_dot(a, b, out=None):
@@ -1994,7 +2119,9 @@ def _axis_index(axis, what):
 
 
 _HANDLED = {
-    np.sum: _np_sum, np.mean: _np_mean, np.dot: _np_dot, np.stack: _np_stack, np.concatenate: _np_concatenate,
+    np.sum: _np_sum, np.mean: _np_mean, np.cumsum: _np_cumsum, np.max: _np_extremum("max"),
+    np.amax: _np_extremum("max"), np.min: _np_extremum("min"), np.amin: _np_extremum("min"),
+    np.dot: _np_dot, np.stack: _np_stack, np.concatenate: _np_concatenate,
     np.reshape: _np_reshape, np.transpose: _np_transpose, np.ndim: _np_ndim, np.shape: _np_shape, np.size: _np_size,
     np.linalg.solve: _linalg("solve"), np.linalg.inv: _linalg("inv"), np.linalg.det: _linalg("det"),
 }

@@ -24,14 +24,13 @@ import inspect
 import math
 import numbers
 import struct
-import warnings
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal, Mapping
 
 import numpy as np
 
-from . import _ext, _rules
+from . import _ext, _rules, _scope
 from ._format import format_quantity
 from ._real import COMPLEX_INPUT_ADVICE, complex_message as _complex_message, refuse_complex as _no_complex
 from .errors import (
@@ -1741,13 +1740,13 @@ def _tie_message(v) -> str:
             "it explicitly")
 
 
-def _tie(m: Model, v, stacklevel: int = 4) -> None:
+def _tie(m: Model, v) -> None:
     """A tie met by a comparison of quantities of the model m (G55): TieWarning, or, in an internal model of layer 3,
     the record of it (layer 3 then compares the two sides of the interface itself)."""
     if m._quiet_ties:
         m._tie_met = True
     else:
-        warnings.warn(_tie_message(v), TieWarning, stacklevel=stacklevel)
+        _scope.warn(_tie_message(v), TieWarning)
 
 
 def _unsupported(what: str):
@@ -2465,13 +2464,13 @@ def _degenerate_first_order(q: Quantity, s: float, sd: float) -> None:
     shift = f"; the corrected value moves by s·A = {s * q._a!r}"
     if q._v:
         shift += f", {abs(s * q._a / q._v):.3g} times |value|"
-    warnings.warn(
+    _scope.warn(
         f"summary at scale {s!r}: the first-order standard deviation √(s·Γ) = {sd!r} is smaller than √(2/n)·|s·A_c| = "
         f"{bound} (A_c the curvature part of the bias, n = {n} error sources of the model), a lower bound of the "
         "standard "
         "deviation of the second-order term that the first order leaves out, for Gaussian input errors: a critical "
         "point, or an error that is not small against the curvature. The first order is then not a description of "
-        f"the error{shift}. Compare with errorcalculus.compare_methods", DegenerateFirstOrderWarning, stacklevel=3)
+        f"the error{shift}. Compare with errorcalculus.compare_methods", DegenerateFirstOrderWarning)
 
 
 def _bias_breakdown(m: Model, beta: dict, kappa: dict, by: str) -> dict:

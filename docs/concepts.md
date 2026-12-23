@@ -91,8 +91,60 @@ explicit, and state the limit separately.
 
 - `float(q)` and `int(q)` raise {class}`~errorcalculus.UnsupportedOperationError`: nothing drops an error in silence.
 - `<`, `<=`, `>`, `>=` compare nominal values: a branch is chosen at the nominal value.
+- `max` and `min` of an array give the element of largest or smallest nominal value, with its own error. When several
+  elements have this value and their errors differ, the first one is given, with a
+  {class}`~errorcalculus.TieWarning`.
 - `q == r` is true when `q − r` is an exact zero (value 0, empty sharp, and zero bias at order 2); quantities are
   therefore not hashable.
+
+### The largest of several close values
+
+Near the nominal values, the maximum of an array is one of its elements, a function with no curvature: `max` gives this
+element, with its error and its bias. The maximum bends only where two values cross. When the values differ by much more
+than their errors, the errors do not reach a crossing and the result is right. When they differ by less, the errors
+decide which value is the largest, and favour the values whose error is positive; no warning is given. Take ten values,
+0.01 apart, each with an error of standard deviation 0.1:
+
+```python
+import numpy as np
+import errorcalculus as ec
+
+m = ec.Model(order=2)
+t = m.input_array(20.0 + 0.01 * np.arange(10), std=0.1, bias=0.0, name="t")
+hottest = t.max()
+print(hottest)                                             # 20.09 ± 0.1 [bias 0.0]
+result = ec.compare_methods(lambda v: np.max(v, axis=0), [t], methods=("calculus", "monte_carlo"), seed=1)
+simulated = result.results["monte_carlo"]
+print(round(simulated.bias, 2))                            # 0.12
+print(round(simulated.variance ** 0.5, 2))                 # 0.06
+```
+
+The simulation answers this question: if the values declared are the true ones, what is the distribution of the largest
+of ten readings? It is above the true maximum by 0.12 on average, with a standard deviation of 0.06. For two values
+whose true difference d ≥ 0 is read with a Gaussian error of standard deviation θ, the largest is too large by
+θ φ(d/θ) − d Φ(−d/θ) on average, with φ and Φ the density and the distribution function of the normal distribution:
+0.4 θ at d = 0, 0.08 θ at d = θ, less than 0.01 θ from d = 2 θ (θ is the standard deviation of the error of the
+difference: σ√2 for two independent readings of standard deviation σ). For a function that contains `max`, `min` or a
+branch, a gap between the lines of the table of {func}`~errorcalculus.compare_methods`, `result.table()`, shows that the
+result depends on the errors in this way.
+
+The simulation does not correct the maximum of *measured* values. These already contain their errors, and their largest
+value is already too large on average; a simulation around them adds the errors a second time. For readings of the ten
+values above, the true maximum is within two standard deviations of `max` in 92 % of the cases, and within two standard
+deviations of the simulated mean in 18 %. To estimate the maximum of a curve a measured at the points x, use several
+readings:
+
+- the mean `a[i:j].mean()` over a window that contains the maximum, chosen before the readings are seen. The curve must
+  vary there by much less than the standard deviation of this mean, otherwise the result is too low: the mean of the ten
+  values above is 0.045 below their maximum, for a standard deviation of 0.032;
+- the top of a parabola fitted to the readings of such a window, with x counted from the middle of the window:
+  `c[0] - c[1] ** 2 / (4 * c[2])`, where `c = np.linalg.pinv(np.vander(x, 3, increasing=True)) @ a`. Use it only if
+  `c[2]` is negative by at least three of its standard deviations and if the position of the top,
+  `-c[1] / (2 * c[2])`, lies in the window: this is almost never so on a plateau. The curve must also be close to a
+  parabola over the window: the wider the window, the less this holds.
+
+The position of the largest reading, `a.values.argmax()`, is a number without an error: the library does not give its
+uncertainty, which is large when neighbouring values are close. The position of the top of the parabola has an error.
 
 ## Domains
 
@@ -116,9 +168,9 @@ operations are those for which this holds: the independent inputs (`input`, `inp
 x ± c and c·x, for a number or an array of numbers c that are floating-point numbers exactly (a single rounding per
 output, the same bits as in the default mode; an integer beyond 2^53, a fraction or an extended-precision float would
 be rounded twice, and is refused, through the operators as through the NumPy functions; a number that is not finite
-raises {class}`~errorcalculus.NonFiniteError`); the rational rules x·y, x/y, x/c, c/x and x**k for an integer k, `sum`, `mean`, `@` (`np.matmul`,
-`np.dot`), on quantities and on arrays, each output computed exactly on integers (the rule of x/y, for
-instance, divides a polynomial in the operands by y², y³), then rounded once; the functions (`exp`, `log`, `sqrt`,
+raises {class}`~errorcalculus.NonFiniteError`); the rational rules x·y, x/y, x/c, c/x and x**k for an integer k, `sum`,
+`mean`, `cumsum`, `@` (`np.matmul`, `np.dot`), on quantities and on arrays, each output computed exactly on integers
+(the rule of x/y, for instance, divides a polynomial in the operands by y², y³), then rounded once; the functions (`exp`, `log`, `sqrt`,
 `sin`, `atan2`, `hypot`, `erf` and the others), x**p for a fractional p, x**y and c**y with an exponent that carries
 an error; `wrap` given its gradient (and its Hessian at order 2), whose numbers are taken as exact; the structural
 operations on arrays; and `linalg.solve`, `inv` and `det`, computed exactly from the integer form of the matrix and
@@ -136,7 +188,7 @@ A value that is exactly zero has the sign that IEEE 754 gives to the operation, 
 take the exclusive or of the signs, (−0)**3 = −0, sqrt(−0) = −0, an odd function keeps the sign of ±0, and
 atan2(±0, x > 0) = ±0; `x * 2.0` and `x * y` with y = 2 give the same zero. An exact zero of the sharp, of the bias
 or of a result of `linalg` is +0: these are sums of several terms, with no single IEEE operation to follow (the
-default mode keeps −0 in `solve([[1]], [−0])`). `sum`, `mean` and `@` give +0 when the exact sum is zero, as IEEE 754
+default mode keeps −0 in `solve([[1]], [−0])`). `sum`, `mean`, `cumsum` and `@` give +0 when the exact sum is zero, as IEEE 754
 gives x + (−x) = +0; when the exact value is not zero but rounds to zero, the zero keeps its sign: the dot product of
 (5e-324, 0) with (−0.5, 0) is −0. The default mode gives +0 there, since it rounds each term before summing.
 
