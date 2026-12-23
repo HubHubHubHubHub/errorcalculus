@@ -26,6 +26,7 @@ def read(text, order=1, **options):
     ("1.23±0.04", 1.23, 0.04),
     ("1.23(4)e-5", 1.23e-5, 4e-7),
     ("1.23(4)E+05", 1.23e5, 4e3),
+    ("1.23(4)e-123", 1.23e-123, 4e-125),
     ("(1.23 ± 0.04)e-5", 1.23e-5, 4e-7),
     ("(1.23+/-0.04)e5", 1.23e5, 4e3),
     ("(1.23 ± 0.04)", 1.23, 0.04),
@@ -59,6 +60,7 @@ def test_read(text, value, std):
 @pytest.mark.parametrize("text, value, std, bias", [
     ("2.70(15) [bias 0.01]", 2.7, 0.15, 0.01),
     ("2.70(15) [bias -8e-05]", 2.7, 0.15, -8e-5),
+    ("2.70(15) [bias +0.01]", 2.7, 0.15, 0.01),
     ("1.23(4)e+03 [bias 0.02e+03]", 1230.0, 40.0, 20.0),
     ("(1.23 ± 0.04)e+03 [bias 2e+00]", 1230.0, 40.0, 2.0),
     ("4.0(8)e+02 [bias 0]", 400.0, 80.0, 0.0),
@@ -90,6 +92,7 @@ def test_the_input_is_that_of_the_numbers():
     assert (q.bias, m.sources[-1], q.summary().assumed_zero_bias) == (0.2, "u", ())
     with pytest.raises(ec.MissingBiasError):
         ec.Model(order=2, require_bias=True).input("1.23(4)")
+    assert ec.Model(order=2, require_bias=True).input("1.23(4)", bias=0.0).summary().assumed_zero_bias == ()       # declared, and zero
     assert ec.Model(order=1, certified=True).input("1.23(4)").std == 0.04
 
 
@@ -202,6 +205,10 @@ def test_an_exponent_on_each_number_is_the_way_out(text):
 
 def test_a_text_and_a_standard_deviation():
     m = ec.Model(order=1)
+    for text, options in (("1.23(4)", dict(std=0.04)), ("1.23", {})):       # a NumPy string is shown as the text it holds
+        with pytest.raises(ec.InputError) as e:
+            m.input(np.str_(text), **options)
+        assert repr(text) in str(e.value) and "str_" not in str(e.value)
     for options in (dict(std=0.04), dict(variance=0.0016), dict(std=0.0)):
         with pytest.raises(ec.InputError, match="the text gives the standard deviation"):
             m.input("1.23(4)", **options)

@@ -133,9 +133,7 @@ def read_quantity(text: str) -> tuple[float, float, float | None]:
         decimals = len(v.partition(".")[2])
         if "." not in s:                                    # in units of the last digit of the value
             es = f"e{int(e[1:] or 0) - decimals}"
-        elif len(s.partition(".")[2]) == decimals:
-            es = e
-        else:
+        elif len(s.partition(".")[2]) != decimals:
             refuse(f"({s}) and {v} do not have the same number of decimals; write '{f'({v} ± {s}){e}' if e else f'{v} ± {s}'}', or the digits alone, as in '1.23(45)' "
                    "for 1.23 ± 0.45")
     return float(v + (ev or e)), float(s + (es or e)), None if b is None else float(b + eb)
