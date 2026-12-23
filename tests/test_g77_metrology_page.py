@@ -311,7 +311,7 @@ def test_the_two_questions_and_the_bias(page):
             "excess of the first question.") in t[second:]
     assert (f"- value + bias = {plus}·10⁻⁶ is the mean of the distribution that Supplement 1 gives to the true value, centred on the measurement: "
             "**add** the bias in a budget that follows it.") in t[second:]
-    assert "`corrected_value`, in a summary, is always value + bias." in t
+    assert "`mean_value`, in a summary, is always value + bias." in t
     # value − bias out of the domain; simulations: 10⁶ measurements of a true coefficient, then 10⁶ true values around a measurement
     at_0 = page[0]["loss"](m.input(0.0, std=0.005, bias=0.0), m.input(0.0, std=0.005, bias=0.0))
     assert f"for a measured coefficient 0, value − bias is −{round(-1e6 * (at_0.value - at_0.bias))}·10⁻⁶, and a loss is never negative" in t
@@ -328,7 +328,7 @@ def test_the_two_questions_and_the_bias(page):
     h = 0.2 * np.random.default_rng(5).standard_normal(1_000_000)
     assert ((x + h) ** 3).mean() == pytest.approx(f.value + f.bias, abs=0.01)
     assert ((x + h) ** 3 - 3 * (x + h) * 0.2 ** 2).mean() == pytest.approx(x ** 3, abs=0.01)         # the bias computed at the measurement
-    assert f.bias == pytest.approx(3 * 1.3 * 0.2 ** 2) and f.summary().corrected_value == f.value + f.bias
+    assert f.bias == pytest.approx(3 * 1.3 * 0.2 ** 2) and f.summary().mean_value == f.value + f.bias
     # equation (F.6a), d = 1: the estimate of l cos β is l (1 − u²(β)/2)
     height = 1000.0 * ec.cos(m.input(0.0, std=0.01, bias=0.0))
     assert height.value + height.bias == pytest.approx(1000 * (1 - 0.01 ** 2 / 2), rel=1e-14)

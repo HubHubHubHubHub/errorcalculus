@@ -198,7 +198,7 @@ measured coefficient 0.010:
   remove the excess of the first question. It can fall outside the possible values: for a measured coefficient 0,
   value − bias is −50·10⁻⁶, and a loss is never negative;
 - value + bias = 150·10⁻⁶ is the mean of the distribution that Supplement 1 gives to the true value, centred on the
-  measurement: **add** the bias in a budget that follows it. The tables above are of this kind; `corrected_value`, in a
+  measurement: **add** the bias in a budget that follows it. The tables above are of this kind; `mean_value`, in a
   summary, is always value + bias. The GUM itself reports f(x), without the bias (4.1.4), except in a case such as the
   height l cos β measured with a device whose tilt β, in a fixed plane, is estimated at 0: it takes l (1 − u²(β)/2)
   (F.2.4.4).

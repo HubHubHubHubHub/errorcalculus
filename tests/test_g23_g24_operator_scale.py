@@ -63,7 +63,7 @@ def test_g24_scale(seed):
     assert abs(summ.variance - s * q.gamma) <= 1e-15 * s * q.gamma
     assert abs(summ.bias - s * q.bias) <= 1e-15 * abs(s * q.bias)
     assert abs(summ.std - math.sqrt(s * q.gamma)) <= 1e-15 * math.sqrt(s * q.gamma)
-    assert summ.corrected_value == q.value + summ.bias
+    assert summ.mean_value == q.value + summ.bias
     assert summ.scale == s and summ.order == 2 and summ.assumed_zero_bias == ("x1",)
     with pytest.raises(ec.InputError):
         q.summary(scale=-1.0)
