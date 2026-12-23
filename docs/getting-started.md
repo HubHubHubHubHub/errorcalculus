@@ -52,7 +52,7 @@ y = m.input(3.0, std=0.2, name="y")        # bias not declared
 f = x * ec.exp(y / 10)
 print(f)                     # 2.6997176151520064 ± 0.1453842429031768 [bias 0.014038531598790434]
 s = f.summary(scale=1.0)
-print(s.corrected_value)     # 2.713756146750797, value + s·A
+print(s.mean_value)          # 2.713756146750797, value + s·A
 print(s.assumed_zero_bias)   # ('y',)
 print(f"{f:.3f}")            # 2.700 ± 0.145 [bias 0.014]
 print(f"{f:S}")              # 2.70(15) [bias 0.01]

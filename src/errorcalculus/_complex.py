@@ -35,10 +35,12 @@ from ._core import (
     _check_name,
     _check_integer_exponents,
     _const,
+    _corrected_value,
     _finite_real,
     _is_number,
     _new,
     _new_input,
+    _set_summary_state,
     _std_arg,
     _times,
     _zunion,
@@ -246,8 +248,8 @@ class ComplexQuantity:
         return f"({self._u}) + i({self._v})"
 
     def summary(self, *, scale: float = 1.0) -> "ComplexErrorSummary":
-        """The error at scale s = ε² (Bouleau's gauge): s·G, s·P (with its modulus and its phase), s·A and the corrected
-        value F + s·A, the summaries of the two parts (each with its own checks, DegenerateFirstOrderWarning included)
+        """The error at scale s = ε² (Bouleau's gauge): s·G, s·P (with its modulus and its phase), s·A and the mean
+        F + s·A, the summaries of the two parts (each with its own checks, DegenerateFirstOrderWarning included)
         and the groups whose bias was assumed to be zero. See :class:`ComplexErrorSummary`."""
         return _summary(self, scale)
 
@@ -1138,7 +1140,7 @@ class ComplexErrorSummary:
     """The error of a complex quantity at a given scale s = ε² (a record, not a computation).
 
     ``hermitian_variance`` = s·G, ``pseudo_variance`` = s·P, with ``pseudo_modulus`` = abs(s·P) ≤ s·G and ``pseudo_phase``
-    = arg(s·P) in (−π, π] (0 where s·P is 0, also for s = 0); ``bias`` = s·A and ``corrected_value`` = F + s·A (``None`` at order 1);
+    = arg(s·P) in (−π, π] (0 where s·P is 0, also for s = 0); ``bias`` = s·A and ``mean_value`` = F + s·A (``None`` at order 1);
     ``real`` and ``imag`` are the summaries of the two parts (:class:`ErrorSummary`), at the same scale;
     ``assumed_zero_bias`` lists the groups on which the quantity depends and whose bias was assumed to be zero.
     """
@@ -1151,10 +1153,12 @@ class ComplexErrorSummary:
     pseudo_modulus: float
     pseudo_phase: float
     bias: complex | None
-    corrected_value: complex | None
+    mean_value: complex | None
     real: ErrorSummary
     imag: ErrorSummary
     assumed_zero_bias: tuple
+    corrected_value = _corrected_value                       # no annotation: not a field
+    __setstate__ = _set_summary_state
 
     def __str__(self) -> str:
         text = (f"{self.value!r}: hermitian variance {self.hermitian_variance!r}, pseudo-variance "
@@ -1162,7 +1166,7 @@ class ComplexErrorSummary:
         if self.scale != 1.0:
             text += f" (scale {self.scale!r})"
         if self.bias is not None:
-            text += f" [bias {self.bias!r}, corrected value {self.corrected_value!r}]"
+            text += f" [bias {self.bias!r}, mean {self.mean_value!r}]"
         if self.assumed_zero_bias:
             text += f" (bias assumed zero for: {', '.join(self.assumed_zero_bias)})"
         return text
@@ -1215,7 +1219,7 @@ def _summary(F: ComplexQuantity, scale) -> ComplexErrorSummary:
     names = m._grp_names
     groups = tuple(names[k] for k in sorted(F._u._z | F._v._z))
     return ComplexErrorSummary(F.value, s, 2, g, p, mod, phase, complex(re.bias, im.bias),
-                               complex(re.corrected_value, im.corrected_value), re, im, groups)
+                               complex(re.mean_value, im.mean_value), re, im, groups)
 
 
 # ======================================================================================================================

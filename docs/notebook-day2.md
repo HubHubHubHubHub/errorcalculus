@@ -233,7 +233,7 @@ with warnings.catch_warnings(record=True) as caught:
     s = T.summary()
 print(" ".join(w.category.__name__ for w in caught))   # DegenerateFirstOrderWarning
 print(s.std)                                # 0.0
-print(s.corrected_value)                    # 2.0 = 2σ², the exact mean of T
+print(s.mean_value)                         # 2.0 = 2σ², the exact mean of T
 ```
 
 T follows the exponential law of mean 2σ², whose standard deviation is 2σ² as well: the corrected value is exact, the

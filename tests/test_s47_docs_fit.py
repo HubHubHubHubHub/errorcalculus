@@ -57,7 +57,7 @@ def test_the_words_of_the_page(page):
     assert 1.9 < page["without"].bias / h.bias < 2.1
     assert h.summary().assumed_zero_bias == () and page["without"].summary().assumed_zero_bias
     s = h.summary()
-    assert s.corrected_value == pytest.approx(h.value + h.bias, rel=1e-14)       # not the correction of the page
+    assert s.mean_value == pytest.approx(h.value + h.bias, rel=1e-14)       # not the correction of the page
 
 
 def test_the_bias_does_not_depend_on_the_parametrisation(page):

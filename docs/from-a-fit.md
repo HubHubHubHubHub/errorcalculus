@@ -202,7 +202,7 @@ The mean error agrees with 0.0046, and excludes 0.0094.
 
 **Correct by subtracting.** The bias is the mean of (estimate − true value): the corrected half-life is
 `half_life.value - half_life.bias`. Adding would double the bias. In particular, do not take
-`summary().corrected_value` here: it is value + bias, the mean of the results when the value is the true one.
+`summary().mean_value` here: it is value + bias, the mean of the results when the value is the true one.
 
 ```python
 print(round(half_life.value - half_life.bias, 4))             # 1.3773

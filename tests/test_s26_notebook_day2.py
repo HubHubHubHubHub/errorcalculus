@@ -335,7 +335,7 @@ def test_the_silence_at_a_saddle_and_the_bound_of_the_cosine():
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         s = (x * y).summary()
-    assert caught == [] and s.std == 0.0 and s.corrected_value == 0.0
+    assert caught == [] and s.std == 0.0 and s.mean_value == 0.0
     sigma = sp.Rational(3, 10)
     bound = sigma ** 2 / sp.sqrt(2)
     exact = sp.sqrt((1 + sp.exp(-2 * sigma ** 2)) / 2 - sp.exp(-sigma ** 2))

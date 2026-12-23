@@ -2315,13 +2315,30 @@ def _new_div_number(x: Quantity, c: float) -> Quantity:
 # ======================================================================================================================
 # Error summary
 # ======================================================================================================================
+@property
+def _corrected_value(self):
+    """The name of ``mean_value`` until 0.6 (to remove in 0.8)."""
+    _scope.warn("corrected_value is now called mean_value (the same number, value + s·A), and the former name will be "
+                "removed in 0.8. To correct a result computed from measurements, subtract the bias: q.value - q.bias",
+                DeprecationWarning)
+    return self.mean_value
+
+
+def _set_summary_state(self, state) -> None:
+    """``__setstate__`` of the summaries: reads also the pickles of 0.6 and before, which hold the former name."""
+    self.__dict__.update(state)
+    if "corrected_value" in state:
+        self.__dict__["mean_value"] = self.__dict__.pop("corrected_value")
+
+
 @dataclass(frozen=True)
 class ErrorSummary:
     """The error of a quantity at a given scale s = ε² (a record, not a computation).
 
-    ``variance`` = s·Γ, ``std`` = √(s·Γ), ``bias`` = s·A and ``corrected_value`` = value + s·A (the "mean" of soerp
-    and R propagate); ``bias`` and ``corrected_value`` are ``None`` at order 1. ``assumed_zero_bias`` lists
-    the groups on which the quantity depends and whose bias was assumed to be zero.
+    ``variance`` = s·Γ, ``std`` = √(s·Γ), ``bias`` = s·A and ``mean_value`` = value + s·A (the "mean" of soerp
+    and R propagate), the mean of the results when ``value`` is the true value; ``bias`` and ``mean_value`` are ``None``
+    at order 1. ``assumed_zero_bias`` lists the groups on which the quantity depends and whose bias was assumed to be
+    zero. To correct a result computed from measurements, subtract the bias: ``q.value - q.bias``.
     """
 
     value: float
@@ -2330,15 +2347,17 @@ class ErrorSummary:
     variance: float
     std: float
     bias: float | None
-    corrected_value: float | None
+    mean_value: float | None
     assumed_zero_bias: tuple
+    corrected_value = _corrected_value                       # no annotation: not a field
+    __setstate__ = _set_summary_state
 
     def __str__(self) -> str:
         text = f"{self.value!r} ± {self.std!r}"
         if self.scale != 1.0:
             text += f" (scale {self.scale!r})"
         if self.bias is not None:
-            text += f" [bias {self.bias!r}, corrected value {self.corrected_value!r}]"
+            text += f" [bias {self.bias!r}, mean {self.mean_value!r}]"
         if self.assumed_zero_bias:
             text += f" (bias assumed zero for: {', '.join(self.assumed_zero_bias)})"
         return text
@@ -2557,7 +2576,7 @@ def _degenerate_first_order(q: Quantity, s: float, sd: float) -> None:
     p = _ext.xmul(_ext.xf(math.sqrt(2.0 / n)), ps, (abs(pa[0]), pa[1]))   # √(2/n)·|s·A_c|, for the text
     bound = _ext.xval(p)
     bound = repr(bound) if bound and _isfinite(bound) else f"about 2^{p[1] + math.log2(p[0]):.6g}"
-    shift = f"; the corrected value moves by s·A = {s * q._a!r}"
+    shift = f"; the mean moves by s·A = {s * q._a!r}"
     if q._v:
         shift += f", {abs(s * q._a / q._v):.3g} times |value|"
     _scope.warn(

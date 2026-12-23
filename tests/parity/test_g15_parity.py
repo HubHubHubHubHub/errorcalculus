@@ -3,7 +3,7 @@
 * uncertainties 3.2: value, std, covariance matrix, error components (|sharp|), 1e-12 relative;
 * GTC 1.5: value, u, signed components u_component (independent inputs), correlated inputs (set_correlation on
   inputs declared independent=False); mul2(estimated=False) = taylor2_variance of x·y; 1e-12;
-* soerp 1.0.1: mean = corrected value (zero input biases), variance = taylor2_variance at s = 1; 1e-12 / 1e-10;
+* soerp 1.0.1: mean = mean_value (zero input biases), variance = taylor2_variance at s = 1; 1e-12 / 1e-10;
 * folx (JAX, float64): Γ = J·J and A = ∇F·b + ½ Laplacian, with g(z) = F(x + L z) at z = 0 (∇F from sympy); 1e-12;
 * second-order mean correction ½ Σ f_ij u(x_i, x_j) in closed form (sympy); 1e-14.
 R ``propagate`` is not compared (R is not part of the test environment).
@@ -133,7 +133,7 @@ def test_g15_soerp(name):
     m, xs, F = ours(name, order=2, correlated=False, bias=[0.0, 0.0, 0.0])
     _, H = sym_derivatives(name)
     s_mean = abs(fs.mean) + 0.5 * float(np.sum(np.abs(H) * np.diag(SD**2)))
-    assert abs(F.summary().corrected_value - fs.mean) <= 1e-12 * s_mean
+    assert abs(F.summary().mean_value - fs.mean) <= 1e-12 * s_mean
     r = ec.compare.taylor2_variance(lambda *a: FUNCS[name](EC, *a), xs, scale=1.0)
     assert rel(r.variance, fs.var) <= 1e-10
     assert abs((F.value + r.bias) - fs.mean) <= 1e-12 * s_mean
@@ -168,7 +168,7 @@ def test_g15_folx(name):
 # --- second-order mean correction in closed form --------------------------------------------------------------------
 @pytest.mark.parametrize("expr", ["x*y", "x**2/y", "exp(x)*y", "sqrt(x**2+y**2)", "log(x)+x*y**2"])
 def test_g15_mean_correction_closed_form(expr):
-    """corrected value = f + ½ Σ f_ij u(x_i, x_j) (zero input biases), closed form by sympy."""
+    """mean_value = f + ½ Σ f_ij u(x_i, x_j) (zero input biases), closed form by sympy."""
     x, y = sp.symbols("x y", real=True)
     e = sp.sympify(expr, locals={"x": x, "y": y})
     v = {x: sp.Rational(3, 2), y: sp.Rational(7, 10)}
@@ -179,5 +179,5 @@ def test_g15_mean_correction_closed_form(expr):
     xq, yq = m.correlated([1.5, 0.7], cov=np.array(u, dtype=float), bias=[0.0, 0.0])
     ns = {"exp": ec.exp, "sqrt": ec.sqrt, "log": ec.log, "x": xq, "y": yq}
     F = eval(expr, {"__builtins__": {}}, ns)  # noqa: S307 - fixed test expressions
-    assert abs(F.summary().corrected_value - exact) <= 1e-14 * max(abs(exact), 1.0)
+    assert abs(F.summary().mean_value - exact) <= 1e-14 * max(abs(exact), 1.0)
     assert math.isfinite(F.bias)
