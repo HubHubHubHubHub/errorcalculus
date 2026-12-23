@@ -600,7 +600,12 @@ class Model:
         Give either ``cov`` (n × n), or ``std`` (n) and ``corr`` (n × n). The matrix must be symmetric (to 1e-12
         relative) and positive semidefinite; it is symmetrised, then factorised on its correlation matrix: by
         Cholesky (the sparsest sharps) when every pivot² exceeds 1e-8, otherwise by the spectral decomposition, which
-        decides the rank r ≤ n (the eigenvalues greater than m·1e-15 are kept, m inputs of non-zero variance). The
+        decides the rank r ≤ n (the eigenvalues greater than m·1e-15 are kept, m inputs of non-zero variance; one below
+        -m·1e-15 is refused with :class:`CovarianceError`). An eigenvalue between the two is taken as 0: a combination of the
+        inputs has no error. This is right for inputs linked by an equation (fractions of sum 1, ``np.cov`` of n readings
+        or fewer), and wrong when the variance of that combination was lost in the rounding of the floats; the matrix does
+        not tell which. If the inputs are not linked, ``len(m.groups[group])``, which is r, must be n; for the parameters
+        of a fit, :meth:`fitted` refuses such a matrix. The
         sources are named ``group[0]``, ..., ``group[r-1]``. ``names`` are labels, in the order of ``values``; the
         contributions and the summaries name the group (``c0`` by default): give ``group`` a name that recalls the inputs.
         """
@@ -868,7 +873,9 @@ def _factorize(C: np.ndarray) -> np.ndarray:
         w, V = np.linalg.eigh(R)
         if np.any(w < -tol):
             raise CovarianceError("the covariance matrix is not positive semidefinite (eigenvalue "
-                                  f"{w.min():.3g} of the correlation matrix)")
+                                  f"{w.min():.3g} of the correlation matrix): a combination of these errors would have a "
+                                  "negative variance. Either a covariance is wrong, or the errors are linked by an equation "
+                                  "and the matrix was rounded to a few digits: give all its digits")
         keep = w > tol
         LR = V[:, keep] * np.sqrt(w[keep])
     L = np.zeros((n, LR.shape[1]))
