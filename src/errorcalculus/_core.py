@@ -589,7 +589,8 @@ class Model:
         relative) and positive semidefinite; it is symmetrised, then factorised on its correlation matrix: by
         Cholesky (the sparsest sharps) when every pivot² exceeds 1e-8, otherwise by the spectral decomposition, which
         decides the rank r ≤ n (the eigenvalues greater than m·1e-15 are kept, m inputs of non-zero variance). The
-        sources are named ``group[0]``, ..., ``group[r-1]``.
+        sources are named ``group[0]``, ..., ``group[r-1]``. ``names`` are labels, in the order of ``values``; the
+        contributions and the summaries name the group (``c0`` by default): give ``group`` a name that recalls the inputs.
         """
         from ._array import QuantityArray
 
@@ -667,6 +668,101 @@ class Model:
                 objs[i] = q
             return QuantityArray._from_quantities(objs, self)
         return out
+
+    def fitted(self, popt, pcov=None, *, names=None, bias=None, group=None, as_array=False):
+        """Declare the parameters given by a least-squares fit: :meth:`correlated` on ``popt`` and ``pcov``, the
+        estimates and their covariance matrix (``scipy.optimize.curve_fit``, ``np.polyfit(..., cov=True)``).
+
+        ``popt`` may also be the result of a fit by lmfit, or any object with its attributes ``params``,
+        ``var_names`` and ``covar``: the inputs are then the parameters that were varied, in the order of ``var_names``,
+        with their names. A fixed parameter is a number (``result.params["b"].value``), and a parameter tied by an
+        expression is to be computed from the others.
+
+        ``names`` are labels, in the order of ``popt``: nothing can tell that they are in another order. They are read again
+        in the name of the group, by default ``fit(a, k)`` for the names a and k (``fit0`` without names), which
+        :func:`contributions`, ``summary().assumed_zero_bias`` and :attr:`groups` give; ``group`` replaces it. Two fits in
+        one model need different names. ``bias`` is the mean of the errors of the estimates (estimate minus true value).
+        ``as_array=True`` returns a :class:`QuantityArray` instead of a list.
+
+        The matrix is taken as it is, never rescaled: whether it was multiplied by χ²/ν depends on the tool and on its
+        options (see the page *From a fit to a result*, which also lists the wrong matrices that pass unseen). A variance of
+        0 is accepted: a parameter without error. An asymmetry left by the rounding errors of an inversion is averaged out,
+        up to 1e-4 on the correlation matrix. Refused with :class:`CovarianceError`: a matrix that is not finite, not
+        symmetric, has a negative variance, or is so close to a singular one that the precision of the floats could spoil
+        the variance of a combination of the parameters (the limit is approximate). Refused with :class:`InputError`: a
+        missing matrix, and a parameter of a result that ended at its bound, that is, within 1e-4 of its standard deviation
+        (in two arrays, the bounds are not known, and nothing is checked).
+        """
+        bounds = []
+        if hasattr(popt, "params") and hasattr(popt, "var_names"):
+            result, names = popt, popt.var_names if names is None else names
+            try:
+                params = [result.params[name] for name in result.var_names]
+                popt = [p.value for p in params]
+            except (AttributeError, KeyError, TypeError) as exc:
+                raise InputError("the object given to fitted has attributes params and var_names, but is not one of lmfit: "
+                                 "params must give, for each name of var_names, an object with the attribute value; give "
+                                 "two arrays, fitted(popt, pcov)") from exc
+            bounds = [(name, getattr(p, "min", None), getattr(p, "max", None)) for name, p in zip(result.var_names, params)]
+            pcov = getattr(result, "covar", None) if pcov is None else pcov
+            if pcov is None:
+                raise InputError("the fit gave no covariance matrix (covar is None): a parameter ended at its bound or has "
+                                 "no effect on the model (fix it, vary=False), the fit was stopped before its end, or the "
+                                 "method does not estimate the matrix (fit again from this result, method='leastsq')")
+        elif pcov is None:
+            raise InputError("the covariance matrix of the parameters is missing: give two arrays, fitted(popt, pcov), "
+                             "as curve_fit(...) or np.polyfit(..., cov=True) return them, or the result of a fit by lmfit "
+                             f"(params, var_names, covar); got one argument of type {type(popt).__name__}")
+        popt = _real_array(popt, "popt")
+        if popt.ndim != 1:
+            raise InputError(f"popt must be the one-dimensional array of the estimates, got shape {popt.shape} "
+                             "(np.polyfit returns the matrix as a second array only with cov=True)")
+        if not np.all(np.isfinite(popt)):
+            raise InputError(f"popt is not finite, {popt.tolist()}: the fit failed; look for a reading that is not finite, "
+                             "or fit again from other initial values")
+        C, n = _real_array(pcov, "pcov"), len(popt)
+        if C.shape != (n, n):
+            raise CovarianceError(f"pcov must have shape ({n}, {n}) for {n} parameter{'s' * (n != 1)}, got {C.shape}: give the "
+                                  "covariance matrix" + (", not the standard deviations" if C.shape == (n,) else
+                                                         " of the parameters"))
+        var = np.diag(C)
+        if np.any(var < 0):
+            raise CovarianceError("pcov has a negative variance: the fit did not stop at a minimum, or the rounding "
+                                  "errors have spoilt the matrix; fit again from other initial values, or centre and "
+                                  "scale the variable of the fit, (x - mean) / range")
+        for (name, *ends), value, std in zip(bounds, popt, np.sqrt(var)):
+            for bound in ends:
+                if bound is not None and abs(value - bound) <= 1e-4 * std < math.inf:
+                    raise InputError(f"the parameter {name!r} ended at its bound {bound:g}, or the points do not determine it "
+                                     f"({value:g} ± {std:.2g}): the covariance matrix does not describe its errors; widen "
+                                     "the bound, or fix the parameter (vary=False) and fit the others again")
+        if not np.all(np.isfinite(C)):
+            raise CovarianceError("pcov is not finite: the fit could not estimate it, with as many parameters as "
+                                  "points, or a parameter that has no effect on the model; add points, or remove that "
+                                  "parameter")
+        d = np.sqrt(np.where(var == 0, 1.0, var))
+        R = C / np.outer(d, d) + np.diag(1.0 * (var == 0))      # correlations; 1 for a parameter without error
+        if np.max(np.abs(R - R.T), initial=0.0) > 1e-4:
+            raise CovarianceError("pcov is not symmetric: it is not a covariance matrix, or the rounding errors have "
+                                  "spoilt it; centre and scale the variable of the fit, (x - mean) / range")
+        # Rounding each entry of R changes the variance of a combination by nε/λ at most, relative to it (λ the smallest
+        # eigenvalue of R): beyond 10 %, the covariances that should cancel in that combination are lost.
+        least = np.min(np.linalg.eigvalsh(_symmetrise(R)), initial=1.0)
+        if least < 10 * n * np.finfo(float).eps:
+            raise CovarianceError("pcov is singular, or not positive, within the precision of the floats (smallest "
+                                  f"eigenvalue of the correlation matrix: {least:.1e}): the points do not determine "
+                                  "every parameter separately, or the rounding errors have spoilt the matrix; centre "
+                                  "and scale the variable of the fit, (x - mean) / range, choose units where the "
+                                  "parameters are of order 1, or fit fewer parameters")
+        if names is not None:
+            names = [_check_name(name) for name in names]
+            for name in names:
+                if name in self._names:
+                    raise DuplicateNameError(f"the name {name!r} is already used in this model: give other names to the "
+                                             "parameters of this fit, names=[...]")
+        if group is None:
+            group = self._new_name("fit") if names is None else f"fit({', '.join(names)})"
+        return self.correlated(popt, cov=_symmetrise(C), names=names, bias=bias, group=group, as_array=as_array)
 
     def _from_factor(self, values, L, bias) -> list:
         """Private: inputs with prescribed sharps (rows of L) and declared biases, in a fresh group.
