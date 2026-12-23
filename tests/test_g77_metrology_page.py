@@ -4,6 +4,7 @@ The numbers published in JCGM 100:2008 (GUM), H.1, and in JCGM 101:2008 (Supplem
 documents and are written here as constants. Oracles, without the library: SymPy (gradient and Hessian of the model of the gauge
 block, moments of the distributions), the closed forms of F.1 and simulations with NumPy."""
 
+import inspect
 import math
 import re
 import warnings
@@ -27,13 +28,17 @@ DEGREES = dict(ls=18, d_mean=24, d1=5, d2=8, d_alpha=50, d_theta=2)
 # Tables 8 (r = 0) and 9 (r = 0.9), in 1e-6: (x1, r): analytical estimate and u, first-order estimate and u
 TABLES_8_9 = {(0.0, 0.0): (50, 50, 0, 0), (0.010, 0.0): (150, 112, 100, 100), (0.050, 0.0): (2550, 502, 2500, 500),
               (0.0, 0.9): (50, 67, 0, 0), (0.010, 0.9): (150, 121, 100, 100), (0.050, 0.9): (2550, 505, 2500, 500)}
+# What the comments of the code say besides the printed values: the data of H.1.3.1 to H.1.3.6, read in the GUM, and two explanations
+STATED = ("certificate: U = 75 nm, k = 3", "5 readings; s = 13 nm, from 25 others", "10 nm at 95 %, t-factor of 6 readings",
+          "20 nm at three standard deviations", "rectangular, ± 2e-6 per °C", "19.9 °C, standard uncertainty 0.2 °C",
+          "U-shaped, amplitude 0.5 °C", "rectangular, ± 1e-6 per °C", "rectangular, ± 0.05 °C", "less than 1e-6 nm", "value + bias")
 
 
 @pytest.fixture(scope="module")
 def page():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        return run(PAGE)
+        return run(PAGE, stated=STATED)
 
 
 def _block(start):
@@ -42,7 +47,7 @@ def _block(start):
 
 
 def test_every_printed_value_is_the_one_written(page):
-    assert page[1] == 11
+    assert page[1] == 13
 
 
 # --- the gauge block ----------------------------------------------------------------------------------------------------
@@ -95,13 +100,58 @@ def test_the_cases_without_a_warning(page):
         page[0]["length"].summary()
         m = ec.Model(order=2)
         page[0]["loss"](m.input(0.010, std=0.005, bias=0.0), m.input(0.0, std=0.005, bias=0.0)).summary()
-    assert "No warning announces this case" in text(PAGE)
+    assert "**No warning announces this case, and the budget does not show it reliably. Run this comparison for every budget.**" in text(PAGE)
+
+
+def _simplified(ls, d_mean, d1, d2, alpha_s, theta_mean, cycle, d_alpha, d_theta):
+    """Equation (H.3) of the GUM."""
+    return ls + d_mean + d1 + d2 - ls * (d_alpha * (theta_mean + cycle) + alpha_s * d_theta)
+
+
+def test_the_budget_does_not_show_what_the_first_order_leaves_out(page):
+    """A sensitivity that is exactly 0 has no line, a small one a negligible line. Oracle: H.1.7, with the two estimates that are not 0
+    (l_s, α_s and θ then have the sensitivities 1, l_s δθ and l_s δα)."""
+    t = text(PAGE)
+
+    def budget(f, **moved):
+        m = ec.Model(order=2)
+        x = [m.input(moved.get(k, v), std=STD[k], bias=0.0, name=k) for k, v in VALUES.items()]
+        q = f(*x)
+        printed.clear()                                                          # the loop of the page, on this budget
+        exec(loop, {"ec": ec, "length": q, "inputs": x, "print": printed.append})
+        return q, ec.contributions(q), ec.compare_methods(f, x, methods=("taylor2",)).results["taylor2"].variance ** 0.5
+
+    loop, printed = next(b for kind, b in FENCE.findall((DOCS / PAGE).read_text(encoding="utf-8")) if "in inputs:" in b), []
+    q, parts, second = budget(_simplified)
+    assert {k: float(v) for k, v in map(str.split, printed)} == TABLE_H1
+    assert set(STD) - set(parts) == {"alpha_s", "theta_mean", "cycle"}
+    assert "`alpha_s`, `theta_mean` and `cycle` are missing, which is why the code above goes through the declared inputs" in t
+    products = [VALUES["ls"] * STD["d_alpha"] * math.hypot(STD["theta_mean"], STD["cycle"]), VALUES["ls"] * STD["alpha_s"] * STD["d_theta"]]
+    assert (round(q.std, 1), round(second, 1)) == (31.7, 33.8) and second == pytest.approx(math.hypot(q.std, *products), rel=1e-6)
+    q, parts, second = budget(page[0]["gauge"], d_alpha=0.05e-6, d_theta=0.002)
+    lines = [math.sqrt(parts[k]) for k in ("alpha_s", "theta_mean", "cycle")]
+    ls = VALUES["ls"]
+    assert lines == pytest.approx([ls * 0.002 * STD["alpha_s"], ls * 0.05e-6 * STD["theta_mean"], ls * 0.05e-6 * STD["cycle"]], rel=1e-2)
+    assert ("with the estimates δα = 0.05·10⁻⁶ and δθ = 0.002, the three lines are {:.1f}, {:.1f} and {:.1f} nm, and `std` is still {:.1f} nm "
+            "where `\"taylor2\"` gives {:.1f}").format(*lines, q.std, second) in t
+
+
+def test_taylor2_is_not_the_whole_second_order():
+    """x³ at 1 ± 0.1. Oracle: E x³ and E x⁶ of a normal variable."""
+    q = ec.Model(order=2).input(1.0, std=0.1, bias=0.0)
+    second = ec.compare_methods(lambda x: x ** 3, [q], methods=("taylor2",)).results["taylor2"].variance
+    s = 0.01
+    exact = 1 + 15 * s + 45 * s ** 2 + 15 * s ** 3 - (1 + 3 * s) ** 2
+    assert "for x³ at x = 1 ± 0.1, the variance is {:.4f} at the first order, {:.4f} by `\"taylor2\"` and {:.4f} in truth".format(
+        (q ** 3).gamma, second, exact) in text(PAGE)
 
 
 def test_the_numbers_of_the_gauge_block_in_the_text():
     t = text(PAGE)
     assert "l = 50.000 838 mm and u_c(l) = 32 nm (H.1.5)" in t
     listed = re.search(r"Table H\.1 of the GUM: ([\d., ]+) and ([\d.]+) nm", t)
+    assert "three parts of d in one component, {:.1f} nm".format(math.hypot(*(STD[k] for k in ("d_mean", "d1", "d2")))) in t
+    assert "gauge block of nominal length 50 mm" in t and round(VALUES["ls"], -6) == 50e6
     assert [float(v) for v in (*listed.group(1).split(","), listed.group(2))] == list(
         v for k, v in TABLE_H1.items() if k != "cycle")
     products = [VALUES["ls"] * STD["d_alpha"] * math.hypot(STD["theta_mean"], STD["cycle"]),
@@ -122,6 +172,30 @@ def test_the_standard_deviations_of_the_table():
         divisor = sp.simplify(a ** 2 / variance)
         assert [r[2].strip() for r in rows if word in r[1]] == [f"a/√{divisor}"]
     assert [r[2].strip() for r in rows if "95 %" in r[1]] == [f"U/{NormalDist().inv_cdf(0.975):.2f}"]
+    # the other rows, and the paragraph of each: read in the two documents
+    table = {r[1].strip(): (r[2].strip(), r[3].strip()) for r in rows if len(r) == 5 and "/" in r[2] and "ec." not in r[2]}
+    assert table == {
+        "n repeated readings of standard deviation s, their mean being used": ("s/√n", "GUM 4.2.3"),
+        "the same, s being known from other, more numerous readings": ("s/√n", "GUM 4.2.4"),
+        "an uncertainty U equal to k standard deviations": ("U/k", "GUM 4.3.3"),
+        "limits ±U said to hold at 95 %, for normal errors": ("U/1.96", "GUM 4.3.4"),
+        "the same, U being computed from n readings only": ("U/t₉₅(n − 1)", "GUM G.3.2, Table G.2"),
+        "limits ±a, all values between them equally probable (rectangular distribution)": ("a/√3", "GUM 4.3.7"),
+        "limits ±a, values near the centre more probable (triangular distribution)": ("a/√6", "GUM 4.3.9"),
+        "a sinusoidal cycle of amplitude a (arcsine, or U-shaped, distribution)": ("a/√2", "JCGM 101, 6.4.6")}
+
+
+def test_the_paragraphs_cited():
+    """Each citation of the text, as it was read in the documents."""
+    t = text(PAGE)
+    for cited in ("the calibration of a gauge block (the [GUM](references.md), H.1)", "([JCGM 101](references.md), Supplement 1 to the GUM, 9.4)",
+                  "first order (5.1.2, equation (10))", "is corrected before the budget, as the GUM assumes (3.2.4)", "in its equation (H.3)",
+                  "from what H.1.3 says of it", "u_c(l) = 32 nm (H.1.5)", "= 1.7 nm (H.1.7)", "the GUM (5.1.2, note) also has terms with third derivatives",
+                  "δY = X₁² + X₂² (JCGM 101, 9.4.1)", '"incorrectly", as the Supplement says (9.4.2.2.1)', "the published value (Table 8)",
+                  "analytical results of Tables 8 and 9 of the Supplement", "the GUM has no formula of the second order (9.4.3.1.1)",
+                  "takes l (1 − u²(β)/2) (F.2.4.4)", "degrees of freedom of the GUM (G.4.1)", "in its Table G.2", "u_c = 32 nm (H.1.6)",
+                  "is [0, 150·10⁻⁶] (Table 8)", "for the gauge block (Table 11)"):
+        assert cited in t, cited
 
 
 # --- the comparison loss ------------------------------------------------------------------------------------------------
@@ -152,30 +226,65 @@ def test_the_ratios_and_the_interval_in_the_text():
     assert 2 * u ** 2 / (2 * 0.010 * u) == pytest.approx(0.5) and "the bias is half the standard deviation" in t
     assert 2 * u ** 2 / (2 * 0.050 * u) == pytest.approx(0.1) and "At x₁ = 0.050 it is a tenth of it" in t
     assert "its mean is 50·10⁻⁶, the published value (Table 8)" in t
+    assert "with a standard uncertainty of 0.005 on each part" in t
+    assert "three values of x₁, with x₂ = 0, and a correlation r of the two errors of 0 or 0.9." in t
+    assert "for x₁ = x₂ = 0 and r = 0, the shortest 95 % interval" in t
     assert "the first order gives 100 ± 100 and no warning, where the mean is 150" in t
     # equation (F.4) of the Supplement with α = 0; Table 8 rounds it to [0, 150]
     assert "[0, {:.0f}·10⁻⁶] (Table 8)".format(-2e6 * u ** 2 * math.log(0.05)) in t
 
 
 # --- the sign ------------------------------------------------------------------------------------------------------------
-def test_the_two_readings_of_the_bias():
-    """x is the estimate and x + h the true value: the mean of f is value + bias. x is the true value and x + h the measurement: the
-    mean of the results is value + bias, and the true value is that mean minus the bias. The GUM adds it in F.2.4.4."""
+def test_the_two_questions_and_the_bias(page):
+    """The declared value is the true value: the mean of the results is value + bias. It is a measurement: value − bias is right on
+    average over repeated measurements, value + bias is the mean of the distribution of Supplement 1. The GUM adds it in F.2.4.4."""
     t = text(PAGE)
-    assert "If x is your estimate and x + h the true value" in t and "the mean of the quantity is value + bias: **add** it" in t
-    assert "If x + h is your measurement and x the fixed true value" in t
-    assert "is too large by the bias, on average: **subtract** it" in t
+    first, second = t.index("**The declared value is the true value: what is the mean of the results?**"), t.index(
+        "**The declared value is a measurement: what is the true value?**")
     m = ec.Model(order=2)
+    q = page[0]["loss"](m.input(0.010, std=0.005, bias=0.0), m.input(0.0, std=0.005, bias=0.0))
+    plus, minus = (round(1e6 * (q.value + s * q.bias)) for s in (1, -1))
+    assert (f"Their mean is value + bias: for a true coefficient 0.010, the true loss is 100·10⁻⁶ and the computed losses are {plus}·10⁻⁶ on "
+            "average. The result computed from a measurement is too large by the bias, on average.") in t[first:second]
+    assert (f"- value − bias = {minus}·10⁻⁶ is the estimate that is right on average over repeated measurements: **subtract** the bias to remove the "
+            "excess of the first question;") in t[second:]
+    assert (f"- value + bias = {plus}·10⁻⁶ is the mean of the distribution that Supplement 1 gives to the true value, centred on the measurement: "
+            "**add** the bias in a budget that follows it.") in t[second:]
+    assert "`corrected_value`, in a summary, is always value + bias." in t
+    # value − bias out of the domain; simulations: 10⁶ measurements of a true coefficient, then 10⁶ true values around a measurement
+    at_0 = page[0]["loss"](m.input(0.0, std=0.005, bias=0.0), m.input(0.0, std=0.005, bias=0.0))
+    assert f"for a measured coefficient 0, value − bias is −{round(-1e6 * (at_0.value - at_0.bias))}·10⁻⁶, and a loss is never negative" in t
+    z = 0.005 * np.random.default_rng(8).standard_normal((2, 1_000_000))
+    loss = 1e6 * ((0.010 + z[0]) ** 2 + z[1] ** 2)
+    assert (loss - 1e6 * q.bias).mean() == pytest.approx(100, abs=1) and loss.mean() == pytest.approx(plus, abs=1)
+    assert ("the true coefficient is 0.010, it is measured a million times" in t and "The mean of the computed losses is too large by the bias, and "
+            "stays so however many are averaged" in t)
+    assert "simulates a million sets of normal errors" in t                     # the default of compare_methods
+    assert inspect.signature(ec.compare_methods).parameters["n_samples"].default == 1_000_000
+    # a function whose bias depends on the point
     f = m.input(1.3, std=0.2, bias=0.0) ** 3
-    h = 0.2 * np.random.default_rng(5).standard_normal(1_000_000)
     x = 1.3
-    assert ((x + h) ** 3).mean() == pytest.approx(f.value + f.bias, abs=0.01)                   # first reading: add
-    assert ((x + h) ** 3).mean() - f.bias == pytest.approx(x ** 3, abs=0.01)                    # second reading: subtract
+    h = 0.2 * np.random.default_rng(5).standard_normal(1_000_000)
+    assert ((x + h) ** 3).mean() == pytest.approx(f.value + f.bias, abs=0.01)
+    assert ((x + h) ** 3 - 3 * (x + h) * 0.2 ** 2).mean() == pytest.approx(x ** 3, abs=0.01)         # the bias computed at the measurement
     assert f.bias == pytest.approx(3 * 1.3 * 0.2 ** 2) and f.summary().corrected_value == f.value + f.bias
     # equation (F.6a), d = 1: the estimate of l cos β is l (1 − u²(β)/2)
     height = 1000.0 * ec.cos(m.input(0.0, std=0.01, bias=0.0))
     assert height.value + height.bias == pytest.approx(1000 * (1 - 0.01 ** 2 / 2), rel=1e-14)
     assert "takes l (1 − u²(β)/2) (F.2.4.4)" in t
+
+
+def test_the_correlated_weighings(page):
+    t, u, r = text(PAGE), 0.005, 0.8
+    assert "full bottle 78.000 g, empty bottle 68.000 g, each with a standard deviation of 0.005 g and a correlation of 0.8" in t
+    assert page[0]["liquid"].std == pytest.approx(u * math.sqrt(2 - 2 * r), rel=1e-12)
+    assert f"Independent errors would give {u * math.sqrt(2):.4f} g" in t
+    m = ec.Model(order=2)
+    balance = m.input(0.0, std=u * math.sqrt(r), name="balance")
+    full, empty = (v + balance + m.input(0.0, std=u * math.sqrt(1 - r), name=k) for v, k in ((78.0, "full"), (68.0, "empty")))
+    assert ec.correlation_matrix([full, empty])[0, 1] == pytest.approx(r) and full.std == pytest.approx(u)
+    assert (full - empty).std == pytest.approx(page[0]["liquid"].std) and set(ec.contributions(full - empty)) == {"full", "empty"}
+    assert "standard deviation 0.005 √0.8, added to both readings, and an error of 0.005 √0.2 for each" in t
 
 
 # --- the limits ----------------------------------------------------------------------------------------------------------

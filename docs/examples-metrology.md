@@ -11,11 +11,11 @@ The words correspond as follows, for a result y = f(x₁, …, xₙ):
 |---|---|
 | estimate xᵢ, standard uncertainty u(xᵢ) | `m.input(x, std=u)` |
 | combined standard uncertainty u_c(y), first order (5.1.2, equation (10)) | `y.std` |
-| the component uᵢ(y) = \|∂f/∂xᵢ\| u(xᵢ), squared | an entry of `ec.contributions(y)` |
+| the square uᵢ²(y) of the component uᵢ(y) = \|∂f/∂xᵢ\| u(xᵢ), for independent inputs | an entry of `ec.contributions(y)` |
 | covariance u(xᵢ, xⱼ) | `m.correlated([x1, x2], std=…, corr=…)`, or `cov=…` |
 
-The *bias* of this library is the mean shift that the curvature of f creates (defined below). It is not the bias of an
-instrument: a known systematic error is corrected before the budget, as the GUM assumes (3.2.4).
+The *bias* that the library computes here is the mean shift that the curvature of f creates (defined below). It is not
+the bias of an instrument: a known systematic error is corrected before the budget, as the GUM assumes (3.2.4).
 
 ## From the data to a standard deviation
 
@@ -24,8 +24,10 @@ instrument: a known systematic error is corrected before the budget, as the GUM 
 | The information | `std` | Source |
 |---|---|---|
 | n repeated readings of standard deviation s, their mean being used | s/√n | GUM 4.2.3 |
-| an expanded uncertainty U, with its coverage factor k | U/k | GUM 4.3.3 |
+| the same, s being known from other, more numerous readings | s/√n | GUM 4.2.4 |
+| an uncertainty U equal to k standard deviations | U/k | GUM 4.3.3 |
 | limits ±U said to hold at 95 %, for normal errors | U/1.96 | GUM 4.3.4 |
+| the same, U being computed from n readings only | U/t₉₅(n − 1) | GUM G.3.2, Table G.2 |
 | limits ±a, all values between them equally probable (rectangular distribution) | a/√3 | GUM 4.3.7 |
 | limits ±a, values near the centre more probable (triangular distribution) | a/√6 | GUM 4.3.9 |
 | a sinusoidal cycle of amplitude a (arcsine, or U-shaped, distribution) | a/√2 | JCGM 101, 6.4.6 |
@@ -36,7 +38,7 @@ A gauge block of nominal length 50 mm is compared with a standard of known lengt
 difference d of the two lengths. The blocks are not at 20 °C, the temperature at which lengths are defined: with θ the
 deviation of the block from 20 °C, θ − δθ that of the standard, α_s the expansion coefficient of the standard and α_s +
 δα that of the block, d = l (1 + (α_s + δα) θ) − l_s (1 + α_s (θ − δθ)). The length l at 20 °C follows. The GUM first
-simplifies this expression (H.3); here it is not needed:
+simplifies this expression, in its equation (H.3); here it is not needed:
 
 ```python
 def gauge(ls, d_mean, d1, d2, alpha_s, theta_mean, cycle, d_alpha, d_theta):
@@ -56,7 +58,7 @@ import errorcalculus as ec
 m = ec.Model(order=2)
 inputs = [
     m.input(50_000_623.0, std=75 / 3, bias=0.0, name="ls"),                    # certificate: U = 75 nm, k = 3
-    m.input(215.0, std=13 / math.sqrt(5), bias=0.0, name="d_mean"),            # mean of 5 readings, s = 13 nm
+    m.input(215.0, std=13 / math.sqrt(5), bias=0.0, name="d_mean"),            # 5 readings; s = 13 nm, from 25 others
     m.input(0.0, std=10 / 2.57, bias=0.0, name="d1"),                          # 10 nm at 95 %, t-factor of 6 readings
     m.input(0.0, std=20 / 3, bias=0.0, name="d2"),                             # 20 nm at three standard deviations
     m.input(11.5e-6, std=2e-6 / math.sqrt(3), bias=0.0, name="alpha_s"),       # rectangular, ± 2e-6 per °C
@@ -72,8 +74,10 @@ print(round(length.value), round(length.std, 1))     # 50000838 31.7
 The GUM gives l = 50.000 838 mm and u_c(l) = 32 nm (H.1.5). The budget, line by line, in nm:
 
 ```python
-for name, variance in ec.contributions(length).items():
-    print(f"{name:<11}{variance ** 0.5:5.1f}")
+parts = ec.contributions(length)
+for q in inputs:
+    name = next(iter(ec.contributions(q)))           # the name given to this input
+    print(f"{name:<11}{parts.get(name, 0.0) ** 0.5:5.1f}")
 ```
 
 ```text
@@ -88,15 +92,15 @@ d_alpha      2.9
 d_theta     16.6
 ```
 
-These are the components of Table H.1 of the GUM: 25, 5.8, 3.9, 6.7, 0, 0, 2.9 and 16.6 nm (its line θ gathers
-`theta_mean` and `cycle`). The contributions are variances, whose sum is `length.std ** 2`: take their square roots to
-read them in nm, and add their squares, not the roots.
+These are the numbers of Table H.1 of the GUM: 25, 5.8, 3.9, 6.7, 0, 0, 2.9 and 16.6 nm. (The table also gathers the
+three parts of d in one component, 9.7 nm, and `theta_mean` and `cycle` in one line θ.) The contributions are variances,
+whose sum is `length.std ** 2`: take their square roots to read them in nm, and add their squares, not the roots.
 
 ### What the first order does not see
 
 Three lines are 0, that of α_s and the two parts of θ, although these inputs have an uncertainty. The length depends on
 them through the products δα·θ and α_s·δθ, and the estimates of δα and δθ are 0: the sensitivity coefficients vanish at
-this point. The product of the two errors is a term of the second order, which `std` leaves out.
+this point, or nearly so. The product of the two errors is a term of the second order, which `std` leaves out.
 {func}`~errorcalculus.compare_methods` computes the same function of the same inputs by other methods
 ({doc}`comparison`):
 
@@ -113,14 +117,22 @@ monte_carlo   33.8
 sigma_points  31.7
 ```
 
-`"taylor2"` keeps the second-order terms of the variance, for normal errors, and `"monte_carlo"` simulates a million
-sets of normal errors. Both give the 34 nm of the GUM, which adds the two terms l_s u(δα) u(θ) = 11.7 nm and l_s u(α_s)
-u(δθ) = 1.7 nm (H.1.7). `"sigma_points"` moves one source of error at a time: it does not see a product of two of them,
-and its agreement with the first order proves nothing here.
+`"monte_carlo"` simulates a million sets of normal errors. `"taylor2"` adds to the variance the terms that come from the
+second derivatives, for normal errors. Both give the 34 nm of the GUM, which adds the two terms l_s u(δα) u(θ) = 11.7 nm
+and l_s u(α_s) u(δθ) = 1.7 nm (H.1.7). `"sigma_points"` moves one source of error at a time: it sees neither a product
+of two of them nor the effect of a square on the variance, and its agreement with the first order proves nothing here.
 
-No warning announces this case. **A line at 0 for an input that has an uncertainty is the sign to look for**: compare
-then with `"taylor2"`. The bias, on the other hand, is negligible: two independent errors of mean 0 have a product of
-mean 0.
+**No warning announces this case, and the budget does not show it reliably. Run this comparison for every budget.** An
+input whose sensitivity is exactly 0 has no line at all in `ec.contributions`: with the simplified equation (H.3) of the
+GUM, `alpha_s`, `theta_mean` and `cycle` are missing, which is why the code above goes through the declared inputs. An
+input whose sensitivity is only small has a line that looks negligible: with the estimates δα = 0.05·10⁻⁶ and δθ =
+0.002, the three lines are 0.1, 0.5 and 0.9 nm, and `std` is still 31.7 nm where `"taylor2"` gives 33.8.
+
+`"taylor2"` is not the whole second order of the variance: the GUM (5.1.2, note) also has terms with third derivatives.
+They are negligible here, not always: for x³ at x = 1 ± 0.1, the variance is 0.0900 at the first order, 0.0918 by
+`"taylor2"` and 0.0936 in truth. The simulation contains them all.
+
+The bias is negligible in this example: two independent errors of mean 0 have a product of mean 0.
 
 ```python
 print(abs(length.bias) < 1e-6)                       # True: less than 1e-6 nm
@@ -192,15 +204,26 @@ neither the value nor the first-order standard deviation can be reported alone.
 
 ## Add the bias, or subtract it?
 
-`bias` is the mean of f(x + h) − f(x), where x is the declared value and h its error. If x is your estimate and x + h
-the true value (the point of view of Supplement 1, whose distributions describe what is known of the true value), the
-mean of the quantity is value + bias: **add** it. If x + h is your measurement and x the fixed true value, the result
-computed from the measurement is too large by the bias, on average: **subtract** it.
+`bias` is the mean of f(x + h) − f(x), where x is the declared value and h its error. It answers two different
+questions.
 
-The tables above, and `corrected_value` in a summary, are the first reading; so is the GUM, when it corrects a height l
-cos β measured with a device whose tilt β, in a fixed plane, is estimated at 0, and takes l (1 − u²(β)/2) (F.2.4.4).
-Here is the second. The true coefficient is 0.010, the true loss 100·10⁻⁶; the coefficient is measured a million times,
-and the loss computed each time:
+**The declared value is the true value: what is the mean of the results?** Each result is computed from a
+measurement x + h. Their mean is value + bias: for a true coefficient 0.010, the true loss is 100·10⁻⁶ and the computed
+losses are 150·10⁻⁶ on average. The result computed from a measurement is too large by the bias, on average.
+
+**The declared value is a measurement: what is the true value?** There are two answers, and they differ. For the
+measured coefficient 0.010:
+
+- value − bias = 50·10⁻⁶ is the estimate that is right on average over repeated measurements: **subtract** the bias to
+  remove the excess of the first question;
+- value + bias = 150·10⁻⁶ is the mean of the distribution that Supplement 1 gives to the true value, centred on the
+  measurement: **add** the bias in a budget that follows it. The tables above are of this kind, and so is the GUM when
+  it corrects a height l cos β measured with a device whose tilt β, in a fixed plane, is estimated at 0, and takes l (1
+  − u²(β)/2) (F.2.4.4). `corrected_value`, in a summary, is always value + bias.
+
+Say in the report which one is used. The first can leave the possible values: for a measured coefficient 0, value − bias
+is −50·10⁻⁶, and a loss is never negative. Here is the excess, and its correction: the true coefficient is 0.010, it is
+measured a million times, and the loss computed each time:
 
 ```python
 import numpy as np
@@ -214,17 +237,35 @@ print(round(mean * 1e6), round((mean - dy.bias) * 1e6))            # 150 100
 
 The mean of the computed losses is too large by the bias, and stays so however many are averaged: only its scatter
 decreases. (In practice x is not known, and the bias is computed at the measurement; for a quadratic function it is the
-same everywhere.) The two readings answer two different questions; say in the report which one is used.
+same everywhere.)
+
+## Correlated inputs
+
+A liquid is weighed by difference: full bottle 78.000 g, empty bottle 68.000 g, each with a standard deviation of 0.005
+g and a correlation of 0.8, because the two readings share the errors of the balance:
+
+```python
+m = ec.Model(order=2)
+full, empty = m.correlated([78.0, 68.0], std=[0.005, 0.005], corr=[[1, 0.8], [0.8, 1]], bias=0.0, names=["full", "empty"])
+liquid = full - empty
+print(round(liquid.std, 4))                          # 0.0032
+print(list(ec.contributions(liquid)))                # ['c0']
+```
+
+Independent errors would give 0.0071 g. **Correlated inputs share one line of the budget**, that of their group, named
+`c0`: a variance shared by correlated errors has no single split between them. An input that contributes nothing is
+hidden in this line. To read one line per effect, declare the effects instead of the correlation: `balance`, of standard
+deviation 0.005 √0.8, added to both readings, and an error of 0.005 √0.2 for each. The standard deviation is the same,
+and `balance` has no line: its error cancels.
 
 ## What the library does not do
 
 **Coverage factors and degrees of freedom.** The library knows standard deviations, not how well each is known. The
-effective number of degrees of freedom of the GUM (G.4.1) follows from the contributions and from the numbers of Table
-H.1:
+effective number of degrees of freedom of the GUM (G.4.1) follows, for independent inputs, from the contributions and
+from the numbers of Table H.1:
 
 ```python
 degrees = {"ls": 18, "d_mean": 24, "d1": 5, "d2": 8, "d_alpha": 50, "d_theta": 2}
-parts = ec.contributions(length)
 effective = length.gamma ** 2 / sum(parts[name] ** 2 / nu for name, nu in degrees.items())
 print(round(effective, 1))                           # 16.7
 print(round(2.92 * length.std))                      # 92
@@ -234,10 +275,10 @@ The GUM finds 16.7 as well, reads t₉₉(16) = 2.92 in its Table G.2, and gives
 (H.1.6).
 
 **Distributions.** The first order and the bias depend on the standard deviations and the correlations, not on the shape
-of the distributions. A coverage interval depends on the shape: for x₁ = x₂ = 0, the shortest 95 % interval of the loss
-is [0, 150·10⁻⁶] (Table 8), which no "± 2 std" gives. `compare_methods` returns a bias and a variance, not quantiles,
-and draws all the errors from one distribution, normal by default. For an interval, or for inputs of different
-distributions, simulate the function yourself: `gauge` and `loss` accept NumPy arrays as they are.
+of the distributions. A coverage interval depends on the shape: for x₁ = x₂ = 0 and r = 0, the shortest 95 % interval of
+the loss is [0, 150·10⁻⁶] (Table 8), which no "± 2 std" gives. `compare_methods` returns a bias and a variance, not
+quantiles, and draws all the errors from one distribution, normal by default. For an interval, or for inputs of
+different distributions, simulate the function yourself: `gauge` and `loss` accept NumPy arrays as they are.
 
 **Standard deviations that are themselves uncertain.** The Supplement gives 36 nm, not 34, for the gauge block (Table
 11): it draws l_s and the three parts of d from Student's t-distributions, whose standard deviations are √(ν/(ν − 2))
@@ -250,7 +291,8 @@ this convention, declare these larger standard deviations.
 2. Declare one input per independent effect, including those estimated at 0, with the table of the second section;
    inputs that share a cause (the same instrument, the same standard) are correlated: use `m.correlated`, or write the
    common effect as an input of its own.
-3. Read `ec.contributions`: the largest line says what to improve, a line at 0 calls for step 4.
-4. Run `compare_methods` with `"taylor2"` and `"monte_carlo"`; a gap that matters means that the first order is not
-   enough. Where these two differ from each other, the second order is not enough either: keep the simulation.
-5. Compare the bias with the standard deviation, and choose its sign as above.
+3. Read `ec.contributions`, input by input as above: the largest line says what to improve; correlated inputs share one.
+4. In every case, run `compare_methods` with `"taylor2"` and `"monte_carlo"`. A gap that matters between `"calculus"`
+   and `"taylor2"` means that the first order is not enough. Where the simulation differs from both by more than its
+   scatter, keep the simulation.
+5. Compare the bias with the standard deviation, and choose its sign by the question that you answer.
