@@ -1414,7 +1414,7 @@ def complex_input(m: Model, value, *, std=None, variance=None, pseudo_variance, 
     else:
         L = np.array([[col[0] for col in cols], [col[1] for col in cols]]).reshape(2, r)
         assumed = m._order == 2 and not declared and r > 0
-        gid, ids = m._add_group(gname, L, snames, assumed=assumed)
+        gid, ids = m._add_group(gname, L, snames, assumed=assumed, members=inames)
         m._names.update(inames)
         parts = []
         for i, (val, b) in enumerate(zip((z.real, z.imag), biases)):

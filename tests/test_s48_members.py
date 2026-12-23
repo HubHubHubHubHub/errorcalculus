@@ -1,0 +1,80 @@
+"""``Model.members``: the names of the inputs of each group; the keys of the readings do not change."""
+
+import copy
+import pickle
+
+import numpy as np
+import pytest
+
+import errorcalculus as ec
+
+
+def test_members():
+    m = ec.Model(order=2, bias_breakdown=True)
+    a, b = m.correlated([1.0, 2.0], std=[0.1, 0.2], corr=[[1.0, 0.5], [0.5, 1.0]], names=["a", "b"])
+    x = m.input(3.0, std=0.1, name="x")
+    m.input(3.0, std=0.0, name="exact")                     # a constant: no group
+    m.input(3.0, std=0.0, bias=0.1, name="drift")
+    m.correlated([1.0, 1.0], cov=np.eye(2), group="pair")
+    m.input_array([1.0, 2.0], std=0.1, name="v")
+    m.fitted([1.0, 2.0], np.eye(2), names=["k", "l"])
+    m.complex_input(1j, std=0.1, pseudo_variance=0.0, name="z")
+    assert m.members == {"c0": ("a", "b"), "x": ("x",), "drift": ("drift",), "pair": ("x0", "x1"), "v[0]": ("v[0]",), "v[1]": ("v[1]",),
+                         "fit(k, l)": ("k", "l"), "z": ("z.re", "z.im")}
+    assert list(m.members) == list(m.groups)
+    assert sum(len(names) for names in m.members.values()) == len(m.inputs) - 1        # every input but the constant
+    with pytest.raises(TypeError):
+        m.members["c0"] = ()
+    # the keys of the readings are those they were, and each is a key of members
+    f = a * b + x
+    assert list(ec.contributions(f)) == ["c0", "x"] and f.summary().assumed_zero_bias == ("c0", "x")
+    assert list(m.groups["c0"]) == ["c0[0]", "c0[1]"] == list(ec.contributions(a * b, by="source"))
+    assert all(g in m.members for g in ec.contributions(f))
+
+
+def test_members_of_a_refused_declaration_and_of_a_copy():
+    m = ec.Model(order=1)
+    with pytest.raises(ec.CovarianceError):
+        m.correlated([1.0, 2.0], cov=[[1.0, 2.0], [2.0, 1.0]], names=["a", "b"])
+    with pytest.raises(ec.DuplicateNameError):
+        m.correlated([1.0, 2.0], cov=np.eye(2), names=["a", "a"])
+    assert m.members == {}
+    m.correlated([1.0, 2.0], cov=np.eye(2), names=["a", "b"])
+    for other in (copy.deepcopy(m), pickle.loads(pickle.dumps(m))):
+        assert other.members == {"c0": ("a", "b")}
+        other.input(1.0, std=0.1, name="x")
+        assert list(other.members) == ["c0", "x"] and list(m.members) == ["c0"]
+
+
+def test_members_without_names():
+    """The inputs of a bias operator have no name; a model saved by a version without ``members`` still works."""
+    m = ec.Model(order=2)
+    m.input(1.0, std=0.1, name="x")
+    m._from_factor([1.0], [[1.0]], [0.0])
+    assert list(m.members.values()) == [("x",), ()]
+    del vars(m)["_members"]
+    old = pickle.loads(pickle.dumps(m))
+    assert list(old.members.values()) == [(), ()]
+    old.input(1.0, std=0.1, name="y")
+    assert old.members["y"] == ("y",) and list(old.members) == list(old.groups)
+
+
+@pytest.mark.parametrize("names, group", [(["c0", "c1"], "c2"), (["c1", "c0"], "c2"), (["c1", "c2"], "c0"), (["a", "c0[1]"], "c1"), (["a", "b"], "c0"), (None, "c0")])
+def test_the_default_name_of_a_group_leaves_the_names_of_the_inputs(names, group):
+    """The coefficients c0, c1 of a polynomial, in a new model: the group took the name c0 first, and the input was refused."""
+    m = ec.Model(order=2)
+    a, b = m.correlated([1.0, 2.0], cov=[[1.0, 0.5], [0.5, 1.0]], names=names)
+    assert m.members == {group: tuple(names or ("x0", "x1"))} and m.sources == (f"{group}[0]", f"{group}[1]")
+    assert list(ec.contributions(a * b)) == [group]
+    with pytest.raises(ec.DuplicateNameError, match="'c0'"):                # a name given twice is still refused
+        ec.Model(order=1).correlated([1.0, 2.0], cov=np.eye(2), names=["c0", "c1"], group="c0")
+
+
+def test_the_default_name_of_a_group_leaves_the_names_of_the_model():
+    m = ec.Model(order=1)
+    m.input(1.0, std=0.1, name="c0")
+    m.input(1.0, std=0.1, name="c1[1]")
+    m.correlated([1.0, 2.0], cov=np.eye(2))
+    assert list(m.groups) == ["c0", "c1[1]", "c2"]
+    m.correlated([1.0, 2.0], cov=np.eye(2), names=["c3", "c4"])
+    assert list(m.groups)[-1] == "c5"

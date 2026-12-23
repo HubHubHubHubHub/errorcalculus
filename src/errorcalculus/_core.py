@@ -401,6 +401,13 @@ class Model:
         return MappingProxyType({g: tuple(self._src_names[s] for s in srcs)
                                  for g, srcs in zip(self._grp_names, self._grp_sources)})
 
+    @property
+    def members(self) -> Mapping[str, tuple]:
+        """Group -> names of its inputs, in the order of their declaration: ``{'c0': ('a', 'b')}``. The keys are those of
+        :attr:`groups` and of :func:`contributions`."""
+        names = vars(self).get("_members", {})
+        return MappingProxyType({g: names.get(g, ()) for g in self._grp_names})
+
     def factor(self, group: str) -> np.ndarray:
         """The factor L (n × r) of a group: the covariance of its inputs is L Lᵀ."""
         try:
@@ -430,8 +437,10 @@ class Model:
                 raise DuplicateNameError(f"the name {n!r} is already used in this model")
             seen.add(n)
 
-    def _add_group(self, gname: str, factor: np.ndarray, src_names: list[str], assumed: bool) -> tuple[int, list[int]]:
+    def _add_group(self, gname: str, factor: np.ndarray, src_names: list[str], assumed: bool,
+                   members=None) -> tuple[int, list[int]]:
         gid = len(self._grp_names)
+        vars(self).setdefault("_members", {})[gname] = (gname,) if members is None else tuple(members)   # absent before 0.7
         first = len(self._src_names)
         ids = list(range(first, first + len(src_names)))
         self._src_names.extend(src_names)
@@ -607,7 +616,8 @@ class Model:
         not tell which. If the inputs are not linked, ``len(m.groups[group])``, which is r, must be n; for the parameters
         of a fit, :meth:`fitted` refuses such a matrix. The
         sources are named ``group[0]``, ..., ``group[r-1]``. ``names`` are labels, in the order of ``values``; the
-        contributions and the summaries name the group (``c0`` by default): give ``group`` a name that recalls the inputs.
+        contributions and the summaries name the group (by default ``c0``, or ``c1``, ... if this name is taken), whose inputs
+        :attr:`members` gives; or give ``group`` a name that recalls them.
         """
         from ._array import QuantityArray
 
@@ -652,7 +662,6 @@ class Model:
         C = _symmetrise(C)
         L = _factorize(C)
         bs, declared = self._bias_arg(bias, n)
-        gname = self._new_name("c") if group is None else _check_name(group)
         if names is None:
             inames = []
             for _ in range(n):
@@ -665,10 +674,15 @@ class Model:
             if len(inames) != n:
                 raise InputError(f"names must have {n} elements")
         r = L.shape[1]
+        if group is None:                                   # c0, or the first that is free, of the names given here too
+            given, i = set(inames), 0
+            while any(nm in self._names or nm in given for nm in (f"c{i}", *(f"c{i}[{j}]" for j in range(r)))):
+                i += 1
+        gname = f"c{i}" if group is None else _check_name(group)
         snames = [f"{gname}[{j}]" for j in range(r)]
         self._reserve([gname, *snames, *inames])
         assumed = self._order == 2 and not declared and r > 0
-        gid, ids = self._add_group(gname, L, snames, assumed=assumed)
+        gid, ids = self._add_group(gname, L, snames, assumed=assumed, members=inames)
         out = []
         for i in range(n):
             s = {ids[j]: float(L[i, j]) for j in range(r) if L[i, j] != 0.0}
@@ -790,7 +804,7 @@ class Model:
         n, r = L.shape
         gname = self._new_name("_g")
         snames = [f"{gname}[{j}]" for j in range(r)]
-        gid, ids = self._add_group(gname, L, snames, assumed=False)
+        gid, ids = self._add_group(gname, L, snames, assumed=False, members=())
         out = []
         for i in range(n):
             s = {ids[j]: float(L[i, j]) for j in range(r) if L[i, j] != 0.0}
@@ -2480,7 +2494,8 @@ def contributions(q, *, by: Literal["group", "source"] = "group",
     """Breakdown of Γ[q] (``kind="variance"``) or of A[q] (``kind="bias"``) by group or by source.
 
     Variance: by source s, (q♯_s)²; by group g, Σ_{s∈g} (q♯_s)² = ∇Fᵀ C_g ∇F. The sum is Γ[q]. The split by group
-    does not depend on the factorisation of a correlated group; the split by source does.
+    does not depend on the factorisation of a correlated group; the split by source does. The inputs of a group, such as
+    ``c0``, are given by ``q.model.members``.
 
     Bias (second order, ``bias_breakdown=True``): the keys ``"<group>:bias"`` carry the input-bias terms β_g, the
     other keys (``"<group>"`` by group, the source names by source) the curvature terms κ. The sum is A[q].

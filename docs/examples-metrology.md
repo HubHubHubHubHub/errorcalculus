@@ -230,10 +230,11 @@ full, empty = m.correlated([78.0, 68.0], std=[0.005, 0.005], corr=[[1, 0.8], [0.
 liquid = full - empty
 print(round(liquid.std, 4))                          # 0.0032
 print(list(ec.contributions(liquid)))                # ['c0']
+print(m.members["c0"])                               # ('full', 'empty')
 ```
 
 Independent errors would give 0.0071 g. **Correlated inputs share one line of the budget**, that of their group, named
-`c0`, and an input that contributes nothing is hidden in it. To read one line per effect, declare the effects instead of
+`c0` unless `group=` names it (`m.members` gives its inputs), and an input that contributes nothing is hidden in it. To read one line per effect, declare the effects instead of
 the correlation: `balance`, of standard deviation 0.005 √0.8, added to both readings, and an error of 0.005 √0.2 for
 each. The standard deviation is the same, and `balance` has no line: its error cancels.
 

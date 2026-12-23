@@ -34,7 +34,7 @@ the result, not an interval that contains it: to the first order,
 √((∂f/∂x · 0.1)² + (∂f/∂y · 0.2)²) = 0.145. The contributions are variances: their sum is Γ[f] = `f.std ** 2`. The names are
 optional labels, without effect on the numbers: for independent inputs, they are the keys of `contributions` and of
 `sharp`, and an input without a name is called `x0`, `x1`, … (correlated inputs form one group, whose contribution is given
-as a whole, under the name of the group: `c0`, or the argument `group=`).
+as a whole, under the name of the group: `c0`, or the argument `group=`; `m.members` gives its inputs).
 
 Asking for a bias at order 1 raises {class}`~errorcalculus.FirstOrderError`:
 
