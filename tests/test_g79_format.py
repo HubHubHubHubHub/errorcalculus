@@ -239,6 +239,21 @@ def test_an_array_refuses_a_code_and_gives_the_loop():
     assert [f"{q:S}" for q in M.ravel()] == ["1.00(10)", "2.00(10)", "3.00(10)", "4.00(10)"]
 
 
+def test_an_array_of_complex_quantities_refuses_a_code_and_gives_the_loop():
+    m = ec.Model(order=2)
+    z = m.input_array([[1.0, 2.0], [3.0, 4.0]], std=0.1, bias=0.0) * (1 - 2j)
+    for a in (z, z[0]):
+        assert f"{a}" == format(a, "") == str(a) == repr(a)
+        with pytest.raises(ec.UnsupportedOperationError, match="not to an array") as e:
+            f"{a:.1f}"
+        assert isinstance(e.value, TypeError) and "a.ravel()" in str(e.value)
+        loop = re.search(r"\[\(f.*? in a\]", str(e.value)).group()
+        assert loop == '[(f"{q.real:.1f}", f"{q.imag:.1f}") for q in a]'
+        got = eval(loop, {"a": a.ravel()})
+        assert got[:2] == [("1.0 ± 0.1 [bias 0]", "-2.0 ± 0.2 [bias 0]"), ("2.0 ± 0.1 [bias 0]", "-4.0 ± 0.2 [bias 0]")]
+        assert len(got) == a.size
+
+
 # --- the bias: at most one bracket, and never a hidden one -------------------------------------------------------------
 def test_a_bias_is_never_shown_as_zero():
     rng = random.Random(791)

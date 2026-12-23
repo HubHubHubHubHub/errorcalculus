@@ -26,6 +26,7 @@ from ._array import (
     _combine,
     _EMPTY_IDX,
     _expand,
+    _instead,
     _model_of,
     _ro,
     _union,
@@ -343,6 +344,13 @@ class ComplexQuantityArray:
     max = _refused("max (no order on complex numbers)")
     min = _refused("min (no order on complex numbers)")
 
+    def __format__(self, spec: str) -> str:
+        if spec:
+            raise UnsupportedOperationError(
+                f'a format code applies to a real quantity, not to an array: for an array a, write '
+                f'[(f"{{q.real:{spec}}}", f"{{q.imag:{spec}}}") for q in a], or a.ravel() in place of a for a matrix')
+        return str(self)
+
     # --- arithmetic: element by element, by the scalar calculus -------------------------------------------------
     def __add__(self, o):
         return arith_array("add", self, o)
@@ -434,9 +442,13 @@ class ComplexQuantityArray:
             if getattr(func, "__module__", "").startswith("numpy.linalg"):
                 raise UnsupportedOperationError(f"np.linalg.{name} is not supported for complex quantities in this "
                                                 "version")
+            hint = "; " + _instead(name, len(args) + len(kwargs) > 1) if name in _SAME_ADVICE else ""
             raise UnsupportedOperationError(f"the NumPy function {name} is not supported for complex quantities in "
-                                            "this version")
+                                            f"this version{hint}")
         return impl(*args, **kwargs)
+
+
+_SAME_ADVICE = ("diff", "trapezoid", "trapz", "polyval")    # the expression for real arrays holds for complex ones
 
 
 # ======================================================================================================================

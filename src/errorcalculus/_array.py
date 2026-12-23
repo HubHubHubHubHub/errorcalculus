@@ -468,7 +468,9 @@ class QuantityArray:
     def cumsum(self, axis=None):
         """Cumulative sum (linear, exact rule) along ``axis``; of the flattened array (C order) by default. The elements
         are added one after the other: the last partial sum equals ``sum`` up to rounding (in a certified model, where
-        each partial sum is rounded once, its value, its sharps and its bias are those of ``sum``)."""
+        each partial sum is rounded once, its value, its sharps and its bias are those of ``sum``). ``np.cumsum`` of a
+        list p of quantities gives a plain NumPy array of objects: write ``np.cumsum(ec.array(p))``, or declare the
+        inputs with ``as_array=True``."""
         if axis is None:
             return self.ravel().cumsum(0)
         (ax,) = self._axes((axis,), "cumsum")
@@ -626,12 +628,14 @@ def _instead(name: str, others: bool) -> str:
     is run by G76); ``others``: the call has other arguments than the array."""
     if name not in _INSTEAD:
         return _MOVE if name in _MOVES else _WRAP
-    return _INSTEAD[name] + ("; the other arguments of this call are not read: adapt the expression" if others else "")
+    return _INSTEAD[name] + ("; the other arguments of this call are not read: adapt the expression"
+                             if others and name != "polyval" else "")
 
 
 _WRAP = ("for a differentiable function f of the values, write ec.wrap(f, array_input=True)(a.ravel()): f receives a "
          "one-dimensional array and returns a number, or k numbers with n_outputs=k; at order 2, for a function that "
-         "is linear by pieces (np.median, np.percentile), give hessian=lambda v: np.zeros((v.size, v.size))")
+         "is linear by pieces (np.median, np.percentile), give hessian=lambda v: np.zeros((v.size, v.size)); in a "
+         "certified model, give gradient= (and hessian= at order 2)")
 _MOVE = ("it only moves the elements: use a.ravel(), a.reshape, a.transpose or an index; for any such function f, with "
          "its other arguments, a.ravel()[f(np.arange(a.size).reshape(a.shape))]")
 _MOVES = set("ravel squeeze expand_dims flip flipud fliplr roll rot90 take copy swapaxes moveaxis rollaxis broadcast_to "
@@ -646,6 +650,8 @@ _INSTEAD = {
     "diff": "write a[..., 1:] - a[..., :-1], along the last axis",
     "trapezoid": "write ((a[..., 1:] + a[..., :-1]) / 2 * np.diff(t)).sum(axis=-1), along the last axis, with a the "
                  "ordinates and t the abscissae",
+    "polyval": "with a the coefficients, highest degree first, write a @ x ** np.arange(len(a) - 1, -1, -1.0) for one "
+               "x, x[:, None] ** np.arange(len(a) - 1, -1, -1.0) @ a for a one-dimensional array x",
     "std": "a.std holds the standard deviations of the errors; that of the values themselves, over all the elements, "
            "with ddof=0, is ec.sqrt(((a - a.mean()) ** 2).mean())",
     "var": "a.gamma holds the variances of the errors; that of the values themselves, over all the elements, "
@@ -1473,9 +1479,16 @@ _CMP = {np.less: operator.lt, np.less_equal: operator.le, np.greater: operator.g
         np.greater_equal: operator.ge}
 
 
+_METHODS = {"add.accumulate": "cumsum", "add.reduce": "sum", "maximum.reduce": "max", "minimum.reduce": "min"}
+
+
 def array_ufunc(ufunc, method, inputs, kwargs):
     if method != "__call__":
-        raise UnsupportedOperationError(f"{ufunc.__name__}.{method} is not supported on quantities with errors")
+        call = f"{ufunc.__name__}.{method}"
+        name = _METHODS.get(call)
+        hint = (f"; write ec.array(x).{name}(), for x a quantity or an array" if isinstance(inputs[0], Quantity) else
+                f"; write a.{name}(axis=0), with the axis of this call (0 by default)") if name else ""
+        raise UnsupportedOperationError(f"{call} is not supported on quantities with errors{hint}")
     if kwargs:
         raise UnsupportedOperationError(f"keyword arguments of {ufunc.__name__} ({', '.join(kwargs)}) are not "
                                         "supported on quantities with errors")

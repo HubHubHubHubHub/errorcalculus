@@ -682,7 +682,8 @@ class Model:
         in the name of the group, by default ``fit(a, k)`` for the names a and k (``fit0`` without names), which
         :func:`contributions`, ``summary().assumed_zero_bias`` and :attr:`groups` give; ``group`` replaces it. Two fits in
         one model need different names. ``bias`` is the mean of the errors of the estimates (estimate minus true value).
-        ``as_array=True`` returns a :class:`QuantityArray` instead of a list.
+        ``as_array=True`` returns a :class:`QuantityArray` instead of a list; ``np.cumsum`` needs it, or
+        ``np.cumsum(ec.array(p))`` for a list p (NumPy makes of the list itself a plain array of objects).
 
         The matrix is taken as it is, never rescaled: whether it was multiplied by χ²/ν depends on the tool and on its
         options (see the page *From a fit to a result*, which also lists the wrong matrices that pass unseen). A variance of

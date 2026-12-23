@@ -507,6 +507,104 @@ def test_the_refusals_of_maximum_print_what_to_write(v):
             assert advice(lambda: f(x, y), f"{name}(x, y)", x=x, y=y) is python(x, y)
 
 
+def test_the_refusals_of_a_ufunc_method_print_what_to_write():
+    v = np.array([[1.5, -1.0, 4.0], [3.0, 2.0, 0.5]])
+    a, calls = ec.Model(order=1).input_array(v, std=0.1), []
+    for f, name in ((np.add.accumulate, "cumsum"), (np.add.reduce, "sum"), (np.maximum.reduce, "max"),
+                    (np.minimum.reduce, "min")):
+        for b in (a, a[0]):
+            check(advice(lambda: f(b), f"a.{name}(axis=0)", a=b), f, b)
+        x = a[0, 1]                                     # np.max of one quantity comes here, as np.maximum.reduce
+        for call in {"max": (f, np.max, np.amax), "min": (f, np.min, np.amin), "sum": (f, np.sum)}.get(name, (f,)):
+            r = advice(lambda: call(x), f"ec.array(x).{name}()", x=x)
+            assert parts(r if name != "cumsum" else r[0]) == parts(x)
+            calls.append(call)
+        got, F = eval(f"ec.array(x).{name}()", {"ec": ec, "x": a}), getattr(np, name)            # x may be an array
+        check(got, F, a)
+    assert len(calls) == 9
+    for f in (np.multiply.reduce, np.maximum.accumulate, np.subtract.reduce):
+        with pytest.raises(ec.UnsupportedOperationError, match="is not supported on quantities with errors$"):
+            f(a)
+
+
+ONE = "a @ x ** np.arange(len(a) - 1, -1, -1.0)"
+MANY = "x[:, None] ** np.arange(len(a) - 1, -1, -1.0) @ a"
+
+
+def test_the_refusal_of_polyval_prints_an_exact_expression():
+    """Against Horner's rule on the quantities: coefficients and abscissas, numbers or quantities, order 2."""
+    m = ec.Model(order=2)
+    a = m.fitted([2.0, 0.7, 0.3], [[0.04, 0.01, 0.0], [0.01, 0.09, 0.02], [0.0, 0.02, 0.01]], as_array=True)
+    q = m.input_array([1.5, 0.0, -2.0], std=0.1, bias=0.01)
+
+    def same(got, x, c):
+        want = (c[0] * x + c[1]) * x + c[2]
+        for p in ("real", "imag") if isinstance(want, ec.ComplexQuantity) else (None,):
+            g, w = (getattr(r, p) if p else r for r in (got, want))
+            for name in ("value", "gamma", "bias"):
+                assert getattr(g, name) == pytest.approx(getattr(w, name), rel=1e-13, abs=1e-15)
+
+    for c in (a, a * (1 - 2j)):
+        for x in (3, -2.0, 0, 0.0, 1 + 2j, q[0], q[1], q[2]):
+            same(advice(lambda: np.polyval(c, x), ONE, a=c, x=x), x, c)
+        for x in (np.array([3, -2, 0]), np.array([0.5, 0.0]), q):
+            r = advice(lambda: np.polyval(c, x), MANY, a=c, x=x)
+            assert r.shape == x.shape
+            for got, xi in zip(r, x):
+                same(got, xi, c)
+    for c in ([2.0, 0.7, 0.3], np.array([2.0, 0.7, 0.3])):
+        for got, xi in zip(advice(lambda: np.polyval(c, q), MANY, a=c, x=q), q):
+            same(got, xi, c)
+    assert eval(ONE, {"np": np, "a": a, "x": 10 ** 10}).value == pytest.approx(2e20)     # the integers do not overflow
+    with pytest.raises(ec.UnsupportedOperationError) as e:
+        np.polyval(a, 2.0)
+    assert "highest degree first" in str(e.value) and "not read" not in str(e.value)
+
+
+@pytest.mark.parametrize("v", [V1, V2])
+def test_the_refusals_for_complex_arrays_print_the_expression_that_holds_for_them(v):
+    m = ec.Model(order=1)
+    a, t = m.input_array(v, std=0.1), np.arange(v.shape[-1]) ** 2 / 3.0
+    z = a * (1 + 2j)
+    trapezoid = getattr(np, "trapezoid", None) or np.trapz
+    for f, expression in ((np.diff, "a[..., 1:] - a[..., :-1]"),
+                          (lambda u: trapezoid(u, t), "((a[..., 1:] + a[..., :-1]) / 2 * np.diff(t)).sum(axis=-1)")):
+        r = advice(lambda: f(z), expression, a=z, t=t)
+        check(r.real, f, a)
+        check(r.imag, lambda u: 2 * f(u), a)
+    for f in (np.std, np.median, np.sort):
+        with pytest.raises(ec.UnsupportedOperationError, match="complex quantities in this version$"):
+            f(z)
+
+
+@pytest.mark.parametrize("order", [1, 2])
+def test_the_wrapping_in_a_certified_model_needs_the_derivatives_that_the_refusal_names(order):
+    a = ec.Model(order=order, certified=True).input_array([1.5, 3.0, 2.0], std=0.1)
+    with pytest.raises(ec.UnsupportedOperationError,
+                       match=r"in a certified model, give gradient= \(and hessian= at order 2\)"):
+        np.prod(a)
+    with pytest.raises(ec.UncertifiedError):
+        ec.wrap(np.prod, array_input=True)(a)
+    kw = {"hessian": lambda v: np.prod(v) / np.outer(v, v) * (1 - np.eye(v.size))} if order == 2 else {}
+    q = ec.wrap(np.prod, array_input=True, gradient=lambda v: np.prod(v) / v, **kw)(a)
+    assert q.value == 9.0 and q.std == pytest.approx(0.1 * math.sqrt(6 ** 2 + 3 ** 2 + 4.5 ** 2), rel=1e-15)
+
+
+def test_the_cumulative_sum_of_a_list_goes_through_an_array():
+    """NumPy adds the elements of a list by itself, and gives an array of objects: the help says what to write."""
+    popt, pcov = [2.0, 0.7, 0.3], [[0.04, 0.01, 0.0], [0.01, 0.09, 0.02], [0.0, 0.02, 0.01]]
+    p = ec.Model(order=2).fitted(popt, pcov)
+    assert type(np.cumsum(p)) is np.ndarray
+    want = [parts(q) for q in itertools.accumulate(p)]
+    assert [parts(q) for q in np.cumsum(p)] == want
+    page = open(os.path.join(os.path.dirname(__file__), "..", "docs", "getting-started.md"), encoding="utf-8").read()
+    for text in (ec.Model.fitted.__doc__, ec.QuantityArray.cumsum.__doc__, page):
+        assert "np.cumsum(ec.array(p))" in text and "as_array=True" in text
+    a = ec.Model(order=2).fitted(popt, pcov, as_array=True)
+    for c in (np.cumsum(ec.array(p)), np.cumsum(a)):
+        assert isinstance(c, ec.QuantityArray) and [parts(q) for q in c] == want
+
+
 @pytest.mark.parametrize("name", ["sum", "mean", "max", "min"])
 def test_the_refusal_of_keepdims_prints_the_indexing(name):
     for v in (V1, V2, np.arange(24.0).reshape(2, 3, 4) % 7.3, np.array(2.0)):
