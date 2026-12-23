@@ -18,11 +18,11 @@ DOCS = Path(__file__).resolve().parents[1] / "docs"
 NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?")
 
 
-def _agree(printed, comment):
-    """The comment gives the output, possibly followed by an explanation: numbers to 1e-9, the text around them equal."""
+def _agree(printed, comment, rtol=1e-9):
+    """The comment gives the output, possibly followed by an explanation: numbers to rtol, the text around them equal."""
     text, given = (re.sub(r"\s", "", NUMBER.sub("#", s)) for s in (printed, comment))
     a, b = NUMBER.findall(printed), NUMBER.findall(comment)
-    return given.startswith(text) and all(math.isclose(float(u), float(v), rel_tol=1e-9, abs_tol=1e-15)
+    return given.startswith(text) and all(math.isclose(float(u), float(v), rel_tol=rtol, abs_tol=1e-15)
                                           for u, v in zip(a, b))
 
 
@@ -44,13 +44,16 @@ def run(page, language="python"):
             with contextlib.redirect_stdout(buf):
                 exec(code, ns)
             if buf.getvalue() and comment:
-                assert _agree(buf.getvalue(), comment), (page, lines[node.end_lineno - 1], buf.getvalue())
+                # numerical derivatives (wrap without a gradient): the last digits depend on the sine of the platform
+                rtol = 1e-6 if "print(h(u, t))" in lines[node.end_lineno - 1] else 1e-9
+                assert _agree(buf.getvalue(), comment, rtol), (page, lines[node.end_lineno - 1], buf.getvalue())
                 checked += 1
     return ns, checked
 
 
 def test_the_comparison_of_this_file():
     assert _agree("1.5 agreement\n", "1.5 agreement, a word") and _agree("[1. 2.]", "[1.0  2.0]")
+    assert _agree("1.5", "1.5000001", 1e-6) and not _agree("1.5", "1.5000001")
     assert not _agree("1.5", "1.51") and not _agree("agreement", "undetermined") and not _agree("1.5 2", "1.5")
 
 
