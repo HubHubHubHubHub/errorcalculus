@@ -688,8 +688,8 @@ class Model:
         options (see the page *From a fit to a result*, which also lists the wrong matrices that pass unseen). A variance of
         0 is accepted: a parameter without error. An asymmetry left by the rounding errors of an inversion is averaged out,
         up to 1e-4 on the correlation matrix. Refused with :class:`CovarianceError`: a matrix that is not finite, not
-        symmetric, has a negative variance, or is so close to a singular one that the precision of the floats could change
-        the variance of a combination of the parameters by more than a few per cent. Refused with :class:`InputError`: a
+        symmetric, has a negative variance, or is so close to a singular one that the precision of the floats could spoil
+        the variance of a combination of the parameters (the limit is approximate). Refused with :class:`InputError`: a
         missing matrix, and a parameter of a result that ended at its bound, that is, within 1e-4 of its standard deviation
         (in two arrays, the bounds are not known, and nothing is checked).
         """
@@ -703,8 +703,7 @@ class Model:
                 raise InputError("the object given to fitted has attributes params and var_names, but is not one of lmfit: "
                                  "params must give, for each name of var_names, an object with the attribute value; give "
                                  "two arrays, fitted(popt, pcov)") from exc
-            bounds = [(name, getattr(p, "min", -math.inf), getattr(p, "max", math.inf))
-                      for name, p in zip(result.var_names, params)]
+            bounds = [(name, getattr(p, "min", None), getattr(p, "max", None)) for name, p in zip(result.var_names, params)]
             pcov = getattr(result, "covar", None) if pcov is None else pcov
             if pcov is None:
                 raise InputError("the fit gave no covariance matrix (covar is None): a parameter ended at its bound or has "
@@ -715,20 +714,24 @@ class Model:
                              "as curve_fit(...) or np.polyfit(..., cov=True) return them, or the result of a fit by lmfit "
                              f"(params, var_names, covar); got one argument of type {type(popt).__name__}")
         popt = _real_array(popt, "popt")
-        if popt.ndim != 1 or not np.all(np.isfinite(popt)):
-            raise InputError("popt must be the one-dimensional array of the estimates, all finite; got shape "
-                             f"{popt.shape} (np.polyfit returns the matrix as a second array only with cov=True)")
+        if popt.ndim != 1:
+            raise InputError(f"popt must be the one-dimensional array of the estimates, got shape {popt.shape} "
+                             "(np.polyfit returns the matrix as a second array only with cov=True)")
+        if not np.all(np.isfinite(popt)):
+            raise InputError(f"popt is not finite, {popt.tolist()}: the fit failed; look for a reading that is not finite, "
+                             "or fit again from other initial values")
         C, n = _real_array(pcov, "pcov"), len(popt)
         if C.shape != (n, n):
             raise CovarianceError(f"pcov must have shape ({n}, {n}) for {n} parameters, got {C.shape}: give the "
-                                  "covariance matrix, not the standard deviations")
+                                  "covariance matrix" + (", not the standard deviations" if C.shape == (n,) else
+                                                         " of the parameters"))
         var = np.diag(C)
-        for (name, *ends), value, v in zip(bounds, popt, var):
+        for (name, *ends), value, std in zip(bounds, popt, np.sqrt(np.abs(var))):
             for bound in ends:
-                if abs(value - bound) <= 1e-4 * math.sqrt(abs(v)):
-                    raise InputError(f"the parameter {name!r} ended at its bound {bound:g}, where the covariance matrix does "
-                                     "not describe the errors; widen the bound, or fix the parameter there (vary=False) and "
-                                     "fit the others again")
+                if bound is not None and abs(value - bound) <= 1e-4 * std < math.inf:
+                    raise InputError(f"the parameter {name!r} ended at its bound {bound:g}, or the points do not determine it "
+                                     f"({value:g} ± {std:.2g}): the covariance matrix does not describe its errors; widen "
+                                     "the bound, or fix the parameter (vary=False) and fit the others again")
         if not np.all(np.isfinite(C)):
             raise CovarianceError("pcov is not finite: the fit could not estimate it, with as many parameters as "
                                   "points, or a parameter that has no effect on the model; add points, or remove that "

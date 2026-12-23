@@ -155,13 +155,54 @@ def test_three_readings_per_point(noise):
     assert 0.66 < cover < 0.69 and abs(bias) < 0.03
 
 
+@pytest.mark.parametrize("weights", ["equal", "relative"])
+def test_a_noise_proportional_to_the_signal(page, weights):
+    """The decay of the page read every hour until 9 h, a noise of 10 % of the signal, no σ given: Student's interval at 95 %
+    for k holds the true value too seldom with equal weights, and as announced with weights from the fitted curve."""
+    t, n = np.arange(10.0), 8_000
+    curve = 10 * np.exp(-0.5 * t)
+    y = curve * (1 + 0.1 * np.random.default_rng(6).standard_normal((n, 10)))
+    p = np.tile([10.0, 0.5], (n, 1))
+
+    def fit(p, w):
+        for _ in range(12):
+            e = np.exp(-p[:, 1:] * t)
+            J = np.stack([e, -p[:, :1] * t * e], axis=-1) * w[..., None]
+            r = (y - p[:, :1] * e) * w
+            C = np.linalg.inv(np.einsum("nti,ntj->nij", J, J))
+            p = p + np.clip(np.einsum("nij,ntj,nt->ni", C, J, r), [-3, -0.2], [3, 0.2])
+        return p, C[:, 1, 1] * np.sum(r**2, axis=1) / 8
+
+    p, variance = fit(p, np.ones((n, 10)))
+    if weights == "relative":
+        for _ in range(2):
+            p, variance = fit(p, np.exp(p[:, 1:] * t) / p[:, :1])
+        assert abs(p[:, 0].mean() - 10) < 0.04 < 10 - fit(p, 1 / y)[0][:, 0].mean()       # weights from the readings
+    cover = np.mean(np.abs(p[:, 1] - 0.5) < 2.306 * np.sqrt(variance))           # t at 0.975, 8 degrees of freedom
+    assert (cover < 0.85) if weights == "equal" else (0.94 < cover < 0.96)
+
+
+def test_a_common_deviation_from_few_readings():
+    """Straight lines, 3 points, 2 readings: the interval at 95 % needs Student's t with n(r - 1) = 3 degrees of freedom."""
+    y = np.random.default_rng(4).standard_normal((40_000, 2, 3))
+    s = np.sqrt(y.var(axis=1, ddof=1).mean(axis=1) / 2)
+    G = np.array([-0.5, 0.0, 0.5])
+    errors, std = np.abs(y.mean(axis=1) @ G), s * np.linalg.norm(G)
+    assert np.mean(errors < 1.96 * std) < 0.87
+    assert np.mean(errors < 3.182 * std) == pytest.approx(0.95, abs=0.005)
+
+
 def test_what_passes_unseen():
     """The cases that the page lists as undetected: if one of them is refused one day, the page is to be changed."""
-    x = np.arange(2000.0, 2025.0)
-    C = np.linalg.inv(np.vander(x, 2).T @ np.vander(x, 2)) * 0.01
-    copied = np.array([[float(f"{v:.4e}") for v in row] for row in C])                 # five digits
-    slope, intercept = ec.Model(order=1).fitted([0.0, 0.0], copied)
-    assert (2012 * slope + intercept).std < 0.5 * (0.01 / 25) ** 0.5
+    x, ratios = np.arange(2000.0, 2025.0), []
+    for sigma in np.logspace(-1, 1, 100):
+        C = np.linalg.inv(np.vander(x, 2).T @ np.vander(x, 2)) * sigma**2
+        try:                                                                              # five digits
+            slope, b = ec.Model(order=1).fitted([0.0, 0.0], [[float(f"{v:.4e}") for v in row] for row in C])
+            ratios.append((2012 * slope + b).std / (sigma / 5))
+        except ec.CovarianceError:
+            pass
+    assert 50 < len(ratios) < 80 and min(ratios) < 0.5 and max(ratios) > 2
     C = np.array([[0.04, 0.001], [0.001, 0.0025]])
     for wrong in (np.sqrt(C), np.diag(np.sqrt(np.diag(C))), [[0.04, 0.0], [0.0, 0.0]]):
         assert len(ec.Model(order=1).fitted([1.0, 2.0], wrong)) == 2

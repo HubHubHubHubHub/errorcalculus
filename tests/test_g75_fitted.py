@@ -124,6 +124,23 @@ def test_a_parameter_at_its_bound(value, low, high, at):
         assert ec.Model(order=1).fitted(r)[1].value == value
 
 
+def test_a_result_whose_parameters_are_not_determined():
+    """Huge correlated errors: the estimate is within 1e-4 of its standard deviation from a bound where it is not."""
+    s = np.array([1e13, 1.0, 1.0])
+    r = lmfit_result(covar=C * np.outer(s, s))
+    r.params["a"] = SimpleNamespace(value=6e6, min=0.0, max=np.inf)
+    refused(r"'a' ended at its bound 0, or the points do not determine it \(6e\+06 ± 4e\+12\)", r, error=ec.InputError)
+
+
+def test_a_result_with_an_infinite_matrix_or_without_a_bound():
+    r = lmfit_result(covar=np.full((3, 3), np.inf))
+    r.params["k"] = SimpleNamespace(value=0.48, min=0.0, max=np.inf)
+    refused("not finite", r)
+    r = lmfit_result()
+    r.params["k"] = SimpleNamespace(value=0.48, min=None, max=None)
+    assert ec.Model(order=1).fitted(r)[1].value == 0.48
+
+
 def test_a_parameter_at_its_bound_without_variance():
     D = C.copy()
     D[1] = D[:, 1] = 0
@@ -157,9 +174,14 @@ def test_an_object_that_is_not_read_as_a_result():
         refused(r"is not one of lmfit.*fitted\(popt, pcov\)", r, error=ec.InputError)
 
 
-@pytest.mark.parametrize("popt", [1.0, P[None], C, [1.0, np.nan, 2.0], [1.0, np.inf, 2.0]])
-def test_estimates_that_are_not_a_list_of_finite_numbers(popt):
+@pytest.mark.parametrize("popt", [1.0, P[None], C])
+def test_estimates_that_are_not_a_list(popt):
     refused(r"^popt must be .*one-dimensional.*cov=True", popt, C, error=ec.InputError)
+
+
+def test_estimates_that_are_not_finite():
+    for bad in (np.nan, np.inf):
+        refused(r"^popt is not finite, \[1\.0, (nan|inf), 2\.0\]: the fit failed", [1.0, bad, 2.0], C, error=ec.InputError)
 
 
 def test_estimates_that_are_not_numbers():
@@ -182,8 +204,8 @@ def test_a_result_read_without_bounds_nor_initial_value():
 
 
 def test_a_wrong_shape():
-    for D in (C[:2, :2], C[:2], np.diag(C), C.ravel(), 0.1):
-        refused(r"shape \(3, 3\)", P, D)
+    for D in (C[:2, :2], C[:2], C.ravel(), 0.1, np.ones((8, 3))):
+        refused(r"shape \(3, 3\).*give the covariance matrix of the parameters$", P, D)
     refused(r"shape \(3, 3\).*standard deviations", P, np.sqrt(np.diag(C)))
 
 
@@ -192,6 +214,7 @@ def test_not_numbers():
     refused("real numbers", P, C * 1j, error=ec.InputError)
 
 
+@pytest.mark.filterwarnings("error")
 def test_a_negative_variance():
     D = C.copy()
     D[2, 2] = -1e-9
