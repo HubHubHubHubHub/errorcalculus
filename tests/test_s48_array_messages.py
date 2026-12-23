@@ -1,0 +1,47 @@
+"""``errorcalculus.array``: a number among quantities is exact, and each refusal says what to write."""
+
+import numpy as np
+import pytest
+
+import errorcalculus as ec
+
+
+def test_numbers_among_quantities_are_exact():
+    m = ec.Model(order=2)
+    x = m.input(1.0, std=0.1, bias=0.01, name="x")
+    a = ec.array([x, 2, np.float64(3.0), True])
+    assert a.values.tolist() == [1.0, 2.0, 3.0, 1.0] and a.std.tolist() == [0.1, 0, 0, 0] and a.bias.tolist() == [0.01, 0, 0, 0]
+    assert ec.array([[2.0, x], [x, x]]).std.tolist() == [[0.0, 0.1], [0.1, 0.1]]
+
+
+@pytest.mark.parametrize("seq", [[1.0, 2.0], [1, 2], np.array([1.0, 2.0]), [[1.0], [2.0]], 3.0, []])
+def test_numbers_alone_are_refused_with_the_two_ways_out(seq):
+    with pytest.raises(ec.InputError, match="no quantity in the sequence") as e:
+        ec.array(seq)
+    assert "np.array(" in str(e.value) and "input_array(values, std=" in str(e.value)
+    m = ec.Model(order=1)
+    x = m.input(1.0, std=0.1)
+    assert (np.array([1.0, 2.0]) * x).std.tolist() == [0.1, 0.2]            # the first way out: exact constants
+    assert m.input_array([1.0, 2.0], std=0.1).std.tolist() == [0.1, 0.1]    # the second
+
+
+def test_an_array_in_the_sequence_keeps_its_errors():
+    """The advice was ``.values``, which would drop the errors."""
+    m = ec.Model(order=1)
+    a, b, x = m.input_array([1.0, 2.0], std=0.1), m.input_array([3.0, 4.0], std=0.2), m.input(0.0, std=1.0)
+    for seq in ([a, b], (a, b), [a, 1.0], [x, a]):
+        with pytest.raises(ec.UnsupportedOperationError) as e:
+            ec.array(seq)
+        assert ".values" not in str(e.value) and "np.stack" in str(e.value) and "np.concatenate" in str(e.value)
+    assert np.stack([a, b]).std.tolist() == [[0.1, 0.1], [0.2, 0.2]] and np.concatenate([a, b]).shape == (4,)
+    assert ec.array(a) is a
+
+
+@pytest.mark.parametrize("bad, found", [([1.0, None], "NoneType"), (["1.23(4)"], "str"), ([[1.0, 2.0], [3.0]], "rows"), ({}, "dict")])
+def test_the_element_that_is_refused_is_named(bad, found):
+    x = ec.Model(order=1).input(1.0, std=0.1)
+    for seq in (bad, [x, *bad]) if isinstance(bad, list) else (bad,):
+        with pytest.raises(ec.InputError, match="only quantities and numbers, got .*" + found):
+            ec.array(seq)
+    with pytest.raises(ec.InputError, match="got list .*different lengths"):
+        ec.array([[x, 1.0], [2.0]])

@@ -122,6 +122,14 @@ x = ec.linalg.solve(A, np.array([1.0, 2.0]))
 print(x.values, x.std, x.bias)         # [0.2 0.6] [0.004 0.00282843] [-4.e-06  8.e-06]
 ```
 
+`ec.array` makes an array of quantities already declared. A number among them is exact, without error; numbers alone are
+refused, because no quantity gives the model: keep them in a NumPy array, or declare them with `m.input_array`.
+
+```python
+c = ec.array([v[0], 2.0, v[1] * v[2]])
+print(c.std)                           # [0.1 0. 0.36055513]
+```
+
 Arrays also have `sum`, `mean`, `cumsum`, `max` and `min`, along an axis or over all the elements (for `max` and `min`
 of close values, see {doc}`concepts`). For example, the energy used since the start, from the mean power of each hour.
 Each reading has its own error, and all share the error of one calibration factor:

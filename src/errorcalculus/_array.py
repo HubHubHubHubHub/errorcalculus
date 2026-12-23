@@ -190,9 +190,12 @@ class QuantityArray:
                 elif q._m is not model:
                     raise ModelMismatchError("these quantities belong to two different models")
             elif not (_is_number(q) or isinstance(q, np.bool_)):
-                raise InputError("an array of quantities may contain only quantities and numbers")
+                raise InputError("an array of quantities may contain only quantities and numbers, got "
+                                 + type(q).__name__ + " (rows of different lengths?)" * isinstance(q, (list, tuple)))
         if model is None:
-            raise InputError("no quantity in the sequence: use a NumPy array")
+            raise InputError("no quantity in the sequence, only numbers, which belong to no model: keep them in a NumPy array, "
+                             "np.array([...]), which combines with quantities as exact constants, or declare their errors, "
+                             "m.input_array(values, std=...)")
         qs = [q for q in flat if isinstance(q, Quantity)]
         sup = np.array(sorted(set().union(*[q._s.keys() for q in qs],
                                           *[(q._kappa or {}).keys() for q in qs])), dtype=np.intp)
@@ -1952,8 +1955,12 @@ def array(seq) -> QuantityArray:
     """A :class:`QuantityArray` from a (nested) sequence of quantities (numbers are taken as exact)."""
     if isinstance(seq, QuantityArray):
         return seq
-    objs = np.empty(np.shape(np.array(seq, dtype=object)), dtype=object)
-    src = np.array(seq, dtype=object)
+    try:
+        src = np.array(seq, dtype=object)
+    except UnsupportedOperationError:                       # an array of quantities does not convert: .values is not the way
+        raise UnsupportedOperationError("errorcalculus.array expects quantities and numbers, not arrays of quantities (use "
+                                        "np.stack or np.concatenate)") from None
+    objs = np.empty(src.shape, dtype=object)
     for ix in np.ndindex(src.shape):
         e = src[ix]
         if isinstance(e, QuantityArray):

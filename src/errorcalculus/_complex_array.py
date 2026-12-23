@@ -1166,7 +1166,8 @@ def _complex_array(seq) -> ComplexQuantityArray:
 
 def array(seq):
     """A :class:`QuantityArray` from a (nested) sequence of quantities and numbers, or a :class:`ComplexQuantityArray`
-    when the sequence holds a complex quantity or a complex number (numbers are exact constants)."""
+    when the sequence holds a complex quantity or a complex number. A number is an exact constant, and one element at
+    least must be a quantity."""
     if issubclass(type(seq), ComplexQuantityArray):
         return seq
     if not issubclass(type(seq), QuantityArray) and _real._stored_complex(seq):
