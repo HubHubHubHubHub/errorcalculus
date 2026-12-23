@@ -102,10 +102,18 @@ print(round(T.value, 6), round(T.std, 6), round(T.bias, 6))      # 1.219512 0.05
 With `array_input=True`, the solver receives one array, as it expects. No Hessian was given: the bias comes from
 differences of the gradient (16 more calls of `gradient` here, half of them to check the step). Their steps are about
 1e-4 · max(|x|, 1). For a parameter much smaller than 1 (a capacitance, a length in metres), such a step can exceed the
-scale of the function: it is then compared with steps proportional to the parameter, at the cost of 2 to 6 more calls
-for this parameter, and a warning is given when the comparison does not decide. `step=`, one step per parameter, avoids
-these calls when you know the scale. For a solver that is expensive, noisy, or already run, the next section does without
-these differences.
+scale of the function: it is then compared with steps proportional to the parameter, at the cost of up to 6 more calls
+of `gradient` for this parameter, and a warning is given when the comparison does not decide. `step=`, one step per
+parameter, avoids these calls when you know the scale over which the function varies: take it small before this scale.
+
+Without `gradient=`, order 2 takes 8n² + 4n + 1 calls of the solver for n parameters (145 for these four), and up to 4
+times as many when the parameters are small. The values of a solver of loose tolerance can also hide the small changes
+that the differences read: when nothing changes over the steps and the result changes at one standard deviation, a
+warning says so, but a tolerance that lets only some of the changes through can give a wrong standard deviation without a warning.
+Give the gradient, or tighten the tolerance. If the solver does not return for a parameter of the wrong sign,
+`step=0.01*std` keeps the steps within the errors.
+
+For a solver that is expensive, noisy, or already run, the next section does without these differences.
 
 ## Second derivatives along the errors
 
