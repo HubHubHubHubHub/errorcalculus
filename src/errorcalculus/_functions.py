@@ -243,9 +243,10 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
 
     With ``array_input=True`` the wrapped function takes one argument, a one-dimensional array (or list) of n
     quantities, and ``func``, ``gradient`` and ``hessian`` are called with one argument, a new ndarray of n floats; the
-    shapes of the derivatives are the same (an ndarray of numbers is passed to ``func`` as it is). With ``complex_output=True``, ``func`` may return a complex number (or
-    ``n_outputs`` of them), and the derivatives given, taken with respect to the real inputs, may be complex; each
-    output is a :class:`ComplexQuantity` (not in a certified model). Without it, a complex number is refused.
+    shapes of the derivatives are the same (an ndarray of numbers is passed to ``func`` as it is). With
+    ``complex_output=True``, ``func`` may return a complex number (or ``n_outputs`` of them), and the derivatives
+    given, taken with respect to the real inputs, may be complex; each output is a :class:`ComplexQuantity` (not in a
+    certified model). Without it, a complex number is refused.
     """
     if not callable(func):
         raise InputError("wrap expects a callable")

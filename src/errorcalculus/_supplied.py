@@ -60,8 +60,8 @@ class DerivativeCheck:
     ``second_order`` (the Hessian, or the differences of the gradient; ``None`` with ``order=1``) are the verdicts by
     order, and ``verdict`` is the worst of them, an incompatibility before an undetermined order. ``gradient_gap`` and
     ``hessian_gap`` are the largest gaps between the supplied and the measured derivatives along the directions, over
-    the outputs, relative to the size of the derivatives of the output. ``directions`` (k, n) are the directions, in units
-    of ``scale``; ``evaluations`` counts the calls of ``func``; ``notes`` say why an order is undetermined.
+    the outputs, relative to the size of the derivatives of the output. ``directions`` (k, n) are the directions, in
+    units of ``scale``; ``evaluations`` counts the calls of ``func``; ``notes`` say why an order is undetermined.
 
     The result has no truth value: ``assert check_derivatives(...)`` would always pass. Read ``verdict``, or call with
     ``strict=True``.
@@ -92,11 +92,11 @@ class DerivativeCheck:
         return "\n".join(lines)
 
 
-def _numbers(o, what: str) -> tuple:
-    """(the point, its length): numbers, or quantities, whose values are taken."""
+def _numbers(o, what: str) -> np.ndarray:
+    """The point: numbers, or quantities, whose values are taken."""
     if isinstance(o, QuantityArray):
         o = o.values
-    elif isinstance(o, (list, tuple)):
+    elif isinstance(o, (list, tuple)) or (isinstance(o, np.ndarray) and o.dtype == object and o.ndim == 1):
         o = [q.value if isinstance(q, Quantity) else q for q in o]
     if has_complex(o):
         raise InputError(f"{what} must be real (a complex number or a complex quantity was given)")
@@ -197,8 +197,8 @@ class _Sampler:
         return _by_output(np.array([self(j, e * t) - self.y0 for j in k for e in (1, -1)]))
 
     def largest(self) -> np.ndarray:
-        """The largest modulus met, by output."""
-        return _by_output(np.array([self.y0, *self.memo.values()]))
+        """The largest modulus met, by output (the points where the function is not defined are left out)."""
+        return np.nanmax(np.abs(np.array([self.y0, *self.memo.values()])), axis=(0, 2))
 
 
 def _outputs(r) -> np.ndarray:
@@ -230,9 +230,8 @@ def _confirmed(F: _Sampler, S, order: int, rtol: float, size, U, rounding, D1) -
       point, much nearer to it along every direction (a table interpolated linearly has the slope and the zero curvature
       of its segment, seen only by steps that stay in the segment; a ripple finer than the step has its own slopes);
     - along some direction, the supplied derivative is outside the range of the derivatives measured at the steps h and
-      coarser (a
-      solver of loose tolerance can have, at small steps, stable derivatives that are not those of the exact solution,
-      which a coarser step finds)."""
+      coarser (a solver of loose tolerance can have, at small steps, stable derivatives that are not those of the exact
+      solution, which a coarser step finds)."""
     h, fine = _STEP[order], _STEP[order] / _FINER[order]
     D3 = F.differences(order, fine)
     J3 = _by_output(F.jump(order, fine))
@@ -263,7 +262,7 @@ def _confirmed(F: _Sampler, S, order: int, rtol: float, size, U, rounding, D1) -
     return np.isfinite(gap) & np.isfinite(J3) & ~corner & resolved & ~reproduced & out, corner
 
 
-def _judge(F: _Sampler, S: np.ndarray, order: int, rtol: float, converged: bool) -> tuple:
+def _judge(F: _Sampler, S: np.ndarray, order: int, rtol: float, converged: bool, supplied="gradient") -> tuple:
     """(verdict, relative gap, notes) for the supplied derivatives S (k, outputs, parts) along the directions.
 
     With D(h) the centred difference, the uncertainty is U = 3 max|D(h) − D(2h)| + rounding, the largest over the
@@ -295,7 +294,7 @@ def _judge(F: _Sampler, S: np.ndarray, order: int, rtol: float, converged: bool)
         if np.any(accused & confirmed):
             return UNDETERMINED, relative, (
                 f"a gap of {relative:.2g}, larger than the uncertainty of the differences: an error in the "
-                f"{'gradient' if order == 1 else 'second derivatives'}, or a function computed with a loose tolerance; "
+                f"{supplied}, or a function computed with a loose tolerance; "
                 "tighten the tolerance, and give converged=True",)
         if np.any(accused & (F.resolution() == 0)):
             notes.append("the values of the function do not move, up to displacements of a tenth of the scale: a function "
@@ -349,11 +348,11 @@ def check_derivatives(func, gradient, hessian=None, *, at, order=2, array_input=
     - ``"incompatible"``: the gap exceeds what the differences leave uncertain, and other steps confirm it. A
       :class:`SuppliedDerivativeWarning` is issued, or a :class:`SuppliedDerivativeError` raised (``strict=True``);
     - ``"undetermined"``: a gap that a loose tolerance of a solver can explain (see ``converged``), or differences that do
-      not decide (noise, a scale that is not that of the function, a corner, a
-      displaced point outside the domain); ``notes`` say why, and no warning is issued.
+      not decide (noise, a scale that is not that of the function, a corner, a displaced point outside the domain);
+      ``notes`` say why, and no warning is issued.
 
-    Give ``converged=True`` whenever ``func`` is a formula, a direct linear solver, or a solver of tight tolerance: without
-    it, only gross errors of the gradient are declared incompatible.
+    Give ``converged=True`` whenever ``func`` is a formula, a direct linear solver, or a solver of tight tolerance:
+    without it, only gross errors of the gradient are declared incompatible.
 
     ``func``, ``gradient`` and ``hessian`` are those given to :func:`wrap`: called with n floats, or with one array of
     n floats (``array_input=True``); one or several outputs, real or complex. ``at`` holds n numbers, or quantities,
@@ -361,29 +360,30 @@ def check_derivatives(func, gradient, hessian=None, *, at, order=2, array_input=
     which :func:`wrap` takes the bias; ``order=1`` checks the gradient only (``hessian`` is then not called).
 
     ``directions`` is the number of random directions (at least 2, drawn from ``seed``; with one variable, as many
-    lengths from 1 to 0.5), or an array (k, n): an error
-    in one component among many is seen by a random direction only in proportion to its size, and ``np.eye(n)`` checks
-    every component of the gradient, against the largest (but only the diagonal of the Hessian). ``scale`` (a number or n numbers, by default
-    ``abs(x_i)``, or 1 where x_i = 0) is the size of the displacements over which the function varies (give it for an
-    argument that is small by accident: moved by a fraction of itself, it would hardly be checked): the steps are 1e-3 and 2e-3 of
-    it for the gradient, 1e-2 and 2e-2 for the Hessian and, before an incompatibility is declared, from 1e-6 to 0.1 of
-    it. A displaced point where the function raises an ArithmeticError, a ValueError or a RuntimeError, or is not finite,
-    decides nothing; another exception is raised as it is. ``gradient_rtol`` and ``hessian_rtol`` are the gaps
-    accepted, for each output, relative to the largest derivative along the directions or, where it is larger (near a
-    minimum, or a linear function), to one hundredth of the derivative of the other order over the scale, or to the
-    rounding of the values: a note says so when a derivative far below that size agrees.
+    lengths from 1 to 0.5), or an array (k, n): an error in one component among many is seen by a random direction only
+    in proportion to its size, and ``np.eye(n)`` checks every component of the gradient, against the largest (but only
+    the diagonal of the Hessian). ``scale`` (a number or n numbers, by default ``abs(x_i)``, or 1 where x_i = 0) is the
+    size of the displacements over which the function varies (give it for an argument that is small by accident: moved
+    by a fraction of itself, it would hardly be checked): the steps are 1e-3 and 2e-3 of it for the gradient, 1e-2 and
+    2e-2 for the Hessian and, before an incompatibility is declared, from 1e-6 to 0.1 of it. A displaced point where
+    the function raises an ArithmeticError, a ValueError or a RuntimeError, or is not finite, decides nothing; another
+    exception is raised as it is. ``gradient_rtol`` and ``hessian_rtol`` are the gaps accepted, for each output,
+    relative to the largest derivative along the directions or, where it is larger (near a minimum, or a linear
+    function), to one hundredth of the derivative of the other order over the scale, or to the rounding of the values:
+    a note says so when a derivative far below that size agrees.
 
     Cost: 1 + 8k evaluations of ``func`` (1 + 4k with ``order=1``), one of each derivative given, 2k more of the
-    gradient without ``hessian``; before an incompatibility is declared, up to 20k more evaluations of ``func``, and 2k of
-    the gradient without ``hessian``.
+    gradient without ``hessian``; before an incompatibility is declared, up to 20k more evaluations of ``func``, and 2k
+    of the gradient without ``hessian``.
 
-    The function compared is the one that ``func`` computes: check first that a solver has converged. The derivatives of a solution computed with a loose
-    tolerance (a relative tolerance of 1e-3 in an adaptive ODE solver, say) can differ by 50 % from those of the exact
-    solution, and its second derivatives by 100 %. By default, a gap below 45 % of the largest derivative, and any gap at
-    the second order, is therefore ``"undetermined"``, with a note that gives it. With ``converged=True``, which declares that
-    ``func`` is a formula or a solver of tight tolerance, a gap beyond ``gradient_rtol`` or ``hessian_rtol`` is an
-    incompatibility. A structure of the function on a scale of about 1e-4 of ``scale`` and below, too small to be seen in
-    its values, is not seen, and exact derivatives can then be declared incompatible.
+    The function compared is the one that ``func`` computes: check first that a solver has converged. The derivatives of
+    a solution computed with a loose tolerance (a relative tolerance of 1e-3 in an adaptive ODE solver, say) can differ
+    by 50 % from those of the exact solution, and its second derivatives by 100 %. By default, a gap below 45 % of the
+    largest derivative, and any gap at the second order, is therefore ``"undetermined"``, with a note that gives it.
+    With ``converged=True``, which declares that ``func`` is a formula or a solver of tight tolerance, a gap beyond
+    ``gradient_rtol`` or ``hessian_rtol`` is an incompatibility. A structure of the function on a scale of about 1e-4 of
+    ``scale`` and below, too small to be seen in its values, is not seen, and exact derivatives can then be declared
+    incompatible.
     """
     for fn, what in ((func, "func"), (gradient, "gradient"), (hessian, "hessian")):
         if not callable(fn) and not (fn is None and what == "hessian"):
@@ -444,7 +444,8 @@ def check_derivatives(func, gradient, hessian=None, *, at, order=2, array_input=
         v2, gap2, notes = UNDETERMINED, math.nan, (*notes, "the gradient is not defined, or not finite, at a displaced "
                                                            "point: give a smaller scale=")
     elif order == 2:
-        v2, gap2, more = _judge(F, _split(second, parts), 2, hrtol, converged)
+        what = "gradient (its differences give the second derivatives)" if hessian is None else "second derivatives"
+        v2, gap2, more = _judge(F, _split(second, parts), 2, hrtol, converged, what)
         if v2 == INCOMPATIBLE and hessian is None:           # a corner between the two points where the gradient is read?
             again = slopes(_STEP[2] / 10)
             if again is None or _judge(F, _split(again, parts), 2, hrtol, converged)[0] != INCOMPATIBLE:

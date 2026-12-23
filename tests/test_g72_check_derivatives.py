@@ -470,6 +470,8 @@ def test_quantities_give_their_values():
     m = ec.Model(order=2)
     x, y = m.input(1.0, std=0.1, bias=0.0), m.input(2.0, std=0.1, bias=0.0)
     assert ec.check_derivatives(lambda a, b: a * b, lambda a, b: [b, a], at=[x, y]).verdict == "agreement"
+    objects = np.array([x, y], dtype=object)
+    assert ec.check_derivatives(lambda a, b: a * b, lambda a, b: [b, a], at=objects).verdict == "agreement"
     v = m.input_array([1.0, 2.0], std=0.1, bias=0.0)
     assert ec.check_derivatives(lambda a: a[0] * a[1], lambda a: a[::-1], at=v, array_input=True).verdict == "agreement"
 
@@ -482,6 +484,18 @@ def test_a_solver_that_fails_at_a_displaced_point():
 
     r = silent(lambda: ec.check_derivatives(f, lambda x: [2 * x], at=[1.0]))
     assert r.verdict == "undetermined" and "not defined" in r.notes[0]
+
+
+def test_the_edge_of_the_domain_at_a_distance_of_the_coarse_steps():
+    """The steps that confirm an incompatibility leave the domain: they decide nothing, for the other order either."""
+    f = lambda x, y: y * math.log(1.05 - x)                                                                # noqa: E731
+    g = lambda x, y: np.array([-y / (1.05 - x), math.log(1.05 - x)])                                       # noqa: E731
+    absurd = lambda x, y: np.array([[1e5, 0.0], [0.0, 1e5]])                                               # noqa: E731
+    r = quiet(lambda: ec.check_derivatives(f, lambda x, y: -g(x, y), absurd, at=[1.0, 2.0], converged=True))
+    assert r.first_order == "incompatible" and r.second_order != "agreement" and math.isfinite(r.hessian_gap)
+    r = silent(lambda: ec.check_derivatives(lambda x: 1 / (x - 1.0015), lambda x: [-1 / (x - 1.0015) ** 2],
+                                            lambda x: [[2 / (x - 1.0015) ** 3]], at=[1.0]))
+    assert (r.first_order, r.second_order) == ("undetermined", "undetermined")
 
 
 def test_displaced_points_outside_the_domain():

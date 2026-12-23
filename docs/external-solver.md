@@ -71,6 +71,9 @@ with warnings.catch_warnings(record=True) as caught:
 print(wrong.verdict, len(caught))                # incompatible 1
 ```
 
+An incompatibility is confirmed at other steps before it is declared: up to 20 more evaluations per direction (85 in all
+here). `order=1` checks the gradient only, at half the cost.
+
 `converged=True` declares that the function is computed accurately (a formula, a direct linear solver as here, an
 iterative solver of tight tolerance): a gap above 1 % is then `"incompatible"` (5 % at the second order). Without it, a
 gap below 45 % of the largest derivative, and any gap at the second order, is `"undetermined"`, without a warning, because
