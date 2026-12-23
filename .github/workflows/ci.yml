@@ -25,12 +25,13 @@ defaults:
 
 jobs:
   # On main, a commit whose branch has already passed this workflow is not tested again: the other jobs are skipped, and
-  # the run succeeds. Any doubt (no such run, a failed request) runs them all; so does any other branch, a pull request,
+  # the run succeeds. Any doubt (no such run, a failure of this job) runs them all; so does any other branch, a pull request,
   # and a tag, where release.yml calls this workflow.
   needed:
     name: already tested?
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    continue-on-error: true
     outputs:
       run: ${{ steps.look.outputs.run }}
     steps:
@@ -51,7 +52,7 @@ jobs:
   test:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     needs: needed
-    if: needs.needed.outputs.run == 'true'
+    if: ${{ !cancelled() && needs.needed.outputs.run != 'false' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -85,7 +86,7 @@ jobs:
   oldest:
     name: ubuntu-latest / Python 3.10 / NumPy 1.24
     needs: needed
-    if: needs.needed.outputs.run == 'true'
+    if: ${{ !cancelled() && needs.needed.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -110,7 +111,7 @@ jobs:
   symbolic:
     name: formal layer (SymPy 1.12)
     needs: needed
-    if: needs.needed.outputs.run == 'true'
+    if: ${{ !cancelled() && needs.needed.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -138,7 +139,7 @@ jobs:
   parity:
     name: parity (uncertainties, soerp, GTC, folx)
     needs: needed
-    if: needs.needed.outputs.run == 'true'
+    if: ${{ !cancelled() && needs.needed.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -162,7 +163,7 @@ jobs:
   docs:
     name: documentation (sphinx -n -W)
     needs: needed
-    if: needs.needed.outputs.run == 'true'
+    if: ${{ !cancelled() && needs.needed.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -180,7 +181,7 @@ jobs:
   words:
     name: forbidden words
     needs: needed
-    if: needs.needed.outputs.run == 'true'
+    if: ${{ !cancelled() && needs.needed.outputs.run != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
