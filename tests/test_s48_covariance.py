@@ -55,6 +55,14 @@ def test_a_negative_eigenvalue_beyond_the_rounding_is_refused():
             taken(0.5 * (R + R.T) * np.outer(s, s))
 
 
+def test_the_limit_of_the_help():
+    """[[1, 1 + d], [1 + d, 1]] has the eigenvalue -d; the limit is 2e-15 for two inputs."""
+    eps = 2.0 ** -52
+    assert taken(np.array([[1.0, 1 + 4 * eps], [1 + 4 * eps, 1.0]]))[1] == 1        # -0.9e-15
+    with pytest.raises(ec.CovarianceError, match="eigenvalue -4"):
+        taken(np.array([[1.0, 1 + 22 * eps], [1 + 22 * eps, 1.0]]))                  # -4.9e-15
+
+
 def test_a_singular_matrix_rounded_to_a_few_digits():
     """Three fractions of sum 1, each covariance rounded to four decimals: refused, and the message gives the cause and the remedy."""
     C = np.array([[2.0, -1.0], [-1.0, 3.0]]) / 7

@@ -9,14 +9,14 @@ import errorcalculus as ec
 def test_numbers_among_quantities_are_exact():
     m = ec.Model(order=2)
     x = m.input(1.0, std=0.1, bias=0.01, name="x")
-    a = ec.array([x, 2, np.float64(3.0), True])
+    a = ec.array([x, 2, np.float64(3.0), np.True_])
     assert a.values.tolist() == [1.0, 2.0, 3.0, 1.0] and a.std.tolist() == [0.1, 0, 0, 0] and a.bias.tolist() == [0.01, 0, 0, 0]
     assert ec.array([[2.0, x], [x, x]]).std.tolist() == [[0.0, 0.1], [0.1, 0.1]]
 
 
 @pytest.mark.parametrize("seq", [[1.0, 2.0], [1, 2], np.array([1.0, 2.0]), [[1.0], [2.0]], 3.0, []])
 def test_numbers_alone_are_refused_with_the_two_ways_out(seq):
-    with pytest.raises(ec.InputError, match="no quantity in the sequence") as e:
+    with pytest.raises(ec.InputError, match="no quantity in the sequence, only numbers, which belong to no model") as e:
         ec.array(seq)
     assert "np.array(" in str(e.value) and "input_array(values, std=" in str(e.value)
     m = ec.Model(order=1)
@@ -41,7 +41,8 @@ def test_an_array_in_the_sequence_keeps_its_errors():
 def test_the_element_that_is_refused_is_named(bad, found):
     x = ec.Model(order=1).input(1.0, std=0.1)
     for seq in (bad, [x, *bad]) if isinstance(bad, list) else (bad,):
-        with pytest.raises(ec.InputError, match="only quantities and numbers, got .*" + found):
+        with pytest.raises(ec.InputError, match="only quantities and numbers, got .*" + found) as e:
             ec.array(seq)
+        assert ("lengths" in str(e.value)) == (found == "rows")
     with pytest.raises(ec.InputError, match="got list .*different lengths"):
         ec.array([[x, 1.0], [2.0]])
