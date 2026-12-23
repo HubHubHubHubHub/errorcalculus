@@ -473,8 +473,8 @@ def _sigma_points(func, inp: _Inputs, s: float, vectorized: bool) -> MethodResul
     with np.errstate(all="ignore"):
         a_hat = _fsum(0.5 * (Fp + Fm) - F0) / k / s
         g_hat = _fsum((0.5 * (Fp - Fm)) ** 2) / k / s
-    notes.append("deterministic sigma points x + s·b ± √(k s)·L e_j: error O(s); exact for a quadratic F only if "
-                 "b = 0")
+    notes.append("deterministic sigma points x + s·b ± √(k s)·L e_j: estimates of Γ and A, error O(s), exact for a "
+                 "quadratic F only if b = 0; the variance of the second-order term is not in them")
     return _result("sigma_points", s, F0, g_hat, a_hat, n_eval=2 * k + 1, notes=notes)
 
 

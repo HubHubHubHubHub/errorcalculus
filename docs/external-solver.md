@@ -170,6 +170,25 @@ The standard deviations, 0.0529 and 0.0532, differ by 0.6 %, and so do the biase
 description is enough. A gap comparable with the accuracy that you need means that the errors are too large for it.
 (`vectorized=False` calls the solver point by point; `[k]` is the list of its arguments, here one array.)
 
+**Near a minimum or a zero, the sigma points are not enough.** Each of them compares f at two opposite points, and what
+f gains on both sides disappears from the difference. Where the gradient is small, the calculus and the sigma points then
+agree on a standard deviation that is too small. Here is an intensity near a zero of the amplitude:
+
+```python
+def intensity(u, v):
+    return (0.45 + u) ** 2 + v ** 2
+
+m = ec.Model(order=2)
+parts = [m.input(0.0, std=1.0, bias=0.0, name=name) for name in ("u", "v")]
+near_zero = ec.compare_methods(intensity, parts, methods=("calculus", "sigma_points", "taylor2")).results
+print([round(near_zero[name].variance, 6) for name in ("calculus", "sigma_points", "taylor2")])   # [0.81, 0.81, 4.81]
+```
+
+The variance is 4.81, for normal errors: `"taylor2"` adds the part of the second derivatives. For a solver that has none,
+use `"monte_carlo"` (at least 400 evaluations). `summary()` often warns in this case
+({class}`~errorcalculus.DegenerateFirstOrderWarning`), but not always: its threshold is a lower bound, which becomes weak when
+the model has many inputs.
+
 ## A complex output
 
 An amplitude, an impedance or a transfer function is complex. With `complex_output=True`, the function and its

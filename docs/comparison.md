@@ -23,7 +23,9 @@ x_j^± = x + s·b ± √(ks)·L e_j, j = 1…k, and
 Â = mean_j[(F(x_j⁺) + F(x_j⁻))/2 − F(x)] / s,   Γ̂ = mean_j[((F(x_j⁺) − F(x_j⁻))/2)²] / s.
 
 For a quadratic F of Hessian H, Â − A = ½ s bᵀHb and Γ̂ − Γ = 2s ∇FᵀCHb + s² bᵀHCHb: the estimates are exact for a
-quadratic F only when b = 0, and O(s) in general (guarantee G12). The method is a relative of the unscented transform
+quadratic F only when b = 0, and O(s) in general (guarantee G12). Like Γ, Γ̂ leaves out the variance of the second-order
+term, ½ s² tr((HC)²): near a point where the gradient is zero, the two agree and are both too small
+({doc}`external-solver` has an example). The method is a relative of the unscented transform
 ([Julier and Uhlmann 2004](references.md)), without a weight on the central point.
 
 ## Monte Carlo
