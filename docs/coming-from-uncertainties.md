@@ -132,5 +132,7 @@ print(f"{f.value:12.3f} ± {f.std:8.3f} {f.bias:+10.3f}")   # 2.700 ± 0.145 +0.
 
 errorcalculus does not read the short notation (`ufloat_fromstr("1.23(4)")`). The format codes `L` (LaTeX), `P`, `p`, `g`,
 `%`, `+`, `,` and the padding with zeros are refused ({class}`~errorcalculus.InputError`), and a code applies to one quantity,
-not to an array: write `[f"{q:S}" for q in a]`. The packages built on `uncertainties`, such as `pint` for units, do not take
-its quantities.
+not to an array: write `[f"{q:S}" for q in a]`.
+
+A quantity can be the magnitude of a `pint` quantity: `(d * ureg.m / (t * ureg.s)).to("km/h")` propagates the errors of `d`
+and `t`.

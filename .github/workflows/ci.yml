@@ -135,7 +135,7 @@ jobs:
           python tools/check_installed.py
           python -c "import sys, errorcalculus; assert 'sympy' not in sys.modules"
 
-  # Guarantees G15 (parity with uncertainties, soerp, GTC and folx) and G75 (results of lmfit). A parity test may not skip here.
+  # Guarantees G15 (parity with uncertainties, soerp, GTC and folx), G75 (results of lmfit) and pint. A parity test may not skip here.
   parity:
     name: parity (uncertainties, soerp, GTC, folx)
     needs: needed

@@ -93,9 +93,42 @@ supported: pass the parts `Z.real` and `Z.imag` of a complex input as two real i
 | soerp | mean, second-order variance |
 | folx | Γ and A, from the Jacobian and the Laplacian |
 
-What these libraries do and errorcalculus 0.1 does not: formatting and parsing of strings (`uncertainties`);
-degrees of freedom and complex quantities (GTC); skewness, kurtosis and non-normal inputs for the second-order
-variance (soerp); coverage intervals and copulas (R `propagate`); the adaptive Monte Carlo procedure of JCGM 101.
+## Other libraries
+
+The same nineteen small problems were run with errorcalculus 0.6.0 and fourteen other Python packages in December 2026, each in its
+own environment, and the results compared with reference values computed separately. The packages have different purposes; the
+table says what each one returns and what it offers that errorcalculus does not.
+
+| Package (version run) | What it returns | What it offers and errorcalculus 0.7 does not |
+|---|---|---|
+| `uncertainties` 3.2.3 | first-order standard deviations and covariances | reading `1.23(4)`; output in LaTeX |
+| GTC 1.5.2 | first-order uncertainties, complex quantities | degrees of freedom and coverage factors; straight-line fits with their degrees of freedom |
+| gvar 13.1.11 | first-order standard deviations and covariances | reading `1.23(4)`; random samples of the inputs; a faster scalar loop |
+| metrolopy 1.1.1 | first-order uncertainties, Monte Carlo on the same object | units; degrees of freedom; coverage intervals |
+| `auto_uncertainties` 1.3.0 | first-order errors of independent variables, with JAX | functions written in JAX |
+| scinum 2.2.2 | first-order uncertainties by named source | asymmetric uncertainties |
+| soerp 1.0.1 | mean, variance, skewness and kurtosis at second order | the third and fourth moments; inputs that are not normal at second order |
+| folx 0.2.31 | Jacobian and Laplacian of a JAX function, hence Γ and A | derivatives of whole functions compiled by JAX |
+| OpenTURNS 1.28 | Taylor moments (mean at second order), Monte Carlo | a library of distributions and copulas; quantiles of the output |
+| suncal 1.7.1 | GUM uncertainty and Monte Carlo side by side | units; degrees of freedom; coverage intervals; a check of the GUM result by the simulation |
+| punpy 1.1.0 | first-order and Monte Carlo propagation through a function | correlation structures of measured arrays, given by a keyword |
+| jacobi 1.0.0 | first-order covariance of the output of a function | numerical derivatives with an adaptive step |
+| mcerp 1.1.1 | Latin hypercube samples of the output | the distribution of the output |
+| `astropy.uncertainty` 8.0.3 | random samples of the output | the distribution of the output; units |
+
+**What errorcalculus adds for a user of these packages.** The bias of an input is declared with the input and propagated as a
+separate quantity. The second-order bias is obtained on ordinary Python expressions, with correlated inputs, through
+`linalg.solve` and for complex quantities. (soerp, OpenTURNS and folx also compute a second-order mean or bias, each in its own
+setting.) A comparison at a tie gives a warning, {func}`~errorcalculus.check_derivatives` compares the derivatives you supply
+with your function, and {func}`~errorcalculus.compare_methods` sets up to six methods in one table.
+
+**What errorcalculus 0.7 does not do.** It has no degrees of freedom, no coverage interval and no distribution of the output:
+`"monte_carlo"` returns a mean and a variance with their standard errors. It writes `1.23(4)` but does not read it. It has no
+units of its own, but its quantities can be the magnitudes of `pint` quantities. It does not compute skewness or kurtosis,
+`"taylor2"` accepts normal inputs only, and the adaptive Monte Carlo procedure of JCGM 101 is not implemented.
+
+If you need a complete uncertainty budget with degrees of freedom, use GTC, metrolopy or suncal. If you need the distribution of
+the output, use a Monte Carlo package.
 
 ## Error structures (layer 3)
 
