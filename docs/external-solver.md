@@ -134,13 +134,15 @@ comparison, on which the values depend; `step=`, one step per parameter, does.
 looked for in the same evaluations. If the solver gives exactly the same value at all the points displaced along a
 parameter, of any size, it is also called at x ± σ (not with `check=False`), and a warning is given if the value changes
 there: it is rounded, or comes from a loose tolerance, or the point is stationary or on a plateau. The values do not tell
-which: for 1 + x⁴ at 0, the derivative 0 is right, and the warning is given as well.
+which: for 1 + x⁴ at 0, the derivative 0 is right, and the warning is given as well. On a plateau, keep this 0: a step of one
+standard deviation would read the slope beyond the edge.
 
 **What the checks can miss**, without a warning:
 
-- *A solver of loose tolerance.* The standard deviation can be wrong and, more often, the bias. At order 2 without
-  `gradient=`, an error of 1e-8 in the values is enough.
-- *An output rounded to a few digits*, if the steps move it by one unit of the rounding, or along some parameters only.
+- *Values that are rounded, or converged too loosely.* Where the steps move the values by a few units of their last digit (6 or
+  7 decimals, for a parameter and a function of order 1), the standard deviation can be wrong by up to about 30 %, along some parameters only
+  if there are several. At order 2 without `gradient=`, the bias can still be wrong with 10 decimals. A bisection stopped at 1e-6
+  gives a wrong standard deviation as well, and at 1e-9 a wrong bias.
 - *An output rounded more coarsely than its own error*: a thermometer read in whole degrees, with an error of 0.1 °C, gives
   25.0 ± 0.0.
 - *A parameter 1e4 to 1e8 times smaller than the scale of the function*, with σ < |x|: the small steps see only the rounding.
@@ -148,12 +150,21 @@ which: for 1 + x⁴ at 0, the derivative 0 is right, and the warning is given as
 - *A structure much narrower than |x| and σ* (than |x| alone if it is 1 or more).
 - *A parameter equal to 0 without error*, or with an error of 1 or more: it has no small scale.
 
-**What to do.** For a solver, tighten the tolerance or give the gradient, and do not reduce the step: with the default
-tolerances of an ODE solver, a step of 0.001 σ can give a bias of the wrong sign without a message. For a rounded output, take a
-larger step, `step=std`. For a formula, take a step small before the scale over which it varies, not only before σ. If the
-function fails, or never returns, beyond 0 or another end of its domain (√(1 − β²) at β = 0.99995), `step=0.01*std` keeps the
-points within the errors, for a formula or a tight tolerance; when σ is 10 % of x, or 1e-6 of it, this step can give a
-warning on a right result.
+**What to do.**
+
+- *For a solver*, tighten the tolerance, to about 1e-12 for values of order 1 (1e-9 may do at order 1). These figures are for a
+  bisection, whose error jumps from one point to the next. The error of an ODE solver varies more smoothly, and
+  `rtol=1e-10` was enough in our trials. Or give the gradient, computed with a tight tolerance as well: from a solution converged to 1e-3
+  only, it gives wrong biases without a message. Do not reduce the step: with the default tolerances of an ODE solver, a step of
+  0.001 σ can give a bias of the wrong sign, without a message either.
+- *For a rounded output*, return the value before the rounding. If you cannot, take a larger step, `step=std`, but only if one standard
+  deviation moves the output by at least 100 units of its last digit (about 300 for the bias): below, the standard deviation can be wrong by
+  30 % without a message. With this step, a warning often comes back on a right result, because the step is too large for the
+  default thresholds: set `gradient_rtol=` and `hessian_rtol=` to the accuracy that you need.
+- *For a formula*, take a step small before the scale over which it varies, not only before σ.
+- *If the function fails, returns nan, or never returns*, beyond 0 or another end of its domain (√(1 − β²) at β = 0.99995),
+  `step=0.01*std` keeps the points within the errors, for a formula or a tight tolerance. When σ is 10 % of x, this step can give a warning on a
+  right result; when σ is 1e-6 of x, too, and the bias, then far below σ, can be lost in the rounding.
 
 ## Second derivatives along the errors
 

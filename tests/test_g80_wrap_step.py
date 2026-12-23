@@ -129,6 +129,52 @@ def test_functions_of_scale_one_keep_their_results(name, x, sd):
         assert q.bias == pytest.approx(0.5 * second * sd * sd, rel=2e-4 if beyond else 1e-15, abs=1e-5 * sd * sd if beyond else 0.0)
 
 
+LINEAR = {
+    "a c": (1, lambda a, b, c: a * c),
+    "a c / 7.3": (1, lambda a, b, c: a * c / 7.3),
+    "a c + b": (1, lambda a, b, c: a * c + b),
+    "a c + a / 3e6": (1, lambda a, b, c: a * c + a / 3e6),
+    "d / b": (1, lambda a, b, c: c / b),
+    "1e6 (d1 + d2)": (2, lambda a, b, c, d: (c + d) * 1e6),
+    "1e6 (d1 - d2)": (2, lambda a, b, c, d: (c - d) * 1e6),
+    "a d1 - b d2": (2, lambda a, b, c, d: a * c - b * d),
+}
+
+
+@pytest.mark.parametrize("name", LINEAR)
+@pytest.mark.parametrize("decade", [1e-12, 1e-10, 1e-8, 1e-7, 1e-6, 1e-5, 1e-3])
+def test_a_linear_function_of_a_small_argument(name, decade):
+    """Q = C U for C = 100 nF: the second derivative is 0, and the differences read only the rounding of the values at the
+    displaced points, far larger than the value at the point. No warning, and the noise in the bias is negligible."""
+    n, f = LINEAR[name]
+    rng = np.random.default_rng(3)
+    for _ in range(40):
+        a, b = rng.uniform(1, 20, 2)
+        x = [float(v) for v in decade * rng.uniform(1, 9.9, n)]
+        s = [float(r) * v for r, v in zip(rng.uniform(0.005, 0.1, n), x)]
+        m = ec.Model(order=2)
+        q = silent(lambda: ec.wrap(lambda *t: f(a, b, *t), strict=True)(*[m.input(v, std=e, bias=0.0) for v, e in zip(x, s)]))
+        slopes = [f(a, b, *[float(i == j) for j in range(n)]) - f(a, b, *[0.0] * n) for i in range(n)]
+        assert q.std == approx(math.hypot(*[g * e for g, e in zip(slopes, s)]), rel=1e-6) and abs(q.bias) < 1e-9 * q.std
+
+
+@pytest.mark.parametrize("x", [1e-12, 3e-11, 1e-9, 1e-7, 1e-5])
+def test_a_slope_and_a_curvature_of_order_one(x):
+    """a x + b x²: silent as before, and the error on the bias is negligible."""
+    for a, b in ((3.0, 7.0), (12.0, 1.3), (5.7, -4.1)):
+        q = silent(lambda: one(lambda t: a * t + b * t * t, x, 0.05 * x, strict=True))
+        assert abs(q.bias - b * (0.05 * x) ** 2) < 1e-9 * q.std
+
+
+@pytest.mark.parametrize("x", [1e-12, 3.7e-11, 1e-9])
+def test_the_noise_far_from_a_small_argument_does_not_hide_its_scale(x):
+    """A polynomial in t/x with an error of 1e-7 x: the values at the large steps are huge, and so is their rounding; the
+    two scales are compared without it."""
+    p = lambda u: 2 + 3 * u - u ** 2 / 3 + u ** 3 / 4  # noqa: E731
+    q = silent(lambda: one(lambda t: p(t / x), x, 1e-7 * x))
+    assert q.std == approx(1e-7 * (3 - 2 / 3 + 3 / 4), rel=1e-6) and q.bias == approx(0.5e-14 * (3 / 2 - 2 / 3), rel=1e-3)
+
+
 @pytest.mark.parametrize("x", [0.0, 1e-17, -3e-13, 1e-12])
 @pytest.mark.parametrize("name", ["tanh", "peak", "line", "decay"])
 def test_zero_and_almost_zero_take_the_scale_of_the_error(x, name):
@@ -417,7 +463,7 @@ def test_a_value_that_does_not_change_over_the_steps(name):
         q = [m.input(v, std=s, **({"bias": 0.0} if order == 2 else {})) for v, s in zip(x, sds)]
         r, texts = warned(lambda: ec.wrap(f)(*q))
         assert r.std == 0 and (len(texts) == 1 or order == 2)
-        for word in ("does not change", "one standard deviation", "rounded", "tolerance", "step=", "gradient"):
+        for word in ("does not change", "one standard deviation", "rounds", "tolerance", "step=", "gradient"):
             assert word in texts[0]
         with pytest.raises(ec.NumericalDerivativeError, match="does not change"):
             ec.wrap(f, strict=True)(*q)
@@ -561,8 +607,8 @@ def test_the_corner_message_names_the_rounding_and_a_larger_step():
     exact = 144 / 47 * math.hypot(0.01, 0.01)
     _, texts = warned(q)
     text = [s for s in texts if "one-sided" in s][0]
-    assert text.index("rounded or noisy") < text.index("larger step=") < text.index("corner")
-    assert "only then" in text and "step below" not in text
+    assert text.index("If func rounds") < text.index("larger step=") < text.index("corner within")
+    assert "only then" in text
     assert warned(lambda: q(step=[0.06, 0.47]))[0].std == approx(exact, rel=1e-3)
     assert abs(warned(lambda: q(step=1e-7))[0].std / exact - 1) > 0.5
 
@@ -581,7 +627,7 @@ def test_sensitivities_have_no_standard_deviation(x):
 
 def test_the_message_allows_for_a_stationary_point():
     _, texts = warned(lambda: one(lambda t: 1 + t ** 4, 0.0, 0.01, order=1))
-    assert len(texts) == 1 and "stationary" in texts[0] and "the derivative 0 is then right" in texts[0]
+    assert len(texts) == 1 and "stationary" in texts[0] and "the derivative 0 is right" in texts[0]
 
 
 def test_an_error_at_a_displaced_point_says_where():
@@ -617,7 +663,7 @@ def test_the_help():
     m = ec.Model(order=2)
     r, c = m.input(1e3, std=10.0, bias=0.0), m.input(1e-6, std=2e-8, bias=0.0)
     gain = silent(lambda: ec.wrap(lambda r, c: 1 / math.hypot(1, 1e3 * r * c))(r, c))
-    assert f"{gain.value:.5f} ± {gain.std:.5f}" in text and "1 / math.hypot(1, 1e3 * r * c)" in text
+    assert f"{gain.value:.5f} ± {gain.std:.5f}, bias {gain.bias:.3g}" in text and "1 / math.hypot(1, 1e3 * r * c)" in text
     assert len(text.split()) < 600
 
 
@@ -675,10 +721,73 @@ def test_a_tiny_error():
 
 
 def test_values_that_are_not_numbers():
-    """As before: a warning, then the refusal of the result."""
+    """The refusal of the result names the displaced point, and not an overflow; a true overflow keeps its message."""
     for x in (2.0, 2e-3):
-        with pytest.warns(ec.NumericalDerivativeWarning), pytest.raises(ec.NonFiniteError):
-            one(lambda t: 1.0 if t == x else math.nan, x, 0.1 * x, order=1)
+        for kw, error in (({}, ec.NonFiniteError), ({"check": False}, ec.NonFiniteError),
+                          ({"strict": True}, ec.NumericalDerivativeError)):
+            with pytest.raises(error, match="number 1 at .* instead of .*0.01.std") as info:
+                silent(lambda: one(lambda t: 1.0 if t == x else math.nan, x, 0.1 * x, order=1, **kw))
+            assert type(info.value) is error and "overflow" not in str(info.value)
+    with np.errstate(all="ignore"):
+        with pytest.raises(ec.NonFiniteError, match="overflow"):
+            warned(lambda: one(lambda t: 1e308 * math.tanh((t - 1) * 1e6), 1.0, 0.1, order=1))
+        with pytest.raises(ec.NonFiniteError, match="the value is not finite"):      # at the point itself
+            warned(lambda: one(lambda t: math.inf, 2.0, 0.1))
+        with pytest.raises(ec.NonFiniteError, match="overflow"):
+            warned(lambda: one(math.exp, 2.0, 0.1, gradient=lambda t: [math.inf]))
+
+
+@pytest.mark.parametrize("given", [False, True])
+def test_a_numpy_function_outside_its_domain(given):
+    """√(x − 5) at 5.0001: math.sqrt raises an error with a note; numpy.sqrt returns nan, and the message says the same."""
+    f = lambda t: float(np.sqrt(t - 5))  # noqa: E731
+    kw = {"gradient": lambda t: [0.5 / f(t)]} if given else {}
+    with np.errstate(all="ignore"):
+        with pytest.raises(ec.NonFiniteError) as info:
+            warned(lambda: one(f, 5.0001, 1e-5, 2, **kw))
+        text = str(info.value)
+        assert float(text.split("number 1 at ")[1].split()[0]) < 5 and "instead of 5.0001" in text and "0.01*std" in text
+    q = silent(lambda: one(f, 5.0001, 1e-5, 2, step=1e-7, **kw))
+    assert q.std == approx(5e-4, rel=1e-6) and q.bias == approx(-1.25e-5, rel=1e-3)
+    with np.errstate(all="ignore"):                                          # the argument in cause, among two; a bare number
+        with pytest.raises(ec.NonFiniteError, match="number 2 at"):
+            m = ec.Model(order=1)
+            warned(lambda: ec.wrap(lambda a, b: a + f(b))(m.input(7.0, std=0.1), m.input(5.000001, std=1e-7)))
+        a, _ = warned(lambda: ec.wrap(lambda a, b: a + f(b))(ec.Model(order=1).input(7.0, std=0.1), 5.000001))
+        with pytest.raises(ec.NonFiniteError, match="number 2 at"):      # and not the bare number, that fails as well
+            warned(lambda: ec.wrap(lambda a, b: f(a) + f(b))(5.000001, ec.Model(order=1).input(5.000001, std=1e-7)))
+    assert a.std == approx(0.1, rel=1e-8)
+
+
+def test_the_advice_followed_to_the_letter():
+    """The thresholds that the messages and the help give: tolerance, units of the last digit."""
+    def solve(e, tol):                                                       # E − e sin E = 1 by bisection
+        lo, hi = 0.0, 3.0
+        while hi - lo > tol:
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if mid - e * math.sin(mid) < 1 else (lo, mid)
+        return (lo + hi) / 2
+    slope = lambda e, tol: (lambda u: math.sin(u) / (1 - e * math.cos(u)))(solve(e, tol))  # noqa: E731
+    for e in np.linspace(0.21, 0.79, 15).tolist():
+        s, u = 0.05 * e, solve(e, 1e-15)
+        d, q = slope(e, 1e-15), 1 - e * math.cos(u)
+        std, bias = d * s, 0.5 * s * s * (2 * math.cos(u) * d - e * math.sin(u) * d * d) / q
+        assert warned(lambda: one(lambda t: solve(t, 1e-9), e, s, order=1))[0].std == approx(std, rel=1e-2)
+        for kw, tol in (({}, 1e-12), ({"gradient": lambda t: [slope(t, 1e-9)]}, 1e-3)):
+            r, _ = warned(lambda: one(lambda t: solve(t, tol), e, s, 2, **kw))
+            assert r.std == approx(std, rel=1e-3) and abs(r.bias - bias) < 1e-2 * abs(bias) + 1e-4 * std
+        for f, df in ((math.exp, math.exp), (lambda t: 1 / t, lambda t: 1 / t ** 2)):
+            s = 100 * 1e-6 / df(e)                                           # 100 units of the sixth decimal
+            assert warned(lambda: one(lambda t: round(f(t), 6), e, s, order=1, step=s))[0].std == approx(1e-4, rel=1e-2)
+    _, texts = warned(lambda: one(lambda t: round(math.exp(t), 3), 0.5, 0.05, order=1))
+    f = lambda t: math.sin(t) + 1e-7 * math.sin(1e9 * t)  # noqa: E731
+    texts += warned(lambda: one(f, 2.0, 0.1))[1]                             # plateau, halving, corner, Hessian
+    assert len(texts) == 4
+    for text in texts + [" ".join(ec.wrap.__doc__.split())]:
+        assert "about 1e-12 (1e-9 may do at order 1)" in text and "at least 100 units of its last digit" in text
+        assert "before the rounding" in text and "right result" in text
+    for text in texts:
+        assert text.count("\n- ") >= 3 and max(len(line.split()) for line in text.split("\n")) < 60   # one cause by line
 
 
 def test_a_number_among_the_arguments():
