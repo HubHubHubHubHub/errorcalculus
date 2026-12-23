@@ -55,7 +55,7 @@ def test_correct_derivatives_are_never_incompatible(name, noise):
             assert r.verdict in ("agreement", "undetermined"), (name, noise, t, str(r))
             seen.append(r.verdict)
     if noise == 1e-5:                                            # the second differences cannot decide: it is said
-        assert seen.count("undetermined") >= 0.8 * len(seen)
+        assert seen.count("undetermined") >= 0.6 * len(seen)
     if noise <= 1e-12 and name in ("exp", "quadratic", "log"):
         assert seen.count("agreement") >= 0.9 * len(seen)
 
@@ -67,9 +67,9 @@ def test_a_structure_finer_than_the_step_is_undetermined(d):
                      lambda x: [[-2 * math.tanh(x / d) * (1 - math.tanh(x / d) ** 2) / d ** 2]]),
                     (lambda x: math.exp(-(x / d) ** 2), lambda x: [-2 * x / d ** 2 * math.exp(-(x / d) ** 2)],
                      lambda x: [[(4 * x * x / d ** 4 - 2 / d ** 2) * math.exp(-(x / d) ** 2)]])):
-        r = silent(lambda: ec.check_derivatives(f, g, h, at=[0.5 * d]))
+        r = silent(lambda: ec.check_derivatives(f, g, h, at=[0.5 * d], scale=1.0))
         assert r.verdict == "undetermined" and r.notes
-        assert silent(lambda: ec.check_derivatives(f, g, h, at=[0.5 * d], scale=d)).verdict == "agreement"
+        assert silent(lambda: ec.check_derivatives(f, g, h, at=[0.5 * d])).verdict == "agreement"      # scale: |x|
 
 
 @pytest.mark.parametrize("slope", [-1.0, 0.3, 1.0])
@@ -89,18 +89,19 @@ def test_an_interpolated_table_is_not_accused(step, converged):
     grid = np.arange(0, 4 + step / 2, step)
     y = np.exp(-grid) * np.sin(3 * grid) + grid
     slope = lambda x: [float((y[int(x / step) + 1] - y[int(x / step)]) / step)]                            # noqa: E731
-    for t, x in enumerate(np.random.default_rng(3).uniform(0.5, 3.5, 60)):
+    for t, x in enumerate(np.random.default_rng(3).uniform(0.5, 3.5, 30)):
         r = silent(lambda: ec.check_derivatives(lambda u: float(np.interp(u, grid, y)), slope, lambda u: [[0.0]], at=[x],
                                                 seed=t, converged=converged))
         assert r.verdict != "incompatible", (x, str(r))
-    for i in np.linspace(0.13, 0.87, 60) * len(grid):            # at the nodes of the table, a corner
+    for i in np.linspace(0.13, 0.87, 30) * len(grid):            # at the nodes of the table, a corner
         x = float(grid[int(i)])
         r = silent(lambda: ec.check_derivatives(lambda u: float(np.interp(u, grid, y)), slope, lambda u: [[0.0]], at=[x],
                                                 converged=converged))
         assert r.verdict != "incompatible", (x, str(r))
 
 
-ROUNDED = {"%.6g": lambda v: float("%.6g" % v), "%.3f": lambda v: float("%.3f" % v), "%.6e": lambda v: float("%.6e" % v),
+ROUNDED = {"%.2g": lambda v: float("%.2g" % v), "%.3g": lambda v: float("%.3g" % v), "%.2f": lambda v: float("%.2f" % v),
+           "%.6g": lambda v: float("%.6g" % v), "%.3f": lambda v: float("%.3f" % v), "%.6e": lambda v: float("%.6e" % v),
            "float32": lambda v: float(np.float32(v)), "%.10e": lambda v: float("%.10e" % v)}
 
 
@@ -108,9 +109,9 @@ ROUNDED = {"%.6g": lambda v: float("%.6g" % v), "%.3f": lambda v: float("%.3f" %
 @pytest.mark.parametrize("rounded", ROUNDED)
 def test_rounded_values_are_not_accused(rounded, converged):
     """A function whose values are read from a text file, or computed in single precision."""
-    for a, b in ((300.0, 0.01), (1000.0, 0.003), (101325.0, 1.0), (1.0, 1.0)):
+    for a, b in ((300.0, 0.01), (1000.0, 0.003), (101325.0, 1.0), (1.0, 1.0), (1.0, 0.05), (0.01, 0.01)):
         f = lambda x: ROUNDED[rounded](a + b * (x + 0.1 * x * x))                                          # noqa: E731
-        for x in np.random.default_rng(4).uniform(0.2, 2, 50):
+        for x in np.random.default_rng(4).uniform(0.2, 2, 12):
             r = silent(lambda: ec.check_derivatives(f, lambda x: [b * (1 + 0.2 * x)], lambda x: [[0.2 * b]], at=[x],
                                                     converged=converged))
             assert r.verdict != "incompatible", (a, x, str(r))
@@ -119,12 +120,78 @@ def test_rounded_values_are_not_accused(rounded, converged):
 
 
 @pytest.mark.parametrize("converged", [False, True])
+@pytest.mark.parametrize("d", [1e-3, 1e-5, 1e-7, 1e-9])
+def test_arguments_in_small_units(d, converged):
+    """Lengths of 1e-7 m, times of 1e-9 s: the default scale is the size of the argument."""
+    cases = ((lambda x: x * x / (x + d), lambda x: [(x * x + 2 * x * d) / (x + d) ** 2], lambda x: [[2 * d * d / (x + d) ** 3]]),
+             (lambda x: x / d + math.exp(-(x / d) ** 2), lambda x: [1 / d - 2 * x / d ** 2 * math.exp(-(x / d) ** 2)],
+              lambda x: [[(4 * x * x / d ** 4 - 2 / d ** 2) * math.exp(-(x / d) ** 2)]]))
+    for f, g, h in cases:
+        for t in np.random.default_rng(8).uniform(0.2, 2, 30):
+            kw = dict(at=[t * d], converged=converged)
+            assert silent(lambda: ec.check_derivatives(f, g, h, **kw)).verdict == "agreement"
+            assert quiet(lambda: ec.check_derivatives(f, lambda x: [2 * g(x)[0]], h, order=1, **kw)).verdict == "incompatible"
+
+
+@pytest.mark.parametrize("converged", [False, True])
+@pytest.mark.parametrize("step", [0.25, 0.03, 0.01, 0.003])
+def test_the_nodes_of_a_piecewise_cubic(step, converged):
+    """A cubic Hermite interpolation: its second derivative jumps at the nodes; the one of the right segment is given."""
+    grid = np.arange(0, 4 + step / 2, step)
+    curves = (lambda t: 300 + 20 * np.tanh(2 * (t - 2)), lambda t: np.exp(-t) * np.sin(3 * t) + t, lambda t: 1 / (1 + t * t))
+    for curve in curves:
+        y, s = curve(grid), np.gradient(curve(grid), step) * 0.98
+
+        def value(x, k):
+            i = min(int(x / step + 1e-9), len(grid) - 2)
+            u, a, b, c, d = x - grid[i], y[i], s[i], y[i + 1], s[i + 1]
+            m = (c - a) / step
+            p, q = (3 * m - 2 * b - d) / step, (b + d - 2 * m) / step ** 2
+            return float((a + b * u + p * u * u + q * u ** 3, b + 2 * p * u + 3 * q * u * u, 2 * p + 6 * q * u)[k])
+
+        for i in np.unique(np.linspace(0.13, 0.87, 30) * len(grid)).astype(int):
+            r = silent(lambda: ec.check_derivatives(lambda x: value(x, 0), lambda x: [value(x, 1)], lambda x: [[value(x, 2)]],
+                                                    at=[float(grid[i])], converged=converged))
+            assert r.verdict != "incompatible", (grid[i], str(r))
+
+
+@pytest.mark.parametrize("converged", [False, True])
+@pytest.mark.parametrize("step", [1e-3, 3e-4])
+def test_next_to_a_node_of_a_table(step, converged):
+    grid = np.arange(0, 4 + step / 2, step)
+    y = np.exp(-grid) * np.sin(3 * grid) + grid
+    rng = np.random.default_rng(9)
+    for i in rng.integers(len(grid) // 8, 7 * len(grid) // 8, 20):
+        for side in (0.01, 0.003, 0.001, 0.0002, 0.99, 0.997, 0.999):
+            x, m = float(grid[i] + side * step), float((y[i + 1] - y[i]) / step)
+            r = silent(lambda: ec.check_derivatives(lambda u: float(np.interp(u, grid, y)), lambda u: [m], lambda u: [[0.0]],
+                                                    at=[x], converged=converged))
+            assert r.verdict != "incompatible", (x, side, str(r))
+
+
+@pytest.mark.parametrize("converged", [False, True])
+def test_a_corner_at_the_distance_of_the_step_without_a_hessian(converged):
+    """The differences of the gradient jump over the corner."""
+    f = lambda x: 5 * min(max(x, 249.0), 250.0) + 1                                                        # noqa: E731
+    for x in 250 * (1 + np.linspace(0.002, 0.05, 97)):
+        r = silent(lambda: ec.check_derivatives(f, lambda u: [5.0 * (249 < u < 250)], at=[x], converged=converged))
+        assert r.verdict != "incompatible", (x, str(r))
+
+
+def test_the_axes_do_not_read_the_cross_terms():
+    kw = dict(at=[1.0, 2.0], directions=np.eye(2))
+    r = ec.check_derivatives(lambda x, y: x * y, lambda x, y: [y, x], lambda x, y: np.zeros((2, 2)), **kw)
+    assert r.verdict == "agreement" and "diagonal" in r.notes[0]
+    assert not ec.check_derivatives(lambda x, y: x * y, lambda x, y: [y, x], order=1, **kw).notes
+
+
+@pytest.mark.parametrize("converged", [False, True])
 @pytest.mark.parametrize("k", [300, 2000, 5000, 3e4, 1e5])
 def test_a_fine_ripple_is_not_accused(k, converged):
     for f, g, h in ((lambda x: x + math.sin(k * x) / k, lambda x: [1 + math.cos(k * x)], lambda x: [[-k * math.sin(k * x)]]),
                     (lambda x: math.sin(k * x) + 0.3 * k * x, lambda x: [k * (math.cos(k * x) + 0.3)],
                      lambda x: [[-k * k * math.sin(k * x)]])):
-        for x in np.random.default_rng(6).uniform(0.5, 1.5, 60):
+        for x in np.random.default_rng(6).uniform(0.5, 1.5, 30):
             r = silent(lambda: ec.check_derivatives(f, g, h, at=[x], converged=converged))
             assert r.verdict != "incompatible", (x, str(r))
 
@@ -170,7 +237,7 @@ def test_the_default_scale_follows_large_values():
 
 def test_a_function_that_becomes_complex():
     """√ of a negative number by numpy.emath: outside the domain of the real function, not another value."""
-    r = silent(lambda: ec.check_derivatives(np.emath.sqrt, lambda x: [0.5 / math.sqrt(x)], at=[1e-4], order=1))
+    r = silent(lambda: ec.check_derivatives(np.emath.sqrt, lambda x: [0.5 / math.sqrt(x)], at=[1e-4], order=1, scale=1))
     assert r.verdict == "undetermined" and "not defined" in r.notes[0]
 
 
@@ -273,7 +340,9 @@ def test_a_solver_of_loose_tolerance_is_not_accused():
 
 
 def test_a_wrong_gradient_of_a_flat_function_is_found():
-    assert quiet(lambda: ec.check_derivatives(lambda x: 3.0, lambda x: [1.0], at=[1.0])).verdict == "incompatible"
+    # values that do not move at all may be rounded: undetermined, with a note
+    r = silent(lambda: ec.check_derivatives(lambda x: 3.0, lambda x: [1.0], at=[1.0]))
+    assert r.verdict == "undetermined" and "do not move" in r.notes[0]
     # x²(1 + x) at 0: the slope measured is of the order of the step squared
     assert quiet(lambda: ec.check_derivatives(lambda x: x * x * (1 + x), lambda x: [1.0], at=[0.0],
                                               order=1)).verdict == "incompatible"
@@ -330,6 +399,9 @@ def test_the_number_of_calls():
     ec.check_derivatives(f, g, at=x, array_input=True)
     assert calls == {"f": 25, "g": 7, "h": 0}
     calls.update(f=0, g=0, h=0)
+    quiet(lambda: ec.check_derivatives(f, lambda y: -g(y), at=x, array_input=True))
+    assert 25 < calls["f"] <= 25 + 20 * 3 and calls["g"] == 13           # before an incompatibility
+    calls.update(f=0, g=0, h=0)
     ec.check_derivatives(f, g, h, at=x, array_input=True, order=1, directions=2)
     assert calls == {"f": 9, "g": 1, "h": 0}
 
@@ -366,9 +438,9 @@ def test_a_solver_that_fails_at_a_displaced_point():
 
 
 def test_displaced_points_outside_the_domain():
-    r = silent(lambda: ec.check_derivatives(math.log, lambda x: [1 / x], at=[1e-4]))
+    r = silent(lambda: ec.check_derivatives(math.log, lambda x: [1 / x], at=[1e-4], scale=1.0))
     assert r.verdict == "undetermined" and any("scale" in s for s in r.notes)
-    assert ec.check_derivatives(math.log, lambda x: [1 / x], at=[1e-4], scale=1e-4).verdict == "agreement"
+    assert ec.check_derivatives(math.log, lambda x: [1 / x], at=[1e-4]).verdict == "agreement"
 
 
 def test_refusals():

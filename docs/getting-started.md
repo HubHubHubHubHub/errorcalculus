@@ -84,8 +84,8 @@ print(round((u / i).value, 3), round((u / i).std, 3))   # 254.402 0.082
 ```
 
 The spread of the measurements says nothing of an error that is the same at every repetition. An unknown calibration
-error, given by a standard uncertainty, is another input, added to the mean: `volt + m.input(0.0, std=0.01, bias=0.0)`. A
-`bias` is for an error whose mean is known and is not zero.
+error, given by a standard uncertainty, is another input, added to the mean: `volt + m.input(0.0, std=0.01, bias=0.0)`. If
+the error itself is known (an instrument that reads 0.01 too high), correct the readings for it first.
 
 ## Correlated inputs
 

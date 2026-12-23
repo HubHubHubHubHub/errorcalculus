@@ -74,12 +74,13 @@ print(wrong.verdict, len(caught))                # incompatible 1
 `converged=True` declares that the function is computed accurately (a formula, a direct linear solver as here, an
 iterative solver of tight tolerance): a gap above 1 % is then `"incompatible"` (5 % at the second order). Without it, a
 gap below 45 % of the largest derivative is `"undetermined"`, without a warning, because a loose tolerance of the solver
-can explain it: a factor 1.5, or a wrong sign in a small component, stays in this case. Tighten the tolerance for the
+can explain it: a factor 1.5 stays in this case, and so can a wrong sign in a small component. Tighten the tolerance for the
 check, give `converged=True`, and read the verdict.
 
 A random direction sees a wrong component only in proportion to its size. `directions=np.eye(n)` looks along the axes, one
 by one, at 8 evaluations each; the gaps are still relative to the largest component, so that a component that is small
-against the others is checked by its own direction alone (`directions=[[0, 1, 0, 0]]`).
+against the others is checked by its own direction alone (`directions=[[0, 1, 0, 0]]`). For the second order, the axes read the diagonal of
+the Hessian only: keep the random directions.
 
 ## Propagate the errors
 
@@ -107,8 +108,8 @@ The curvature term of the bias is ½ Σᵢⱼ Hᵢⱼ Γ[kᵢ, kⱼ]. It does no
 d₁, …, dᵣ satisfy D Dᵀ = Γ, it is ½ Σ dᵀH d over these columns, one second derivative per source of error.
 {func}`~errorcalculus.error_directions` gives such a D. For this solver, the derivative of u along d solves
 A u′ = −B u with B = Σᵢ dᵢ Aᵢ, and dᵀH d = −2 λᵀ B u′: one more solution per direction. (This holds because A is linear in k,
-and b and c do not depend on it. In general, with A′ and A″ the derivatives of A along d, A u′ = −A′ u and
-dᵀH d = −λᵀ(A″ u + 2 A′ u′), plus the derivatives of b and c if they depend on k.)
+and b and c do not depend on it. In general, with ′ the derivative along d, A u′ = b′ − A′ u and
+dᵀH d = λᵀ(b″ − A″ u − 2 A′ u′) + 2 c′ᵀu′ + c″ᵀu; the first derivative is λᵀ(b′ − A′ u) + c′ᵀu.)
 
 ```python
 D = ec.error_directions(k)                       # one column per source of error
@@ -143,10 +144,12 @@ diagonal of the Hessian**, which is not enough when the inputs are correlated; f
 and they are σᵢ² Hᵢᵢ, the diagonal multiplied by the variances. Compare them once with second differences of the solver:
 
 ```python
-t = 1e-2
+t = 1e-2 / np.max(std / k0)                      # displacements of about 1 % of the parameters
 differences = [(temperature(k0 + t * d) - 2 * temperature(k0) + temperature(k0 - t * d)) / t ** 2 for d in D.T]
-print(np.allclose(second, differences, rtol=1e-3))   # True
+print(np.allclose(second, differences, rtol=1e-3, atol=0))   # True
 ```
+
+(`atol=0`, because these numbers can be very small, and `np.allclose` accepts any gap below 1e-8 by default.)
 
 ## Is this local description enough?
 
@@ -179,11 +182,11 @@ def transfer_gradient(r, cap):
 
 m = ec.Model(order=1)
 r, cap = m.input(1000.0, std=10.0, name="R"), m.input(1e-6, std=2e-8, name="C")
-filtered = ec.check_derivatives(transfer, transfer_gradient, at=[r, cap], order=1, scale=[1000.0, 1e-6])
+filtered = ec.check_derivatives(transfer, transfer_gradient, at=[r, cap], order=1, converged=True)
 print(filtered.verdict)                          # agreement
 gain = abs(ec.wrap(transfer, gradient=transfer_gradient, complex_output=True)(r, cap))
 print(round(gain.value, 6), round(gain.std, 6))  # 0.707107 0.007906
 ```
 
-`scale` gives the size of the displacements over which the function varies; by default it is max(|x|, 1), which is far
-too large for a capacitance of 1e-6: the verdict would be `"undetermined"`.
+The displacements of the check are small fractions of `scale`, by default |x| for each argument. Give `scale` when the
+function varies over another size: around a nominal value that is accidentally close to 0, for instance.

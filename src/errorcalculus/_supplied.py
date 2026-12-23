@@ -224,29 +224,32 @@ def _confirmed(F: _Sampler, S, order: int, rtol: float, size, U, rounding, D1) -
     - the variations of the function decrease with the step (otherwise it varies on a scale smaller than the step);
     - no corner explains the gap (the one-sided derivatives differ by as much, whatever the step; for the second order,
       any jump of the first derivative at the point);
-    - no finer step reproduces the supplied derivative, that is, brings the measured one, or the interval of the two
-      one-sided slopes, much nearer to it along every direction (a table interpolated linearly has the slope and the zero curvature of its segment, seen only by steps
+    - no finer step reproduces the supplied derivative, that is, brings the measured one, or those of the two sides
+      of the point, much nearer to it along every direction (a table interpolated linearly has the slope and the zero curvature of its segment, seen only by steps
       that stay in the segment; a ripple finer than the step has its own slopes);
     - along some direction, the supplied derivative is outside the range of the derivatives measured at all the steps (a
       solver of loose tolerance can have, at small steps, stable derivatives that are not those of the exact solution,
       which a coarser step finds)."""
     h, fine = _STEP[order], _STEP[order] / _FINER[order]
     D3 = F.differences(order, fine)
-    J1, J3 = _by_output(F.jump(order, h)), _by_output(F.jump(order, fine))
+    J3 = _by_output(F.jump(order, fine))
     margin = np.maximum(U, 3 * _by_output(D3 - D1)) + rounding * _FINER[order] ** order + rtol * size
     before, reproduced = _by_output(S - D1), np.zeros(len(U), dtype=bool)
     for e in _FINEST[order]:
         decides = _ULPS[order] * _EPS * F.largest() / e ** order < 0.3 * before
-        gaps = np.abs(S - F.differences(order, e))
-        if order == 1:                                       # or a one-sided slope: at a node of a table, a branch
-            gaps = np.maximum(gaps - 0.5 * np.abs(F.jump(1, e)), 0.0)
+        gaps, half = np.abs(S - F.differences(order, e)), 0.5 * np.abs(F.jump(order, e))
+        if order == 1:                                       # between the slopes of the two sides: a node, a branch
+            gaps = np.maximum(gaps - half, 0.0)
+        else:                                                # or the second derivative of one side: a node of a spline
+            gaps = np.minimum(gaps, np.abs(gaps - half))
         reproduced |= decides & (_by_output(gaps) < 0.3 * before)
     gap = _by_output(S - D3)
-    corner = (J3 > 0.5 * J1) & (J3 >= gap)
-    # a corner at the point, however small its jump (a node of a table): F(x + e d) + F(x − e d) − 2F(x) decreases as e,
-    # where it decreases as e² for a smooth function, and does not decrease for a noise
+    corner = J3 >= gap
+    # a corner at the point or next to it, however small its jump (a node of a table): when e is divided by 10,
+    # F(x + e d) + F(x − e d) − 2F(x) is divided by 100 for a smooth function, by 10 at a corner (by more when e comes
+    # below its distance), and not at all for a noise
     b1, b2, b3 = (_by_output(F.differences(2, e)) * e ** 2 for e in (1e-6, 1e-5, 1e-4))
-    corner |= (order == 2) & (b1 > 8 * _ULPS[2] * _EPS * F.largest()) & (4 * b1 <= b2) & (b2 <= 25 * b1) & (b3 <= 40 * b2)
+    corner |= (order == 2) & (b2 > 8 * _ULPS[2] * _EPS * F.largest()) & (4 * b1 <= b2) & (b3 <= 40 * b2)
     floor = 8 * _EPS * F.largest()
     resolved = np.all([F.variation(e) <= 0.35 * F.variation(h) + floor for e in _RESOLVED[order]], axis=0)
     coarser = (F.differences(order, c) for c in _COARSER[order])       # not defined there: nothing is learnt
@@ -255,8 +258,7 @@ def _confirmed(F: _Sampler, S, order: int, rtol: float, size, U, rounding, D1) -
     # is an uncertainty of the differences
     unit = F.resolution()
     margin = margin + np.where(F.variation(1e-5) == 0, order * 2 * unit / h ** order, 0.0)
-    # values that do not move at all, up to the largest step: constant, or rounded to three digits or more
-    margin = margin + np.where(unit == 0, 1e-3 * F.largest() / _COARSER[order][-1] ** order, 0.0)
+    margin = np.where(unit == 0, np.inf, margin)             # values that do not move at all: constant, or rounded
     out = np.max(np.maximum(reach.min(axis=0) - S, S - reach.max(axis=0)), axis=(0, 2)) > margin
     return np.isfinite(gap) & np.isfinite(J3) & ~corner & resolved & ~reproduced & out, corner
 
@@ -294,7 +296,10 @@ def _judge(F: _Sampler, S: np.ndarray, order: int, rtol: float, converged: bool)
                 f"a gap of {relative:.2g}, larger than the uncertainty of the differences: an error in the "
                 f"{'gradient' if order == 1 else 'second derivatives'}, or a function computed with a loose tolerance; "
                 "tighten the tolerance, and give converged=True",)
-        if np.any(accused & corner):
+        if np.any(accused & (F.resolution() == 0)):
+            notes.append("the values of the function do not move, up to displacements of a tenth of the scale: a function "
+                         "that does not depend on these arguments, or whose values are rounded")
+        elif np.any(accused & corner):
             notes.append("the derivatives on the two sides of the point differ (a corner of the function, or a bend "
                          "sharper than the step)")
         else:
@@ -346,10 +351,12 @@ def check_derivatives(func, gradient, hessian=None, *, at, order=2, array_input=
     whose values are taken. Without ``hessian``, the second order is checked on the differences of the gradient, from
     which :func:`wrap` takes the bias; ``order=1`` checks the gradient only (``hessian`` is then not called).
 
-    ``directions`` is the number of random directions (at least 2, drawn from ``seed``), or an array (k, n): an error
+    ``directions`` is the number of random directions (at least 2, drawn from ``seed``; with one variable, as many
+    lengths from 1 to 0.5), or an array (k, n): an error
     in one component among many is seen by a random direction only in proportion to its size, and ``np.eye(n)`` checks
-    every component of the gradient, against the largest. ``scale`` (a number or n numbers, by default
-    ``max(abs(x_i), 1)``) is the size of the displacements over which the function varies: the steps are 1e-3 and 2e-3 of
+    every component of the gradient, against the largest (but only the diagonal of the Hessian). ``scale`` (a number or n numbers, by default
+    ``abs(x_i)``, or 1 where x_i = 0) is the size of the displacements over which the function varies (give it for an
+    argument that is small by accident: moved by a fraction of itself, it would hardly be checked): the steps are 1e-3 and 2e-3 of
     it for the gradient, 1e-2 and 2e-2 for the Hessian and, before an incompatibility is declared, from 1e-6 to 0.1 of
     it. A displaced point where the function raises an ArithmeticError, a ValueError or a RuntimeError, or is not finite,
     decides nothing; another exception is raised as it is. ``gradient_rtol`` and ``hessian_rtol`` are the gaps
@@ -357,9 +364,10 @@ def check_derivatives(func, gradient, hessian=None, *, at, order=2, array_input=
     minimum, or a linear function), to one hundredth of the derivative of the other order over the scale.
 
     Cost: 1 + 8k evaluations of ``func`` (1 + 4k with ``order=1``), one of each derivative given, 2k more of the
-    gradient without ``hessian``; up to 24k more evaluations of ``func`` before an incompatibility is declared.
+    gradient without ``hessian``; before an incompatibility is declared, up to 20k more evaluations of ``func``, and 2k of
+    the gradient without ``hessian``.
 
-    The function compared is the one that ``func`` computes. The derivatives of a solution computed with a loose
+    The function compared is the one that ``func`` computes: check first that a solver has converged. The derivatives of a solution computed with a loose
     tolerance (a relative tolerance of 1e-3 in an adaptive ODE solver, say) can differ by 50 % from those of the exact
     solution. By default, a gap below 45 % of the largest derivative, or a gap of the second order when the first is
     undetermined, is therefore ``"undetermined"``, with a note that gives it. With ``converged=True``, which declares that
@@ -381,7 +389,7 @@ def check_derivatives(func, gradient, hessian=None, *, at, order=2, array_input=
     x = _numbers(at, "at")
     n = len(x)
     if scale is None:
-        s = np.maximum(np.abs(x), 1.0)
+        s = np.where(x == 0, 1.0, np.abs(x))
     else:
         s = _numbers([scale] if _is_number(scale) else scale, "scale")
         if s.shape not in ((1,), (n,)) or np.any(s <= 0):
@@ -392,6 +400,16 @@ def check_derivatives(func, gradient, hessian=None, *, at, order=2, array_input=
 
     def call(fn, p):
         return fn(np.array(p, dtype=float)) if array_input else fn(*[float(t) for t in p])
+
+    def slopes(h):
+        """The second derivatives along the directions, by differences of the gradient; None where it is not defined."""
+        try:
+            gp, gm = ([_derivative(call(gradient, x + e * h * d), "gradient", m, (n,)) for d in D] for e in (1, -1))
+            return np.array([(p - q) @ d / (2 * h) for p, q, d in zip(gp, gm, D)])
+        except InputError:
+            raise
+        except (ArithmeticError, ValueError, RuntimeError):
+            return None
 
     y0 = _outputs(call(func, x))
     if not np.all(np.isfinite(y0)):
@@ -407,13 +425,7 @@ def check_derivatives(func, gradient, hessian=None, *, at, order=2, array_input=
         _symmetric(H)
         second = np.einsum("ji,oil,jl->jo", D, H, D)
     elif order == 2:
-        h = _STEP[2]
-        try:
-            gp, gm = ([_derivative(call(gradient, x + e * h * d), "gradient", m, (n,)) for d in D] for e in (1, -1))
-            second = np.array([(p - q) @ d / (2 * h) for p, q, d in zip(gp, gm, D)])
-        except (ArithmeticError, ValueError, RuntimeError) as exc:
-            if isinstance(exc, InputError):
-                raise
+        second = slopes(_STEP[2])
     parts = 2 if any(np.any(a.imag) for a in (y0, first) + (() if second is None else (second,))) else 1
     F = _Sampler(lambda p: call(func, p), x, D, _split(y0, parts), parts)
     v1, gap1, notes = _judge(F, _split(first, parts), 1, grtol, converged)
@@ -423,10 +435,17 @@ def check_derivatives(func, gradient, hessian=None, *, at, order=2, array_input=
                                                            "point: give a smaller scale=")
     elif order == 2:
         v2, gap2, more = _judge(F, _split(second, parts), 2, hrtol, converged)
+        if v2 == INCOMPATIBLE and hessian is None:           # a corner between the two points where the gradient is read?
+            again = slopes(_STEP[2] / 10)
+            if again is None or _judge(F, _split(again, parts), 2, hrtol, converged)[0] != INCOMPATIBLE:
+                v2, more = UNDETERMINED, ("the differences of the gradient depend on their step (a corner of the "
+                                          "function near the point, or a noise of the gradient)",)
         if v2 == INCOMPATIBLE and v1 == UNDETERMINED and not converged:
             v2, more = UNDETERMINED, (f"the second derivatives differ (a gap of {gap2:.2g}), but the first order is "
                                       "undetermined: they are not judged unless converged=True",)
         notes += more
+    if order == 2 and n > 1 and np.max(np.count_nonzero(unit, axis=1)) == 1:
+        notes += ("directions along the axes read the diagonal of the Hessian only: its other entries are not checked",)
     verdicts = [v for v in (v1, v2) if v is not None]
     verdict = next(v for v in (INCOMPATIBLE, UNDETERMINED, AGREEMENT) if v in verdicts)
     unit.setflags(write=False)
