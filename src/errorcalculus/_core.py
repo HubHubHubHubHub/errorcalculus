@@ -403,7 +403,7 @@ class Model:
 
     @property
     def members(self) -> Mapping[str, tuple]:
-        """Group -> names of its inputs, in the order of their declaration: ``{'c0': ('a', 'b')}``. The keys are those of
+        """Group -> names of its inputs, in the order of their declaration, as ``{'c0': ('a', 'b')}``. The keys are those of
         :attr:`groups` and of :func:`contributions`."""
         names = vars(self).get("_members", {})
         return MappingProxyType({g: names.get(g, ()) for g in self._grp_names})
