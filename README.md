@@ -13,7 +13,7 @@ A[F] = Σᵢ ∂ᵢF A[xᵢ] + ½ Σᵢⱼ ∂ᵢⱼF Γ[xᵢ, xⱼ]
 ```
 
 > **Status: 0.6.0, alpha.** Three layers: the calculus in finite dimension, with a certified mode; the limits
-> (`errorcalculus.limits`, from an error germ to Γ and A); and the error structures (`errorcalculus.structures`, a law
+> (`errorcalculus.limits`, from an error germ to Γ and A); and the error structures (`errorcalculus.structures`, a distribution
 > with its Γ and the generator it determines), with an optional formal layer (`errorcalculus.symbolic`); and a first
 > application (`errorcalculus.applications.thermo`). The APIs of layers 2 and 3 and of the applications are provisional. The API of the 0.x series is not stable: names and signatures may still change, and
 > every change is listed in the [changelog](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/CHANGELOG.md).
@@ -51,17 +51,21 @@ print(ec.contributions(f))          # Γ[f] split by input
 print(f.summary(scale=1.0))         # ... (bias assumed zero for: y)
 ```
 
+The bias is the mean of the error of f: a curved function creates one, even from errors of mean 0. To correct a result
+computed from measurements, subtract it
+([What the bias means](https://errorcalculus.readthedocs.io/en/latest/getting-started.html#what-the-bias-means-and-how-to-correct-by-it)).
+
 In a first-order model, asking for a bias raises `FirstOrderError` instead of returning 0 or `None`: Gauss's calculus
-excludes biases by construction, and the library says so.
+excludes biases by construction.
 
 ## An error structure
 
-Layer 3 starts from a law and its carré du champ Γ, and deduces the generator A (Bouleau 2003, chapters III and IV):
+Layer 3 starts from a distribution and its carré du champ Γ, and deduces the generator A (Bouleau 2003, chapters III and IV):
 
 ```python
 from errorcalculus import structures as st
 
-S = st.ornstein_uhlenbeck()         # the law N(0, 1) with Γ[u] = u′²; its generator is A u = ½ u″ − ½ x u′
+S = st.ornstein_uhlenbeck()         # the distribution N(0, 1) with Γ[u] = u′²; its generator is A u = ½ u″ − ½ x u′
 f = lambda x: x**3
 print(S.gamma(f, at=0.5))           # 0.5625
 print(S.bias(f, at=0.5))            # 1.3125
@@ -71,11 +75,11 @@ print(round(E.value, 12), E.status)
 ```
 
 Γ[x³] = 9x⁴ is 9/16 at x = ½; A[x³] = 3x − 3x³/2 is 21/16 there; the energy ℰ[x³] = ½ E[Γ[x³]] is 27/2, computed by
-a Gauss–Hermite rule and checked against half its nodes. Where a law has ends, the value of the generator and the
+a Gauss–Hermite rule and checked against half its nodes. Where a distribution has ends, the value of the generator and the
 interior expression differ:
 
 ```python
-U = st.uniform(0.0, 1.0, gamma=1.0)            # the uniform law on [0, 1], with Γ[u] = u′²
+U = st.uniform(0.0, 1.0, gamma=1.0)            # the uniform distribution on [0, 1], with Γ[u] = u′²
 print(U.local_bias(lambda x: x, at=0.3))       # 0.0
 U.bias(lambda x: x, at=0.3)                    # BoundaryError: the identity is not in the domain of the generator
 ```
@@ -105,7 +109,8 @@ Layer 1, the calculus in finite dimension:
   of the function, and `from_derivatives` builds a quantity from a value, a gradient and second derivatives already
   computed, optionally along the directions of the errors (`error_directions`);
 - readings: `gamma`, `covariance_matrix`, `correlation_matrix`, `contributions` (of the error variance, and of the
-  bias by source), `summary(scale=s)` with s = ε² (Bouleau's gauge);
+  bias by source), `summary(scale=s)` with s = ε², where ε is Bouleau's gauge;
+- printing: `f"{q:.3f}"`, `f"{q:.2uS}"` and the other codes of `uncertainties`, with the bias in brackets;
 - `BiasOperator`: the bias operator L as an operator on functions, the identity Γ(φ, ψ) = L(φψ) − φL(ψ) − ψL(φ), and
   its transport by a diffeomorphism;
 - `compare_methods`: the same model computed by several methods (error calculus, first order, sensitivities, sigma
@@ -114,17 +119,17 @@ Layer 1, the calculus in finite dimension:
 Layer 2, the limits (`errorcalculus.limits`, provisional API), after N. Bouleau, *The Mathematics of Errors*
 (section 11.1):
 
-- laws of the error and error germs (`Law`, `Germ`, `additive`, `mehler`, `Germ.from_inputs`, `Germ.from_sampler`);
+- distributions of the error and error germs (`Law`, `Germ`, `additive`, `mehler`, `Germ.from_inputs`, `Germ.from_sampler`);
 - `emergence`: the quotients E[Δ]/s and E[Δ²]/s at each scale, by Gauss quadrature or by sampling, and their limits
   Γ and A as s → 0, with error indicators, the measured order of convergence and a rounding indicator;
 - `check_germ`: the conditions of an error germ at a point and its regime (strongly random, weakly random,
   negligible); `RandomFunction` for a random simulator;
-- `weak_limits`: the theoretical, practical, symmetric and singular biases and the energy, averaged over a law of x;
+- `weak_limits`: the theoretical, practical, symmetric and singular biases and the energy, averaged over a distribution of x;
   `finite_form`, `ou_semigroup` and `MehlerGauge` for the Ornstein–Uhlenbeck semigroup.
 
 Layer 3, the error structures (`errorcalculus.structures`, provisional API), after Bouleau 2003:
 
-- `ErrorStructure` in dimension 1 (a law with a density and Γ[u] = c u′²) and on a box in dimension d ≥ 2, from a
+- `ErrorStructure` in dimension 1 (a distribution with a density and Γ[u] = c u′²) and on a box in dimension d ≥ 2, from a
   density or from a drift; factories `ornstein_uhlenbeck`, `uniform`, `jacobi`, `multiplicative`, `lognormal`;
 - the three meanings of a bias: `local_bias` (the interior expression), `check_generator` (the weak form, with its
   boundary part) and `bias` (the value of the generator, only for a function in its domain); `domain`, `energy`, `flux`;
@@ -142,12 +147,12 @@ Every guarantee is tested; the register of the guarantees, each with its test fi
 ## Relation to other libraries
 
 The propagation engine is the forward recursion of value, gradient and Laplacian known as the *Forward Laplacian*
-(R. Li et al., 2023, arXiv:2307.08214), here applied to error variances and biases; it is cited, not claimed.
+(R. Li et al., 2024, arXiv:2307.08214), here applied to error variances and biases.
 
 On the quantities compared in the test suite (value, standard deviation, covariances, components), the first-order
 part gives the results of `uncertainties` and GTC, and the second-order mean and variance under normal inputs are
 those of soerp; Γ and A agree with folx (guarantee G15). The library has neither the degrees of freedom of GTC nor the
-higher moments of soerp: [Comparing methods](https://errorcalculus.readthedocs.io/en/latest/comparison.html) says what
+higher moments of soerp: [Comparing methods, and other packages](https://errorcalculus.readthedocs.io/en/latest/comparison.html) says what
 fourteen other packages offer.
 
 ## Documentation

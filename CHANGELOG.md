@@ -38,6 +38,13 @@ signatures, and says so below.
   that give a wrong result without a message (an event, the maximum of a solution, a long duration), then wraps a solver
   that has its own sensitivity equations. Each printed value is checked by a test, and against closed forms or published
   numbers.
+- Documentation: *Comparing methods, and other packages* says what fourteen other packages return and offer, and what
+  errorcalculus does not do (degrees of freedom, coverage intervals, distribution of the output). A quantity can be the
+  magnitude of a `pint` quantity (parity test).
+- Documentation: the home page starts from an example and from what the reader has (measurements, a fit, a code, a
+  solver). *Getting started* says what the bias means and how to correct by it: subtract it from a result computed from
+  measurements; `mean_value` (value + bias) is the mean of the results when the declared values are the true ones.
+  The register of the guarantees has the rows of the complex quantities (G64 to G70).
 - `format(q, spec)` and f-strings accept a format specification for a `Quantity`, with the codes of `uncertainties`:
   `f"{q:.3f}"` and `f"{q:.3e}"` give the value, the standard deviation and, at the second order, the bias with three
   decimals; `f"{q:S}"` gives the short form 2.70(15), its digits chosen from the standard deviation by the rule of the
@@ -157,8 +164,8 @@ signatures, and says so below.
 
 ### Fixed (real engine)
 
-- R7: `½(0 + 2·2**1023·Γ[x,y] + 0)` with Γ[x,y] = ¼ raised `NonFiniteError` in 0.3.4; binary scalar and array curvatures now rescale only after overflow (including contractions, partial sums and breakdown terms). Recovery rounds the exact products of derivatives and sharps once, retains bias groups and works in C and Fortran order; the finite historical path is unchanged, bit for bit.
-- Contextual complex refusals: `compare_methods` in the complex development tree appended irrelevant `Model.complex_input` advice (absent in 0.3.4); 0.4.0 keeps `complex_output=True` there and reserves construction advice for input values.
+- `½(0 + 2·2**1023·Γ[x,y] + 0)` with Γ[x,y] = ¼ raised `NonFiniteError` in 0.3.4; binary scalar and array curvatures now rescale only after overflow (including contractions, partial sums and breakdown terms). Recovery rounds the exact products of derivatives and sharps once, retains bias groups and works in C and Fortran order; the finite historical path is unchanged, bit for bit.
+- Contextual complex refusals: during the development of 0.4.0, `compare_methods` appended irrelevant `Model.complex_input` advice (absent in 0.3.4); 0.4.0 keeps `complex_output=True` there and reserves construction advice for input values.
 - Real arrays: `qa == [qa[0], None]` / `[qa[0], nan]`, `array([a, np.True_])`, `q0 * 2**64` / `Fraction(1, 3)` raised in 0.3.4; equality is now elementwise and these numbers are accepted; `a * [True, 2.]` / `[1, 10**400]` still refuse, naming sequence multiplication instead of index conversion; incompatible string shapes already raised `InputError` in 0.3.4.
 - `FormEvaluation.energy(lambda x: x ** 2.0**64, lambda x: x)` at −1 silently used a derivative of the wrong sign in 0.3.4; its public dual adapter now applies the real power refusals, leaving `_ties`, `_rounding` and `_diagnostics._Dual` arithmetic unchanged.
 - `qa.sum(axis=1.5)`, `np.size(qa, axis=3)` and `qa.transpose(1.5)` raised bare exceptions in 0.3.4; invalid axes now raise `InputError`, and valid transpose permutations follow NumPy (empty permutations and duplicate reduction axes no longer silently mean something else).
@@ -820,7 +827,7 @@ guarantees G25–G40; names of functions and of result fields are not expected t
   coefficient of the sharp, bias, each term of the bias breakdown) is the floating-point number nearest to the exact
   value of its rule, the operands taken as exact. Certified: the independent inputs, −x, x + y, x − y, x ± c, c·x
   (c a number or an array of numbers that are floats exactly), the structural operations on arrays; x·y, x/y, x/c,
-  c/x, x**k for an integer k, `sum`, `mean`, `@` (`np.matmul`, `np.dot`) and `log`, on quantities and on arrays,
+  c/x, `x**k` for an integer k, `sum`, `mean`, `@` (`np.matmul`, `np.dot`) and `log`, on quantities and on arrays,
   computed exactly on integers (the value of `log` from integer bounds of ln x tightened until they round to the
   same float); and `linalg.solve`, `inv` and `det`, computed exactly
   from the integer form of the matrix (`det` and its sharp without any division, its bias with one); each output is
@@ -830,17 +837,17 @@ guarantees G25–G40; names of functions and of result fields are not expected t
   that is not finite raises `NonFiniteError`. `Model.certified` reads the mode.
 - The certified mode also covers the functions (`exp`, `expm1`, `log1p`, `log2`, `log10`, `sqrt`, `sin`, `cos`,
   `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `erf`, `erfc`, `abs`, `atan2`,
-  `hypot`, and their NumPy ufuncs), the powers x**p for any float p, x**y and c**y with a quantity exponent, and
+  `hypot`, and their NumPy ufuncs), the powers `x**p` for any float p, `x**y` and `c**y` with a quantity exponent, and
   `wrap` given its gradient (and its Hessian at order 2), whose numbers are taken as exact. Each output is computed
   from integer bounds of e^x, ln x, π, sin x, cos x, atan, erf..., tightened until both bounds round to the same
   float; exact cases (a perfect square, a rational power, a power halfway between two floats, log2 of 2^k, log10 of
   10^k) are computed exactly; an output far below the smallest float is a zero with the sign of the exact value.
   `wrap` without its derivatives still raises `UncertifiedError`, as does an output of `erf` or `erfc` whose bounds
   would not separate at 2^16 bits, and an output far below 2^-(2^19) whose terms have opposite signs (the bias of
-  `tanh` beyond |x| ≈ 1.8·10^5). A power x**k with a large integer k, refused before beyond a budget, is now
+  `tanh` beyond |x| ≈ 1.8·10^5). A power `x**k` with a large integer k, refused before beyond a budget, is now
   computed.
 - Signed zeros in the certified mode: a value that is exactly 0 carries the sign that IEEE 754 gives to the
-  operation, as in the default mode (x·y and x/y by the exclusive or of the signs, (−0)**3 = −0, sqrt(−0) = −0,
+  operation, as in the default mode (x·y and x/y by the exclusive or of the signs, `(−0)**3` = −0, sqrt(−0) = −0,
   f(±0) = ±0 for the odd functions, atan2(±0, x > 0) = ±0); `x * 2.0` and `x * y` with y = 2 now give the same zero.
   The exact zeros of the sharp, of the bias and its breakdown, of `sum`, `mean`, `@` and of `linalg` are +0.
 

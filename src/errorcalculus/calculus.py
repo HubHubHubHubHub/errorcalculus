@@ -2,7 +2,7 @@
 
 Propagation of the error variance Γ and, in a second-order model, of the bias A, through compositions of C²
 functions evaluated at the nominal values (Bouleau's error calculus). The engine is
-the Forward Laplacian recursion (Li et al. 2023), cited, not claimed.
+the Forward Laplacian recursion (Li et al. 2024).
 """
 
 from __future__ import annotations

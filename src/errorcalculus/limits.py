@@ -1,6 +1,6 @@
 """Layer 2: limits. From an error germ to (Γ, A).
 
-**Provisional API (0.2).** This module is published for the first time. Its indicators are estimates and numerical
+**Provisional API, since 0.2.** Its indicators are estimates and numerical
 diagnostics, not certified bounds. Until the API review announced for 1.0, a minor version may change exception types
 for unsupported combinations, default values, the strings of ``method``, which conditions are notes and which are
 warnings, and the thresholds of :func:`check_germ` and of the rejection of an extrapolation; the changelog will say so,

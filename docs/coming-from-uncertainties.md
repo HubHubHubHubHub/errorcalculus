@@ -88,7 +88,8 @@ print(area.value, area.std, area.bias)   # 100.0 20.0 1.0
 ```
 
 The bias is the mean of f(x + h) − f(x), at the nominal value x: if x is the true value, and the results are computed from
-measurements x + h, their mean is too large by this bias. It goes as the variance: it is small against the standard deviation when
+measurements x + h, their mean is too large by this bias; to correct such a
+result, subtract the bias ({doc}`getting-started`). It goes as the variance: it is small against the standard deviation when
 the errors are small, but averaging many results reduces the standard deviation and not the bias. An input can have a bias of its own (`bias=0.01`); one that is not declared is taken as 0,
 and the summary says so:
 

@@ -119,7 +119,7 @@ information J of one velocity about T: the estimator reaches the Cramér–Rao b
 molecule is C_V = 3k/2, this is 1/J = kT²/C_V, the form of the bound written by Paris (2016, eq. (1) with
 F(T) = c_V(T)/T², in units where k = 1).
 
-The law of one component is that of an Ornstein–Uhlenbeck structure, whose Gauss rule integrates the polynomials
+The distribution of one component is that of an Ornstein–Uhlenbeck structure, whose Gauss rule integrates the polynomials
 of degree at most 2n − 1 exactly:
 
 ```python

@@ -58,14 +58,17 @@ structural: `x − x` still depends on the group of x. Declare `bias=0.0` to sta
 use `Model(order=2, require_bias=True)` to make declarations mandatory.
 
 One exception: an input declared with `std=0` and no bias is an **exact constant**. It has no group, so nothing is
-marked. A constant whose systematic error is unknown must be declared with its bias (`bias=b`, a group without
-source); `require_bias=True` refuses `std=0` without `bias=` like any other input.
+marked. A constant with an error of known value b, left uncorrected, is declared by `std=0, bias=b` (a group without
+source); an error of unknown value, by its standard deviation, `std=u, bias=0.0`. `require_bias=True` refuses `std=0` without `bias=` like any other input.
 
 ## The scale
 
 Inputs are declared in physical units at gauge 1: `std=σ` and `bias=b` mean Γ[X] = σ² and A[X] = b.
-`q.summary(scale=s)` returns the variance s·Γ, the standard deviation √(s·Γ), the bias s·A and the mean,
-value + s·A (`mean_value`). The scale is s = ε², so that variance and bias are of the same order in s.
+`q.summary(scale=s)` returns the variance s·Γ, the standard deviation √(s·Γ), the bias s·A and `mean_value`, equal to
+value + s·A: the mean of the results when the values declared are the true ones. To correct a result computed from
+measurements, subtract the bias instead
+([What the bias means](getting-started.md#what-the-bias-means-and-how-to-correct-by-it)). The scale is s = ε², so that
+variance and bias are of the same order in s.
 
 ```{warning}
 There are two ways to declare inputs, and they must not be mixed.
@@ -168,10 +171,10 @@ operations are those for which this holds: the independent inputs (`input`, `inp
 x ± c and c·x, for a number or an array of numbers c that are floating-point numbers exactly (a single rounding per
 output, the same bits as in the default mode; an integer beyond 2^53, a fraction or an extended-precision float would
 be rounded twice, and is refused, through the operators as through the NumPy functions; a number that is not finite
-raises {class}`~errorcalculus.NonFiniteError`); the rational rules x·y, x/y, x/c, c/x and x**k for an integer k, `sum`,
-`mean`, `cumsum`, `@` (`np.matmul`, `np.dot`), on quantities and on arrays, each output computed exactly on integers
+raises {class}`~errorcalculus.NonFiniteError`); the rational rules x·y, x/y, x/c, c/x and `x**k` for an integer k, `sum`,
+`mean`, `cumsum`, `max`, `min`, `@` (`np.matmul`, `np.dot`), on quantities and on arrays, each output computed exactly on integers
 (the rule of x/y, for instance, divides a polynomial in the operands by y², y³), then rounded once; the functions (`exp`, `log`, `sqrt`,
-`sin`, `atan2`, `hypot`, `erf` and the others), x**p for a fractional p, x**y and c**y with an exponent that carries
+`sin`, `atan2`, `hypot`, `erf` and the others), `x**p` for a fractional p, `x**y` and `c**y` with an exponent that carries
 an error; `wrap` given its gradient (and its Hessian at order 2), whose numbers are taken as exact; the structural
 operations on arrays; and `linalg.solve`, `inv` and `det`, computed exactly from the integer form of the matrix and
 rounded once.
@@ -185,7 +188,7 @@ A factor such as e^y carries its own scale 2^k, so that an output far below the 
 a zero with the sign of the exact value.
 
 A value that is exactly zero has the sign that IEEE 754 gives to the operation, as in the default mode: x·y and x/y
-take the exclusive or of the signs, (−0)**3 = −0, sqrt(−0) = −0, an odd function keeps the sign of ±0, and
+take the exclusive or of the signs, `(−0)**3` = −0, sqrt(−0) = −0, an odd function keeps the sign of ±0, and
 atan2(±0, x > 0) = ±0; `x * 2.0` and `x * y` with y = 2 give the same zero. An exact zero of the sharp, of the bias
 or of a result of `linalg` is +0: these are sums of several terms, with no single IEEE operation to follow (the
 default mode keeps −0 in `solve([[1]], [−0])`). `sum`, `mean`, `cumsum` and `@` give +0 when the exact sum is zero, as IEEE 754
@@ -193,8 +196,8 @@ gives x + (−x) = +0; when the exact value is not zero but rounds to zero, the 
 (5e-324, 0) with (−0.5, 0) is −0. The default mode gives +0 there, since it rounds each term before summing.
 
 The operations that are not certified raise {class}`~errorcalculus.UncertifiedError`, a subclass of
-{class}`~errorcalculus.NonFiniteError`, rather than return a result of unknown accuracy: correlated inputs, `wrap`
-without its derivatives (numerical derivatives), a matrix whose exact computation would exceed the budget of the
+{class}`~errorcalculus.NonFiniteError`, rather than return a result of unknown accuracy: correlated inputs, complex
+quantities, `from_derivatives`, `wrap` without its derivatives (numerical derivatives), a matrix whose exact computation would exceed the budget of the
 mode, an output of `erf` or `erfc` whose bounds would not separate at 2^16 bits (none is known), and an output far
 below 2^-(2^19) whose terms have opposite signs, whose sign is not decided (the bias of `tanh` at |x| beyond about
 1.8·10^5, with an error).
@@ -228,6 +231,6 @@ with a drift b and a diffusion D that may depend on the point. In the language o
 ## The engine
 
 The propagation is a forward recursion of value, sharp and bias. It is the recursion of value, gradient and Laplacian
-known as the *Forward Laplacian* ([Li et al. 2024](references.md)), applied here to error variances and biases; the
-library cites it and does not claim it. The cost of an elementary operation grows linearly with the number of error
+known as the *Forward Laplacian* ([Li et al. 2024](references.md)), applied here to error variances and biases. The
+cost of an elementary operation grows linearly with the number of error
 sources carried by its operands.

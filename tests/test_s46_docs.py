@@ -58,12 +58,31 @@ def test_the_comparison_of_this_file():
 
 
 @pytest.mark.parametrize("page,least", [("external-solver.md", 9), ("coming-from-uncertainties.md", 10),
-                                        ("getting-started.md", 14)])
+                                        ("getting-started.md", 17)])
 def test_every_printed_value_is_the_one_written(page, least):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         _, checked = run(page)
     assert checked >= least
+
+
+def test_what_the_bias_means():
+    """The square of *Getting started*, by hand: side 2, measured 1.5 or 2.5. The mean of the areas computed is value + bias;
+    each area minus the bias computed at its own measurement is right on average, plus the bias is wrong by twice the bias.
+    Then a function that is not quadratic, with an input that has a bias of its own: the rule holds to the second order."""
+    page = (DOCS / "getting-started.md").read_text(encoding="utf-8")
+    areas = [1.5 ** 2, 2.5 ** 2]
+    mean, bias = sum(areas) / 2, 0.5 ** 2                                        # ½ · 2 · σ²
+    assert (areas, mean, mean - 2 ** 2) == ([2.25, 6.25], 4.25, bias)
+    q = ec.Model(order=2).input(2.0, std=0.5, bias=0.0) ** 2
+    assert (q.value, q.bias, q.summary().mean_value) == (4.0, bias, mean)
+    assert sum(a - bias for a in areas) / 2 == 4.0 and [a + bias for a in areas] == [2.5, 6.5] and mean + bias == 4.5
+    for said in ("The areas computed are 2.25 and 6.25.", "too large by 0.25", "would give 2.5 and 6.5, of mean 4.5"):
+        assert said in page
+    s, b = 0.01, 2e-4                                                            # errors b ± s, about the true value 1
+    results = [ec.exp(ec.Model(order=2).input(1 + b + h, std=s, bias=b)) for h in (-s, s)]
+    raw, minus, plus = (sum(r.value + k * r.bias for r in results) / 2 - math.e for k in (0, -1, 1))
+    assert abs(minus) < 0.01 * raw and plus == pytest.approx(2 * raw, rel=0.01)
 
 
 def test_the_blocks_of_uncertainties():

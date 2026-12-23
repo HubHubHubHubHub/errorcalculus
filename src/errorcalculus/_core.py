@@ -8,7 +8,7 @@ model, its bias A. With Γ[x, y] = <x♯, y♯>, the rule for a C² function f o
 
 and functions of one argument are the case f_y = 0 (Bouleau 2003, *Error Calculus for Finance and Physics*, chap. I
 for the second-order rule; chap. V § 2, p. 78-80, for the gradient and the sharp). The recursion is the one of the
-Forward Laplacian (Li et al. 2023): it is cited here, not claimed.
+Forward Laplacian (Li et al. 2024).
 
 The sharp of a quantity is the finite-dimensional realisation of Bouleau's sharp (2003, V.2.2, p. 80): each source s
 is an element ĝ_s of L²(P̂) and these elements are orthonormal, so that q♯ = Σ_s q.sharp[s] ĝ_s and
@@ -473,7 +473,8 @@ class Model:
         """Declare an independent input: its own group, with one source of coefficient ``std``.
 
         Exactly one of ``std`` (≥ 0) and ``variance`` (≥ 0) is given; quantities are declared in physical units,
-        at gauge 1 (Γ[X] = std², A[X] = bias; see :meth:`Quantity.summary` for the scale). With ``std == 0`` and no
+        at gauge 1 (Γ[X] = std², A[X] = bias; see :meth:`Quantity.summary` for the scale). ``bias`` is the mean of the
+        error, measured value minus true value. With ``std == 0`` and no
         (or a zero) bias, the input is an exact constant; with ``std == 0`` and a non-zero bias, a group without
         source (a purely systematic error), which is not a constant at a singular point (G17).
         """
@@ -1944,7 +1945,8 @@ class Quantity:
         return MappingProxyType({names[k]: c for k, c in sorted(self._s.items())})
 
     def summary(self, *, scale: float = 1.0) -> ErrorSummary:
-        """The error at scale s = ε² (Bouleau's gauge): variance s·Γ, std √(s·Γ), bias s·A, value + s·A."""
+        """The error at scale s = ε², ε being Bouleau's gauge: variance s·Γ, std √(s·Γ), bias s·A, value + s·A (see
+        :class:`~errorcalculus.ErrorSummary`)."""
         s = _finite_real(scale, "scale")
         if s < 0:
             raise InputError("scale must be non-negative")
@@ -2337,9 +2339,10 @@ class ErrorSummary:
     """The error of a quantity at a given scale s = ε² (a record, not a computation).
 
     ``variance`` = s·Γ, ``std`` = √(s·Γ), ``bias`` = s·A and ``mean_value`` = value + s·A (the "mean" of soerp
-    and R propagate), the mean of the results when ``value`` is the true value; ``bias`` and ``mean_value`` are ``None``
-    at order 1. ``assumed_zero_bias`` lists the groups on which the quantity depends and whose bias was assumed to be
-    zero. To correct a result computed from measurements, for a summary s, subtract the bias: ``s.value - s.bias``.
+    and R propagate): the mean of the results computed from measurements, when the values declared are the true ones. To
+    correct a result computed from measurements, for a summary s, subtract the bias: ``s.value - s.bias``.
+    ``bias`` and ``mean_value`` are ``None`` at order 1. ``assumed_zero_bias`` lists the groups on which the quantity
+    depends and whose bias was assumed to be zero.
     """
 
     value: float

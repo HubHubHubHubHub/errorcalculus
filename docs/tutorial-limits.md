@@ -1,8 +1,8 @@
 # Tutorial: from an error germ to (Γ, A)
 
 This page walks through `errorcalculus.limits`, the second layer of the library (a provisional API: see the
-{doc}`api` page for what may still change before 1.0; germs are not picklable, so that separate processes should
-receive the parameters and the seed and rebuild the germ). The first layer takes (Γ, A) of the inputs as given and propagates them; the
+{doc}`api` page for what may still change before 1.0; germs are not picklable, except those of
+`ErrorStructure.germ`: separate processes should receive the parameters and the seed, and rebuild the germ). The first layer takes (Γ, A) of the inputs as given and propagates them; the
 second starts one step earlier, from an *error germ*: a way of perturbing a point x into x̃ at a scale s = ε², with
 the error variance and the bias of F at x defined as the limits
 
@@ -16,7 +16,7 @@ $$
 **Whose method.** Estimating the bias by drawing points in a neighbourhood of x, averaging F(X) − F(x) (and, for Γ,
 its square) and letting the radius of the neighbourhood go to 0 is the method of N. Bouleau, *The Mathematics of
 Errors* ([Bouleau 2021](references.md), section 11.1, "The Bias Simulated by Clusters", p. 249–251). Bouleau suggests
-drawing the points under several laws to see whether the choice matters (p. 250), and section 18.2.1, p. 406, leaves
+drawing the points under several distributions to see whether the choice matters (p. 250), and section 18.2.1, p. 406, leaves
 open "what distribution to take for the cluster". What the library adds is that distribution as an argument of a
 function (a germ, with its noise), the measured order of convergence, the extrapolation to s = 0, the error indicators
 and, under sampling, standard errors.
@@ -38,7 +38,8 @@ print(e.table())
 ```
 
 The table gives the two quotients at each scale (4 scales from 1e-2, divided by 4 each time), the limits extrapolated
-to s = 0 with their indicators, and the observed order of convergence: 1 in s for a symmetric noise.
+to s = 0 with their indicators, and the observed order of convergence: 1 in s for a symmetric noise. In the tables of this layer,
+the number after ± is the error indicator of the limit (a numerical error), not the standard deviation of an error.
 
 ```text
       scale        bias_rate    second_moment    variance_rate  fourth_rate   rounding
@@ -86,13 +87,14 @@ quadrature and extrapolation, and they can differ from one machine to another wi
 ## 4. Checking a germ
 
 {func}`~errorcalculus.limits.check_germ` checks at a point the three conditions that the library asks of an error
-germ (E[δ]/s and E[δδᵀ]/s have limits, E|δ|⁴/s goes to 0, with δ = x̃ − x), then tells its regime: *strongly random* when the variance
-of δ is of the order of s (the additive and Mehler germs), *weakly random* when it vanishes faster than s while the
+germ ((T1) E[δ]/s has a limit, (T2) so has E[δδᵀ]/s, (T3) E|δ|⁴/s goes to 0, with δ = x̃ − x), then tells its regime:
+*strongly random* when the variance of δ is of the order of s (the additive and Mehler germs), *weakly random* when it vanishes faster than s while the
 drift E[δ]/s has a non-zero limit (a shift s·b alone: the sensitivity calculus suffices), *negligible* when both vanish
 faster than s (Γ = 0 and A = 0 at this gauge), and *not resolved* when the numbers do not settle. Weakly and strongly
 random are the classes of [Bouleau 2021](references.md), chap. 4, § 4.1, p. 41–43, who compares the conditional bias
 and variance of the error; reading them at the gauge s, and the classes negligible and not resolved, are the
-library's.
+library's. ("At the gauge s" means that the moments of δ are divided by s, and "at the gauge s²", below, that they are
+divided by s².)
 
 ```python
 for name, germ in [("additive", lim.additive(std=1.0)), ("mehler", lim.mehler()),
@@ -168,7 +170,7 @@ print(lim.check_germ(wiggle, at=0.4).regime)   # not resolved
 
 ## 5. Averaged limits: the Euler scheme
 
-Averaged over a law of x, the brackets may converge where the limits at a point do not.
+Averaged over a distribution of x, the brackets may converge where the limits at a point do not.
 {func}`~errorcalculus.limits.weak_limits` averages them over Y ~ `law`. The same graduation has an averaged limit:
 under X ~ N(0, 1), E[(Δ(x²))²]/s → 4, that is twice the energy ℰ[x²] = E[(2x)²]/2 = 2.
 

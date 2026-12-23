@@ -254,7 +254,7 @@ def test_the_comments_are_the_approved_ones_and_their_equalities_hold(page_run):
     chord = 2 * sp.sqrt(1 - r ** 2)
     half_l2 = (sp.diff(chord, r, 2) / 2 * r ** 2).subs(r, R(2, 5))          # ½ ℓ″(r) r² at r = 2/5
     tails = {0: (" = 1/425", [R(1, 425)]), 1: (" = (8π/3)/425²", [R(8, 3) * sp.pi / 425 ** 2]),
-             2: (" = 67329/18062500", [R(67329, 18062500)]), 3: (", the relative standard error of σ", []),
+             2: (" = 67329/18062500", [R(67329, 18062500)]), 3: (", the relative standard deviation of σ", []),
              4: (" = 65025/67329", [R(65025, 67329)]), 5: ("", []), 6: ("", []),
              7: (", while the true value is √2", []), 8: ("", []), 9: ("", []),
              10: (", the covariance created by u", []), 11: ("", []),

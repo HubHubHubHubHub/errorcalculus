@@ -1,8 +1,8 @@
 # API reference
 
-All names below are exported at the root of the package (`import errorcalculus as ec`), except those of
-`errorcalculus.linalg` and the functions `sigma_points`, `monte_carlo` and `taylor2_variance` of
-`errorcalculus.compare`.
+The names of the first sections are exported at the root of the package (`import errorcalculus as ec`). Those of
+`errorcalculus.linalg`, `limits`, `structures`, `symbolic` and `applications`, and the functions `sigma_points`,
+`monte_carlo` and `taylor2_variance` of `errorcalculus.compare`, stay in their module.
 
 ## Models and quantities
 
@@ -43,7 +43,7 @@ numbers (`x + 1j * y` builds a complex quantity). Each part of a result is compu
 are those of the real map x ↦ (U, V). A real operand is not turned into a complex number with a zero imaginary part
 (the rule of C99, Annex G): `x * F = xU + i xV`, `F + r = (U + r) + iV`, `r - F = (r - U) - iV`. A product of two
 complex operands follows the order of Python's complex product. The value of a quotient by a complex number or
-quantity is computed by the robust division of Baudin and Smith (2012), which scales both operands by powers of two;
+quantity is computed by the robust division of [Baudin and Smith 2012](references.md), which scales both operands by powers of two;
 its sharp and bias come from the real engine on both operands scaled by one power of two, which brings the divisor
 near 1 (a divisor of constant imaginary part 0 divides part by part, as the real engine). A negative power
 `F ** -k` is `(1/F) ** k` (value, sharp and bias); a base of constant imaginary part 0 gives the real power, with a
@@ -301,7 +301,7 @@ half-curvature is then retained; non-finite derivatives and results still raise 
 
 ## Limits (layer 2, provisional API)
 
-**Provisional API (0.2).** This module is published for the first time. Its indicators are estimates and numerical
+**Provisional API, since 0.2.** Its indicators are estimates and numerical
 diagnostics, not certified bounds. Until the API review announced for 1.0, a minor version may change exception types
 for unsupported combinations, default values, the strings of `method`, which conditions are notes and which are
 warnings, and the thresholds of `check_germ` and of the rejection of an extrapolation; the changelog will say so, with
@@ -371,7 +371,7 @@ the original evaluation order and floating-point operations.
 two sides, and refuse a corner. Write such an f with `max([…])` or `min([…])` of a list: this check does not follow the
 maximum of an array, for which the value of one side is given, with a `TieWarning`.
 
-**Provisional API (0.3).** This module is new. It covers dimension 1, products of structures of dimension 1
+**Provisional API, since 0.3.** This module covers dimension 1, products of structures of dimension 1
 (their pointwise values, energy and bias by sections), images (diffeomorphisms onto a box, finitely many branches,
 the affine image of a Gaussian structure), densities on a bounded box in dimension d ≥ 2 (conormal boundary term,
 minimal or declared reflecting closure), the germs of the structures for layer 2, and diagnostics of closability (the
