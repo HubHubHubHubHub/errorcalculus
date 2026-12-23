@@ -68,11 +68,26 @@ def test_the_former_name_gives_the_same_number_with_a_warning_at_the_line_of_the
             old, line = t.corrected_value, inspect.currentframe().f_lineno
         assert old is t.mean_value
         assert len(rec) == 1 and (rec[0].filename, rec[0].lineno) == (__file__, line)
-        text = str(rec[0].message)
-        assert "mean_value" in text and "measurements, subtract the bias: q.value - q.bias" in text
+        assert "is now called mean_value" in str(rec[0].message)
     first = ec.Model(order=1).input(2.0, std=0.1).summary()
-    with pytest.warns(DeprecationWarning):
+    with pytest.warns(DeprecationWarning, match="is now called mean_value") as rec:
         assert first.corrected_value is None
+    assert "subtract" not in str(rec[0].message)            # no bias at the first order
+
+
+@pytest.mark.parametrize("scale", [1.0, 0.01])
+def test_the_correction_of_the_message_is_right_at_any_scale(scale):
+    """x² read with an error of variance scale: x² − scale is unbiased for the square of the true value."""
+    q = ec.Model(order=2).input(1.0, std=1.0, bias=0.0) ** 2
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ec.DegenerateFirstOrderWarning)
+        s = q.summary(scale=scale)
+    with pytest.warns(DeprecationWarning, match="computed from measurements, subtract the bias") as rec:
+        s.corrected_value
+    formula = str(rec[0].message).rsplit(": ", 1)[1]
+    assert eval(formula, {"s": s, "q": q}) == pytest.approx(1.0 - scale, abs=1e-15)    # noqa: S307 - our own message
+    for cls in (ec.ErrorSummary, ec.ComplexErrorSummary):
+        assert f"subtract the bias: ``{formula}``" in " ".join(cls.__doc__.split())
 
 
 def test_the_former_name_is_read_only_and_is_not_a_field(pair):

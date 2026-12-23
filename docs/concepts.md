@@ -64,8 +64,8 @@ source); `require_bias=True` refuses `std=0` without `bias=` like any other inpu
 ## The scale
 
 Inputs are declared in physical units at gauge 1: `std=σ` and `bias=b` mean Γ[X] = σ² and A[X] = b.
-`q.summary(scale=s)` returns the variance s·Γ, the standard deviation √(s·Γ), the bias s·A and the corrected value
-value + s·A. The scale is s = ε², so that variance and bias are of the same order in s.
+`q.summary(scale=s)` returns the variance s·Γ, the standard deviation √(s·Γ), the bias s·A and the mean,
+value + s·A (`mean_value`). The scale is s = ε², so that variance and bias are of the same order in s.
 
 ```{warning}
 There are two ways to declare inputs, and they must not be mixed.

@@ -1143,6 +1143,7 @@ class ComplexErrorSummary:
     = arg(s·P) in (−π, π] (0 where s·P is 0, also for s = 0); ``bias`` = s·A and ``mean_value`` = F + s·A (``None`` at order 1);
     ``real`` and ``imag`` are the summaries of the two parts (:class:`ErrorSummary`), at the same scale;
     ``assumed_zero_bias`` lists the groups on which the quantity depends and whose bias was assumed to be zero.
+    To correct a result computed from measurements, for a summary s, subtract the bias: ``s.value - s.bias``.
     """
 
     value: complex

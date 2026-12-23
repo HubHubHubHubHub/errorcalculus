@@ -2318,17 +2318,17 @@ def _new_div_number(x: Quantity, c: float) -> Quantity:
 @property
 def _corrected_value(self):
     """The name of ``mean_value`` until 0.6 (to remove in 0.8)."""
-    _scope.warn("corrected_value is now called mean_value (the same number, value + s·A), and the former name will be "
-                "removed in 0.8. To correct a result computed from measurements, subtract the bias: q.value - q.bias",
-                DeprecationWarning)
+    text = "corrected_value is now called mean_value (the same number), and the former name will be removed in 0.8"
+    if self.bias is not None:
+        text += (". It is value + bias. To correct a result computed from measurements, subtract the bias, both read on "
+                 "the summary s: s.value - s.bias")
+    _scope.warn(text, DeprecationWarning)
     return self.mean_value
 
 
 def _set_summary_state(self, state) -> None:
     """``__setstate__`` of the summaries: reads also the pickles of 0.6 and before, which hold the former name."""
-    self.__dict__.update(state)
-    if "corrected_value" in state:
-        self.__dict__["mean_value"] = self.__dict__.pop("corrected_value")
+    self.__dict__.update({"mean_value" if k == "corrected_value" else k: v for k, v in state.items()})
 
 
 @dataclass(frozen=True)
@@ -2338,7 +2338,7 @@ class ErrorSummary:
     ``variance`` = s·Γ, ``std`` = √(s·Γ), ``bias`` = s·A and ``mean_value`` = value + s·A (the "mean" of soerp
     and R propagate), the mean of the results when ``value`` is the true value; ``bias`` and ``mean_value`` are ``None``
     at order 1. ``assumed_zero_bias`` lists the groups on which the quantity depends and whose bias was assumed to be
-    zero. To correct a result computed from measurements, subtract the bias: ``q.value - q.bias``.
+    zero. To correct a result computed from measurements, for a summary s, subtract the bias: ``s.value - s.bias``.
     """
 
     value: float
