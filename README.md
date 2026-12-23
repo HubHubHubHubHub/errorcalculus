@@ -91,6 +91,8 @@ Layer 1, the calculus in finite dimension:
 - `Model`, `Quantity`, `QuantityArray`: independent and correlated inputs (Cholesky, or a spectral factorisation for
   singular covariances), NumPy arrays of quantities, 23 elementary functions with their domain rules, linear algebra
   (`errorcalculus.linalg.solve`, `inv`, `det`);
+- the result of a fit: `m.fitted(*curve_fit(...))`, `m.fitted(*np.polyfit(..., cov=True))`, or a result of lmfit; the page
+  [From a fit to a result](https://errorcalculus.readthedocs.io/en/latest/from-a-fit.html) says which covariance matrix each tool returns;
 - a certified mode, `Model(certified=True)`: each output of a certified operation (the value, each coefficient of the
   sharp, the bias) is the floating-point number nearest to the exact value of its rule, computed on integers; the
   arithmetic, `sum`, `mean`, `cumsum`, `max`, `min`, `@`, the elementary functions and the powers listed in guarantee G41, `wrap` given its

@@ -7,6 +7,14 @@ signatures, and says so below.
 
 ### Added
 
+- `Model.fitted(popt, pcov)` declares the parameters given by a least-squares fit, with their covariance matrix: `m.fitted(*curve_fit(...))`,
+  `m.fitted(*np.polyfit(..., cov=True))`, or `m.fitted(result)` for a fit by lmfit, whose parameters keep their names. On a sound matrix, it gives
+  the quantities of `Model.correlated`, bit for bit, in a group named after the parameters, such as `fit(a, k)`. It never rescales the matrix. It takes
+  the matrices of `np.polyfit` that `correlated` refuses for an asymmetry of 1e-11 left by the inversion, and refuses, with the cause and the remedy, a
+  matrix that is missing, infinite, not symmetric, has a negative variance, or is spoilt by rounding, and a parameter of lmfit that ended at its bound.
+- Documentation: a page *From a fit to a result* (`docs/from-a-fit.md`): which matrix each tool returns and when to multiply it by χ²/ν, what to do when
+  the noise grows with the signal or with a few readings per point, a decay from the readings to the half-life, the bias of the least-squares estimates and the direction of its correction, the
+  matrices that `fitted` refuses, and those that it cannot tell from right ones.
 - `cumsum`, `max` and `min` of arrays of quantities (`a.cumsum(axis)`, `a.max(axis)`, `a.min(axis)`, `np.cumsum`, `np.max`,
   `np.min`, `np.amax`, `np.amin`), refused until now. `cumsum` is the exact linear rule on the value, the sharps, the bias and
   its breakdown, also for complex quantities. `max` and `min` give the element of largest or smallest value with all its

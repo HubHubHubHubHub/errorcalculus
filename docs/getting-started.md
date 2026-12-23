@@ -105,6 +105,8 @@ print(ec.covariance_matrix([a, b]))    # [[0.01 0.01] [0.01 0.04]]
 print(g.bias)                          # 0.010000000000000002 = Γ[a, b]
 ```
 
+The parameters of a fit are correlated inputs: `m.fitted(*curve_fit(...))` declares them, see {doc}`from-a-fit`.
+
 ## Arrays and linear algebra
 
 ```python
