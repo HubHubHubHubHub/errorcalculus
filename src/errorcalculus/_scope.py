@@ -29,6 +29,7 @@ if "_STATE" not in globals():                         # importlib.reload keeps t
     _ENTRIES: set = set()                             # the public readings of the package, by identity of the function
 
 _PACKAGE = os.path.dirname(os.path.abspath(__file__)) + os.sep
+_INSIDE = (_PACKAGE, "<__array_function__ internals>")    # the second: the dispatcher of NumPy before 1.25
 
 
 class _Block:
@@ -99,10 +100,10 @@ def warn(message: str, category: type) -> None:
     """A warning attributed to the first line outside the package (the line of the user that called it). Only the
     place of the warning depends on the frames, never whether it is given."""
     if sys.version_info >= (3, 12):
-        warnings.warn(message, category, skip_file_prefixes=(_PACKAGE,))
+        warnings.warn(message, category, skip_file_prefixes=_INSIDE)
         return
     level, f = 1, sys._getframe(0)
-    while f is not None and f.f_code.co_filename.startswith(_PACKAGE):
+    while f is not None and f.f_code.co_filename.startswith(_INSIDE):
         f = f.f_back
         level += 1
     warnings.warn(message, category, stacklevel=level)

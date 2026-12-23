@@ -564,6 +564,21 @@ def reduce(parts, axes: tuple, count: int | None = None):
     return out
 
 
+def cumulate(P: np.ndarray, axis: int) -> np.ndarray:
+    """The partial sums of P along ``axis``, each the float nearest to its exact value; only the nonzero entries are
+    read."""
+    P = np.moveaxis(P, axis, -1)
+    out = np.zeros(P.shape)
+    for ix in map(tuple, np.argwhere(P.any(axis=-1)).tolist()):
+        js = np.flatnonzero(P[ix])
+        n, e = (t.tolist() for t in _odd(P[ix][js]))
+        s, E = 0, min(e)
+        for j, a, b in zip(js.tolist(), n, e):
+            s += a << (b - E)
+            out[ix][j:] = _rn1(s, 1, E) if s else 0.0
+    return np.moveaxis(out, -1, axis)
+
+
 def _sparse_sum(P: np.ndarray, axes: tuple, count: int) -> np.ndarray:
     """Σ over ``axes`` of P, divided by ``count``, each output the float nearest to the exact value; only the nonzero
     entries are read (a sharp of n inputs on n sources is n² entries, n of them nonzero)."""

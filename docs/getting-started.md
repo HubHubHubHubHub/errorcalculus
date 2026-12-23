@@ -114,6 +114,24 @@ x = ec.linalg.solve(A, np.array([1.0, 2.0]))
 print(x.values, x.std, x.bias)         # [0.2 0.6] [0.004 0.00282843] [-4.e-06  8.e-06]
 ```
 
+Arrays also have `sum`, `mean`, `cumsum`, `max` and `min`, along an axis or over all the elements (for `max` and `min`
+of close values, see {doc}`concepts`). For example, the energy used since the start, from the mean power of each hour.
+Each reading has its own error, and all share the error of one calibration factor:
+
+```python
+power = np.array([120.0, 135.0, 128.0, 140.0])        # W, one value per hour
+m = ec.Model(order=1)
+factor = m.input(1.0, std=0.02, name="factor")        # calibration: 2 %, the same error at every hour
+P = factor * m.input_array(power, std=3.0, name="P")  # reading errors: 3 W, independent
+energy = np.cumsum(P)                                 # Wh, after 1, 2, 3 and 4 hours
+print(energy.values)                                  # [120. 255. 383. 523.]
+print(np.round(energy.std, 2))                        # [ 3.84  6.63  9.26 12.06]
+print(round(np.sqrt(np.sum(P.std ** 2)), 2))          # 7.97
+```
+
+The last line adds the variances of the four hours as if their errors were independent: 7.97 Wh instead of 12.06 Wh,
+since the calibration error does not average out.
+
 ## Your own functions
 
 A function written with the functions of `errorcalculus` (or with the supported NumPy ufuncs) takes quantities as

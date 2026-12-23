@@ -2,9 +2,9 @@
 
 A :class:`ComplexQuantityArray` is a pair (U, V) of real :class:`QuantityArray` of the same shape and model: the array
 F = U + iV, element by element. Its structure (indexing, reshaping, transposition without conjugation, stacking), its
-reductions (``sum``, ``mean``) and the matrix product (four real products) are those of the two parts. Its arithmetic,
-powers and functions are computed element by element by the scalar complex calculus (``_complex``), so that every
-element of a computed array is the :class:`ComplexQuantity` computed alone (parity G68): the same value, sharps and bias,
+reductions (``sum``, ``mean``), ``cumsum`` and the matrix product (four real products) are those of the two parts. Its
+arithmetic, powers and functions are computed element by element by the scalar complex calculus (``_complex``), so that
+every element of a computed array is the :class:`ComplexQuantity` computed alone (parity G68): the same value, sharps and bias,
 bit for bit, and the same refusals (cuts, poles, singular points), element by element. When every element is ordinary,
 the holomorphic functions and ``+``, ``-``, ``*`` take a vectorised path (end of this module), by the same rules: the
 same values, the sharps and biases up to the roundings.
@@ -332,6 +332,14 @@ class ComplexQuantityArray:
                 r = _with_values(r, np.where(zero, np.where(np.signbit(np.asarray(s._v)), -0.0, 0.0), rv))
             out.append(r)
         return self._wrap(*out)
+
+    def cumsum(self, axis=None):
+        """Cumulative sum (linear, exact rule) along ``axis``, part by part; of the flattened array (C order) by
+        default."""
+        return _cpair(self._u.cumsum(axis), self._v.cumsum(axis))
+
+    max = _refused("max (no order on complex numbers)")
+    min = _refused("min (no order on complex numbers)")
 
     # --- arithmetic: element by element, by the scalar calculus -------------------------------------------------
     def __add__(self, o):
@@ -1032,6 +1040,12 @@ def _np_mean(a, axis=None, dtype=None, out=None, keepdims=False, **kwargs):
     return a.mean(axis=axis)
 
 
+def _np_cumsum(a, axis=None, dtype=None, out=None):
+    if dtype is not None or out is not None:
+        raise UnsupportedOperationError("np.cumsum on quantities supports only the argument axis")
+    return a.cumsum(axis=axis)
+
+
 def _np_dot(a, b, out=None):
     if out is not None:
         raise UnsupportedOperationError("np.dot on quantities does not support out=")
@@ -1064,7 +1078,9 @@ def _np_size(a, axis=None):
 
 
 _HANDLED = {
-    np.sum: _np_sum, np.mean: _np_mean, np.dot: _np_dot, np.stack: _np_stack, np.concatenate: _np_concatenate,
+    np.sum: _np_sum, np.mean: _np_mean, np.cumsum: _np_cumsum, np.max: ComplexQuantityArray.max,
+    np.amax: ComplexQuantityArray.max, np.min: ComplexQuantityArray.min, np.amin: ComplexQuantityArray.min,
+    np.dot: _np_dot, np.stack: _np_stack, np.concatenate: _np_concatenate,
     np.reshape: _np_reshape, np.transpose: _np_transpose, np.ndim: lambda a: a.ndim, np.shape: lambda a: a.shape,
     np.size: _np_size, np.conjugate: lambda a: a.conjugate(),
 }

@@ -106,8 +106,8 @@ before any NumPy conversion; a real quantity or number has the imaginary part +0
 array part (the two parts broadcast together), by `Model.complex_input_array` (independent complex inputs, one group
 per element, every element checked before anything is registered), or by an operation between an array and something
 complex (`np.array([1j, 2]) * x`). Its structure (`[]`, `reshape`, `T` and `transpose` without conjugation, `ravel`,
-`len`, iteration, `tolist`, `np.stack`, `np.concatenate`), `sum` and `mean` are those of its two parts (a zero value
-of a part has the sign that the sum of the terms in order gives: −0 only when every term is −0). Its arithmetic,
+`len`, iteration, `tolist`, `np.stack`, `np.concatenate`), `sum`, `mean` and `cumsum` are those of its two parts (a
+zero value of a part has the sign that the sum of the terms in order gives: −0 only when every term is −0). Its arithmetic,
 powers, functions (`exp`, …, `abs`, `abs2`, `angle`, `conjugate`) and `==` are computed element by element by the
 scalar calculus above, with broadcasting: every element of the result is the complex quantity that the same
 computation gives on the elements alone, with the same refusals (cuts, poles, singular points), which raise for the
@@ -163,7 +163,7 @@ less for `+`, `-`, `*`.
    :members: summary, conjugate, real_cov
 
 .. autoclass:: errorcalculus.ComplexQuantityArray
-   :members: hermitian_cov, pseudo_cov, summary, conjugate, sum, mean, reshape, transpose, ravel, tolist
+   :members: hermitian_cov, pseudo_cov, summary, conjugate, sum, mean, cumsum, reshape, transpose, ravel, tolist
 
 .. autoclass:: errorcalculus.ComplexErrorSummary
    :no-members:
@@ -244,8 +244,10 @@ installed NumPy takes it: `np.stack` accepts a Python `bool`, and a NumPy boolea
 2.3 only; it refuses a 0-d boolean array; `np.concatenate` refuses every boolean. Arrays whose shapes do not combine
 raise `InputError`.
 
-**Other axes.** `sum` and `mean` accept `None`, an integer axis or a tuple of distinct integer axes; boolean axes,
-duplicate axes and axes out of bounds raise `InputError`. `np.size` accepts `None` or an integer axis in bounds.
+**Other axes.** `sum`, `mean`, `max` and `min` accept `None`, an integer axis or a tuple of distinct integer axes, and
+`cumsum` accepts `None` (the flattened array) or an integer axis; boolean axes, duplicate axes and axes out of bounds
+raise `InputError`. `mean`, `max` and `min` of no element raise `DomainError`. `np.size` accepts `None` or an integer
+axis in bounds.
 `transpose` follows NumPy's permutations, with invalid axes reported as `InputError`.
 
 **Real binary curvature.** The real scalar and array engines keep the original arithmetic on finite curvature sums.

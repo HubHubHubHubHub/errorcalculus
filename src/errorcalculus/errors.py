@@ -152,9 +152,10 @@ class SuppliedDerivativeWarning(UserWarning):
 
 
 class TieWarning(UserWarning):
-    """An ordering comparison (``<``, ``<=``, ``>``, ``>=``, hence ``max``, ``min``, ``sorted``) of two operands of
-    equal value whose errors differ: the branch it selects keeps the error of one operand, which need not be the error
-    of the result at a tie. The comparison itself is unchanged (it compares the nominal values)."""
+    """An ordering comparison (``<``, ``<=``, ``>``, ``>=``, hence ``max``, ``min``, ``sorted``, and ``max``, ``min`` of
+    an array) of two operands of equal value whose errors differ: the branch it selects keeps the error of one operand,
+    which need not be the error of the result at a tie. The comparison itself is unchanged (it compares the nominal
+    values)."""
 
 
 class DegenerateFirstOrderWarning(UserWarning):

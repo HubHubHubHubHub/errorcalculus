@@ -31,7 +31,7 @@ from typing import Literal, Mapping
 
 import numpy as np
 
-from . import _ext, _rules
+from . import _ext, _rules, _scope
 from ._real import COMPLEX_INPUT_ADVICE, complex_message as _complex_message, refuse_complex as _no_complex
 from .errors import (
     CovarianceError,
@@ -1740,11 +1740,14 @@ def _tie_message(v) -> str:
             "it explicitly")
 
 
-def _tie(m: Model, v, stacklevel: int = 4) -> None:
-    """A tie met by a comparison of quantities of the model m (G55): TieWarning, or, in an internal model of layer 3,
-    the record of it (layer 3 then compares the two sides of the interface itself)."""
+def _tie(m: Model, v, stacklevel: int | None = 4) -> None:
+    """A tie met by a comparison of quantities of the model m (G55): TieWarning (``stacklevel`` None: at the first line
+    outside the package), or, in an internal model of layer 3, the record of it (layer 3 then compares the two sides of
+    the interface itself)."""
     if m._quiet_ties:
         m._tie_met = True
+    elif stacklevel is None:
+        _scope.warn(_tie_message(v), TieWarning)
     else:
         warnings.warn(_tie_message(v), TieWarning, stacklevel=stacklevel)
 

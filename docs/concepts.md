@@ -91,8 +91,41 @@ explicit, and state the limit separately.
 
 - `float(q)` and `int(q)` raise {class}`~errorcalculus.UnsupportedOperationError`: nothing drops an error in silence.
 - `<`, `<=`, `>`, `>=` compare nominal values: a branch is chosen at the nominal value.
+- `max` and `min` of an array give the element of largest or smallest nominal value, with its own error. When several
+  elements have this value and their errors differ, the first one is given, with a
+  {class}`~errorcalculus.TieWarning`.
 - `q == r` is true when `q − r` is an exact zero (value 0, empty sharp, and zero bias at order 2); quantities are
   therefore not hashable.
+
+### The largest of several close values
+
+The largest of several measured values is, on average, too large: the errors decide which value comes out on top, and
+favour the values whose error is positive. The bias of `max` does not contain this effect. Near the nominal values, the
+maximum is one of the elements, a function with no curvature; it bends only where two values cross. When the values
+differ by much more than their errors, the errors do not reach a crossing and the result is right. When they differ by
+less, no warning is given, and the bias printed is only that of the element. Take ten readings, 0.01 apart, each with an
+error of standard deviation 0.1:
+
+```python
+import numpy as np
+import errorcalculus as ec
+
+m = ec.Model(order=2)
+t = m.input_array(20.0 + 0.01 * np.arange(10), std=0.1, bias=0.0, name="t")
+hottest = t.max()
+print(hottest)                                             # 20.09 ± 0.1 [bias 0.0]
+result = ec.compare_methods(lambda v: np.max(v, axis=0), [t], methods=("calculus", "monte_carlo"), seed=1)
+simulated = result.results["monte_carlo"]
+print(round(simulated.bias, 2))                            # 0.12
+print(round(simulated.variance ** 0.5, 2))                 # 0.06
+```
+
+Simulated errors move the largest reading up by 0.12 on average, more than one standard deviation, and its standard
+deviation is only 0.06. For a function that contains `max`, `min` or a branch,
+{func}`~errorcalculus.compare_methods` shows whether such a gap exists; where it does, use the simulation, not the
+second order. For two values whose difference d ≥ 0 has a Gaussian error of standard deviation θ, the bias left out is
+θ φ(d/θ) − d Φ(−d/θ), with φ and Φ the density and the distribution function of the normal distribution: 0.4 θ at
+d = 0, 0.08 θ at d = θ, less than 0.01 θ from d = 2 θ.
 
 ## Domains
 
@@ -116,7 +149,7 @@ operations are those for which this holds: the independent inputs (`input`, `inp
 x ± c and c·x, for a number or an array of numbers c that are floating-point numbers exactly (a single rounding per
 output, the same bits as in the default mode; an integer beyond 2^53, a fraction or an extended-precision float would
 be rounded twice, and is refused, through the operators as through the NumPy functions; a number that is not finite
-raises {class}`~errorcalculus.NonFiniteError`); the rational rules x·y, x/y, x/c, c/x and x**k for an integer k, `sum`, `mean`, `@` (`np.matmul`,
+raises {class}`~errorcalculus.NonFiniteError`); the rational rules x·y, x/y, x/c, c/x and x**k for an integer k, `sum`, `mean`, `cumsum`, `@` (`np.matmul`,
 `np.dot`), on quantities and on arrays, each output computed exactly on integers (the rule of x/y, for
 instance, divides a polynomial in the operands by y², y³), then rounded once; the functions (`exp`, `log`, `sqrt`,
 `sin`, `atan2`, `hypot`, `erf` and the others), x**p for a fractional p, x**y and c**y with an exponent that carries
@@ -136,7 +169,7 @@ A value that is exactly zero has the sign that IEEE 754 gives to the operation, 
 take the exclusive or of the signs, (−0)**3 = −0, sqrt(−0) = −0, an odd function keeps the sign of ±0, and
 atan2(±0, x > 0) = ±0; `x * 2.0` and `x * y` with y = 2 give the same zero. An exact zero of the sharp, of the bias
 or of a result of `linalg` is +0: these are sums of several terms, with no single IEEE operation to follow (the
-default mode keeps −0 in `solve([[1]], [−0])`). `sum`, `mean` and `@` give +0 when the exact sum is zero, as IEEE 754
+default mode keeps −0 in `solve([[1]], [−0])`). `sum`, `mean`, `cumsum` and `@` give +0 when the exact sum is zero, as IEEE 754
 gives x + (−x) = +0; when the exact value is not zero but rounds to zero, the zero keeps its sign: the dot product of
 (5e-324, 0) with (−0.5, 0) is −0. The default mode gives +0 there, since it rounds each term before summing.
 
