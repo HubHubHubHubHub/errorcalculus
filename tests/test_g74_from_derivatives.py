@@ -90,6 +90,28 @@ def test_the_diagonal_alone_is_refused():
         ec.from_derivatives([ys[0], 1.0], 2.0, [2.0, 1.0], directional=(np.diag([0.1, 0.2]), [1.0, 1.0]))
 
 
+def test_a_second_derivative_along_a_zero_direction():
+    """The second derivatives along the directions, not the entries of the Hessian: seen when an input has no error."""
+    m = ec.Model(order=2)
+    xs = [m.input(1.0, std=0.1, bias=0.0), m.input(3.0, std=0.0, bias=0.0)]
+    with pytest.raises(ec.InputError, match="zero direction"):
+        ec.from_derivatives(xs, 10.0, [2.0, 6.0], directional=(np.diag([0.1, 0.0]), [0.02, 2.0]))
+    q = ec.from_derivatives(xs, 10.0, [2.0, 6.0], directional=(np.diag([0.1, 0.0]), [0.02, 0.0]))
+    assert q.bias == pytest.approx(0.01, rel=1e-15)
+
+
+def test_the_symmetry_of_a_complex_hessian():
+    """A part of the Hessian that is only rounding noise is judged on the scale of the whole, as by wrap."""
+    m, xs = model()
+    N = np.zeros((3, 3))
+    N[0, 1] = 1e-16
+    q = ec.from_derivatives(xs, 7.0, G0, hessian=H + 1j * N, complex_output=True)
+    close(q.real, engine(xs))
+    f = lambda x: 7 + G0 @ (x - AT) + (x - AT) @ H @ (x - AT) / 2 + 0j                                     # noqa: E731
+    assert ec.check_derivatives(f, lambda x: G0 + H @ (x - AT), lambda x: H + 1j * N, at=AT, array_input=True
+                                ).verdict == "agreement"
+
+
 def test_first_order():
     m, xs = model(order=1)
     q = ec.from_derivatives(xs, 7.0, G0)
@@ -166,6 +188,8 @@ def test_refusals():
         with pytest.raises(ec.NonFiniteError):
             ec.from_derivatives(xs, bad.get("value", 7.0), bad.get("gradient", G0), hessian=bad.get("hessian", H))
     other = ec.Model(order=2).input(1.0, std=0.1)
+    with pytest.raises(ec.InputError):
+        ec.from_derivatives([xs[0], np.nan], 7.0, [1.0, 1.0], hessian=np.eye(2))
     with pytest.raises(ec.ModelMismatchError):
         ec.from_derivatives([xs[0], other], 7.0, [1.0, 1.0], hessian=np.eye(2))
     z = m.complex_input(1 + 1j, std=0.1, pseudo_variance=0.0, bias=0.0)

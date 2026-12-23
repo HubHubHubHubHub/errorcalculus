@@ -1,8 +1,8 @@
 # An external solver
 
 A solver that computes a number from parameters is a function like another for the error calculus, provided that its
-derivatives are supplied. Solvers often have them at low cost: one *adjoint* solution gives the whole gradient, and one
-*tangent* solution gives a second derivative along a direction. This page takes a small solver, checks its
+derivatives are supplied. Solvers often have them at low cost: one *adjoint* solution gives the whole gradient, and once the
+adjoint is known, one *tangent* solution gives a second derivative along a direction. This page takes a small solver, checks its
 derivatives, and propagates the errors of its parameters.
 
 ## The solver
@@ -15,7 +15,7 @@ nothing of `errorcalculus`:
 ```python
 import numpy as np
 
-M = 79                                           # interior points; 20 intervals by piece
+M = 79                                           # interior points; 20 intervals per piece
 step = 1 / (M + 1)
 E = np.diff(np.eye(M + 2), axis=0)[:, 1:-1] / step                       # the derivative on each interval
 pieces = [E[20 * i:20 * i + 20].T @ E[20 * i:20 * i + 20] for i in range(4)]   # the matrices A_i
@@ -53,14 +53,14 @@ differences of the function along a few directions:
 ```python
 import errorcalculus as ec
 
-check = ec.check_derivatives(temperature, gradient, at=k0, array_input=True)
+check = ec.check_derivatives(temperature, gradient, at=k0, array_input=True, converged=True)
 print(check.verdict)                             # agreement
 print(check.evaluations)                         # 25
 ```
 
 The verdict is `"agreement"` (no incompatibility seen at this point, along these directions), `"incompatible"`, with a
 {class}`~errorcalculus.SuppliedDerivativeWarning`, or `"undetermined"`, when the differences do not decide; `notes` then
-say why. Here is a gradient whose sign was forgotten:
+say why. Here is a gradient with the wrong sign:
 
 ```python
 import warnings
@@ -71,10 +71,15 @@ with warnings.catch_warnings(record=True) as caught:
 print(wrong.verdict, len(caught))                # incompatible 1
 ```
 
-An iterative or adaptive solver is noisy, and with a loose tolerance its derivatives are not those of the exact
-solution: tighten the tolerance for the check. A small gap is `"undetermined"` unless `converged=True` declares that the
-function is computed accurately. A random direction sees a wrong component only in proportion to its size;
-`directions=np.eye(n)` looks at the components one by one, at 8 evaluations each.
+`converged=True` declares that the function is computed accurately (a formula, a direct linear solver as here, an
+iterative solver of tight tolerance): a gap above 1 % is then `"incompatible"` (5 % at the second order). Without it, a
+gap below 45 % of the largest derivative is `"undetermined"`, without a warning, because a loose tolerance of the solver
+can explain it: a factor 1.5, or a wrong sign in a small component, stays in this case. Tighten the tolerance for the
+check, give `converged=True`, and read the verdict.
+
+A random direction sees a wrong component only in proportion to its size. `directions=np.eye(n)` looks along the axes, one
+by one, at 8 evaluations each; the gaps are still relative to the largest component, so that a component that is small
+against the others is checked by its own direction alone (`directions=[[0, 1, 0, 0]]`).
 
 ## Propagate the errors
 
@@ -91,18 +96,22 @@ print(round(T.value, 6), round(T.std, 6), round(T.bias, 6))      # 1.219512 0.05
 ```
 
 With `array_input=True`, the solver receives one array, as it expects. No Hessian was given: the bias comes from
-differences of the gradient (16 more calls of `gradient` here, half of them to check the step). For a solver that is
-expensive, noisy, or already run, the next section does without them.
+differences of the gradient (16 more calls of `gradient` here, half of them to check the step). Their steps are about
+1e-4 · max(|x|, 1): for a parameter much smaller than 1 (a capacitance, a length in metres), give `step=`, one step per
+parameter, a small fraction of its value; otherwise the bias can be wrong, sometimes without a warning. For a solver
+that is expensive, noisy, or already run, the next section does without these differences.
 
 ## Second derivatives along the errors
 
 The curvature term of the bias is ½ Σᵢⱼ Hᵢⱼ Γ[kᵢ, kⱼ]. It does not need the whole Hessian: with D a matrix whose columns
-d₁, …, dᵣ satisfy D Dᵀ = Γ, it is ½ Σ dᵀH d over these columns, one second derivative by source of error.
+d₁, …, dᵣ satisfy D Dᵀ = Γ, it is ½ Σ dᵀH d over these columns, one second derivative per source of error.
 {func}`~errorcalculus.error_directions` gives such a D. For this solver, the derivative of u along d solves
-A u′ = −B u with B = Σᵢ dᵢ Aᵢ, and dᵀH d = −2 λᵀ B u′: one more solution by direction.
+A u′ = −B u with B = Σᵢ dᵢ Aᵢ, and dᵀH d = −2 λᵀ B u′: one more solution per direction. (This holds because A is linear in k,
+and b and c do not depend on it. In general, with A′ and A″ the derivatives of A along d, A u′ = −A′ u and
+dᵀH d = −λᵀ(A″ u + 2 A′ u′), plus the derivatives of b and c if they depend on k.)
 
 ```python
-D = ec.error_directions(k)                       # one column by source of error
+D = ec.error_directions(k)                       # one column per source of error
 A = matrix(k0)
 u, adjoint = np.linalg.solve(A, b), np.linalg.solve(A.T, c)
 second = []
@@ -115,8 +124,8 @@ print(round(T2.value, 6), round(T2.std, 6), round(T2.bias, 6))   # 1.219512 0.05
 ```
 
 {func}`~errorcalculus.from_derivatives` builds the quantity from numbers that are already computed; it goes on as any
-other (`T2 * 2`, `ec.log(T2)`, `ec.contributions(T2)`). It compares D Dᵀ with the covariance of the inputs. The
-**diagonal of the Hessian is not enough** when the inputs are correlated, and giving it is refused:
+other (`T2 * 2`, `ec.log(T2)`). It compares D Dᵀ with the covariance of the inputs, and refuses directions that do not
+rebuild it, such as the axes:
 
 ```python
 try:
@@ -129,8 +138,15 @@ except ec.InputError as error:
 the directions D do not rebuild the covariance matrix of the inputs
 ```
 
-For independent inputs, D = diag(σ₁, …, σₙ) and the second derivatives are σᵢ² Hᵢᵢ: the diagonal is then enough, with the
-variances.
+The second derivatives themselves are trusted, as the gradient is. They must be dᵀH d for each column d of D, **not the
+diagonal of the Hessian**, which is not enough when the inputs are correlated; for independent inputs, D = diag(σ₁, …, σₙ)
+and they are σᵢ² Hᵢᵢ, the diagonal multiplied by the variances. Compare them once with second differences of the solver:
+
+```python
+t = 1e-2
+differences = [(temperature(k0 + t * d) - 2 * temperature(k0) + temperature(k0 - t * d)) / t ** 2 for d in D.T]
+print(np.allclose(second, differences, rtol=1e-3))   # True
+```
 
 ## Is this local description enough?
 
@@ -144,13 +160,15 @@ points = both.results["sigma_points"]
 print(round(points.variance ** 0.5, 6), round(points.bias, 6))   # 0.053188 0.002696
 ```
 
-`vectorized=False` calls the solver point by point; `[k]` is the list of its arguments, here one array.
+The standard deviations, 0.0529 and 0.0532, differ by 0.6 %, and so do the biases: with errors of this size, the local
+description is enough. A gap comparable with the accuracy that you need means that the errors are too large for it.
+(`vectorized=False` calls the solver point by point; `[k]` is the list of its arguments, here one array.)
 
 ## A complex output
 
 An amplitude, an impedance or a transfer function is complex. With `complex_output=True`, the function and its
 derivatives with respect to the real parameters may be complex, and the result is a
-{class}`~errorcalculus.ComplexQuantity` ({doc}`complex-quantities`). A low-pass filter at the angular frequency 1000:
+{class}`~errorcalculus.ComplexQuantity` ({doc}`complex-quantities`). A low-pass filter with R = 1 kΩ and C = 1 µF, at 1000 rad/s:
 
 ```python
 def transfer(r, cap):

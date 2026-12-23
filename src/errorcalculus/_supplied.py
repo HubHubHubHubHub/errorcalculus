@@ -43,6 +43,8 @@ _FINER = {1: 10.0, 2: 4.0}
 _COARSER = {1: (1e-2, 1e-1), 2: (3e-2, 1e-1)}
 _LOOSE = 0.45           # the relative gap that a loose tolerance of the solver is not taken to explain
 _RESOLVED = {1: (1e-4, 1e-5), 2: (2.5e-3, 1e-3)}       # steps at which the function must vary less than at h
+_FINEST = {1: (1e-4, 1e-5, 1e-6), 2: (1e-3, 1e-4, 1e-5, 1e-6)}     # steps that may reproduce the supplied derivative
+_ULPS = {1: 4.0, 2: 8.0}
 
 
 # ======================================================================================================================
@@ -148,14 +150,14 @@ class _Sampler:
         self.memo: dict = {}
 
     def __call__(self, j: int, t: float) -> np.ndarray:
-        """The values at x + t·D[j]; nan where the function is not defined (an ArithmeticError or a ValueError, a
-        number that is not finite, a real function that becomes complex)."""
+        """The values at x + t·D[j]; nan where the function is not defined (an ArithmeticError, a ValueError or a
+        RuntimeError, a number that is not finite, a real function that becomes complex)."""
         key = (j, t)
         if key not in self.memo:
             self.count += 1
             try:
                 r = self.call(self.x + t * self.D[j])
-            except (ArithmeticError, ValueError):
+            except (ArithmeticError, ValueError, RuntimeError):
                 y = np.full(self.y0.shape, np.nan)
             else:
                 c = _outputs(r)
@@ -179,6 +181,13 @@ class _Sampler:
             return np.array([((self(j, h) - self.y0) + (self(j, -h) - self.y0)) / h for j in k])
         return np.array([((self(j, 2 * h) - 2 * self(j, h) + self.y0) - (self.y0 - 2 * self(j, -h) + self(j, -2 * h)))
                          / h ** 2 for j in k])
+
+    def resolution(self) -> np.ndarray:
+        """The smallest non-zero gap between the values met, by output (0 if they are all equal)."""
+        v = np.sort(np.array([self.y0, *self.memo.values()]), axis=0)
+        gaps = np.diff(v, axis=0)
+        gaps = np.where(gaps > 0, gaps, np.inf).min(axis=0, initial=np.inf)            # a nan compares False
+        return np.max(np.where(np.isfinite(gaps), gaps, 0.0), axis=-1)
 
     def variation(self, t: float) -> np.ndarray:
         """max |F(x ± t d) − F(x)|, by output."""
@@ -213,7 +222,11 @@ def _confirmed(F: _Sampler, S, order: int, rtol: float, size, U, rounding, D1) -
     An exact derivative can lie far from D(h) when the function is not smooth at the scale of the step. An
     incompatibility is kept only if all of this holds:
     - the variations of the function decrease with the step (otherwise it varies on a scale smaller than the step);
-    - no corner explains the gap (the one-sided derivatives differ by as much, whatever the step);
+    - no corner explains the gap (the one-sided derivatives differ by as much, whatever the step; for the second order,
+      any jump of the first derivative at the point);
+    - no finer step reproduces the supplied derivative, that is, brings the measured one, or the interval of the two
+      one-sided slopes, much nearer to it along every direction (a table interpolated linearly has the slope and the zero curvature of its segment, seen only by steps
+      that stay in the segment; a ripple finer than the step has its own slopes);
     - along some direction, the supplied derivative is outside the range of the derivatives measured at all the steps (a
       solver of loose tolerance can have, at small steps, stable derivatives that are not those of the exact solution,
       which a coarser step finds)."""
@@ -221,14 +234,31 @@ def _confirmed(F: _Sampler, S, order: int, rtol: float, size, U, rounding, D1) -
     D3 = F.differences(order, fine)
     J1, J3 = _by_output(F.jump(order, h)), _by_output(F.jump(order, fine))
     margin = np.maximum(U, 3 * _by_output(D3 - D1)) + rounding * _FINER[order] ** order + rtol * size
+    before, reproduced = _by_output(S - D1), np.zeros(len(U), dtype=bool)
+    for e in _FINEST[order]:
+        decides = _ULPS[order] * _EPS * F.largest() / e ** order < 0.3 * before
+        gaps = np.abs(S - F.differences(order, e))
+        if order == 1:                                       # or a one-sided slope: at a node of a table, a branch
+            gaps = np.maximum(gaps - 0.5 * np.abs(F.jump(1, e)), 0.0)
+        reproduced |= decides & (_by_output(gaps) < 0.3 * before)
     gap = _by_output(S - D3)
     corner = (J3 > 0.5 * J1) & (J3 >= gap)
+    # a corner at the point, however small its jump (a node of a table): F(x + e d) + F(x − e d) − 2F(x) decreases as e,
+    # where it decreases as e² for a smooth function, and does not decrease for a noise
+    b1, b2, b3 = (_by_output(F.differences(2, e)) * e ** 2 for e in (1e-6, 1e-5, 1e-4))
+    corner |= (order == 2) & (b1 > 8 * _ULPS[2] * _EPS * F.largest()) & (4 * b1 <= b2) & (b2 <= 25 * b1) & (b3 <= 40 * b2)
     floor = 8 * _EPS * F.largest()
     resolved = np.all([F.variation(e) <= 0.35 * F.variation(h) + floor for e in _RESOLVED[order]], axis=0)
     coarser = (F.differences(order, c) for c in _COARSER[order])       # not defined there: nothing is learnt
     reach = np.array([D1, D3, *(np.where(np.isfinite(E), E, D1) for E in coarser)])
+    # values that do not move at the finest step are rounded (a text file, single precision): the unit of their rounding
+    # is an uncertainty of the differences
+    unit = F.resolution()
+    margin = margin + np.where(F.variation(1e-5) == 0, order * 2 * unit / h ** order, 0.0)
+    # values that do not move at all, up to the largest step: constant, or rounded to three digits or more
+    margin = margin + np.where(unit == 0, 1e-3 * F.largest() / _COARSER[order][-1] ** order, 0.0)
     out = np.max(np.maximum(reach.min(axis=0) - S, S - reach.max(axis=0)), axis=(0, 2)) > margin
-    return np.isfinite(gap) & np.isfinite(J3) & ~corner & resolved & out, corner
+    return np.isfinite(gap) & np.isfinite(J3) & ~corner & resolved & ~reproduced & out, corner
 
 
 def _judge(F: _Sampler, S: np.ndarray, order: int, rtol: float, converged: bool) -> tuple:
@@ -245,11 +275,11 @@ def _judge(F: _Sampler, S: np.ndarray, order: int, rtol: float, converged: bool)
     if not (np.all(np.isfinite(D1)) and np.all(np.isfinite(D2))):
         return UNDETERMINED, math.nan, ("the function is not defined, or not finite, at a displaced point: give a "
                                         "smaller scale=",)
-    rounding = {1: 4.0, 2: 8.0}[order] * _EPS * F.largest() / h ** order
+    rounding = _ULPS[order] * _EPS * F.largest() / h ** order
     U = 3 * _by_output(D1 - D2) + rounding
     # a derivative that vanishes at the point (a minimum) is judged on the size of the other derivative over the scale
     other = _by_output(F.jump(1, h)) / h if order == 1 else _by_output(F.differences(1, h))
-    size = np.max([_by_output(D1), _by_output(S), 1e-2 * other, 1e-6 * F.largest()], axis=0)
+    size = np.max([_by_output(D1), _by_output(S), 1e-2 * other, 2 * rounding / rtol], axis=0)
     size = np.where(size > 0, size, 1.0)
     gap = _by_output(S - D1)
     relative = float(np.max(gap / size))
@@ -261,7 +291,7 @@ def _judge(F: _Sampler, S: np.ndarray, order: int, rtol: float, converged: bool)
             return INCOMPATIBLE, relative, ()
         if np.any(accused & confirmed):
             return UNDETERMINED, relative, (
-                f"a gap of {relative:.2g}, larger than the uncertainty of the differences: a small error in the "
+                f"a gap of {relative:.2g}, larger than the uncertainty of the differences: an error in the "
                 f"{'gradient' if order == 1 else 'second derivatives'}, or a function computed with a loose tolerance; "
                 "tighten the tolerance, and give converged=True",)
         if np.any(accused & corner):
@@ -269,8 +299,9 @@ def _judge(F: _Sampler, S: np.ndarray, order: int, rtol: float, converged: bool)
                          "sharper than the step)")
         else:
             notes.append("the differences depend on the step: the function varies on a scale smaller than the step, is "
-                         "noisy, or is computed with a loose tolerance; give scale=, the size of a displacement over "
-                         "which it varies, or tighten the tolerance")
+                         "defined by pieces (an interpolated table), has rounded values, is noisy, or is computed with "
+                         "a loose tolerance; give scale=, the size of a displacement over which it varies, or tighten "
+                         "the tolerance")
         return UNDETERMINED, relative, tuple(notes)
     if np.any(U > rtol * size):
         return UNDETERMINED, relative, ("the differences are too uncertain (a noise of the function, or a scale= that "
@@ -290,6 +321,12 @@ def _derivative(r, what: str, m: int, shape: tuple) -> np.ndarray:
     return c
 
 
+def _symmetric(H: np.ndarray) -> None:
+    """Refuses matrices (k, n, n), real or complex, that are not symmetric, on one scale (as ``wrap`` does)."""
+    if _relative_gap(H, np.swapaxes(H, 1, 2)) > 1e-3:
+        raise InputError("the Hessian given is not symmetric")
+
+
 def check_derivatives(func, gradient, hessian=None, *, at, order=2, array_input=False, directions=3, scale=None,
                       converged=False, gradient_rtol=1e-2, hessian_rtol=5e-2, strict=False, seed=0) -> DerivativeCheck:
     """Compare the derivatives supplied for ``func`` with differences of ``func`` at the point ``at``.
@@ -307,34 +344,39 @@ def check_derivatives(func, gradient, hessian=None, *, at, order=2, array_input=
     ``func``, ``gradient`` and ``hessian`` are those given to :func:`wrap`: called with n floats, or with one array of
     n floats (``array_input=True``); one or several outputs, real or complex. ``at`` holds n numbers, or quantities,
     whose values are taken. Without ``hessian``, the second order is checked on the differences of the gradient, from
-    which :func:`wrap` takes the bias; ``order=1`` checks the gradient only.
+    which :func:`wrap` takes the bias; ``order=1`` checks the gradient only (``hessian`` is then not called).
 
     ``directions`` is the number of random directions (at least 2, drawn from ``seed``), or an array (k, n): an error
     in one component among many is seen by a random direction only in proportion to its size, and ``np.eye(n)`` checks
-    every component of the gradient, against the largest. ``scale`` (a number or n numbers, by default ``max(abs(x_i), 1)``) is the size of the
-    displacements over which the function varies: the steps are 1e-3 and 2e-3 of it for the gradient, 1e-2 and 2e-2 for
-    the Hessian. ``gradient_rtol`` and ``hessian_rtol`` are the gaps accepted, for each output, relative to the largest
-    derivative along the directions or, where it is larger (near a minimum, or a linear function), to one hundredth of
-    the derivative of the other order over the scale, or 1e-6 of the value of the function (a derivative far below is
-    not distinguished from 0).
+    every component of the gradient, against the largest. ``scale`` (a number or n numbers, by default
+    ``max(abs(x_i), 1)``) is the size of the displacements over which the function varies: the steps are 1e-3 and 2e-3 of
+    it for the gradient, 1e-2 and 2e-2 for the Hessian and, before an incompatibility is declared, from 1e-6 to 0.1 of
+    it. A displaced point where the function raises an ArithmeticError, a ValueError or a RuntimeError, or is not finite,
+    decides nothing; another exception is raised as it is. ``gradient_rtol`` and ``hessian_rtol`` are the gaps
+    accepted, for each output, relative to the largest derivative along the directions or, where it is larger (near a
+    minimum, or a linear function), to one hundredth of the derivative of the other order over the scale.
 
     Cost: 1 + 8k evaluations of ``func`` (1 + 4k with ``order=1``), one of each derivative given, 2k more of the
-    gradient without ``hessian``; up to 16k more evaluations of ``func`` before an incompatibility is declared.
+    gradient without ``hessian``; up to 24k more evaluations of ``func`` before an incompatibility is declared.
 
     The function compared is the one that ``func`` computes. The derivatives of a solution computed with a loose
     tolerance (a relative tolerance of 1e-3 in an adaptive ODE solver, say) can differ by 50 % from those of the exact
     solution. By default, a gap below 45 % of the largest derivative, or a gap of the second order when the first is
-    undetermined, is therefore ``"undetermined"``, with a note that gives it. With ``converged=True``, which declares that ``func`` is a formula or a solver of tight tolerance, a gap
-    beyond ``gradient_rtol`` or ``hessian_rtol`` is an incompatibility. A structure of the function finer than the
-    smallest step (1e-5 of the scale), and too small to be seen in its values, is not seen.
+    undetermined, is therefore ``"undetermined"``, with a note that gives it. With ``converged=True``, which declares that
+    ``func`` is a formula or a solver of tight tolerance, a gap beyond ``gradient_rtol`` or ``hessian_rtol`` is an
+    incompatibility. A structure of the function on a scale of about 1e-4 of ``scale`` and below, too small to be seen in
+    its values, is not seen, and exact derivatives can then be declared incompatible.
     """
     for fn, what in ((func, "func"), (gradient, "gradient"), (hessian, "hessian")):
         if not callable(fn) and not (fn is None and what == "hessian"):
             raise InputError(f"{what} must be a callable")
     if isinstance(order, bool) or order not in (1, 2):
         raise InputError("order must be 1 or 2")
-    if not isinstance(converged, (bool, np.bool_)):
-        raise InputError("converged must be True or False")
+    for flag, what in ((converged, "converged"), (strict, "strict"), (array_input, "array_input")):
+        if not isinstance(flag, (bool, np.bool_)):
+            raise InputError(f"{what} must be True or False")
+    if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)) or seed < 0:
+        raise InputError("seed must be a non-negative integer")
     grtol, hrtol = _tolerance(gradient_rtol, "gradient_rtol"), _tolerance(hessian_rtol, "hessian_rtol")
     x = _numbers(at, "at")
     n = len(x)
@@ -355,20 +397,21 @@ def check_derivatives(func, gradient, hessian=None, *, at, order=2, array_input=
     if not np.all(np.isfinite(y0)):
         raise NonFiniteError("the function is not finite at the point")
     m = len(y0)
+    if not m:
+        raise InputError("the function must return at least one number")
     G = _derivative(call(gradient, x), "gradient", m, (n,))
     first = np.einsum("oi,ji->jo", G, D)
     second = None
     if order == 2 and hessian is not None:
         H = _derivative(call(hessian, x), "hessian", m, (n, n))
-        if max(_relative_gap(P, np.swapaxes(P, 1, 2)) for P in (H.real, H.imag)) > 1e-3:
-            raise InputError("the Hessian given is not symmetric")
+        _symmetric(H)
         second = np.einsum("ji,oil,jl->jo", D, H, D)
     elif order == 2:
         h = _STEP[2]
         try:
             gp, gm = ([_derivative(call(gradient, x + e * h * d), "gradient", m, (n,)) for d in D] for e in (1, -1))
             second = np.array([(p - q) @ d / (2 * h) for p, q, d in zip(gp, gm, D)])
-        except (ArithmeticError, ValueError) as exc:
+        except (ArithmeticError, ValueError, RuntimeError) as exc:
             if isinstance(exc, InputError):
                 raise
     parts = 2 if any(np.any(a.imag) for a in (y0, first) + (() if second is None else (second,))) else 1
@@ -419,6 +462,8 @@ def _inputs(inputs) -> tuple:
                 raise ModelMismatchError("these quantities belong to two different models")
         elif not _is_number(q):
             raise InputError("inputs must be a sequence of quantities (or numbers)")
+        else:
+            _finite_real(q, "an input")
     if model is None:
         raise InputError("inputs must hold at least one quantity")
     return model, xs
@@ -484,9 +529,7 @@ def from_derivatives(inputs, value, gradient, *, hessian=None, directional=None,
     H = c = (None, None)
     if hessian is not None:
         H = _finite_parts(hessian, "hessian", (n, n), complex_output)
-        for P in H:
-            if P is not None and _relative_gap(P, P.T) > 1e-3:
-                raise InputError("the Hessian given is not symmetric")
+        _symmetric(np.array([P for P in H if P is not None]))
         H = tuple(None if P is None else 0.5 * (P + P.T) for P in H)
     if directional is not None:
         if not isinstance(directional, (tuple, list)) or len(directional) != 2:
@@ -526,6 +569,9 @@ def _directional(m, xs, D, c, complex_output: bool) -> tuple:
         raise InputError("the directions D do not rebuild the covariance matrix of the inputs (D Dᵀ differs from it): "
                          "take D = error_directions(inputs), and the second derivatives along its columns; the "
                          "diagonal of the Hessian is not enough")
+    if any(p is not None and np.any(p[~np.any(D, axis=0)]) for p in parts):
+        raise InputError("a second derivative along a zero direction must be 0: the second derivatives are d·H·d for the "
+                         "columns d of D, not the entries of the Hessian")
     if m._bb and not np.array_equal(D, _sharp_matrix(_sharps(xs))):
         raise UnsupportedOperationError("a model with bias_breakdown=True needs the directions of error_directions, "
                                         "one by error source, in its order")

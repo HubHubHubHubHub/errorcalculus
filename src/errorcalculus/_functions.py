@@ -214,11 +214,11 @@ def _complex_values(r, what: str) -> np.ndarray:
     """The numbers returned by the user's code, as a complex array (real ones have a zero imaginary part)."""
     try:
         raw = np.asarray(r)
-        if raw.dtype.kind not in "biufcO":
+        if raw.dtype.kind not in "biufcO" or (raw.dtype == object and any(e is None for e in raw.reshape(-1))):
             raise TypeError
         return raw.astype(complex)
     except (TypeError, ValueError, OverflowError):
-        raise InputError(f"{what} must return numbers") from None
+        raise InputError(f"{what}: numbers were expected") from None
 
 
 def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=True, strict=False,
@@ -266,6 +266,8 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
     def two_parts(r, what: str, shape: tuple) -> np.ndarray:
         """complex_output: the real parts of the outputs, then their imaginary parts, (2·mo_in, *shape)."""
         c = _complex_values(r, what)
+        if n_outputs is None and not shape and c.shape:
+            raise InputError(f"{what} must return a number (or give n_outputs=)")
         if mo_in == 1 and c.shape == shape and (n_outputs is None or shape):
             c = c[None]
         if c.shape != (mo_in, *shape):
@@ -320,28 +322,37 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
             raise InputError(f"gradient must return an array of shape ({len(x)},) or ({mo_in}, {len(x)})")
         return g
 
-    def elements(args) -> tuple | None:
-        """array_input: the elements of the only argument, or None when it holds no quantity."""
+    def elements(args):
+        """array_input: the elements of the only argument (a tuple), or, when it holds no quantity, the ndarray that
+        ``func`` receives."""
+        wanted = "with array_input=True, the wrapped function takes one argument, a one-dimensional array or list"
         if len(args) != 1:
-            raise InputError("with array_input=True, the wrapped function takes one argument, an array")
+            raise InputError(wanted)
         a = args[0]
-        ours = isinstance(a, (Quantity, QuantityArray)) or _is_complex_quantity(a)
-        if not ours:
-            objs = np.array(a, dtype=object) if isinstance(a, (list, tuple)) else a
-            if not isinstance(objs, np.ndarray) or objs.dtype != object or not any(
-                    isinstance(e, (Quantity, QuantityArray)) or _is_complex_quantity(e) for e in objs.reshape(-1)):
-                return None
-            a = objs
-        if getattr(a, "ndim", 0) != 1:
-            raise InputError("with array_input=True, the argument must be a one-dimensional array of quantities (use "
-                             "ravel(), or a list)")
+        if type(a) is np.ndarray and a.dtype != object:
+            return a
+        if isinstance(a, (list, tuple)) or (isinstance(a, np.ndarray) and a.ndim):
+            if any(isinstance(e, QuantityArray) or getattr(e, "_ec_complex_array", False) is True for e in a):
+                raise InputError(wanted)
+            if any(isinstance(e, Quantity) or _is_complex_quantity(e) for e in a):
+                if any(isinstance(e, (list, tuple)) or getattr(e, "ndim", 0) for e in a):
+                    raise InputError(wanted)
+                return tuple(a)
+            if any(_contains_quantity(e) for e in a):
+                raise InputError(wanted)
+            try:
+                return np.array(a, dtype=float)
+            except (TypeError, ValueError, OverflowError):
+                return np.array(a)
+        if not isinstance(a, QuantityArray) and not _is_complex_quantity(a) or getattr(a, "ndim", 0) != 1:
+            raise InputError(wanted)
         return tuple(a.tolist())
 
     def wrapped(*args):
         if array_input:
             xs = elements(args)
-            if xs is None:
-                return func(*args)
+            if isinstance(xs, np.ndarray):
+                return func(xs)
             args = xs
         if any(_is_complex_quantity(a) for a in args):
             raise UnsupportedOperationError("a wrapped function takes real quantities: complex quantities are not "

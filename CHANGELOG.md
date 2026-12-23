@@ -15,9 +15,9 @@ signatures, and says so below.
   takes a one-dimensional array of quantities. `wrap(..., complex_output=True)`: they may return complex numbers, and
   the result is a `ComplexQuantity`. Without these options nothing changes.
 - `from_derivatives(inputs, value, gradient, ...)` builds a quantity from derivatives already computed, with the Hessian
-  or with the second derivatives along the directions of the errors, given by `error_directions(inputs)`: one by source of
-  error instead of n(n + 1)/2 entries. The directions are compared with the covariance of the inputs, so that the
-  diagonal of the Hessian alone is refused.
+  or with the second derivatives along the directions of the errors, given by `error_directions(inputs)`: one per source of
+  error instead of n(n + 1)/2 entries. The directions are compared with the covariance of the inputs: those that do not
+  rebuild it, such as the axes, are refused.
 - Documentation: a page on external solvers (`docs/external-solver.md`), a page for users of `uncertainties`
   (`docs/coming-from-uncertainties.md`), and in *Getting started* the declaration of repeated measurements, the meaning of
   `std` and "±", and the role of the names.

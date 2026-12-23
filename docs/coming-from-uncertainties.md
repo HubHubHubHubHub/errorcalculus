@@ -1,6 +1,6 @@
 # Coming from uncertainties
 
-[uncertainties](https://pythonhosted.org/uncertainties/) propagates standard deviations to the first order, with
+[uncertainties](https://uncertainties.readthedocs.io/) propagates standard deviations to the first order, with
 correlations. errorcalculus does the same (the two are compared in the test suite, guarantee G15), and adds the second
 order: the *bias* that a curved function creates. This page translates the usual operations, then shows what is new
 and what is missing.
@@ -15,7 +15,7 @@ from uncertainties import ufloat, umath
 x = ufloat(2.0, 0.1)
 y = ufloat(3.0, 0.2)
 f = x * umath.exp(y / 10)
-print(f.n, f.s)                       # 2.6997176151520064 0.1453842429031768
+print(f.n, round(f.s, 12))            # 2.6997176151520064 0.145384242903
 ```
 
 With `errorcalculus`, the errors belong to a *model*, which fixes the order of the calculus:
@@ -38,7 +38,7 @@ print(f.value, f.std)                 # 2.6997176151520064 0.1453842429031768
 | `ufloat(2.0, 0.1, "x")` (a tag) | `m.input(2.0, std=0.1, name="x")` (a name, unique in the model) |
 | `f.n`, `f.s` | `f.value`, `f.std` |
 | `umath.sin(x)` | `ec.sin(x)`, or `np.sin(x)` |
-| `f.error_components()` (standard deviations) | `ec.contributions(f)` (variances: their sum is `f.std**2`) |
+| `f.error_components()` (standard deviations) | `ec.contributions(f)` (variances: their sum is `f.std**2`; one term for a group of correlated inputs) |
 | `f.derivatives[x]` | `ec.sensitivities(func, at=[2.0, 3.0])`, the gradient of a function |
 | `correlated_values(values, cov)` | `m.correlated(values, cov=cov)` |
 | `correlated_values_norm([(v, s), …], corr)` | `m.correlated(values, std=stds, corr=corr)` |
@@ -74,8 +74,8 @@ much: never copy the standard deviations of a fit without its covariance matrix.
 
 ## What the second order adds
 
-Take a length of 10 measured with a standard deviation of 1, and its square. To the first order, the area is 100 ± 20;
-but the mean of (10 + h)² over the errors h is 101, not 100. With `order=2`, the model propagates this shift too:
+Take a length whose nominal value is 10, with an error h of mean 0 and standard deviation 1, and its square. To the first
+order, the area is 100 ± 20; but the mean of (10 + h)² over the errors h is 101, not 100. With `order=2`, the model propagates this shift too:
 
 ```python
 m = ec.Model(order=2)
@@ -84,9 +84,10 @@ area = side ** 2
 print(area.value, area.std, area.bias)   # 100.0 20.0 1.0
 ```
 
-The bias is that of the mean of the results. Its size decides whether it matters: it goes as the variance, so that it is
-small against the standard deviation when the errors are small, but averaging many results reduces the standard
-deviation and not the bias. An input can have a bias of its own (`bias=0.01`); one that is not declared is taken as 0,
+The bias is the mean of f(x + h) − f(x), at the nominal value x. If x is the true value, and the results are computed from
+measurements x + h, their mean is too large by this bias, which is then to be subtracted; `summary().corrected_value` adds
+it, and estimates the mean of f(x + h). The bias goes as the variance: it is small against the standard deviation when
+the errors are small, but averaging many results reduces the standard deviation and not the bias. An input can have a bias of its own (`bias=0.01`); one that is not declared is taken as 0,
 and the summary says so:
 
 ```python
@@ -98,8 +99,8 @@ See {doc}`concepts` for the rules, and {doc}`comparison` to set the results agai
 
 ## What differs
 
-- **The model.** Quantities of two models do not combine ({class}`~errorcalculus.ModelMismatchError`). Make one model by
-  problem.
+- **The model.** Quantities of two models do not combine ({class}`~errorcalculus.ModelMismatchError`). Make one model per
+  problem; a name can be used once in a model (in a notebook, create the model in the cell that declares the inputs).
 - **Refusals.** `ec.sqrt(x)` at 0 with an error raises {class}`~errorcalculus.NonDifferentiableError`: the first-order rule
   does not apply there. `uncertainties` returns nan for the standard deviation.
 - **Comparisons.** `x < y` compares the values; at a tie between two errors that differ, a
@@ -107,5 +108,6 @@ See {doc}`concepts` for the rules, and {doc}`comparison` to set the results agai
 
 ## What is missing
 
-errorcalculus does not read or write the short notation (`ufloat_fromstr("1.23(4)")`, `f"{f:.1uS}"`): format `f.value` and
-`f.std` yourself. It has no units and no link with pandas.
+errorcalculus does not read or write the short notation (`ufloat_fromstr("1.23(4)")`, `f"{f:.1uS}"`), and a quantity has no
+format (`f"{f:.3f}"` raises a `TypeError`): format `f.value` and `f.std` yourself. The packages built on `uncertainties`, such
+as `pint` for units, do not take its quantities.

@@ -32,8 +32,9 @@ print(ec.contributions(f)) # {'x': 0.01822118800390509, 'y': 0.00291539008062481
 `std` is the standard deviation σ of the error on the number declared just before it, and "±" is one standard deviation of
 the result, not an interval that contains it: to the first order,
 √((∂f/∂x · 0.1)² + (∂f/∂y · 0.2)²) = 0.145. The contributions are variances: their sum is Γ[f] = `f.std ** 2`. The names are
-optional labels, without effect on the numbers; they are the keys of `contributions` and of `sharp`, and an input without
-a name is called `x0`, `x1`, …
+optional labels, without effect on the numbers: for independent inputs, they are the keys of `contributions` and of
+`sharp`, and an input without a name is called `x0`, `x1`, … (correlated inputs form one group, whose contribution is given
+as a whole, under the name of the group: `c0`, or the argument `group=`).
 
 Asking for a bias at order 1 raises {class}`~errorcalculus.FirstOrderError`:
 
@@ -82,8 +83,9 @@ u, i = m.correlated([v.mean(), amp.mean()], cov=np.cov(v, amp) / len(v), bias=0.
 print(round((u / i).value, 3), round((u / i).std, 3))   # 254.402 0.082
 ```
 
-The spread of the measurements says nothing of an error that is the same at every repetition (a calibration): declare it
-as another input, or as a `bias`.
+The spread of the measurements says nothing of an error that is the same at every repetition. An unknown calibration
+error, given by a standard uncertainty, is another input, added to the mean: `volt + m.input(0.0, std=0.01, bias=0.0)`. A
+`bias` is for an error whose mean is known and is not zero.
 
 ## Correlated inputs
 

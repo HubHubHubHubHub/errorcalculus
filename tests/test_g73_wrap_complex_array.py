@@ -100,6 +100,13 @@ def test_complex_is_still_refused_without_the_option():
         ec.wrap(lambda x: x.sum(), complex_output=True, array_input=True)([z, 1.0])
 
 
+def test_complex_output_forgotten_or_misshapen():
+    m, xs = inputs()
+    for f in (lambda *x: None, lambda *x: [1j], lambda *x: "1", lambda *x: [1j, 2j]):
+        with pytest.raises(ec.InputError):
+            ec.wrap(f, complex_output=True)(*xs)
+
+
 def test_complex_output_of_a_certified_model_is_refused():
     m = ec.Model(order=1, certified=True)
     x = m.input(1.0, std=0.5)
@@ -112,6 +119,14 @@ def test_numbers_call_the_function():
     v = np.array(AT)
     w = ec.wrap(lambda x: np.sum(x), array_input=True)
     assert w(v) == w(AT) == w(np.array(AT, dtype=object)) == v.sum()
+    seen = []
+    w = ec.wrap(lambda x: (seen.append(x), float((x + x)[1]))[1], gradient=lambda x: [0, 2.0, 0],
+                hessian=lambda x: np.zeros((3, 3)), array_input=True)
+    m, xs = inputs()
+    assert w(AT) == w(tuple(AT)) == w([1, -0.7, 2]) == w(xs).value == -1.4     # a list is an array for the function
+    assert all(type(x) is np.ndarray and x.dtype == float for x in seen)
+    c = ec.compare_methods(lambda *a: w(list(a)), xs, methods=("calculus", "sigma_points"), vectorized=False)
+    assert c.results["sigma_points"].variance == pytest.approx(c.results["calculus"].variance, rel=1e-12)
 
 
 @pytest.mark.parametrize("order", [1, 2])
@@ -157,7 +172,8 @@ def test_array_input_refusals():
     m, xs = inputs()
     w = ec.wrap(lambda v: v.sum(), array_input=True)
     v = ec.array(xs)
-    for call in (lambda: w(xs[0]), lambda: w(v, v), lambda: w(v.reshape(3, 1)), lambda: w([[xs[0]]])):
+    for call in (lambda: w(xs[0]), lambda: w(v, v), lambda: w(v.reshape(3, 1)), lambda: w([[xs[0]]]), lambda: w([v, xs[0]]),
+                 lambda: w(iter(xs)), lambda: w(3.0), lambda: w([[xs[0], 1.0], [2.0, 3.0]])):
         with pytest.raises((ec.InputError, ec.UnsupportedOperationError)):
             call()
     with pytest.raises(ec.UnsupportedOperationError, match="array_input"):

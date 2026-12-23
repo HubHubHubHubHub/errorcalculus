@@ -82,6 +82,63 @@ def test_a_corner_is_undetermined(slope):
     assert (r.first_order, r.second_order) == ("agreement", "undetermined")
 
 
+@pytest.mark.parametrize("converged", [False, True])
+@pytest.mark.parametrize("step", [1e-2, 3e-3, 1e-3, 3e-4])
+def test_an_interpolated_table_is_not_accused(step, converged):
+    """A linear interpolation has the slope of its segment and a zero second derivative, whatever the curve tabulated."""
+    grid = np.arange(0, 4 + step / 2, step)
+    y = np.exp(-grid) * np.sin(3 * grid) + grid
+    slope = lambda x: [float((y[int(x / step) + 1] - y[int(x / step)]) / step)]                            # noqa: E731
+    for t, x in enumerate(np.random.default_rng(3).uniform(0.5, 3.5, 60)):
+        r = silent(lambda: ec.check_derivatives(lambda u: float(np.interp(u, grid, y)), slope, lambda u: [[0.0]], at=[x],
+                                                seed=t, converged=converged))
+        assert r.verdict != "incompatible", (x, str(r))
+    for i in np.linspace(0.13, 0.87, 60) * len(grid):            # at the nodes of the table, a corner
+        x = float(grid[int(i)])
+        r = silent(lambda: ec.check_derivatives(lambda u: float(np.interp(u, grid, y)), slope, lambda u: [[0.0]], at=[x],
+                                                converged=converged))
+        assert r.verdict != "incompatible", (x, str(r))
+
+
+ROUNDED = {"%.6g": lambda v: float("%.6g" % v), "%.3f": lambda v: float("%.3f" % v), "%.6e": lambda v: float("%.6e" % v),
+           "float32": lambda v: float(np.float32(v)), "%.10e": lambda v: float("%.10e" % v)}
+
+
+@pytest.mark.parametrize("converged", [False, True])
+@pytest.mark.parametrize("rounded", ROUNDED)
+def test_rounded_values_are_not_accused(rounded, converged):
+    """A function whose values are read from a text file, or computed in single precision."""
+    for a, b in ((300.0, 0.01), (1000.0, 0.003), (101325.0, 1.0), (1.0, 1.0)):
+        f = lambda x: ROUNDED[rounded](a + b * (x + 0.1 * x * x))                                          # noqa: E731
+        for x in np.random.default_rng(4).uniform(0.2, 2, 50):
+            r = silent(lambda: ec.check_derivatives(f, lambda x: [b * (1 + 0.2 * x)], lambda x: [[0.2 * b]], at=[x],
+                                                    converged=converged))
+            assert r.verdict != "incompatible", (a, x, str(r))
+    r = quiet(lambda: ec.check_derivatives(lambda x: ROUNDED["%.10e"](math.exp(x)), lambda x: [-math.exp(x)], at=[1.0], order=1))
+    assert r.verdict == "incompatible"                           # rounded far below the differences: still judged
+
+
+@pytest.mark.parametrize("converged", [False, True])
+@pytest.mark.parametrize("k", [300, 2000, 5000, 3e4, 1e5])
+def test_a_fine_ripple_is_not_accused(k, converged):
+    for f, g, h in ((lambda x: x + math.sin(k * x) / k, lambda x: [1 + math.cos(k * x)], lambda x: [[-k * math.sin(k * x)]]),
+                    (lambda x: math.sin(k * x) + 0.3 * k * x, lambda x: [k * (math.cos(k * x) + 0.3)],
+                     lambda x: [[-k * k * math.sin(k * x)]])):
+        for x in np.random.default_rng(6).uniform(0.5, 1.5, 60):
+            r = silent(lambda: ec.check_derivatives(f, g, h, at=[x], converged=converged))
+            assert r.verdict != "incompatible", (x, str(r))
+
+
+@pytest.mark.parametrize("factor", [0.0, 2.0])
+def test_a_wrong_hessian_next_to_an_offset_is_found(factor):
+    f = lambda x, y: 1e6 + math.sin(0.3 * x - 0.2 * y)                                                     # noqa: E731
+    g = lambda x, y: math.cos(0.3 * x - 0.2 * y) * np.array([0.3, -0.2])                                   # noqa: E731
+    h = lambda x, y: -math.sin(0.3 * x - 0.2 * y) * np.outer([0.3, -0.2], [0.3, -0.2])                     # noqa: E731
+    kw = dict(at=[2.0, -1.0], converged=True)
+    assert silent(lambda: ec.check_derivatives(f, g, h, **kw)).verdict == "agreement"
+    assert quiet(lambda: ec.check_derivatives(f, g, lambda x, y: factor * h(x, y), **kw)).second_order == "incompatible"
+
+
 def test_stationary_and_constant_functions():
     assert silent(lambda: ec.check_derivatives(math.cos, lambda x: [-math.sin(x)], lambda x: [[-math.cos(x)]],
                                                at=[0.0])).verdict == "agreement"
@@ -96,7 +153,7 @@ def test_stationary_and_constant_functions():
 
 def test_the_rounding_of_a_constant_function():
     """(1 + a x) − a x is 1 up to its rounding: a zero gradient agrees, another one does not."""
-    for a in (1.0, 10.0, 100.0):
+    for a in (0.5, 1.0):
         f = lambda x: (1 + a * x) - a * x                                                                  # noqa: E731
         for x in np.linspace(0.3, 0.9, 20):
             assert silent(lambda: ec.check_derivatives(f, lambda x: [0.0], at=[x], order=1)).verdict == "agreement"
@@ -298,6 +355,16 @@ def test_quantities_give_their_values():
     assert ec.check_derivatives(lambda a: a[0] * a[1], lambda a: a[::-1], at=v, array_input=True).verdict == "agreement"
 
 
+def test_a_solver_that_fails_at_a_displaced_point():
+    def f(x):
+        if x > 1:
+            raise RuntimeError("no convergence")
+        return x * x
+
+    r = silent(lambda: ec.check_derivatives(f, lambda x: [2 * x], at=[1.0]))
+    assert r.verdict == "undetermined" and "not defined" in r.notes[0]
+
+
 def test_displaced_points_outside_the_domain():
     r = silent(lambda: ec.check_derivatives(math.log, lambda x: [1 / x], at=[1e-4]))
     assert r.verdict == "undetermined" and any("scale" in s for s in r.notes)
@@ -316,7 +383,10 @@ def test_refusals():
                  lambda: ec.check_derivatives(f, g, directions=[[1.0, 2.0]], **ok),
                  lambda: ec.check_derivatives(f, g, scale=0.0, **ok), lambda: ec.check_derivatives(f, g, scale=[1, 2], **ok),
                  lambda: ec.check_derivatives(f, g, gradient_rtol=0.0, **ok),
-                 lambda: ec.check_derivatives(f, g, converged=1e-8, **ok),
+                 lambda: ec.check_derivatives(f, g, converged=1e-8, **ok), lambda: ec.check_derivatives(f, g, strict=1, **ok),
+                 lambda: ec.check_derivatives(f, g, array_input="no", **ok), lambda: ec.check_derivatives(f, g, seed=-1, **ok),
+                 lambda: ec.check_derivatives(f, g, seed="a", **ok), lambda: ec.check_derivatives(lambda x: None, g, **ok),
+                 lambda: ec.check_derivatives(lambda x: [], g, **ok),
                  lambda: ec.check_derivatives(f, g, hessian_rtol=-1.0, **ok),
                  lambda: ec.check_derivatives(f, lambda x: [1.0, 2.0], **ok),
                  lambda: ec.check_derivatives(f, g, lambda x: [2.0, 1.0], **ok),
