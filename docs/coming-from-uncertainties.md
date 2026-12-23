@@ -37,6 +37,7 @@ print(f.value, f.std)                 # 2.6997176151520064 0.1453842429031768
 | `ufloat(2.0, 0.1)` | `m.input(2.0, std=0.1)`, with `m = ec.Model(order=1)` |
 | `ufloat(2.0, 0.1, "x")` (a tag) | `m.input(2.0, std=0.1, name="x")` (a name, unique in the model) |
 | `f.n`, `f.s` | `f.value`, `f.std` |
+| `f"{f:.3f}"`, `f"{f:.1uS}"` | the same codes, with the bias at the second order (see *What differs*) |
 | `umath.sin(x)` | `ec.sin(x)`, or `np.sin(x)` |
 | `f.error_components()` (standard deviations) | `ec.contributions(f)` (variances: their sum is `f.std**2`; one term for a group of correlated inputs) |
 | `f.derivatives[x]` | `ec.sensitivities(func, at=[2.0, 3.0])`, the gradient of a function |
@@ -104,9 +105,28 @@ See {doc}`concepts` for the rules, and {doc}`comparison` to set the results agai
   does not apply there. `uncertainties` returns nan for the standard deviation.
 - **Comparisons.** `x < y` compares the values; at a tie between two errors that differ, a
   {class}`~errorcalculus.TieWarning` says that the branch chosen may not carry the error of the result.
+- **Printing.** `print(f)` gives every digit. The format codes `.3f`, `.3e`, `.2u`, `u` and `S` round as in
+  `uncertainties`, with " ± " for `+/-`, and the bias follows in brackets. It is the mean of the error, in the unit of the
+  value; one too small for the decimals of the standard deviation keeps one digit, so that only a zero bias is written 0.
+
+```python
+m = ec.Model(order=2)
+f = m.input(2.0, std=0.1, bias=0.01) * ec.exp(m.input(3.0, std=0.2, bias=0.0) / 10)
+print(f"{f:.3f}")                        # 2.700 ± 0.145 [bias 0.014]
+print(f"{f:.3e}")                        # (2.700 ± 0.145)e+00 [bias 0.014e+00]
+print(f"{f:S}")                          # 2.70(15) [bias 0.01]
+print(f"{f:.1uS}")                       # 2.7(1) [bias 0.01]
+print(f"{f.value:12.3f} ± {f.std:8.3f} {f.bias:+10.3f}")   # 2.700 ± 0.145 +0.014
+```
+
+  A width applies to the whole text, not to each number: the last line is the way to make columns. A standard deviation
+  that is rounded to zero is written `0.` or `0.000`, and `0` only if it is zero. The last digit can differ at a tie, because
+  the number itself is rounded, not its quotient by a power of ten: 285 ± 9.8 with `.1uS` gives `2.8(1)e+02` here, and
+  `2.9(1)e+02` there.
 
 ## What is missing
 
-errorcalculus does not read or write the short notation (`ufloat_fromstr("1.23(4)")`, `f"{f:.1uS}"`), and a quantity has no
-format (`f"{f:.3f}"` raises a `TypeError`): format `f.value` and `f.std` yourself. The packages built on `uncertainties`, such
-as `pint` for units, do not take its quantities.
+errorcalculus does not read the short notation (`ufloat_fromstr("1.23(4)")`). The format codes `L` (LaTeX), `P`, `p`, `g`,
+`%`, `+`, `,` and the padding with zeros are refused ({class}`~errorcalculus.InputError`), and a code applies to one quantity,
+not to an array: write `[f"{q:S}" for q in a]`. The packages built on `uncertainties`, such as `pint` for units, do not take
+its quantities.

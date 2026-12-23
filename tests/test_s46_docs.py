@@ -57,7 +57,7 @@ def test_the_comparison_of_this_file():
     assert not _agree("1.5", "1.51") and not _agree("agreement", "undetermined") and not _agree("1.5 2", "1.5")
 
 
-@pytest.mark.parametrize("page,least", [("external-solver.md", 9), ("coming-from-uncertainties.md", 5),
+@pytest.mark.parametrize("page,least", [("external-solver.md", 9), ("coming-from-uncertainties.md", 10),
                                         ("getting-started.md", 14)])
 def test_every_printed_value_is_the_one_written(page, least):
     with warnings.catch_warnings():
