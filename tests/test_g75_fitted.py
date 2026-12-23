@@ -206,7 +206,8 @@ def test_a_result_read_without_bounds_nor_initial_value():
 def test_a_wrong_shape():
     for D in (C[:2, :2], C[:2], C.ravel(), 0.1, np.ones((8, 3))):
         refused(r"shape \(3, 3\).*give the covariance matrix of the parameters$", P, D)
-    refused(r"shape \(3, 3\).*standard deviations", P, np.sqrt(np.diag(C)))
+    refused(r"shape \(3, 3\) for 3 parameters.*standard deviations", P, np.sqrt(np.diag(C)))
+    refused(r"shape \(1, 1\) for 1 parameter, got", [1.0], C)
 
 
 def test_not_numbers():
@@ -221,6 +222,8 @@ def test_a_negative_variance():
     refused("negative variance.*minimum.*centre", P, D)
     r = lmfit_result(covar=D)
     r.params["c"] = SimpleNamespace(value=1.1, min=0.0, max=np.inf)
+    refused("negative variance", r)
+    r.params["c"].value = 0.0             # at its bound as well: the variance comes first
     refused("negative variance", r)
 
 

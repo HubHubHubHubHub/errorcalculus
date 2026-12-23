@@ -155,13 +155,15 @@ def test_three_readings_per_point(noise):
     assert 0.66 < cover < 0.69 and abs(bias) < 0.03
 
 
-@pytest.mark.parametrize("weights", ["equal", "relative"])
-def test_a_noise_proportional_to_the_signal(page, weights):
-    """The decay of the page read every hour until 9 h, a noise of 10 % of the signal, no σ given: Student's interval at 95 %
-    for k holds the true value too seldom with equal weights, and as announced with weights from the fitted curve."""
+@pytest.mark.parametrize("noise,weights", [("proportional", "equal"), ("proportional", "f"), ("counts", "equal"), ("counts", "f"),
+                                           ("counts", "√f")])
+def test_a_noise_that_grows_with_the_signal(noise, weights):
+    """The decay of the page read every hour until 9 h, no σ given: Student's interval at 95 % for k holds the true value too
+    seldom with equal weights, or with the wrong law, and as announced with the right one, taken from the fitted curve."""
     t, n = np.arange(10.0), 8_000
     curve = 10 * np.exp(-0.5 * t)
-    y = curve * (1 + 0.1 * np.random.default_rng(6).standard_normal((n, 10)))
+    rng = np.random.default_rng(6)
+    y = curve + 0.1 * (np.sqrt(curve) if noise == "counts" else curve) * rng.standard_normal((n, 10))
     p = np.tile([10.0, 0.5], (n, 1))
 
     def fit(p, w):
@@ -174,12 +176,16 @@ def test_a_noise_proportional_to_the_signal(page, weights):
         return p, C[:, 1, 1] * np.sum(r**2, axis=1) / 8
 
     p, variance = fit(p, np.ones((n, 10)))
-    if weights == "relative":
+    if weights != "equal":
         for _ in range(2):
-            p, variance = fit(p, np.exp(p[:, 1:] * t) / p[:, :1])
+            p, variance = fit(p, (np.exp(p[:, 1:] * t) / p[:, :1]) ** (0.5 if weights == "√f" else 1))
+    if (noise, weights) == ("proportional", "f"):
         assert abs(p[:, 0].mean() - 10) < 0.04 < 10 - fit(p, 1 / y)[0][:, 0].mean()       # weights from the readings
     cover = np.mean(np.abs(p[:, 1] - 0.5) < 2.306 * np.sqrt(variance))           # t at 0.975, 8 degrees of freedom
-    assert (cover < 0.85) if weights == "equal" else (0.94 < cover < 0.96)
+    if (noise, weights) in (("proportional", "f"), ("counts", "√f")):
+        assert 0.94 < cover < 0.96
+    else:
+        assert cover < {"equal": 0.87, "f": 0.93}[weights]
 
 
 def test_a_common_deviation_from_few_readings():

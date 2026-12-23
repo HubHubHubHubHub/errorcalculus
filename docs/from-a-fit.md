@@ -7,8 +7,7 @@ provided that the matrix is the right one.
 ## An example
 
 A signal decays as a·exp(−k t). Eight readings were taken, one per hour, with independent errors of standard deviation
-0.5, known from the instrument. The wanted result is the half-life, ln 2 / k. The fit takes a few lines of NumPy
-(Gauss–Newton steps; `model` and `fit` also take many series at once, which will serve below):
+0.5, known from the instrument. The wanted result is the half-life, ln 2 / k. The fit takes a few lines of NumPy:
 
 ```python
 import numpy as np
@@ -93,16 +92,17 @@ independent, and small enough for the model to be nearly linear over them.
 **Is the noise the same everywhere?** Plot the residuals against the fitted curve fᵢ. If they spread as the curve rises, equal
 σᵢ are wrong, and χ²/ν does not repair them: for simulated decays with a noise of 5 to 10 % of the signal, the intervals
 at 95 % held the true half-life in 64 to 93 % of the cases. For a noise proportional to the signal, fit without weights,
-fit again with σᵢ = fᵢ, once more with the new curve, and keep the factor χ²/ν: the 95 % are back. Take fᵢ and
-not the readings, whose weights favour those that are too low by chance. With few points the plot may show nothing:
-what you know of the instrument decides.
+fit again with σᵢ = fᵢ, once more with the new curve, and keep the factor χ²/ν: the 95 % are back. For counts, do the same
+with σᵢ = √fᵢ. The wrong one of the two, or a noise between them, left 90 to 94 %. Take fᵢ and not the readings, whose
+weights favour those that are too low by chance. With few points the plot may show nothing: what you know of the
+instrument decides.
 
 **Repeated readings.** A standard deviation sᵢ computed at each point from its own few readings is not a known σᵢ: the
 points whose readings agree by chance take nearly all the weight. With three readings per point, the standard deviation
 of the slope of a line through 12 points comes out more than twice too small, and χ²/ν does not repair it. Fit the means
 of the r readings, with a noise estimated from the n points together: σᵢ = s/√r, where s² is the mean of the sᵢ², if it is the
-same everywhere; σᵢ = q·fᵢ/√r, where q² is the mean of the (sᵢ/fᵢ)², if it is proportional to the signal. These σᵢ then
-count as known, with n(r − 1) degrees of freedom.
+same everywhere; σᵢ = q·fᵢ/√r, with fᵢ from a first fit and q² the mean of the (sᵢ/fᵢ)², if it is proportional to the
+signal. These σᵢ then count as known, with n(r − 1) degrees of freedom.
 
 Many tools multiply by χ²/ν unless told otherwise, even when the σᵢ were given. `fitted` cannot tell from the numbers,
 and multiplies nothing: choose the option.
@@ -113,18 +113,15 @@ and multiplies nothing: choose the option.
 | `np.polyfit` (highest degree first) | `w=1/s, cov="unscaled"` | `cov=True` |
 | lmfit | `weights=1/s, scale_covar=False` | the default |
 | `scipy.optimize.least_squares` (residuals divided by s, `loss="linear"`) | `C = np.linalg.inv(r.jac.T @ r.jac)` | `C * 2 * r.cost / nu` |
-| `scipy.odr` (deprecated) after `set_job(fit_type=2)`, odrpack with `task="OLS"` | `out.beta, out.cov_beta` | `out.beta, out.cov_beta * out.res_var` |
 | iminuit (a χ² cost, such as `LeastSquares`) | `mi.values, mi.covariance` | `mi.covariance * mi.fval / nu` |
 | `scipy.stats.linregress` | use `np.polyfit` | use `np.polyfit(x, y, 1, cov=True)` |
 
-Both columns were checked by running the tools on a fit of known covariance, with SciPy 1.17, lmfit 1.3, iminuit 2.34
-and odrpack 0.10. The traps:
+Both columns were checked by running the tools on a fit of known covariance, with SciPy 1.17, lmfit 1.3 and
+iminuit 2.34. The traps:
 
 - `np.polyfit` takes `w=1/s`, not 1/s²; without `cov=`, it returns the coefficients alone, and `fitted(*...)` receives
   as many numbers;
 - `absolute_sigma=True` without `sigma=` takes every σᵢ equal to 1;
-- the two ODR tools assume by default errors on x as well, of standard deviation 1 if none is given; their `sd_beta` is already
-  multiplied by √(χ²/ν), their `cov_beta` is not;
 - `linregress` returns two standard errors without the covariance of the slope and the intercept.
 
 In the example, the errors were known. Here is what the default of `curve_fit` and of lmfit would have given:
@@ -138,9 +135,9 @@ print(round(scaled.std, 4))                       # 0.0675
 ```
 
 This χ²/ν is low, but not abnormal: with 6 degrees of freedom, its mean is 1 and its standard deviation √(2/ν) = 0.58.
-The scaled standard deviation inherits this dispersion: it is itself known to about 1/√(2ν), here 29 %
-(and 50 % for ν = 2). This is why the σᵢ are to be used when they are known; a χ²/ν farther from 1 than two or three times
-√(2/ν) then says that the model, or the σᵢ, are wrong: look for the cause rather than multiply.
+The scaled standard deviation inherits this dispersion: it is itself known to about 1/√(2ν), here 29 %.
+This is why the σᵢ are to be used when they are known. An abnormal χ²/ν then says that the model, or the σᵢ, are wrong: look for
+the cause rather than multiply. For ν = 6, it lies between 0.21 and 2.41 in 95 % of the cases.
 
 **Intervals.** When the σᵢ are estimated, an interval takes the quantiles of Student's t instead of the normal ones, with ν
 degrees of freedom for the factor χ²/ν, n(r − 1) for repeated readings. With 3 points read twice, ± 2 standard deviations hold
@@ -219,16 +216,15 @@ When the σᵢ are unknown, the same formulas apply, with the scaled matrix. Whe
 
 ## When the matrix means nothing
 
-`fitted` refuses the matrices of this section. Those of the next one, it cannot tell from right ones.
+`fitted` refuses these matrices, save some that are only partly spoilt by rounding.
 
 **A matrix that is infinite or missing.** `curve_fit` returns infinities when a parameter has no effect on the model,
 or when there are as many parameters as points and no known σᵢ. lmfit gives no matrix when a
 parameter has no effect, when the fit was stopped before its end, or with some of its methods.
 
 **A parameter of lmfit at its bound.** The matrix describes errors that go both ways, and there they cannot: lmfit gives
-no matrix, or one that depends on the initial values. At its bound means within 1e-4 of its standard deviation. Widen the
-bound if it has no meaning; otherwise, fix the parameter there: the errors of the others are then those of the model with
-this value.
+no matrix, or one that depends on the initial values. Widen the bound if it has no meaning; otherwise, fix the
+parameter there: the errors of the others are then those of the model with this value.
 
 **A matrix spoilt by rounding.** A polynomial in a variable that is far from 0 has coefficients whose errors nearly
 cancel each other, and the floats may not hold enough digits for that:
@@ -268,12 +264,10 @@ These pass without a message: look at the standard deviations.
 - **A parameter without effect on the model.** `curve_fit` with bounds returns a variance of 0 for it, which is also how a
   fixed parameter is declared.
 - **As many parameters as points**, with the default of lmfit: it multiplies by a χ² that is almost 0, and so is the matrix.
-- **Very small parameters in `curve_fit` with bounds**, below about 1e-6: a lifetime of 2 ns given in seconds, for instance. SciPy
-  then computes the derivatives with a step made for parameters of order 1, and the standard deviations were wrong by factors
-  of 2 to 7 in our trials. Choose units where the parameters are of order 1 (here, ns), or give the derivatives, `jac=`.
-- **A matrix copied with a few digits.** When the parameters are strongly correlated, the digits that were dropped count
-  most: for a line through the years 2000 to 2024, a matrix copied with five digits is refused one time in three, and
-  otherwise gives the line in 2012 a standard deviation from 7 times too small to 3 times too large. Pass all the digits.
+- **Parameters below about 1e-6 in `curve_fit` with bounds**, such as a lifetime of 2 ns given in seconds: the standard
+  deviations can be wrong several times over. Choose other units (here, ns), or give the derivatives, `jac=`.
+- **A matrix copied with a few digits.** Between strongly correlated parameters, this can change a standard deviation several
+  times over. Pass all the digits.
 - **Another matrix of the right shape**: `np.sqrt(pcov)`, or `np.diag(perr)` with the standard deviations `perr`.
 - **Errors that are not independent from one reading to the next.** An error common to all of them, such as that of a
   calibration, does not show in the residuals, nor in the matrix. For a scale known to 1 %, multiply the

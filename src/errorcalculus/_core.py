@@ -722,11 +722,15 @@ class Model:
                              "or fit again from other initial values")
         C, n = _real_array(pcov, "pcov"), len(popt)
         if C.shape != (n, n):
-            raise CovarianceError(f"pcov must have shape ({n}, {n}) for {n} parameters, got {C.shape}: give the "
+            raise CovarianceError(f"pcov must have shape ({n}, {n}) for {n} parameter{'s' * (n != 1)}, got {C.shape}: give the "
                                   "covariance matrix" + (", not the standard deviations" if C.shape == (n,) else
                                                          " of the parameters"))
         var = np.diag(C)
-        for (name, *ends), value, std in zip(bounds, popt, np.sqrt(np.abs(var))):
+        if np.any(var < 0):
+            raise CovarianceError("pcov has a negative variance: the fit did not stop at a minimum, or the rounding "
+                                  "errors have spoilt the matrix; fit again from other initial values, or centre and "
+                                  "scale the variable of the fit, (x - mean) / range")
+        for (name, *ends), value, std in zip(bounds, popt, np.sqrt(var)):
             for bound in ends:
                 if bound is not None and abs(value - bound) <= 1e-4 * std < math.inf:
                     raise InputError(f"the parameter {name!r} ended at its bound {bound:g}, or the points do not determine it "
@@ -736,10 +740,6 @@ class Model:
             raise CovarianceError("pcov is not finite: the fit could not estimate it, with as many parameters as "
                                   "points, or a parameter that has no effect on the model; add points, or remove that "
                                   "parameter")
-        if np.any(var < 0):
-            raise CovarianceError("pcov has a negative variance: the fit did not stop at a minimum, or the rounding "
-                                  "errors have spoilt the matrix; fit again from other initial values, or centre and "
-                                  "scale the variable of the fit, (x - mean) / range")
         d = np.sqrt(np.where(var == 0, 1.0, var))
         R = C / np.outer(d, d) + np.diag(1.0 * (var == 0))      # correlations; 1 for a parameter without error
         if np.max(np.abs(R - R.T), initial=0.0) > 1e-4:
