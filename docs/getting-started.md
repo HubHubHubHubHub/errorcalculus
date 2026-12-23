@@ -56,8 +56,8 @@ print(s.corrected_value)     # 2.713756146750797, value + s·A
 print(s.assumed_zero_bias)   # ('y',)
 ```
 
-The bias of `y` was not declared: it is taken as zero, and every result that depends on `y` says so. With
-`Model(order=2, require_bias=True)`, an undeclared bias raises {class}`~errorcalculus.MissingBiasError` instead.
+The bias of `y` was not declared: it is taken as zero, and `summary().assumed_zero_bias` names `y` for every result that
+depends on it (`print` does not show it). With `Model(order=2, require_bias=True)`, an undeclared bias raises {class}`~errorcalculus.MissingBiasError` instead.
 
 ## Repeated measurements
 
