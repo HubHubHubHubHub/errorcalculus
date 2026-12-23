@@ -2,8 +2,7 @@
 
 Two budgets published by the Joint Committee for Guides in Metrology are computed again here, and the results compared
 with the published numbers: the calibration of a gauge block (the [GUM](references.md), H.1) and the comparison loss of
-a microwave power meter ([JCGM 101](references.md), Supplement 1 to the GUM, 9.4). The GUM writes numbers with a decimal
-comma, this page with a point.
+a microwave power meter ([JCGM 101](references.md), Supplement 1 to the GUM, 9.4).
 
 The words correspond as follows, for a result y = f(x₁, …, xₙ):
 
@@ -75,8 +74,8 @@ The GUM gives l = 50.000 838 mm and u_c(l) = 32 nm (H.1.5). The budget, line by 
 
 ```python
 parts = ec.contributions(length)
-for q in inputs:
-    name = next(iter(ec.contributions(q)))           # the name given to this input
+names = dict.fromkeys(name for q in inputs for name in ec.contributions(q))      # the names of the inputs, each once
+for name in names:
     print(f"{name:<11}{parts.get(name, 0.0) ** 0.5:5.1f}")
 ```
 
@@ -118,9 +117,9 @@ sigma_points  31.7
 ```
 
 `"monte_carlo"` simulates a million sets of normal errors. `"taylor2"` adds to the variance the terms that come from the
-second derivatives, for normal errors. Both give the 34 nm of the GUM, which adds the two terms l_s u(δα) u(θ) = 11.7 nm
-and l_s u(α_s) u(δθ) = 1.7 nm (H.1.7). `"sigma_points"` moves one source of error at a time: it sees neither a product
-of two of them nor the effect of a square on the variance, and its agreement with the first order proves nothing here.
+second derivatives, for normal errors too. Both give the 34 nm of the GUM, which adds the two terms l_s u(δα)
+u(θ) = 11.7 nm and l_s u(α_s) u(δθ) = 1.7 nm (H.1.7). `"sigma_points"` moves one source of error at a time: it sees
+neither a product of two of them nor the effect of a square on the variance, so its agreement proves nothing.
 
 **No warning announces this case, and the budget does not show it reliably. Run this comparison for every budget.** An
 input whose sensitivity is exactly 0 has no line at all in `ec.contributions`: with the simplified equation (H.3) of the
@@ -128,15 +127,8 @@ GUM, `alpha_s`, `theta_mean` and `cycle` are missing, which is why the code abov
 input whose sensitivity is only small has a line that looks negligible: with the estimates δα = 0.05·10⁻⁶ and δθ =
 0.002, the three lines are 0.1, 0.5 and 0.9 nm, and `std` is still 31.7 nm where `"taylor2"` gives 33.8.
 
-`"taylor2"` is not the whole second order of the variance: the GUM (5.1.2, note) also has terms with third derivatives.
-They are negligible here, not always: for x³ at x = 1 ± 0.1, the variance is 0.0900 at the first order, 0.0918 by
-`"taylor2"` and 0.0936 in truth. The simulation contains them all.
-
-The bias is negligible in this example: two independent errors of mean 0 have a product of mean 0.
-
-```python
-print(abs(length.bias) < 1e-6)                       # True: less than 1e-6 nm
-```
+`"taylor2"` is not the whole second order: the GUM (5.1.2, note) also has terms with third derivatives, negligible here.
+For x³ at x = 1 ± 0.1, the variance is 0.0900 at the first order, 0.0918 by `"taylor2"` and 0.0936 in truth.
 
 ## The comparison loss of a power meter
 
@@ -149,29 +141,18 @@ def loss(x1, x2):
     return x1 ** 2 + x2 ** 2
 
 m = ec.Model(order=2)
-x1 = m.input(0.0, std=0.005, bias=0.0, name="x1")
-x2 = m.input(0.0, std=0.005, bias=0.0, name="x2")
+x1, x2 = (m.input(0.0, std=0.005, bias=0.0, name=name) for name in ("x1", "x2"))
 dy = loss(x1, x2)
 print(dy.value, dy.std, dy.bias)                     # 0.0 0.0 5e-05
 ```
 
 Both derivatives vanish: the first order gives a standard deviation of 0, "incorrectly", as the Supplement says
 (9.4.2.2.1). The bias does not vanish: the loss is a sum of squares, 0 at the estimate and positive everywhere else, and
-its mean is 50·10⁻⁶, the published value (Table 8). `summary` warns that the standard deviation is not to be used here:
-
-```python
-import warnings
-
-with warnings.catch_warnings(record=True) as caught:
-    warnings.simplefilter("always")
-    summary = dy.summary()
-print(caught[0].category.__name__)                   # DegenerateFirstOrderWarning
-print(summary.corrected_value)                       # 5e-05, value + bias
-```
+its mean is 50·10⁻⁶, the published value (Table 8). `dy.summary()` warns that the standard deviation is not to be used
+here (`DegenerateFirstOrderWarning`).
 
 The Supplement treats six cases: three values of x₁, with x₂ = 0, and a correlation r of the two errors of 0 or 0.9.
-`"taylor2"` gives the standard deviation; the function is quadratic and the errors are normal: it is exact. In units of
-10⁻⁶:
+`"taylor2"` gives the standard deviation, exactly: the function is quadratic and the errors are normal. In 10⁻⁶:
 
 ```python
 print("   x1    r  value  value+bias  std  taylor2")
@@ -204,25 +185,25 @@ neither the value nor the first-order standard deviation can be reported alone.
 
 ## Add the bias, or subtract it?
 
-`bias` is the mean of f(x + h) − f(x), where x is the declared value and h its error. It answers two different
-questions.
+`bias` is the mean of f(x + h) − f(x), x being the declared value and h its error. It answers two questions.
 
-**The declared value is the true value: what is the mean of the results?** Each result is computed from a
-measurement x + h. Their mean is value + bias: for a true coefficient 0.010, the true loss is 100·10⁻⁶ and the computed
-losses are 150·10⁻⁶ on average. The result computed from a measurement is too large by the bias, on average.
+**The declared value is the true value: what is the mean of the results?** Each result is computed from a measurement
+x + h. Their mean is value + bias: for a true coefficient 0.010, the true loss is 100·10⁻⁶ and the computed losses are
+150·10⁻⁶ on average. The result computed from a measurement is too large by the bias, on average.
 
 **The declared value is a measurement: what is the true value?** There are two answers, and they differ. For the
 measured coefficient 0.010:
 
 - value − bias = 50·10⁻⁶ is the estimate that is right on average over repeated measurements: **subtract** the bias to
-  remove the excess of the first question;
+  remove the excess of the first question. It can fall outside the possible values: for a measured coefficient 0,
+  value − bias is −50·10⁻⁶, and a loss is never negative;
 - value + bias = 150·10⁻⁶ is the mean of the distribution that Supplement 1 gives to the true value, centred on the
-  measurement: **add** the bias in a budget that follows it. The tables above are of this kind, and so is the GUM when
-  it corrects a height l cos β measured with a device whose tilt β, in a fixed plane, is estimated at 0, and takes l (1
-  − u²(β)/2) (F.2.4.4). `corrected_value`, in a summary, is always value + bias.
+  measurement: **add** the bias in a budget that follows it. The tables above are of this kind; `corrected_value`, in a
+  summary, is always value + bias. The GUM itself reports f(x), without the bias (4.1.4), except in a case such as the
+  height l cos β measured with a device whose tilt β, in a fixed plane, is estimated at 0: it takes l (1 − u²(β)/2)
+  (F.2.4.4).
 
-Say in the report which one is used. The first can leave the possible values: for a measured coefficient 0, value − bias
-is −50·10⁻⁶, and a loss is never negative. Here is the excess, and its correction: the true coefficient is 0.010, it is
+Say in the report which one is used. Here is the excess, and its correction: the true coefficient is 0.010, it is
 measured a million times, and the loss computed each time:
 
 ```python
@@ -236,8 +217,7 @@ print(round(mean * 1e6), round((mean - dy.bias) * 1e6))            # 150 100
 ```
 
 The mean of the computed losses is too large by the bias, and stays so however many are averaged: only its scatter
-decreases. (In practice x is not known, and the bias is computed at the measurement; for a quadratic function it is the
-same everywhere.)
+decreases. (In practice the bias is computed at the measurement; for a quadratic function it is the same everywhere.)
 
 ## Correlated inputs
 
@@ -253,10 +233,9 @@ print(list(ec.contributions(liquid)))                # ['c0']
 ```
 
 Independent errors would give 0.0071 g. **Correlated inputs share one line of the budget**, that of their group, named
-`c0`: a variance shared by correlated errors has no single split between them. An input that contributes nothing is
-hidden in this line. To read one line per effect, declare the effects instead of the correlation: `balance`, of standard
-deviation 0.005 √0.8, added to both readings, and an error of 0.005 √0.2 for each. The standard deviation is the same,
-and `balance` has no line: its error cancels.
+`c0`, and an input that contributes nothing is hidden in it. To read one line per effect, declare the effects instead of
+the correlation: `balance`, of standard deviation 0.005 √0.8, added to both readings, and an error of 0.005 √0.2 for
+each. The standard deviation is the same, and `balance` has no line: its error cancels.
 
 ## What the library does not do
 
@@ -271,19 +250,37 @@ print(round(effective, 1))                           # 16.7
 print(round(2.92 * length.std))                      # 92
 ```
 
-The GUM finds 16.7 as well, reads t₉₉(16) = 2.92 in its Table G.2, and gives U₉₉ = 93 nm, from the rounded u_c = 32 nm
-(H.1.6).
+The GUM finds 16.7 as well, reads t₉₉(16) = 2.92 in its Table G.2, and gives U₉₉ = 93 nm, from u_c = 32 nm (H.1.6).
 
 **Distributions.** The first order and the bias depend on the standard deviations and the correlations, not on the shape
-of the distributions. A coverage interval depends on the shape: for x₁ = x₂ = 0 and r = 0, the shortest 95 % interval of
-the loss is [0, 150·10⁻⁶] (Table 8), which no "± 2 std" gives. `compare_methods` returns a bias and a variance, not
-quantiles, and draws all the errors from one distribution, normal by default. For an interval, or for inputs of
-different distributions, simulate the function yourself: `gauge` and `loss` accept NumPy arrays as they are.
+of the distributions. **The second order of the variance depends on the shape** when the effect of an input is not
+linear: the square of an error of mean 0 has the variance 2σ⁴ if the error is normal, 0.8σ⁴ if it is rectangular, 0.5σ⁴
+if it is U-shaped. `"taylor2"` and, by default, the simulation suppose normal errors. Take l cos β, with
+l = 2500.0 ± 0.3 mm (normal) and a tilt β between −2° and 2° (rectangular):
+
+```python
+def projected(l, beta):
+    return l * np.cos(beta)
+
+m, bound, rng = ec.Model(order=2), math.radians(2), np.random.default_rng(1)
+x = [m.input(2500.0, std=0.3, bias=0.0), m.input(0.0, std=bound / math.sqrt(3), bias=0.0)]
+normal, uniform = (ec.compare_methods(projected, x, methods=("monte_carlo",), distribution=shape, seed=1)
+                   .results["monte_carlo"] for shape in ("normal", "uniform"))
+own = projected(2500 + 0.3 * rng.standard_normal(1_000_000), rng.uniform(-bound, bound, 1_000_000))
+print(round(normal.variance ** 0.5, 2), round(uniform.variance ** 0.5, 2), round(own.std(), 2))      # 0.78 0.54 0.54
+```
+
+The right value is 0.54 (F.2.4.4 gives the variance of the rectangular case); `"taylor2"` gives 0.78 as well.
+`distribution="uniform"` gives this shape to all the inputs. It is right here because l, which is normal, acts linearly:
+only the shape of the inputs whose effect is not linear matters. If these have different shapes, or a U shape, simulate
+the function yourself, each input with its distribution, as in `own`.
+
+A coverage interval always depends on the shape: for x₁ = x₂ = 0 and r = 0, the shortest 95 % interval of the loss is
+[0, 150·10⁻⁶] (Table 8), which no "± 2 std" gives. `compare_methods` gives no quantiles: simulate.
 
 **Standard deviations that are themselves uncertain.** The Supplement gives 36 nm, not 34, for the gauge block (Table
-11): it draws l_s and the three parts of d from Student's t-distributions, whose standard deviations are √(ν/(ν − 2))
-times larger for ν degrees of freedom, and widens the two rectangular distributions of uncertain limits. If you follow
-this convention, declare these larger standard deviations.
+11): it replaces some normal distributions by Student's t, whose standard deviations are √(ν/(ν − 2)) times larger for ν
+degrees of freedom, and widens two rectangular ones. To follow it, declare these larger standard deviations.
 
 ## Your own budget
 
@@ -293,6 +290,8 @@ this convention, declare these larger standard deviations.
    common effect as an input of its own.
 3. Read `ec.contributions`, input by input as above: the largest line says what to improve; correlated inputs share one.
 4. In every case, run `compare_methods` with `"taylor2"` and `"monte_carlo"`. A gap that matters between `"calculus"`
-   and `"taylor2"` means that the first order is not enough. Where the simulation differs from both by more than its
-   scatter, keep the simulation.
+   and `"taylor2"` means that the first order is not enough. `"taylor2"` and the simulation suppose normal errors: if
+   there is a gap and an input is not normal, simulate with the true distributions (see "Distributions" above). Where
+   the simulation differs from `"taylor2"` by more than its own error (`variance_stderr`, `bias_stderr`), keep the
+   simulation.
 5. Compare the bias with the standard deviation, and choose its sign by the question that you answer.

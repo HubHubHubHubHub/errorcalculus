@@ -60,7 +60,7 @@ print(N.bias.round(2))                               # [0.14 0.04 -4.35 -3.85 -0
 ```
 
 **The standard deviation** grows with the population, passes by a maximum between 5 and 6 h, then settles at 50, that of
-the capacity.
+K.
 
 **The bias** is the mean of the solutions over the errors of the parameters, minus the solution at their nominal values.
 Here the mean population at 6 h is about 708, not 713: the mean of the solutions is not the solution for the mean
@@ -132,23 +132,23 @@ monte_carlo   59.0  -4.26
 ```
 
 The two agree to 2 % on the bias. (With this seed, the gap is five times the statistical error of the simulation,
-`bias_stderr`; with the seeds 2 to 5, three to five times: it comes from the terms of higher order, which the error
-calculus leaves out.)
+`bias_stderr`: it comes from the terms of higher order, which the error calculus leaves out.)
 
 ## Three cases that give no message
 
 **An event, a test on the state.** A comparison (`if`, `while`) is made on the nominal values: the instant of the event
-is that of the nominal solution, and *its error is lost*. Take a ball dropped from 1 m, with g = 9.81 ± 0.10 m/s², whose
-velocity is multiplied by −0.8 at the first step where its height is negative. The height at 0.8 s converges to the
-right value, 0.639 m, but its standard deviation stays near 0.017 m instead of 0.0005 m, **33 times too large, however
-small the step**. Compute the instant as a quantity: if i is the first step where the population exceeds 500,
-`h * (i - (path[i] - 500) / (path[i] - path[i - 1]))` gives 4.86 ± 0.28 h, as the closed form does, while `h * i` has no
-error. Restarting from such an instant gives the right standard deviation of the height, not its bias (wrong by about
-a fifth): simulate for the bias.
+is that of the nominal solution, and *its error is lost*. Take a ball dropped from 1 m, with g = 9.81 ± 0.10 m/s²; at
+the end of each step, if its height y is negative, y is replaced by −y and the velocity v by −0.8 v. The height at 0.8 s
+converges to the right value, 0.639 m, but its standard deviation stays near 0.017 m instead of 0.0005 m, **33 times too
+large, however small the step**. Compute the instant as a quantity: if i is the first step where the population exceeds
+500, `h * (i - (path[i] - 500) / (path[i] - path[i - 1]))` gives 4.86 ± 0.28 h, as the closed form does, while `h * i`
+has no error. For the ball, shorten the step to that instant, change the velocity, then complete the step: the standard
+deviation is right, but the bias is wrong by about a fifth, because the interpolation is linear. Two Newton iterations,
+`s = s - y / v` with y and v computed after a step of length s, make both right.
 
 **The largest value over the times.** `max` keeps the instant of the nominal maximum. Its standard deviation is right,
-not its bias: for the largest amount of B in the reactions of the last section, 0.0237, and −0.0006 instead of +0.0011.
-The section on comparisons of {doc}`concepts` says more on `max`.
+not its bias. In the reactions A → B → C of the last section, the largest amount of B has a standard deviation of
+0.0237, which `max` gives, and a bias of +0.0011, where `max` gives −0.0006 ({doc}`concepts`, section on comparisons).
 
 **A long duration.** The effect of the errors of the parameters grows with the time, and the local description ends by
 failing. For y = cos(ωt) with ω = 2.00 ± 0.01, the standard deviation of the phase is 0.01 t: 0.1, 1 and 10 at t = 10,
@@ -161,7 +161,7 @@ above at the last time that you use.
 ## The error of the integrator is another error
 
 A numerical solution is wrong even when the parameters are exact, because the step is finite. **The standard deviation
-says nothing of this error**: it is that of the numerical solution as computed. Here is the population at 4 h and 6 h
+says nothing of this error**: it is that of the numerical solution as computed. Here is the population at 6 h and 8 h
 with four sizes of the step; `error` is its difference from the closed form:
 
 ```python
@@ -169,7 +169,7 @@ def closed_form(t, r=0.8, K=1000.0, N0=20.0):
     return K / (1 + (K / N0 - 1) * np.exp(-r * t))
 
 print("t  h     error     std    bias")
-for t in (4, 6):
+for t in (6, 8):
     for steps in (6, 12, 24, 48):
         q = population(r, K, N0, h=12 / steps, steps=steps)[t * steps // 12]
         print(f"{t}  {12 / steps:<4}{q.value - closed_form(t):7.3f}{q.std:8.2f}{q.bias:8.3f}")
@@ -177,21 +177,21 @@ for t in (4, 6):
 
 ```text
 t  h     error     std    bias
-4  2.0  -7.820   40.89  -0.067
-4  1.0  -0.819   42.35   0.028
-4  0.5  -0.067   42.51   0.038
-4  0.25 -0.005   42.52   0.039
 6  2.0  -8.736   58.40  -4.338
 6  1.0  -0.858   58.96  -4.358
 6  0.5  -0.068   59.04  -4.354
 6  0.25 -0.005   59.05  -4.354
+8  2.0  -9.078   47.28  -4.038
+8  1.0  -0.550   48.61  -3.849
+8  0.5  -0.036   48.67  -3.848
+8  0.25 -0.002   48.67  -3.848
 ```
 
 At 6 h with h = 2, the standard deviation is right to 1 % while the value is wrong by 8.7: less than the standard
-deviation, but twice the bias. The derivatives have a discretisation error too, and 6 h is a favourable time: at 4 h,
-the standard deviation is wrong by 4 %, and the bias has the wrong sign. To use the standard deviation, a discretisation
-error well below it is enough; **to use the bias, the discretisation error must be well below the bias**, which asks for
-a smaller step.
+deviation, but twice the bias. The derivatives have a discretisation error too, and 6 h is a favourable time: at 8 h,
+the standard deviation is wrong by 3 %, and the bias by 5 %. To use the value and its standard deviation, a
+discretisation error well below the standard deviation is enough; **to correct the value by the bias, the discretisation
+error must be well below the bias**. (At 4 h, the bias, 0.04, needs no correction.)
 
 Without a closed form, halve the step, and look at the changes of the value, of the standard deviation and of the bias.
 For a method of order 4 the error is divided by 16 when the step is small (by 10, 13 and 14 in the table at 6 h), and
@@ -256,8 +256,7 @@ print(round((N_ext[2] - N_ext[1]).std, 1))           # 24.1
 ```
 
 The results are the same, correlations between instants included. The bias comes from differences of the jacobian,
-computed by `wrap`; {doc}`external-solver` says when to give their step, `step=`. A model with `order=1` does without
-them.
+computed by `wrap`; {doc}`external-solver` says when to give their step, `step=`. `order=1` does without them.
 
 With SciPy, only `run` changes. Ask for a tight tolerance: a loose one makes the derivatives wrong, hence the standard
 deviation, and the differences amplify its noise.
@@ -285,13 +284,13 @@ print(solution(p0).round(1))                         # [91.8 333.6 712.6 924.7 9
   operation propagates a standard deviation and a bias. Measured on one laptop, the 24 steps took 3 to 5 ms, and 2 to 3
   ms at order 1, instead of 0.02 ms. The time grows with the number of error sources. Nothing has to be derived by hand:
   the simplest way for a small system.
-- **The solver with sensitivities** solves 1 + n times as many equations for n parameters. As written above, it runs 14
-  times: for the value, for the derivatives, and here 12 more times for the bias (two runs per parameter, and as many to
-  check the step). `check_derivatives` ran it 32 times, once for all. The solver keeps its speed: the way for a large
-  system or an existing code. When one run is long, {func}`~errorcalculus.from_derivatives` takes the results of runs
-  already made.
+- **The solver with sensitivities** solves 1 + n times as many equations for n parameters. It runs for the value, for
+  the derivatives, and for the bias (two runs per parameter, and as many to check the step). The solver keeps its speed:
+  the way for a large system or an existing code. When one run is long, {func}`~errorcalculus.from_derivatives` takes
+  the results of runs already made.
 - **A simulation** needs a run per sample, and as many samples as the bias asks for: to see a bias ten times smaller
-  than the standard deviation, with a statistical error of 10 % of the bias, about 10 000 independent runs.
+  than the standard deviation, with a statistical error of 10 % of the bias, about 10 000 independent runs
+  (`compare_methods` draws pairs of opposite errors, and needs fewer).
 
 ## Your own equation
 
@@ -314,8 +313,8 @@ print(round(reactions(0.7, 0.3)[-1][1], 4))          # 0.4207, the same function
    states in a list, as `rk4` does, and write `y = y + …`: an array made by `np.zeros` refuses quantities, and so does
    `y += …` on an array of numbers. In an implicit method, stop Newton's iterations on the nominal value,
    `abs(dx.value) < tol`.
-2. Run it on numbers and choose the step: halve it until the change is well below the standard deviation, or below the
-   bias if you use it.
+2. Choose the step on numbers: halve it until the change of the value is well below the standard deviation, and below
+   the bias if you correct by it. Then halve it on quantities: the standard deviation and the bias must not change.
 3. Declare the parameters and the initial values that are uncertain, with their correlations (`m.correlated`) when they
    come from the same fit.
 4. Do not run on quantities an integrator that adapts its step: the step would carry an error of its own (`solve_ivp` of
@@ -341,4 +340,5 @@ monte_carlo   0.0432  0.0017
 
 With 5000 samples, the simulated standard deviation is known to about 2 %: the three agree. A larger gap means that the
 errors are too large for the first order (`"taylor2"` differs from `"calculus"`), or for the second (the simulation
-differs from both): keep the simulation.
+differs from both): keep the simulation. `"taylor2"` and the simulation suppose normal errors
+({doc}`examples-metrology`).

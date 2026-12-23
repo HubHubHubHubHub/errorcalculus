@@ -19,6 +19,41 @@ P0, STD, HOURS = (0.8, 1000.0, 20.0), (0.04, 50.0, 2.0), (2, 4, 6, 8, 12)
 # What the comments of the code say besides the printed values (checked below: 25 values, t = 6 h)
 STATED = ("at t = 6 h", "a list of 25 quantities, one every half hour", "wrong: as if the two errors were independent",
           "the derivatives of f in r, K, N0", "the same function on numbers")
+# The rules that a reader applies, word for word: a change of one of them is a decision, not a correction of style
+RULES = (
+    "The equation has a solution in closed form",
+    "grows at the rate r and saturates at the capacity K",
+    "the classical Runge–Kutta method of order 4, with a fixed step h",
+    "**The bias** is the mean of the solutions over the errors of the parameters, minus the solution at their nominal values.",
+    "the initial number first, then the rate, and in the end the capacity alone. To know the population at 4 h better, measure the rate; at 12 h, "
+    "that would be useless.",
+    "Neighbouring times share their errors, the beginning and the end hardly do.",
+    "is made on the nominal values: the instant of the event is that of the nominal solution, and *its error is lost*.",
+    "as the closed form does, while `h * i` has no error.",
+    "`max` keeps the instant of the nominal maximum. Its standard deviation is right, not its bias.",
+    "**0.01 t must be small against 1**. A chaotic system amplifies the errors exponentially, and fails sooner",
+    "A standard deviation comparable with the variations of the solution itself is the sign. Make the comparison above at the last time that you use.",
+    "**The standard deviation says nothing of this error**",
+    "The derivatives have a discretisation error too, and 6 h is a favourable time",
+    "To use the value and its standard deviation, a discretisation error well below the standard deviation is enough; **to correct the value by the "
+    "bias, the discretisation error must be well below the bias**.",
+    "Without a closed form, halve the step, and look at the changes of the value, of the standard deviation and of the bias.",
+    "S_p′ = (∂f/∂N) S_p + ∂f/∂p, S_p(0) = ∂N(0)/∂p.",
+    "`order=1` does without them.",
+    "Ask for a tight tolerance: a loose one makes the derivatives wrong",
+    "the 24 steps took 3 to 5 ms, and 2 to 3 ms at order 1, instead of 0.02 ms",
+    "solves 1 + n times as many equations for n parameters",
+    "the amount of B after 4 h",
+    "because NumPy refuses `np.exp(y)` when `np.array` holds quantities. If the right-hand side depends on the time, make the time one more unknown, of "
+    "derivative 1.",
+    "2. Choose the step on numbers: halve it until the change of the value is well below the standard deviation, and below the bias if you correct "
+    "by it. Then halve it on quantities: the standard deviation and the bias must not change.",
+    "3. Declare the parameters and the initial values that are uncertain, with their correlations (`m.correlated`) when they come from the same fit.",
+    "4. Do not run on quantities an integrator that adapts its step: the step would carry an error of its own (`solve_ivp` of SciPy refuses "
+    "quantities). Use its sensitivities.",
+    "5. Compare with a simulation, at the last time that you use. A system needs `vectorized=False`, which calls the function for one sample at a time",
+    "A larger gap means that the errors are too large for the first order (`\"taylor2\"` differs from `\"calculus\"`), or for the second (the simulation "
+    "differs from both): keep the simulation. `\"taylor2\"` and the simulation suppose normal errors")
 
 
 @pytest.fixture(scope="module")
@@ -48,6 +83,11 @@ def exact():
 def test_every_printed_value_is_the_one_written(page):
     assert page[1] == 19
     assert len(page[0]["path"]) == 25 and 12 * 0.5 == 6
+
+
+@pytest.mark.parametrize("rule", RULES)
+def test_the_rules_word_for_word(rule):
+    assert rule in text(PAGE)
 
 
 def test_the_solver_with_scipy(exact):
@@ -135,7 +175,7 @@ def test_the_numbers_in_the_text(page, exact):
     std = np.linalg.norm(sharp, axis=1)
     fine = page[0]["population"](page[0]["r"], page[0]["K"], page[0]["N0"], h=0.1, steps=120)
     assert 50 < max(range(121), key=lambda i: fine[i].std) < 60 and round(std[-1]) == STD[1]
-    assert "a maximum between 5 and 6 h" in t and "then settles at 50, that of the capacity" in t
+    assert "a maximum between 5 and 6 h" in t and "then settles at 50, that of K." in t
     # twice the errors: Γ and A are multiplied by 4
     m = ec.Model(order=2)
     q = [m.input(p, std=2 * s, bias=0.0) for p, s in zip(P0, STD)]
@@ -148,23 +188,24 @@ def test_the_numbers_in_the_text(page, exact):
     gap = abs(simulated.bias - calculus.bias)
     assert round(100 * gap / abs(calculus.bias)) == 2 and "The two agree to 2 % on the bias" in t
     assert round(gap / simulated.bias_stderr) == 5 and "With this seed, the gap is five times the statistical error" in t
-    others = [ec.compare_methods(page[0]["at_six"], [page[0][k] for k in ("r", "K", "N0")], methods=("monte_carlo",), n_samples=200_000,
-                                 seed=s).results["monte_carlo"] for s in (2, 3, 4, 5)]
-    assert {round(abs(o.bias - calculus.bias) / o.bias_stderr) for o in others} == {3, 5} and "with the seeds 2 to 5, three to five times" in t
 
 
-def _ball(rk4, g, h, located):
-    """The height at 0.8 s of the ball of the page; the bounce at a step, or at an instant that is a quantity."""
+def _ball(rk4, g, h, newton=None):
+    """The height at 0.8 s of the ball, as the page describes it: at the end of each step, if the height y is negative, y is replaced by −y and
+    the velocity v by −0.8 v. With ``newton`` (0 or 2 iterations): the step is shortened to the instant of the bounce, a quantity."""
     def f(y):
         return np.array([y[1], -g + 0 * y[0]])
 
     y = np.array([1.0, 0.0])
     for _ in range(round(0.8 / h)):
         new = rk4(f, y, h, 1)[-1]
-        if new[0] < 0 and located:
-            part = y[0] / (y[0] - new[0])
-            hit = rk4(f, y, part * h, 1)[-1]
-            new = rk4(f, np.array([0.0 * hit[0], -0.8 * hit[1]]), (1 - part) * h, 1)[-1]
+        if new[0] < 0 and newton is not None:
+            s = h * y[0] / (y[0] - new[0])
+            for _ in range(newton):
+                hit = rk4(f, y, s, 1)[-1]
+                s = s - hit[0] / hit[1]
+            hit = rk4(f, y, s, 1)[-1]
+            new = rk4(f, np.array([0.0 * hit[0], -0.8 * hit[1]]), h - s, 1)[-1]
         elif new[0] < 0:
             new = np.array([-new[0], -0.8 * new[1]])
         y = new
@@ -182,13 +223,18 @@ def test_the_events_lose_their_error(page):
     std, bias = 0.1 * abs(slope), 0.1 ** 2 / 2 * second
     for h in (0.01, 0.001):
         G = ec.Model(order=2).input(9.81, std=0.1, bias=0.0)
-        lost, kept = _ball(ns["rk4"], G, h, False), _ball(ns["rk4"], G, h, True)
+        lost, kept, both = _ball(ns["rk4"], G, h), _ball(ns["rk4"], G, h, 0), _ball(ns["rk4"], G, h, 2)
+        assert (both.value, both.std, both.bias) == pytest.approx((value, std, bias), rel=1e-9)
         assert round(lost.std, 3) == 0.017 and lost.std / std == pytest.approx(33, abs=1.1)
         assert kept.std == pytest.approx(std, rel=0.1) and 1 - kept.bias / bias == pytest.approx(0.2, abs=0.03)
     assert lost.value == pytest.approx(value, abs=4e-3) and kept.value == pytest.approx(value, rel=1e-5) and kept.std == pytest.approx(std, rel=1e-3)
-    assert "a ball dropped from 1 m, with g = 9.81 ± 0.10 m/s², whose velocity is multiplied by −0.8 at the first step" in t
+    assert ("a ball dropped from 1 m, with g = 9.81 ± 0.10 m/s²; at the end of each step, if its height y is negative, y is replaced by −y and the "
+            "velocity v by −0.8 v.") in t
     assert (f"The height at 0.8 s converges to the right value, {value:.3f} m, but its standard deviation stays near 0.017 m instead of {std:.4f} m, "
-            "**33 times too large, however small the step**") in t and "not its bias (wrong by about a fifth): simulate for the bias" in t
+            "**33 times too large, however small the step**") in t
+    assert ("For the ball, shorten the step to that instant, change the velocity, then complete the step: the standard deviation is right, but the bias "
+            "is wrong by about a fifth, because the interpolation is linear. Two Newton iterations, `s = s - y / v` with y and v computed after a step "
+            "of length s, make both right.") in t
     # the time at which the population reaches 500, by the formula of the page
     r, K, n = sp.symbols("r K n", positive=True)
     when = sp.log((K / n - 1) / (K / 500 - 1)) / r
@@ -213,7 +259,8 @@ def test_the_largest_value_over_the_times(page):
     std = math.sqrt(grad @ C @ grad)
     q = max(y[1] for y in ns["reactions"](ns["k1"], ns["k2"], h=0.02, steps=400))
     assert q.value == pytest.approx(float(top.subs(at)), rel=1e-5) and q.std == pytest.approx(std, rel=2e-3)
-    assert f"the last section, {std:.4f}, and −{-q.bias:.4f} instead of +{bias:.4f}." in text(PAGE)
+    assert (f"the largest amount of B has a standard deviation of {std:.4f}, which `max` gives, and a bias of +{bias:.4f}, where `max` gives "
+            f"−{-q.bias:.4f}") in text(PAGE)
 
 
 def test_a_long_duration(page):
@@ -279,9 +326,10 @@ def test_the_discretisation_error(page, exact):
     assert f"the value is wrong by {gap:.1f}: less than the standard deviation, but twice the bias" in t
     assert gap < q.std and round(gap / abs(q.bias)) == 2
     assert abs(q.std / np.linalg.norm(exact[1][2]) - 1) < 0.0115 and "the standard deviation is right to 1 %" in t
-    early = ns["population"](ns["r"], ns["K"], ns["N0"], h=2.0, steps=6)[2]
-    assert round(100 * (1 - early.std / np.linalg.norm(exact[1][1]))) == 4 and early.bias < 0 < exact[2][1]
-    assert "at 4 h, the standard deviation is wrong by 4 %, and the bias has the wrong sign" in t
+    late = ns["population"](ns["r"], ns["K"], ns["N0"], h=2.0, steps=6)[4]
+    assert round(100 * (1 - late.std / np.linalg.norm(exact[1][3]))) == 3 and round(100 * (late.bias / exact[2][3] - 1)) == 5
+    assert "at 8 h, the standard deviation is wrong by 3 %, and the bias by 5 %" in t
+    assert f"(At 4 h, the bias, {exact[2][1]:.2f}, needs no correction.)" in t and exact[2][1] < 1e-3 * np.linalg.norm(exact[1][1])
     errors = [ns["population"](*P0, h=12 / n, steps=n)[n // 2] - exact[0][2] for n in (6, 12, 24, 48, 96, 192)]
     ratios = [a / b for a, b in zip(errors, errors[1:])]
     assert [round(v) for v in ratios[:3]] == [10, 13, 14] and ratios[-1] == pytest.approx(16, abs=0.6)
@@ -305,12 +353,13 @@ def test_the_number_of_calls(page):
         return ns["jacobian"](p)
 
     ec.wrap(ns["solution"], gradient=jacobian, n_outputs=5, array_input=True)([ns["r"], ns["K"], ns["N0"]])
-    assert len(runs) == 1 + 12 and re.search(r"here 12 more times for the bias \(two runs per parameter, and as many to check", t)
-    assert "it runs {} times: for the value, for the derivatives".format(1 + len(runs)) in t
-    count = ec.check_derivatives(ns["solution"], jacobian, at=ns["p0"], array_input=True, converged=True).evaluations + len(runs) - 13
-    assert f"`check_derivatives` ran it {count} times" in t
+    assert len(runs) == 1 + 3 * (2 + 2)
+    assert "It runs for the value, for the derivatives, and for the bias (two runs per parameter, and as many to check the step)." in t
     # a bias of σ/10 seen with a statistical error of 10 % of the bias, σ/√n: n = 10 000
     assert round(1 / (0.1 * 0.1) ** 2) == 10_000 and "about 10 000 independent runs" in t
+    assert "(`compare_methods` draws pairs of opposite errors, and needs fewer)" in t
+    simulated = page[0]["check"].results["monte_carlo"]                          # 5000 runs: far below σ/√n
+    assert simulated.bias_stderr < 0.3 * (simulated.variance / 5000) ** 0.5
 
 
 def test_a_wrong_sensitivity_equation_is_seen(page):
