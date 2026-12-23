@@ -56,7 +56,7 @@ computed from measurements, subtract it
 ([What the bias means](https://errorcalculus.readthedocs.io/en/latest/getting-started.html#what-the-bias-means-and-how-to-correct-by-it)).
 
 In a first-order model, asking for a bias raises `FirstOrderError` instead of returning 0 or `None`: Gauss's calculus
-excludes biases by construction, and the library says so.
+excludes biases by construction.
 
 ## An error structure
 
@@ -109,7 +109,8 @@ Layer 1, the calculus in finite dimension:
   of the function, and `from_derivatives` builds a quantity from a value, a gradient and second derivatives already
   computed, optionally along the directions of the errors (`error_directions`);
 - readings: `gamma`, `covariance_matrix`, `correlation_matrix`, `contributions` (of the error variance, and of the
-  bias by source), `summary(scale=s)` with s = ε² (Bouleau's gauge);
+  bias by source), `summary(scale=s)` with s = ε², where ε is Bouleau's gauge;
+- printing: `f"{q:.3f}"`, `f"{q:.2uS}"` and the other codes of `uncertainties`, with the bias in brackets;
 - `BiasOperator`: the bias operator L as an operator on functions, the identity Γ(φ, ψ) = L(φψ) − φL(ψ) − ψL(φ), and
   its transport by a diffeomorphism;
 - `compare_methods`: the same model computed by several methods (error calculus, first order, sensitivities, sigma
@@ -146,12 +147,12 @@ Every guarantee is tested; the register of the guarantees, each with its test fi
 ## Relation to other libraries
 
 The propagation engine is the forward recursion of value, gradient and Laplacian known as the *Forward Laplacian*
-(R. Li et al., 2023, arXiv:2307.08214), here applied to error variances and biases; it is cited, not claimed.
+(R. Li et al., 2024, arXiv:2307.08214), here applied to error variances and biases.
 
 On the quantities compared in the test suite (value, standard deviation, covariances, components), the first-order
 part gives the results of `uncertainties` and GTC, and the second-order mean and variance under normal inputs are
 those of soerp; Γ and A agree with folx (guarantee G15). The library has neither the degrees of freedom of GTC nor the
-higher moments of soerp: [Comparing methods](https://errorcalculus.readthedocs.io/en/latest/comparison.html) says what
+higher moments of soerp: [Comparing methods, and other packages](https://errorcalculus.readthedocs.io/en/latest/comparison.html) says what
 fourteen other packages offer.
 
 ## Documentation

@@ -1,9 +1,9 @@
-# Comparing methods
+# Comparing methods, and other packages
 
 {func}`~errorcalculus.compare_methods` computes the same function of the same inputs with several methods, so that the
 error calculus can be set against the methods it is usually compared with. The finite-scale methods perturb the inputs
 as x̃ = x + s·b + √s·L z, where x are the nominal values, b the input biases, L the sharps of the inputs, s = ε² the
-scale and z a vector of independent, centred, reduced components.
+scale and z a vector of independent components of mean 0 and variance 1.
 
 | Method | What it returns | Cost |
 |---|---|---|
@@ -135,7 +135,7 @@ of the output, use a package that samples it: mcerp, `astropy.uncertainty`, metr
 ## Error structures (layer 3)
 
 Each ingredient of layer 3 exists elsewhere: the propagation of an error variance and of a second-order term (R
-propagate, soerp, OpenTURNS), Γ computed symbolically (Suncal), the symbolic drift of Itô's formula (Sim.DiffProc),
+propagate, soerp, OpenTURNS), Γ computed symbolically (suncal), the symbolic drift of Itô's formula (Sim.DiffProc),
 generators estimated from data (gEDMD, kramersmoyal), a drift deduced from a density (pyDiffMap, TMDmap) and a carré
 du champ computed from data (DiffusionGeometry). We are not aware of a publicly documented general-purpose software
 library that combines, in one implementation, probability-space error structures specified by a distribution, a form domain or

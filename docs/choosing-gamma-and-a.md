@@ -1,6 +1,7 @@
 # Choosing Γ and A
 
-In layer 3 an error structure is a probability distribution P with a carré du champ Γ. In dimension 1, P has a density p on
+In layer 3 an error structure is a probability distribution P with a *carré du champ* Γ, the operator that gives the error
+variance Γ[u] of a function u at each point. In dimension 1, P has a density p on
 an interval ]l, h[ and Γ[u] = c u′², with c = Γ[I] the error variance of the identity. The bias of the identity is
 not a second datum: it is deduced from the distribution and from c,
 
@@ -62,7 +63,7 @@ structure evaluates them on arrays of nodes.
   checked from values) and "by construction" for the factories. `hamza_report(p, c, support=…)` reads the local
   exponents of p·c at its zeros, as conditional statements, never as a verdict.
 - **No error on the constants** (Bouleau 2003, Remark V.1, p. 74): a Dirac distribution with Γ ≠ 0 is not an error structure,
-  and is refused. A Dirac distribution with Γ = 0 is admissible, but distributions with atoms are outside the perimeter of this version.
+  and is refused. A Dirac distribution with Γ = 0 is admissible, but distributions with atoms are not covered by this version.
 - **The domain.** A pointwise value `local_bias(f, at=x)` is the interior expression a f′ + ½ c f″ and needs nothing
   more; the value `bias(f, at=x)` of the generator needs f in its domain, which `domain(f)` checks condition by
   condition. The difference is the subject of {doc}`three-biases`.

@@ -48,8 +48,8 @@ print(round(half_life.value, 4), round(half_life.std, 4))     # 1.382 0.1139
 print(list(ec.contributions(half_life)))          # ['fit(a, k)']
 ```
 
-The parameters of a fit form one group of correlated errors. Its name, `fit(a, k)`, is where the names are read again
-(`contributions`, `summary()`, `m.groups`); `group="run 3"` gives another one. The names are labels, in the order of
+The parameters of a fit form one group of correlated errors. Its name, `fit(a, k)`, appears in
+`contributions`, `summary()` and `m.groups`; `group="run 3"` gives another one. The names are labels, in the order of
 `popt`: another order passes unseen. Two fits in one model need different names (`names=["a2", "k2"]`, also for a result of
 lmfit).
 
@@ -93,7 +93,8 @@ independent, and small enough for the model to be nearly linear over them.
 σᵢ are wrong, and χ²/ν does not repair them: for simulated decays with a noise of 5 to 10 % of the signal, the intervals
 at 95 % held the true half-life in 64 to 93 % of the cases. For a noise proportional to the signal, fit without weights,
 fit again with σᵢ = fᵢ, once more with the new curve, and keep the factor χ²/ν: the 95 % are back. For counts, do the same
-with σᵢ = √fᵢ. The wrong one of the two, or a noise between them, left 90 to 94 %. Take fᵢ and not the readings, whose
+with σᵢ = √fᵢ. With the wrong one of these two models, or a noise between them, the intervals held the true
+value in 90 to 94 % of the cases. Take fᵢ and not the readings, whose
 weights favour those that are too low by chance. With few points the plot may show nothing: what you know of the
 instrument decides.
 
@@ -216,7 +217,7 @@ When the σᵢ are unknown, the same formulas apply, with the scaled matrix. Whe
 
 ## When the matrix means nothing
 
-`fitted` refuses these matrices, save some that are only partly spoilt by rounding.
+`fitted` refuses these matrices, except some that rounding has only partly spoilt.
 
 **A matrix that is infinite or missing.** `curve_fit` returns infinities when a parameter has no effect on the model,
 or when there are as many parameters as points and no known σᵢ. lmfit gives no matrix when a
@@ -265,7 +266,7 @@ These pass without a message: look at the standard deviations.
   fixed parameter is declared.
 - **As many parameters as points**, with the default of lmfit: it multiplies by a χ² that is almost 0, and so is the matrix.
 - **Parameters below about 1e-6 in `curve_fit` with bounds**, such as a lifetime of 2 ns given in seconds: the standard
-  deviations can be wrong several times over. Choose other units (here, ns), or give the derivatives, `jac=`.
+  deviations can be wrong by a factor of several. Choose other units (here, ns), or give the derivatives, `jac=`.
 - **A matrix copied with a few digits.** Between strongly correlated parameters, this can change a standard deviation several
   times over. Pass all the digits.
 - **Another matrix of the right shape**: `np.sqrt(pcov)`, or `np.diag(perr)` with the standard deviations `perr`.

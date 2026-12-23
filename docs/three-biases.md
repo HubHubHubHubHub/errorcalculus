@@ -1,4 +1,4 @@
-# Three meanings of a bias
+# Three meanings of a bias in an error structure
 
 For a function f of a quantity with an error structure, "the bias of f" can mean three different things, and layer 3
 keeps them apart. In dimension 1, with the density p on ]l, h[, Γ[u] = c u′² and the
@@ -14,7 +14,7 @@ When f is in the domain, the three agree: B = J = 0 and Af = ℒf. When it is no
 not the bias of f in the sense of the structure. f can be outside the domain for different reasons: a flux p c f′
 that does not vanish at a regular end (a part of the weak form on the boundary, as below), a jump of f′ (a part at a
 kink), or only ℒf ∉ L²(P), with no boundary or kink at all (the identity in the counterexample of
-{doc}`choosing-gamma-and-a`). For a function that is not regular by pieces, the weak form need not split at all.
+{doc}`choosing-gamma-and-a`). For a function that is not piecewise regular, the weak form need not split at all.
 
 ## The uniform distribution
 

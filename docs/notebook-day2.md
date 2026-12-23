@@ -6,11 +6,8 @@ say what they seem to say: an error of a measurement, made smaller and smaller, 
 variable, and three numbers can be read from it; and at two kinds of points (a tie between two measurements, the top of
 a curve) the first order says nothing, or something wrong, and the library warns in the cases shown here.
 
-Every block below runs as written, in order, in one session. Every printed value is the one written in its comment, to
-twelve significant digits (the last digits of a floating-point result may differ from one machine to another), and each
-printed number is computed again, without the library, by the test suite (`tests/test_s26_notebook_day2.py`, with
-SymPy); where it is short, the exact value follows the sign = in the comment, and the test checks it too. A word printed
-(the names of the warnings caught) is checked as written. Three printed values are limits that the library
+The blocks run in order, in one session, and print the values written in their comments ({doc}`notebook-day1` gives the
+conventions; the test is `tests/test_s26_notebook_day2.py`). Three printed values are limits that the library
 extrapolates; on these examples they are exact to within the error indicator it reports (an estimate, not a certified
 bound), and the comment says so. A line whose comment begins with `NonDifferentiableError` raises this exception on
 purpose; it is always the last line of its block, and the next block runs as written.
@@ -79,7 +76,7 @@ The last number tends to ⅙ E[Y³] f‴(1) = sin(1/2)/(24√2) = 0.014125… as
 calculus keeps the first two orders, Γ and A; the third moment of the error is the first thing it leaves out, and it
 is of order ε³, one order beyond the bias.
 
-**The transport formula.** The bias of a function g of ℓ is not the function of the bias: by the rule of the calculus,
+**The transport formula.** The bias of g(ℓ) is not g applied to the bias of ℓ: by the rule of the calculus,
 A[g(ℓ)] = g′(ℓ) A[ℓ] + ½ g″(ℓ) Γ[ℓ]. For g(u) = u², ℓ² = 4 cos²(θ/2) = 2 + 2 cos θ, and the two ways agree:
 
 ```python

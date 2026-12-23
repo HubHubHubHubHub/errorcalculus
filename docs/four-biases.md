@@ -47,7 +47,7 @@ for name, germ in [("additive", lim.additive(std=1.0)), ("mehler", lim.mehler())
 # mehler [-2.0, -2.0, -2.0, 0.0, 2.0]
 ```
 
-The table shows the brackets at each scale, then the limits with their indicators and their orders:
+The table shows the brackets at each scale, then the limits with their error indicators (after ±) and their orders:
 
 ```python
 w = lim.weak_limits(phi, chi, lim.additive(std=1.0), law=lim.Law.normal())

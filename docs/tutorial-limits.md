@@ -38,7 +38,8 @@ print(e.table())
 ```
 
 The table gives the two quotients at each scale (4 scales from 1e-2, divided by 4 each time), the limits extrapolated
-to s = 0 with their indicators, and the observed order of convergence: 1 in s for a symmetric noise.
+to s = 0 with their indicators, and the observed order of convergence: 1 in s for a symmetric noise. In the tables of this layer,
+the number after ± is the error indicator of the limit (a numerical error), not the standard deviation of an error.
 
 ```text
       scale        bias_rate    second_moment    variance_rate  fourth_rate   rounding
@@ -86,13 +87,14 @@ quadrature and extrapolation, and they can differ from one machine to another wi
 ## 4. Checking a germ
 
 {func}`~errorcalculus.limits.check_germ` checks at a point the three conditions that the library asks of an error
-germ (E[δ]/s and E[δδᵀ]/s have limits, E|δ|⁴/s goes to 0, with δ = x̃ − x), then tells its regime: *strongly random* when the variance
-of δ is of the order of s (the additive and Mehler germs), *weakly random* when it vanishes faster than s while the
+germ ((T1) E[δ]/s has a limit, (T2) so has E[δδᵀ]/s, (T3) E|δ|⁴/s goes to 0, with δ = x̃ − x), then tells its regime:
+*strongly random* when the variance of δ is of the order of s (the additive and Mehler germs), *weakly random* when it vanishes faster than s while the
 drift E[δ]/s has a non-zero limit (a shift s·b alone: the sensitivity calculus suffices), *negligible* when both vanish
 faster than s (Γ = 0 and A = 0 at this gauge), and *not resolved* when the numbers do not settle. Weakly and strongly
 random are the classes of [Bouleau 2021](references.md), chap. 4, § 4.1, p. 41–43, who compares the conditional bias
 and variance of the error; reading them at the gauge s, and the classes negligible and not resolved, are the
-library's.
+library's. ("At the gauge s" means that the moments of δ are divided by s, and "at the gauge s²", below, that they are
+divided by s².)
 
 ```python
 for name, germ in [("additive", lim.additive(std=1.0)), ("mehler", lim.mehler()),

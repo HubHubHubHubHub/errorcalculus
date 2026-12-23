@@ -34,8 +34,8 @@ and, for another function W of the same quantities, the covariance of the two er
 wavelength and of real relative permittivity ε_r, in a field of wavenumber k, has the polarizability
 α = a³(ε_r − 1)/(ε_r + 2), a volume (the SI polarizability divided by 4πε₀), and scatters light with the
 cross-section σ = (8π/3) k⁴ α², an area (Rayleigh scattering; [Jackson 1999](references.md), section 10.1). Lengths are
-in units of 1/k, so that k = 1 and σ is in units of 1/k². The radius is a = 0.2 with a standard error of 1 %, the
-permittivity ε_r = 2.25 with a standard error of 0.01 (`std` is the standard error of the measurement):
+in units of 1/k, so that k = 1 and σ is in units of 1/k². The radius is a = 0.2 with a standard deviation of 1 %, the
+permittivity ε_r = 2.25 with a standard deviation of 0.01 (`std` is the standard deviation of the error of the measurement):
 
 ```python
 import math
@@ -50,7 +50,7 @@ sigma = 8 * math.pi / 3 * alpha**2             # scattering cross-section (k = 1
 print(alpha.value)                             # 0.002352941176470589 = 1/425
 print(sigma.value)                             # 4.638106801147563e-05 = (8π/3)/425²
 print(sigma.gamma / sigma.value**2)            # 0.003727557093425605 = 67329/18062500
-print(sigma.std / sigma.value)                 # 0.06105372301035871, the relative standard error of σ
+print(sigma.std / sigma.value)                 # 0.06105372301035871, the relative standard deviation of σ
 ```
 
 A relative error of 1 % on the radius gives 6 % on the cross-section, since σ varies as a⁶: the radius accounts for
@@ -78,7 +78,7 @@ U₁ = V₁, U₂ = V₁ + V₂. Apply (⋆) to U₁ and U₂, then to the compo
 
 ```python
 def star(f, at, stds):
-    """The rule (⋆): one standard error per quantity, Σ |∂ᵢf| σᵢ, the gradient computed by the library."""
+    """The rule (⋆): one standard deviation per quantity, Σ |∂ᵢf| σᵢ, the gradient computed by the library."""
     return sum(abs(g) * s for g, s in zip(ec.sensitivities(f, at=at), stds))
 
 s1 = star(lambda x1, x2: x1, [1.0, 2.0], [1.0, 1.0])
@@ -150,7 +150,7 @@ Gauss's formula, yet its mean over the drawing is infinite: the singularity of �
 coefficient infinite in the mean. The variance of the error itself is not infinite: a chord has a length 0 ≤ ℓ ≤ 2,
 so, as long as the measurement gives a chord, the error on ℓ has a finite variance at a given gauge; what grows without
 bound is this variance, over the drawing and the measurement, divided by ε², as ε → 0. This holds as soon as, at each
-fixed r, the conditional variance of the error on ℓ, divided by ε², tends to Γ[ℓ](r), which is what the local model of
+fixed r, the conditional variance of the error on ℓ, divided by ε², tends to Γ\[ℓ\](r), which is what the local model of
 Gauss says (by the law of total variance and Fatou's lemma). The conductance 1/R of a resistance measured with a
 Gaussian error, in the same course, is a harsher case: there the error is not even integrable. An error structure
 carries the distribution together with Γ, and computes the energy by quadrature, checked with half the nodes:
@@ -243,7 +243,7 @@ print(sigma.bias / sigma.value)                # 0.0015 = 15 (0.002/0.2)²
 print(sigma.gamma / sigma.value**2)            # 0.0035999999999999995 = 36 (0.002/0.2)²
 ```
 
-The relative bias is of the same order as the relative error variance, not as the relative standard error: at a
+The relative bias is of the same order as the relative error variance, not as the relative standard deviation: at a
 gauge ε both are multiplied by ε². A bias computed at second order is not negligible against the variance of the same
 order.
 
@@ -279,5 +279,5 @@ of the structure on σ directly, after checking that σ is in its domain; it agr
   expansion).
 - The cross-section is the closed form for a sphere small compared with the wavelength (Rayleigh scattering), and
   only its radius and its permittivity are in error.
-- The gauge ε is never inside Γ or A: ε² multiplies both, and ε the standard error, when an error of a given size is
+- The gauge ε is never inside Γ or A: ε² multiplies both, and ε the standard deviation, when an error of a given size is
   wanted (`summary(scale=ε²)`).

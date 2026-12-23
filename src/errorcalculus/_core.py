@@ -8,7 +8,7 @@ model, its bias A. With Γ[x, y] = <x♯, y♯>, the rule for a C² function f o
 
 and functions of one argument are the case f_y = 0 (Bouleau 2003, *Error Calculus for Finance and Physics*, chap. I
 for the second-order rule; chap. V § 2, p. 78-80, for the gradient and the sharp). The recursion is the one of the
-Forward Laplacian (Li et al. 2023): it is cited here, not claimed.
+Forward Laplacian (Li et al. 2024).
 
 The sharp of a quantity is the finite-dimensional realisation of Bouleau's sharp (2003, V.2.2, p. 80): each source s
 is an element ĝ_s of L²(P̂) and these elements are orthonormal, so that q♯ = Σ_s q.sharp[s] ĝ_s and

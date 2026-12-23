@@ -59,14 +59,14 @@ print(N.std.round(1))                                # [10.8 42.5 59.  48.7 49.7
 print(N.bias.round(2))                               # [0.14 0.04 -4.35 -3.85 -0.42]
 ```
 
-**The standard deviation** grows with the population, passes by a maximum between 5 and 6 h, then settles at 50, that of
+**The standard deviation** grows with the population, passes through a maximum between 5 and 6 h, then settles at 50, that of
 K.
 
 **The bias** is the mean of the solutions over the errors of the parameters, minus the solution at their nominal values.
 Here the mean population at 6 h is about 708, not 713: the mean of the solutions is not the solution for the mean
 parameters. This is what to compare with the average of many cultures whose parameters vary; to correct a single result,
 computed from measured parameters, subtract the bias ({doc}`getting-started`). The bias is small against the standard deviation here; it would be
-four times larger for errors twice as large, and the standard deviation twice larger.
+four times larger for errors twice as large, and the standard deviation twice as large.
 
 ### Which parameter matters, and when
 
@@ -146,16 +146,17 @@ has no error. For the ball, shorten the step to that instant, change the velocit
 deviation is right, but the bias is wrong by about a fifth, because the interpolation is linear. Two Newton iterations,
 `s = s - y / v` with y and v computed after a step of length s, make both right.
 
-**The largest value over the times.** `max` keeps the instant of the nominal maximum. Its standard deviation is right,
-not its bias. In the reactions A → B → C of the last section, the largest amount of B has a standard deviation of
-0.0237, which `max` gives, and a bias of +0.0011, where `max` gives −0.0006 ({doc}`concepts`, section on comparisons).
+**The largest value over the times.** `max` keeps the instant of the nominal maximum. For a solution, whose values at
+neighbouring times have almost the same error, its standard deviation is right, not its bias (for values with independent
+errors, neither is right: [Concepts](concepts.md#the-largest-of-several-close-values)). In the reactions A → B → C of the last section, the largest amount of B has a standard deviation of
+0.0237, which `max` gives, and a bias of +0.0011, where `max` gives −0.0006.
 
-**A long duration.** The effect of the errors of the parameters grows with the time, and the local description ends by
-failing. For y = cos(ωt) with ω = 2.00 ± 0.01, the standard deviation of the phase is 0.01 t: 0.1, 1 and 10 at t = 10,
+**A long duration.** The effect of the errors of the parameters grows with the time, and the local description
+eventually fails. For y = cos(ωt) with ω = 2.00 ± 0.01, the standard deviation of the phase is 0.01 t: 0.1, 1 and 10 at t = 10,
 100 and 1000. The standard deviation computed is 0.091, 0.87 and 9.3, the true one 0.091, 0.61 and 0.71: **0.01 t must
 be small against 1**. A chaotic system amplifies the errors exponentially, and fails sooner: for the Lorenz equations
 (10, 8/3, ρ = 28 ± 0.01, from (1, 1, 1)), the standard deviation of x is right at t = 10, and a hundred times too large
-at t = 25. A standard deviation comparable with the variations of the solution itself is the sign. Make the comparison
+at t = 25. A standard deviation comparable with the variations of the solution itself is the sign of this failure. Make the comparison
 above at the last time that you use.
 
 ## The error of the integrator is another error

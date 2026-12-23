@@ -30,9 +30,10 @@ RULES = (
     "Neighbouring times share their errors, the beginning and the end hardly do.",
     "is made on the nominal values: the instant of the event is that of the nominal solution, and *its error is lost*.",
     "as the closed form does, while `h * i` has no error.",
-    "`max` keeps the instant of the nominal maximum. Its standard deviation is right, not its bias.",
+    "`max` keeps the instant of the nominal maximum. For a solution, whose values at neighbouring times have almost the "
+    "same error, its standard deviation is right, not its bias",
     "**0.01 t must be small against 1**. A chaotic system amplifies the errors exponentially, and fails sooner",
-    "A standard deviation comparable with the variations of the solution itself is the sign. Make the comparison above at the last time that you use.",
+    "A standard deviation comparable with the variations of the solution itself is the sign of this failure. Make the comparison above at the last time that you use.",
     "**The standard deviation says nothing of this error**",
     "The derivatives have a discretisation error too, and 6 h is a favourable time",
     "To use the value and its standard deviation, a discretisation error well below the standard deviation is enough; **to correct the value by the "
@@ -181,7 +182,7 @@ def test_the_numbers_in_the_text(page, exact):
     q = [m.input(p, std=2 * s, bias=0.0) for p, s in zip(P0, STD)]
     assert page[0]["at_six"](*q).bias == pytest.approx(4 * page[0]["path"][12].bias, rel=1e-12)
     assert page[0]["at_six"](*q).std == pytest.approx(2 * page[0]["path"][12].std, rel=1e-12)
-    assert "four times larger for errors twice as large, and the standard deviation twice larger" in t
+    assert "four times larger for errors twice as large, and the standard deviation twice as large" in t
     # the gap with the simulation
     calculus, simulated = (ec.compare_methods(page[0]["at_six"], [page[0][k] for k in ("r", "K", "N0")], methods=("calculus", "monte_carlo"),
                                               n_samples=200_000, seed=1).results[k] for k in ("calculus", "monte_carlo"))

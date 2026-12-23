@@ -35,8 +35,9 @@ mean 0, as here. With `order=1`, only the standard deviations are computed.
 
 The rules are those of the error calculus of N. Bouleau ([Bouleau 2003](references.md)). Γ[X, Y] is the covariance of the
 errors of X and Y, Γ[X] = Γ[X, X] the *error variance* of X, the square of its standard deviation, and A[X] its bias. The
-*sharp* X♯ is the list of the coefficients of the error of X on independent sources of error of
-variance 1; the sum of their squares is Γ[X]. For a twice continuously differentiable function F of quantities x₁, …, xₙ, at their nominal values:
+*sharp* X♯ is the list of the coefficients of the error of X on independent sources of error of variance 1; the sum of
+their squares is Γ[X]. For a twice continuously differentiable function F of quantities x₁, …, xₙ, at their nominal
+values:
 
 $$
 F^\sharp = \sum_i \partial_i F\, x_i^\sharp, \qquad

@@ -631,7 +631,7 @@ def _instead(name: str, others: bool) -> str:
 
 _WRAP = ("for a differentiable function f of the values, write ec.wrap(f, array_input=True)(a.ravel()): f receives a "
          "one-dimensional array and returns a number, or k numbers with n_outputs=k; at order 2, for a function that "
-         "is linear by pieces (np.median, np.percentile), give hessian=lambda v: np.zeros((v.size, v.size))")
+         "is piecewise linear (np.median, np.percentile), give hessian=lambda v: np.zeros((v.size, v.size))")
 _MOVE = ("it only moves the elements: use a.ravel(), a.reshape, a.transpose or an index; for any such function f, with "
          "its other arguments, a.ravel()[f(np.arange(a.size).reshape(a.shape))]")
 _MOVES = set("ravel squeeze expand_dims flip flipud fliplr roll rot90 take copy swapaxes moveaxis rollaxis broadcast_to "
