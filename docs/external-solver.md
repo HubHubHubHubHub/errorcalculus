@@ -101,9 +101,11 @@ print(round(T.value, 6), round(T.std, 6), round(T.bias, 6))      # 1.219512 0.05
 
 With `array_input=True`, the solver receives one array, as it expects. No Hessian was given: the bias comes from
 differences of the gradient (16 more calls of `gradient` here, half of them to check the step). Their steps are about
-1e-4 · max(|x|, 1): for a parameter much smaller than 1 (a capacitance, a length in metres), give `step=`, one step per
-parameter, a small fraction of its value; otherwise the bias can be wrong, sometimes without a warning. For a solver
-that is expensive, noisy, or already run, the next section does without these differences.
+1e-4 · max(|x|, 1). For a parameter much smaller than 1 (a capacitance, a length in metres), such a step can exceed the
+scale of the function: it is then compared with steps proportional to the parameter, at the cost of 2 to 6 more calls
+for this parameter, and a warning is given when the comparison does not decide. `step=`, one step per parameter, avoids
+these calls when you know the scale. For a solver that is expensive, noisy, or already run, the next section does without
+these differences.
 
 ## Second derivatives along the errors
 

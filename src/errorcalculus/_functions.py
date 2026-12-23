@@ -167,27 +167,68 @@ def _relative_gap(D1: np.ndarray, D2: np.ndarray) -> float:
     return float(np.max(np.abs(D1 - D2), initial=0.0) / max(float(np.max(np.abs(D1), initial=0.0)), 1e-300))
 
 
-def _report(what: str, D1: np.ndarray, D2: np.ndarray, floor: float, rtol: float, check: bool, strict: bool) -> None:
+_WIDER = math.sqrt(18.0)      # ratio of two steps that confirm each other; irrational: no chance agreement when rounded
+
+
+def _small_steps(x: np.ndarray, sds: np.ndarray, h: np.ndarray, power: float) -> tuple:
+    """Two steps (k_i, K_i) of a second scale (G80), 0 where the step h_i = ε^power·max(|x_i|, 1) is enough: for
+    |x_i| ≥ 1, and where h_i is below 1e-3 of the scale L_i of the argument and below its standard deviation σ_i.
+
+    L_i = max(|x_i|, σ_i): at 0, or next to it by accident, |x_i| says nothing of the scale of the function, and the
+    linearisation has a meaning only if the function is smooth over σ_i. K_i = ε^power·L_i, the step of an argument of
+    order 1 in the unit L_i, and k_i = K_i, or σ_i if it is smaller (at least 1e-8 L_i: below, rounding dominates); they
+    are in a ratio of ``_WIDER`` at least. A σ_i ≥ 1 is not used (``sensitivities`` gives the inputs an error of 1)."""
+    k, K = np.zeros(len(x)), np.zeros(len(x))
+    for i in np.flatnonzero(np.abs(x) < 1.0):
+        sd = sds[i] if sds[i] < 1.0 else 0.0
+        L = max(abs(x[i]), sd)
+        if L and (h[i] > 1e-3 * L or 0.0 < sd < h[i]):
+            K[i] = _EPS ** power * L
+            k[i] = min(K[i], max(sd, 1e-8 * L)) if sd else K[i]
+            K[i] = max(K[i], _WIDER * k[i])
+    return k, K
+
+
+def _hidden(D1, D2, low, sds, y, rtol: float) -> np.ndarray:
+    """The entries of the arguments ``low`` (below 1) that fail the step-halving check on their own scale: the
+    derivatives, in different units, are multiplied by the standard deviations of the arguments, output by output (in
+    :func:`_report`, the derivative with respect to a small argument, very large, hides the others)."""
+    if not np.any(low):
+        return low
+    w = sds
+    if D1.ndim == 3:
+        w, low = np.outer(sds, sds), low[:, None] | low
+    y = np.abs(y).reshape((-1,) + (1,) * (D1.ndim - 1))
+    size = np.max(np.abs(D1) * w, axis=tuple(range(1, D1.ndim)), keepdims=True)
+    return low & (np.abs(D1 - D2) * w > rtol * np.maximum(size, y * w))
+
+
+def _report(what: str, D1: np.ndarray, D2: np.ndarray, floor: float, rtol: float, check: bool, strict: bool,
+            bad) -> None:
     """Step-halving check: the gap (max norm) between the two estimates, relative to max|D1|, but never
     to less than ``floor``, the natural scale of the derivative (|f|/x for the gradient, |f|/x² for the Hessian,
     x = max(max|x_i|, 1)). Without the floor a derivative that is zero or tiny (stationary point, linear function
     at order 2) raised spurious alarms. Alarm when max|D1 − D2| > rtol·max(max|D1|,
-    floor)."""
+    floor), or for the entries ``bad`` (:func:`_hidden`, or two scales of steps that disagree)."""
     if not (check or strict):
         return
     gap = float(np.max(np.abs(D1 - D2), initial=0.0))
     scale = float(np.max(np.abs(D1), initial=0.0))
-    if gap <= rtol * max(scale, floor):
+    if not gap <= rtol * max(scale, floor):
+        seen = f"the step-halving check gives a relative gap {gap / max(scale, 1e-300):.3g} > {rtol:.3g}"
+    elif np.any(bad):
+        at = ", ".join(str(i + 1) for i in np.flatnonzero(np.any(bad, axis=tuple(range(bad.ndim - 1)))))
+        seen = f"along the argument(s) number {at}, the differences at several steps disagree"
+    else:
         return
-    msg = (f"numerical {what}: the step-halving check gives a relative gap {gap / max(scale, 1e-300):.3g} > "
-           f"{rtol:.3g} (beyond the rounding noise); give the {what} explicitly, or a step= adapted to the scale of "
-           "each variable")
+    msg = (f"numerical {what}: {seen} (beyond the rounding noise); give the {what} explicitly, or a step= adapted to "
+           "the scale of each variable")
     if strict:
         raise NumericalDerivativeError(msg)
     warnings.warn(msg, NumericalDerivativeWarning, stacklevel=3)
 
 
-def _corner(J1: np.ndarray, J2: np.ndarray, scale: float, strict: bool) -> None:
+def _corner(J1: np.ndarray, J2: np.ndarray, scale, strict: bool) -> None:
     """A corner (G56): the jump of the one-sided differences, right minus left, does not shrink when the step is
     halved. For a C² function it is (f(x+h) − 2f(x) + f(x−h))/h = f''·h + o(h) (O(h³) for C⁴ and symmetric steps),
     halved with the step once the step resolves the curvature; for rounding noise O(ε|f|/h) (far below 1e-3 of the
@@ -225,21 +266,35 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
          gradient_rtol=1e-6, hessian_rtol=1e-3, complex_output=False, array_input=False):
     """Turn ``func(*floats) -> float`` (or a sequence of ``n_outputs`` floats) into a function of quantities.
 
-    The wrapped function accepts numbers (it then calls ``func`` directly) or quantities. ``gradient(*floats)``
-    returns (n,) or (m, n), ``hessian(*floats)`` (n, n) or (m, n, n); at order 1 the Hessian is neither requested nor
-    computed. Missing derivatives are computed by central differences: step ``ε^(1/3)·max(|x_i|, 1)`` for the gradient,
-    differences of the gradient (exact if given) with step ``ε^(1/4)·max(|x_i|, 1)`` for the Hessian; ``step`` (a number
-    or an array of n steps) replaces both. Each numerical derivative is recomputed with half the step: if the
-    relative gap (max norm) exceeds ``gradient_rtol`` / ``hessian_rtol``, a :class:`NumericalDerivativeWarning` is
-    issued (``check=True``), or a :class:`NumericalDerivativeError` raised (``strict=True``). The same evaluations
-    detect a corner of ``func`` within the step (``max``, ``abs`` at a tie), or a bend sharper than the step can
-    resolve: the one-sided differences then differ by a jump that does not shrink with the step, and the same warning
-    (or error) is given; the values are unchanged.
+    The wrapped function accepts numbers (it then calls ``func`` directly) or quantities. ``gradient(*floats)`` returns
+    (n,) or (m, n), ``hessian(*floats)`` (n, n) or (m, n, n); at order 1 the Hessian is neither requested nor computed.
+    Missing derivatives are computed by central differences: step ``ε^(1/3)·max(|x_i|, 1)`` for the gradient,
+    differences of the gradient (exact if given) with step ``ε^(1/4)·max(|x_i|, 1)`` for the Hessian; ``step`` (a
+    number or an array of n steps) replaces both, and is used as given. Each numerical derivative is recomputed with
+    half the step: if the relative gap (max norm) exceeds ``gradient_rtol`` / ``hessian_rtol``, a
+    :class:`NumericalDerivativeWarning` is issued (``check=True``), or a :class:`NumericalDerivativeError` raised
+    (``strict=True``). The same evaluations detect a corner of ``func`` within the step (``max``, ``abs`` at a tie), or
+    a bend sharper than the step can resolve: the one-sided differences then differ by a jump that does not shrink with
+    the step, and the same warning (or error) is given; the values are unchanged.
+
+    For an argument below 1 (a length in metres), these steps can exceed the scale of the function, which then takes
+    the same values at both of them. Where the step is above 1e-3 of ``L = max(|x_i|, σ_i)``, or above the standard
+    deviation σ_i of the argument, its difference is compared with one or two others, of steps about ``ε^(1/3)·L``
+    (``ε^(1/4)·L`` for the Hessian), or σ_i if it is smaller. If they agree, the former is kept. If not, the small
+    steps are used when they confirm each other, the former when the small steps see only the noise of the values, and
+    the same warning (or error) is given when nothing decides. The cost, for each derivative along such an argument: 6
+    to 8 evaluations instead of 4 when the steps agree, 8 to 10 when they do not (4 to 10 instead of 2 with
+    ``check=False``); a little over 3 times as many in all at order 2 without the gradient, when several outputs keep
+    different steps.
+
+    What the checks can miss: an argument equal to 0 without error (or with an error of 1 or more) has no small scale;
+    a structure much narrower than ``|x_i|`` and σ_i can stay unseen; and at order 2 without the gradient, values
+    rounded far above ε (a solver of tolerance 1e-8) can give a wrong bias without a warning, for an argument of any
+    size: give the gradient.
 
     The derivatives given (``gradient``, ``hessian``) are trusted: they are never compared with ``func``; ``check``
     and ``strict`` concern the numerical derivatives only. A wrong gradient gives a wrong Γ, and a wrong bias, without
-    a message: compare the derivatives with ``func`` once, at a point or two, with :func:`check_derivatives`. The steps
-    of the numerical derivatives are too large for an argument much smaller than 1 (a length in metres): give ``step``.
+    a message: compare the derivatives with ``func`` once, at a point or two, with :func:`check_derivatives`.
 
     With ``array_input=True`` the wrapped function takes one argument, a one-dimensional array (or list) of n
     quantities, and ``func``, ``gradient`` and ``hessian`` are called with one argument, a new ndarray of n floats; the
@@ -299,19 +354,98 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
             raise InputError("step must be positive and finite")
         return h
 
-    def central(F, x: np.ndarray, h: np.ndarray, jumps=None, y=None) -> np.ndarray:
-        """Central differences of F (x -> array) along each coordinate: result (..., n). With ``jumps`` (a list) and
-        ``y`` = F(x), also the jump of the one-sided differences, right minus left, from the same evaluations."""
-        cols = []
-        for i in range(len(x)):
-            xp, xm = x.copy(), x.copy()
-            xp[i] += h[i]
-            xm[i] -= h[i]
-            fp, fm = F(xp), F(xm)
-            cols.append((fp - fm) / (xp[i] - xm[i]))
-            if jumps is not None:
-                jumps.append((fp - y) / (xp[i] - x[i]) - (y - fm) / (x[i] - xm[i]))
-        return np.stack(cols, axis=-1)
+    def along(F, x: np.ndarray, i: int, h: float, y=None) -> tuple:
+        """The central difference of F (x -> array) along the coordinate i; with ``y`` = F(x), also the jump of the
+        one-sided differences, right minus left, from the same evaluations, and the rounding of the values of F, as an
+        error of the difference."""
+        xp, xm = x.copy(), x.copy()
+        xp[i] += h
+        xm[i] -= h
+        fp, fm = F(xp), F(xm)
+        D = (fp - fm) / (xp[i] - xm[i])
+        if y is None:
+            return D, D, D
+        with np.errstate(all="ignore"):
+            rounding = 8.0 * _EPS * np.maximum(np.maximum(np.abs(fp), np.abs(fm)), np.abs(y)) / h
+        return D, (fp - y) / (xp[i] - x[i]) - (y - fm) / (x[i] - xm[i]), rounding
+
+    def lenient(F, x, i, h, y):
+        """The same where smaller steps are tried as well: nan if F is not defined, or infinite, at a displaced
+        point."""
+        try:
+            with np.errstate(all="ignore"):
+                return tuple(np.where(np.isfinite(v), v, np.nan) for v in along(F, x, i, h, y))
+        except Exception:  # noqa: BLE001 (any error of the user's code; the small steps let it through)
+            return (np.full(y.shape, np.nan),) * 3
+
+    def central(F, x: np.ndarray, h: np.ndarray, k: np.ndarray, y: np.ndarray, jumps: bool) -> list:
+        """``along`` for each coordinate: three arrays (..., n), the last two for the coordinates where k is not 0 or
+        with ``jumps`` only."""
+        each = [lenient(F, x, i, h[i], y) if k[i] else along(F, x, i, h[i], y if jumps else None)
+                for i in range(len(x))]
+        return [np.stack(c, axis=-1) for c in zip(*each)]
+
+    def two_scales(F, x, h, k, K, y, noise, rtol, jumps) -> tuple:
+        """The central differences of steps h, compared where k is not 0 with those of the smaller steps k and K (G80):
+        (derivatives, the same at the second step or None, their jumps, steps kept, undecided entries). ``noise`` is the
+        error of the values of F that is not their rounding (a gradient computed by differences).
+
+        A step h larger than the scale of the function can pass the halving check: a saturated function has the same
+        values at h and h/2. A step k can be lost in the rounding of the values. Where the two agree, the difference of
+        step h is kept. Where they do not:
+        - it is kept if the values of F do not move over the small steps, or move by no more than the noise that the
+          halving of h shows or tolerates, while the small steps do not confirm each other;
+        - the small steps are taken if they confirm each other, or almost (undecided then).
+        The factors (10, 30, 4, 0.1, 1e-3, 1e-6) are empirical."""
+        D, J, R = central(F, x, h, k, y, jumps)
+        D2, J2, _ = central(F, x, h / 2.0, k, y, jumps) if check or strict else (None, None, None)
+        kept, doubt = np.broadcast_to(h, D.shape).copy(), np.zeros(D.shape, dtype=bool)
+        for i in np.flatnonzero(k):
+            d, wide = D[..., i].copy(), None
+            if D2 is not None:                                       # the halving shows the rounding only
+                D2[..., i] = np.where(np.abs(d - D2[..., i]) <= 2.0 * R[..., i], d, D2[..., i])
+            s, js, u = along(F, x, i, k[i], y)
+            u = u + noise / k[i]
+            # F changes much over h, and k reads its variations, of size |F|/L_i: s, perhaps 0, is judged on that size
+            size = np.abs(y) * h[i] / K[i]
+            size = np.where((np.abs(J[..., i]) * h[i] > 1e-3 * np.abs(y)) & (u <= rtol * size), size, 0.0)
+
+            def differ(v, rounding):
+                return ~(np.abs(d - v) <= rtol * np.maximum(np.abs(d), np.abs(v)) + rounding)
+
+            apart = differ(s, u)
+            if K[i] > 1.01 * _WIDER * k[i]:                          # σ_i is far below K_i: the two steps in any case
+                wide, jw, v = along(F, x, i, K[i], y)
+                apart |= differ(wide, v + noise / K[i])
+            if not np.any(apart | (size > 0)):
+                continue
+            half, jh = lenient(F, x, i, h[i] / 2.0, y)[:2] if D2 is None else (D2[..., i], J2[..., i])
+            # at a peak narrower than h, d is right by symmetry only: the jump is not halved with h
+            apart |= (size > 0) & (np.abs(J[..., i] - 2.0 * jh) > 0.1 * np.abs(J[..., i]))
+            if not np.any(apart):
+                continue
+            for w in (K[i], _WIDER * k[i]):
+                if wide is None or w != K[i]:
+                    wide, jw, _ = along(F, x, i, w, y)
+                sure = np.abs(s - wide) <= rtol * np.maximum(np.abs(s), size) + u
+                if w < K[i]:                                         # K refused: a narrower structure moves F over k
+                    sure &= np.abs(s) * k[i] > 1e-6 * np.abs(y)
+                if np.all(sure | ~apart) or K[i] < 1.01 * _WIDER * k[i]:
+                    break
+            gap = np.where(np.isnan(d), np.inf, np.abs(d - s))
+            spread = np.maximum(np.abs(d - half), np.abs(J[..., i] - 2.0 * jh))
+            noise_only = ((spread <= 10.0 * rtol * np.maximum(np.abs(d), np.abs(y)))
+                          & (gap * k[i] <= h[i] * np.maximum(30.0 * spread, rtol * np.abs(y))))
+            still = (s == 0) & (js == 0) & (wide == 0) & (jw == 0) & ~np.isnan(d)
+            keep = still | (noise_only & ~sure)
+            take = apart & ~keep & (sure | (4.0 * np.abs(s - wide) < gap))
+            doubt[..., i] = apart & ~keep & ~(take & sure)
+            D[..., i] = np.where(take, np.where(sure, wide, s), d)
+            kept[..., i] = np.where(take, np.where(sure, w, k[i]), h[i])
+            if D2 is not None:
+                D2[..., i] = np.where(take, D[..., i], D2[..., i])
+                J[..., i], J2[..., i] = np.where(take, jw, J[..., i]), np.where(take, js, J2[..., i])
+        return D, D2, J, J2, kept, doubt
 
     def grad_fn(x: np.ndarray) -> np.ndarray:
         r = call(gradient, x)
@@ -377,20 +511,23 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         mo = len(y)
         fscale = float(np.max(np.abs(y)))
         xscale = max(float(np.max(np.abs(x))), 1.0)
+        sds = np.array([math.hypot(*a._s.values()) if isinstance(a, Quantity) else 0.0 for a in args])
+        none = np.zeros(n), np.zeros(n)
+        low = (np.abs(x) < 1.0) & (step is None)
         # gradient
         if gradient is not None:
             G = grad_fn(x)
         else:
-            h1 = steps(x, 1.0 / 3.0)
+            h1, eps3 = steps(x, 1.0 / 3.0), _EPS ** (1.0 / 3.0)
+            k1, K1 = _small_steps(x, sds, h1, 1.0 / 3.0) if step is None else none
+            G, G2, J1, J2, h1s, doubt = two_scales(values, x, h1, k1, K1, y, 0.0, gradient_rtol, check or strict)
             if check or strict:
-                J1, J2 = [], []
-                G = central(values, x, h1, J1, y)
-                _report("gradient", G, central(values, x, h1 / 2.0, J2, y), fscale / xscale, gradient_rtol, check,
-                        strict)
-                _corner(np.stack(J1, axis=-1), np.stack(J2, axis=-1), max(float(np.max(np.abs(G))), fscale / xscale),
-                        strict)
-            else:
-                G = central(values, x, h1)
+                own = np.broadcast_to(k1 > 0, G.shape)               # judged on their own scale
+                left = np.where(own, 0.0, G)
+                _report("gradient", left, np.where(own, 0.0, G2), fscale / xscale, gradient_rtol, check, strict,
+                        doubt | _hidden(G, G2, low, sds, y, gradient_rtol))
+                _corner(J1, J2, np.where(own, np.maximum(np.abs(G), np.abs(y)[:, None] * eps3 / h1s),
+                                         max(float(np.max(np.abs(left))), fscale / xscale)), strict)
         # Hessian (order 2 only)
         H = None
         if m._order == 2:
@@ -407,17 +544,27 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
                 H = 0.5 * (H + np.swapaxes(H, 1, 2))
             else:
                 if gradient is not None:
-                    gfun = grad_fn
+                    gfun, noise = grad_fn, 0.0
                 else:
-                    h1 = steps(x, 1.0 / 3.0)
-                    gfun = lambda t: central(values, t, h1)  # noqa: E731
+                    noise = 8.0 * _EPS * np.abs(y)[:, None] / h1s
+
+                    def gfun(t):
+                        """The gradient by the steps kept at x (they can depend on the output)."""
+                        D = np.empty_like(G)
+                        for j in range(n):
+                            for h in dict.fromkeys(h1s[:, j].tolist()):
+                                D[:, j] = np.where(h1s[:, j] == h, along(values, t, j, h)[0], D[:, j])
+                        return D
+
                 h2 = steps(x, 0.25)
-                H = central(gfun, x, h2)
+                k2, K2 = _small_steps(x, sds, h2, 0.25) if step is None else none
+                H, H2, _, _, _, doubt = two_scales(gfun, x, h2, k2, K2, G, noise, hessian_rtol, False)
                 H = 0.5 * (H + np.swapaxes(H, 1, 2))
                 if check or strict:
-                    H2 = central(gfun, x, h2 / 2.0)
                     H2 = 0.5 * (H2 + np.swapaxes(H2, 1, 2))
-                    _report("Hessian", H, H2, fscale / xscale ** 2, hessian_rtol, check, strict)
+                    own = np.broadcast_to((k2 > 0)[:, None] | (k2 > 0), H.shape)
+                    _report("Hessian", np.where(own, 0.0, H), np.where(own, 0.0, H2), fscale / xscale ** 2,
+                            hessian_rtol, check, strict, doubt | _hidden(H, H2, low, sds, y, hessian_rtol))
         outs = [_rule_n(m, list(args), float(y[o]), G[o], None if H is None else H[o]) for o in range(mo)]
         if complex_output:
             from ._complex import complex_quantity

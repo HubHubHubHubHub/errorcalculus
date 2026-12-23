@@ -1,0 +1,466 @@
+"""G80: the steps of the numerical derivatives of ``wrap`` for an argument smaller than 1. The standard deviation and the
+bias are those of the closed form (1 %), or a warning is given; the results and the calls are unchanged for arguments of
+modulus 1 and above, with ``step=``, and where the two scales agree."""
+
+import math
+import warnings
+
+import numpy as np
+import pytest
+
+import errorcalculus as ec
+
+EPS = float(np.finfo(float).eps)
+P1, P2 = EPS ** (1 / 3), EPS ** 0.25
+
+
+def approx(value, rel):
+    """Without the absolute tolerance of pytest (1e-12): the biases here are often smaller."""
+    return pytest.approx(value, rel=rel, abs=0.0)
+
+
+def silent(fn):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        return fn()
+
+
+def warned(fn):
+    """(result, messages of the NumericalDerivativeWarning)."""
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("always")
+        r = fn()
+    return r, [str(w.message) for w in rec if w.category is ec.NumericalDerivativeWarning]
+
+
+def sech2(u):
+    return 1 / math.cosh(u) ** 2
+
+
+# name: F(u), F'(u), F''(u); the functions tested are F(x/L)
+SHAPES = {
+    "tanh": (math.tanh, sech2, lambda u: -2 * math.tanh(u) * sech2(u)),
+    "Langmuir": (lambda u: u / (1 + u), lambda u: (1 + u) ** -2, lambda u: -2 * (1 + u) ** -3),
+    "decay": (lambda u: math.exp(-u), lambda u: -math.exp(-u), lambda u: math.exp(-u)),
+    "peak": (lambda u: math.exp(-u * u), lambda u: -2 * u * math.exp(-u * u), lambda u: (4 * u * u - 2) * math.exp(-u * u)),
+    "line": (lambda u: 1 / (1 + u * u), lambda u: -2 * u / (1 + u * u) ** 2, lambda u: (6 * u * u - 2) / (1 + u * u) ** 3),
+    "log": (math.log, lambda u: 1 / u, lambda u: -1 / u ** 2),
+    "sqrt": (math.sqrt, lambda u: 0.5 / math.sqrt(u), lambda u: -0.25 * u ** -1.5),
+    "inverse cube": (lambda u: u ** -3, lambda u: -3 * u ** -4, lambda u: 12 * u ** -5),
+    "Lennard-Jones": (lambda u: 4 * (u ** -12 - u ** -6), lambda u: 4 * (6 * u ** -7 - 12 * u ** -13),
+                      lambda u: 4 * (156 * u ** -14 - 42 * u ** -8)),
+}
+
+
+def one(f, x, sd, order=2, **kw):
+    m = ec.Model(order=order)
+    return ec.wrap(f, **kw)(m.input(x, std=sd, **({"bias": 0.0} if order == 2 else {})))
+
+
+def test_a_length_in_metres():
+    """The case that revealed the defect: the bias was 0, without a warning, also with strict=True."""
+    L, d, sd = 5e-8, 5e-8, 2.5e-9
+    q = silent(lambda: one(lambda d: math.tanh(d / L), d, sd, gradient=lambda d: [sech2(d / L) / L], strict=True))
+    assert q.bias == approx(-math.tanh(1) * sech2(1) * 0.05 ** 2, rel=1e-6)          # -7.996e-4
+    assert round(q.bias, 7) == -7.996e-4
+
+
+@pytest.mark.parametrize("name", SHAPES)
+@pytest.mark.parametrize("rel", [1e-6, 1e-3, 0.05, 0.3])
+def test_small_arguments(name, rel):
+    """From 1e-12 to 1e-2: right to 1e-3 and silent, with and without the gradient (Lennard-Jones: 1 % or warned)."""
+    F, dF, d2F = SHAPES[name]
+    for x in 3.0 * 10.0 ** np.arange(-12, -2):
+        for u in (0.4, 1.3):                                                 # x in units of the scale L of the function
+            x, L = float(x), float(x) / u
+            sd = rel * x
+            std, bias = abs(dF(u)) * sd / L, 0.5 * d2F(u) * (sd / L) ** 2
+            f, g = (lambda t: F(t / L)), (lambda t: [dF(t / L) / L])
+            for order, kw in ((1, {}), (2, {}), (2, {"gradient": g})):
+                q, texts = warned(lambda: one(f, x, sd, order, **kw))
+                assert not texts or (name == "Lennard-Jones" and x > 1e-3), (x, u, order, texts)
+                assert q.std == approx(std, rel=1e-6 if not texts else 1e-2)
+                if order == 2:
+                    # without the gradient, the second differences of values rounded to ε have an error ε/(h h')
+                    size = 0.5 * (sd / L) ** 2 * (abs(d2F(u)) + (0.0 if kw else 0.1 * abs(F(u)) / u ** 2))
+                    tol = 1e-3
+                    assert abs(q.bias - bias) <= (tol if not texts else 1e-2) * size, (x, u, kw)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# An argument that is small by accident: |x| is not the scale of the function
+# ---------------------------------------------------------------------------------------------------------------------
+def old_rule(f, g, x):
+    """(first, second derivative) by the rule for arguments of modulus 1 and above, step for step."""
+    def slope(F, t, h):
+        return (F(t + h) - F(t - h)) / ((t + h) - (t - h))
+    first = slope(f, x, P1) if g is None else g(x)
+    return first, slope(g if g is not None else (lambda t: slope(f, t, P1)), x, P2)
+
+
+ORDINARY = {
+    "1 + x": (lambda t: 1 + t, lambda t: 1.0),
+    "exp": (math.exp, math.exp),
+    "cos": (math.cos, lambda t: -math.sin(t)),
+    "sin": (math.sin, math.cos),
+    "x**2 + 3 x + 2": (lambda t: t * t + 3 * t + 2, lambda t: 2 * t + 3),
+}
+
+
+@pytest.mark.parametrize("name", ORDINARY)
+@pytest.mark.parametrize("x, sd", [(1e-12, 5e-14), (1e-12, 1e-3), (1e-9, 1e-11), (1e-17, 1e-9), (0.0, 1e-9), (0.0, 1e-3),
+                                   (-1e-9, 1e-9), (1e-6, 1e-8), (1e-4, 1e-5), (0.0, 0.1)])
+def test_functions_of_scale_one_keep_their_results(name, x, sd):
+    """1 + x or cos x near 0: a step proportional to |x| is lost in the rounding. The result is that of the former rule,
+    bit for bit, without a warning."""
+    f, g = ORDINARY[name]
+    for given in (None, g):
+        first, second = old_rule(f, given, x)
+        q = silent(lambda: one(f, x, sd, gradient=None if given is None else lambda t: [g(t)], strict=True))
+        assert q.std == abs(first * sd)
+        assert q.bias == approx(0.5 * second * sd * sd, rel=1e-15)
+
+
+@pytest.mark.parametrize("x", [0.0, 1e-17, -3e-13, 1e-12])
+@pytest.mark.parametrize("name", ["tanh", "peak", "line", "decay"])
+def test_zero_and_almost_zero_take_the_scale_of_the_error(x, name):
+    """F(x/L + 1) at x = 0 or almost, with L = 2e-8 and an error of 1e-9: |x| gives no scale, the error does."""
+    F, dF, d2F = SHAPES[name]
+    L, sd = 2e-8, 1e-9
+    for kw in ({}, {"gradient": lambda t: [dF(t / L + 1) / L]}):
+        q = silent(lambda: one(lambda t: F(t / L + 1), x, sd, **kw))
+        assert q.std == approx(abs(dF(1 + x / L)) * sd / L, rel=1e-6)
+        assert q.bias == approx(0.5 * d2F(1 + x / L) * (sd / L) ** 2, rel=1e-3)
+
+
+@pytest.mark.parametrize("period, sd, silent_", [(1e-4, 1e-9, True), (5e-7, 5e-9, False)])
+def test_a_structure_narrower_than_the_argument(period, sd, silent_):
+    """Fringes of 0.1 mm or 0.5 µm at 0.1 m: the steps are not larger than the error. The result is right; an error of 5 nm is one
+    sixteenth of the scale of the cosine, too much for the tolerance of the check, and a warning is given."""
+    k, x = 2 * math.pi / period, 0.1
+    for kw in ({}, {"gradient": lambda t: [-k * math.sin(k * t + 1)]}):
+        q, texts = warned(lambda: one(lambda t: 1 + math.cos(k * t + 1), x, sd, **kw))
+        assert q.std == approx(abs(k * math.sin(k * x + 1)) * sd, rel=1e-3)
+        assert q.bias == approx(-0.5 * k * k * math.cos(k * x + 1) * sd ** 2, rel=1e-2)
+        assert not (silent_ and texts)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Several inputs, several outputs
+# ---------------------------------------------------------------------------------------------------------------------
+def test_a_small_argument_is_not_hidden_by_the_others():
+    L = 5e-8
+    f = lambda u, d: 1e6 * math.cos(u) + math.tanh(d / L)  # noqa: E731
+    g = lambda u, d: [-1e6 * math.sin(u), sech2(d / L) / L]  # noqa: E731
+    m = ec.Model(order=2)
+    u, d = m.input(1.3, std=1e-9, bias=0.0), m.input(L, std=0.1 * L, bias=0.0)
+    q = silent(lambda: ec.wrap(f, gradient=g)(u, d))
+    assert q.bias == approx(-math.tanh(1) * sech2(1) * 0.1 ** 2, rel=1e-5)
+    m = ec.Model(order=2)                                                     # correlated: the mixed derivative as well
+    a, b = m.correlated([1.5, L], std=[0.1, 0.1 * L], corr=[[1.0, 0.5], [0.5, 1.0]], bias=0.0)
+    want = 1.5 * -math.tanh(1) * sech2(1) * 0.01 + sech2(1) * 0.5 * 0.1 * 0.1
+    for kw in ({}, {"gradient": lambda x, y: [math.tanh(y / L), x * sech2(y / L) / L]}):
+        assert silent(lambda: ec.wrap(lambda x, y: x * math.tanh(y / L), **kw)(a, b)).bias == approx(want, rel=1e-4)
+
+
+def test_outputs_of_different_scales():
+    """1 + x needs the former step, tanh(x/L) the small one: each output takes its own."""
+    L = 1e-12
+    f = lambda t: (1 + t, math.tanh(t / L), 1e9 * math.cos(t))  # noqa: E731
+    g = lambda t: [[1.0], [sech2(t / L) / L], [-1e9 * math.sin(t)]]  # noqa: E731
+    for kw in ({}, {"gradient": g}):
+        m = ec.Model(order=2)
+        a, b, c = silent(lambda: ec.wrap(f, n_outputs=3, **kw)(m.input(L, std=0.1 * L, bias=0.0)))
+        assert a.std == approx(0.1 * L, rel=1e-9) and abs(a.bias) < 1e-30
+        assert b.std == approx(0.1 * sech2(1), rel=1e-6)
+        assert b.bias == approx(-math.tanh(1) * sech2(1) * 0.01, rel=1e-4)
+        assert c.bias == approx(-0.5e9 * 0.01 * L * L, rel=1e-3)
+
+
+def test_a_small_output_is_not_hidden_by_another():
+    """The second output is undecided (noise), the first is 1e9 times larger; and each output keeps its own steps."""
+    L = 1e-6
+    noise = lambda t: 1e-3 * math.sin(1e12 * t / 3e-5)  # noqa: E731
+    f = lambda t: (1e12 * math.exp(t), math.tanh(t / L) + noise(t))  # noqa: E731
+    _, texts = warned(lambda: ec.wrap(f, n_outputs=2)(ec.Model(order=1).input(L, std=0.05 * L)))
+    assert texts
+    f = lambda t: (1e12 * t, math.sin(t / 1e-5))  # noqa: E731                 # an argument of order 1, one scale of steps
+    _, texts = warned(lambda: ec.wrap(f, n_outputs=2)(ec.Model(order=1).input(0.5, std=0.1)))
+    assert texts
+    f = lambda t: (math.tanh(t / L), 1.3 * math.exp(t / 3))  # noqa: E731
+    for h in (f, lambda t: f(t)[::-1]):
+        x = ec.Model(order=2).input(L, std=0.05 * L, bias=0.0)
+        a, b = sorted(silent(lambda: ec.wrap(h, n_outputs=2)(x)), key=lambda q: q.value)
+        assert a.bias == approx(-math.tanh(1) * sech2(1) * 0.05 ** 2, rel=1e-3)
+        assert b.bias == approx(0.5 * 1.3 / 9 * (0.05 * L) ** 2, rel=1e-3)
+
+
+def test_complex_output_and_array_input():
+    w, R, C = 1000.0, 1e9, 1e-12
+    f = lambda v: 1 / (1 + 1j * w * v[0] * v[1])  # noqa: E731
+    m = ec.Model(order=2)
+    x = [m.input(R, std=0.02 * R, bias=0.0), m.input(C, std=0.05 * C, bias=0.0)]
+    q = silent(lambda: ec.wrap(f, complex_output=True, array_input=True)(x))
+    z = 1 / (1 + 1j)
+    second = -2 * z ** 3 * (0.02 ** 2 + 0.05 ** 2) / 2                        # u = w R C = 1: d²z/du² = (1j)² 2 z³
+    assert q.bias == approx(second, rel=1e-3)
+
+
+def test_an_ordinary_argument_is_not_hidden_by_a_small_one():
+    """The derivative with respect to the small argument is 1e9 times larger, in other units: the corner of |u − 0.5| and
+    the sharp bend in u are reported all the same."""
+    f = lambda u, d: math.sin(u / 1e-5) + 1e11 * d  # noqa: E731
+    m = ec.Model(order=1)
+    for x in (0.5, 1.5):
+        u, d = m.input(x, std=0.1), m.input(1e-9, std=1e-12)
+        q, texts = warned(lambda: ec.wrap(f)(u, d))
+        assert texts
+        with pytest.raises(ec.NumericalDerivativeError):
+            ec.wrap(f, strict=True)(u, d)
+    # the same for the second derivatives, given the gradient
+    f, g = (lambda u, d: math.sin(u / 1e-4) + 1e20 * d * d), (lambda u, d: [1e4 * math.cos(u / 1e-4), 2e20 * d])
+    m = ec.Model(order=2)
+    u, d = m.input(1.5, std=0.1, bias=0.0), m.input(1e-9, std=1e-12, bias=0.0)
+    assert warned(lambda: ec.wrap(f, gradient=g)(u, d))[1]
+
+
+def test_a_mixed_derivative_alone():
+    """d sin((u − 1.5)/s) at u = 1.5: only the mixed second derivative is not 0, and it is wrong for the step of u."""
+    s = 1e-4
+    f, g = (lambda u, d: d * math.sin((u - 1.5) / s)), (lambda u, d: [d * math.cos((u - 1.5) / s) / s, math.sin((u - 1.5) / s)])
+    a, b = ec.Model(order=2).correlated([1.5, 1e-9], std=[1e-5, 1e-10], corr=[[1.0, 0.5], [0.5, 1.0]], bias=0.0)
+    assert warned(lambda: ec.wrap(f, gradient=g)(a, b))[1]
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The domain of the function, noise, corners
+# ---------------------------------------------------------------------------------------------------------------------
+def test_displaced_points_outside_the_domain():
+    """log at 1e-6: x − h was negative, and the call failed with a ValueError; np.log gave a nan."""
+    for f in (math.log, np.log, lambda t: math.sqrt(t), lambda t: t ** 2.5):  # a float to the power 2.5: complex below 0
+        silent(lambda: one(f, 1e-6, 1e-8, strict=True))
+    q = silent(lambda: one(math.log, 1e-9, 1e-10))
+    assert q.std == approx(0.1, rel=1e-8) and q.bias == approx(-0.005, rel=1e-4)
+    with pytest.raises(ValueError):                                          # undefined on the small scale as well
+        one(math.sqrt, 0.0, 1e-9)
+
+
+def test_any_error_of_the_function_outside_its_domain():
+    """math.sqrt of a complex number is a TypeError; a solver has its own exceptions. The small steps stay inside."""
+    class Diverged(Exception):
+        pass
+
+    def solver(t):
+        if t <= 0:
+            raise Diverged
+        return math.sqrt(t)
+    for f in (lambda t: math.sqrt(t ** 1.5), solver):
+        silent(lambda: one(f, 1e-6, 1e-8, strict=True))
+    with pytest.raises(Diverged):                                            # at the point itself, it is not hidden
+        one(solver, -1e-6, 1e-8)
+
+
+@pytest.mark.parametrize("sd", [5e-13, 5e-12])
+def test_the_top_of_a_narrow_resonance(sd):
+    """A line of 1 nm at 500 nm: at the top the slopes of every step are 0 and agree, but the curvature needs the
+    gradient around the top, thus the small steps."""
+    a, w = 5e-7, 1e-9
+    f = lambda t: 1 / (1 + ((t - a) / w) ** 2)  # noqa: E731
+    for check in (True, False):
+        q = one(f, a, sd, check=check)
+        assert q.std < 1e-6 * sd / w
+        assert q.bias == approx(-(sd / w) ** 2, rel=1e-2)
+    silent(lambda: one(f, a, sd))
+
+
+def test_a_function_small_by_cancellation():
+    """1 − cos near 0: the values are tiny, and rounded to ε, not to ε times themselves. The former step reads it well."""
+    for x, rel in ((3.7e-7, 0.05), (3.7e-6, 1e-9), (1e-5, 0.05), (1e-3, 0.05)):
+        q, _ = warned(lambda: one(lambda t: 1 - math.cos(t), x, rel * x))
+        assert q.std == approx(rel * x * x, rel=1e-2) and q.bias == approx(0.5 * (rel * x) ** 2, rel=1e-2)
+    for x in map(float, np.geomspace(1e-6, 0.3, 160)):
+        q, texts = warned(lambda: one(lambda t: 1 - math.cos(t), x, 1e-9 * x))
+        assert texts or q.bias == approx(0.5e-18 * x * x * math.cos(x), rel=1e-2), x
+    for x, rel in ((1e-12, 0.05), (1e-8, 0.05), (3.7e-5, 1e-6)):
+        q = silent(lambda: one(lambda t: math.exp(t) - 1, x, rel * x))
+        assert q.std == approx(rel * x, rel=1e-4) and q.bias == approx(0.5 * (rel * x) ** 2, rel=1e-2)
+
+
+def test_a_boltzmann_factor():
+    """An energy in joules: at the former step the exponent is 1e15, and the values are 0 or do not exist."""
+    kT = 1.380649e-23 * 300
+    E, sd = 4e-21, 4e-23
+    want = 0.5 * math.exp(-E / kT) * (sd / kT) ** 2
+    for kw in ({}, {"gradient": lambda t: [-np.exp(-t / kT) / kT]}):
+        with np.errstate(over="ignore"):
+            assert silent(lambda: one(lambda t: np.exp(-t / kT), E, sd, **kw)).bias == approx(want, rel=1e-3)
+
+
+def test_a_small_peak_on_a_background_with_a_tiny_error():
+    """1 + 0.001 exp(−(x/L)²), relative error 1e-9: a step equal to the error alone sees the rounding only."""
+    quiet = 0
+    for x in map(float, np.geomspace(1e-12, 0.3, 80)):
+        q, texts = warned(lambda: one(lambda t: 1 + math.exp(-(t / x) ** 2) / 1000, x, 1e-9 * x))
+        assert q.std == approx(2e-12 / math.e, rel=1e-5) and q.bias == approx(1e-21 / math.e, rel=1e-2)
+        quiet += not texts
+    assert quiet >= 78
+
+
+@pytest.mark.parametrize("name", ["Langmuir", "t/(K + t)", "peak"])
+def test_rounded_values_without_the_gradient(name):
+    """Second differences of values rounded to 1e-8 or 1e-10, at the scale of the argument: right, or warned."""
+    F, _, d2F = SHAPES.get(name, SHAPES["Langmuir"])
+    for digits in (8, 10):
+        for x in map(float, np.geomspace(1e-12, 0.3, 160)):
+            f = (lambda t: t / (x + t)) if name not in SHAPES else (lambda t: F(t / x))
+            for rel in (1e-9, 1e-7, 1e-6, 1e-5):
+                q, texts = warned(lambda: one(lambda t: round(f(t), digits), x, rel * x))
+                assert texts or q.bias == approx(0.5 * d2F(1.0) * rel ** 2, rel=1e-2), (digits, x, rel)
+
+
+@pytest.mark.parametrize("digits", [8, 10])
+@pytest.mark.parametrize("x", [1e-12, 1e-8, 1e-5])
+def test_values_rounded_by_a_solver(digits, x):
+    """A gradient rounded to 1e-8 or 1e-10: exp is read with the former step (the small one sees the rounding only),
+    tanh(x/L) with the small one."""
+    q = silent(lambda: one(math.exp, x, 0.1 * x, gradient=lambda t: [round(math.exp(t), digits)]))
+    assert q.bias == approx(0.005 * x * x, rel=1e-2)
+    scale = 1 / x
+    q, texts = warned(lambda: one(lambda t: math.tanh(t / x), x, 0.1 * x,
+                                  gradient=lambda t: [round(sech2(t / x), digits) * scale]))
+    assert q.bias == approx(-math.tanh(1) * sech2(1) * 0.01, rel=1e-2 if not texts else 0.1)
+
+
+@pytest.mark.parametrize("digits", [8, 10, 12])
+def test_rounded_values_are_never_wrong_and_silent(digits):
+    """Values, or gradients, rounded to 1e-8 .. 1e-12: the result is within 1 %, or a warning is given."""
+    table = {n: (F, dF, d2F, True) for n, (F, dF, d2F) in SHAPES.items() if n in ("tanh", "Langmuir", "decay", "peak", "line")}
+    table["exp"] = math.exp, math.exp, math.exp, False
+    table["cos + 3 x"] = lambda t: math.cos(t) + 3 * t, lambda t: 3 - math.sin(t), lambda t: -math.cos(t), False
+    quiet = 0
+    for name, (F, dF, d2F, scaled) in table.items():
+        for x in [float(m * 10.0 ** e) for e in range(-12, -1) for m in (1.0, 3.7)]:
+            L = x / 0.9 if scaled else 1.0
+            std, bias = abs(dF(x / L)) / L, 0.5 * d2F(x / L) / L ** 2
+            f, g = (lambda t: round(F(t / L), digits)), (lambda t: [round(dF(t / L), digits) / L])
+            for rel in (1e-6, 1e-3, 0.05, 0.3):
+                sd = rel * x
+                q, texts = warned(lambda: one(f, x, sd, 1))
+                assert texts or q.std == approx(std * sd, rel=1e-2), (name, x, rel)
+                q, texts = warned(lambda: one(f, x, sd, 2, gradient=g))
+                assert texts or q.bias == approx(bias * sd * sd, rel=1e-2), (name, x, rel)
+                quiet += not texts
+    assert quiet > (0.8 if digits == 8 else 0.95) * len(table) * 88          # at 1e-8, the smallest errors see the rounding
+
+
+def test_undecided_is_warned():
+    """A gradient of noise 1e-3: the differences of the small scale are noise, those of the former step read 0."""
+    L = 5e-8
+    noise = lambda t: 1e-3 * math.sin(1e12 * t / 3e-5)  # noqa: E731
+    g = lambda t: [(sech2(t / L) + noise(t)) / L]  # noqa: E731
+    _, texts = warned(lambda: one(lambda t: math.tanh(t / L), L, 0.05 * L, gradient=g))
+    assert len(texts) == 1 and "Hessian" in texts[0] and "step=" in texts[0]
+    with pytest.raises(ec.NumericalDerivativeError, match="Hessian"):
+        one(lambda t: math.tanh(t / L), L, 0.05 * L, gradient=g, strict=True)
+    silent(lambda: one(lambda t: math.tanh(t / L), L, 0.05 * L, gradient=g, check=False))
+    f = lambda t: math.tanh(t / L) + noise(t)  # noqa: E731
+    assert warned(lambda: one(f, L, 0.05 * L, order=1))[1]
+
+
+def test_corners():
+    with pytest.warns(ec.NumericalDerivativeWarning, match="corner"):         # at the point, on the small scale too
+        one(lambda t: abs(t - 1e-8), 1e-8, 1e-9, order=1)
+    q = silent(lambda: one(abs, 1e-8, 1e-10, order=1))                        # a corner far away, at this scale
+    assert q.std == approx(1e-10, rel=1e-9)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# What does not change
+# ---------------------------------------------------------------------------------------------------------------------
+def recorded(f, seen):
+    def g(*x):
+        seen.append(x)
+        return f(*x)
+    return g
+
+
+@pytest.mark.parametrize("x", [(1.0, -2.0), (0.8, 300.0), (-1e6, 1.0)])
+@pytest.mark.parametrize("rel", [0.02, 1e-7])
+def test_the_calls_for_arguments_of_order_one_and_above(x, rel):
+    if rel < 1e-3 and min(map(abs, x)) < 1:
+        x = (1.8, 300.0)                                                     # 0.8 with a tiny error is below 1: compared
+    seen, seen_g = [], []
+    f = lambda a, b: math.log(abs(a)) * math.exp(-abs(b) / 1e3)  # noqa: E731
+    g = lambda a, b: [math.exp(-abs(b) / 1e3) / a, -math.copysign(1e-3, b) * f(a, b)]  # noqa: E731
+    m = ec.Model(order=2)
+    ec.wrap(recorded(f, seen), gradient=recorded(g, seen_g), check=True)(*[m.input(v, std=rel * abs(v), bias=0.0) for v in x])
+    assert seen == [x]
+    h = [P2 * max(abs(v), 1.0) for v in x]
+    want = [x]
+    for k in (1.0, 0.5):
+        want += [(x[0] + k * h[0], x[1]), (x[0] - k * h[0], x[1]), (x[0], x[1] + k * h[1]), (x[0], x[1] - k * h[1])]
+    assert seen_g == want
+
+
+def test_step_is_used_as_given():
+    seen = []
+    q = one(recorded(lambda t: math.exp(t / 1e-8), seen), 1e-8, 1e-9, order=1, step=1e-13)
+    assert seen == [(1e-8,), (1e-8 + 1e-13,), (1e-8 - 1e-13,), (1e-8 + 5e-14,), (1e-8 - 5e-14,)]
+    assert q.std == approx(0.1 * math.e, rel=1e-6)
+    for kw in ({}, {"gradient": lambda t: [recorded(math.exp, seen)(t)]}):   # large steps are not compared either
+        seen.clear()
+        one(recorded(math.exp, seen), 1e-8, 1e-9, order=2 if kw else 1, step=1e-4, **kw)
+        assert seen == [(1e-8,)] * (1 + bool(kw)) + [(1e-8 + s,) for s in (1e-4, -1e-4, 5e-5, -5e-5)]
+    # and judged as before, relatively to the largest derivative of all
+    d = ec.Model(order=1).input(1e-9, std=1e-12)
+    silent(lambda: ec.wrap(lambda u, d: 1e9 * (u - 1) + math.tanh(d / 1e-3), step=[1e-6, 1e-4], strict=True)(1.0, d))
+
+
+def test_the_number_of_calls():
+    """With the gradient: 4 calls by argument, 6 when the two scales are compared and agree, 8 when they do not."""
+    for f, g, x, calls in ((math.exp, math.exp, 0.8, 5), (math.exp, math.exp, 1e-3, 7),
+                           (lambda t: t ** 3, lambda t: 3 * t * t, 1e-3, 7),
+                           (SHAPES["peak"][0], lambda t: SHAPES["peak"][1](t / 1e-8) / 1e-8, 1e-8, 9)):
+        seen = []
+        silent(lambda: one(f, x, 0.05 * x, gradient=lambda t: [recorded(g, seen)(t)]))
+        assert len(seen) == calls
+
+
+def test_a_tiny_error():
+    """An error of 1e-20 |x| cannot be a step."""
+    q = silent(lambda: one(lambda t: math.tanh(t / 3e-7), 3e-7, 3e-27))
+    assert q.std == approx(1e-20 * sech2(1), rel=1e-6)
+
+
+def test_values_that_are_not_numbers():
+    """As before: a warning, then the refusal of the result."""
+    for x in (2.0, 2e-3):
+        with pytest.warns(ec.NumericalDerivativeWarning), pytest.raises(ec.NonFiniteError):
+            one(lambda t: 1.0 if t == x else math.nan, x, 0.1 * x, order=1)
+
+
+def test_a_number_among_the_arguments():
+    """Its derivative is not used, but its displaced points can be outside the domain, and its steps give a warning."""
+    m = ec.Model(order=2)
+    q = silent(lambda: ec.wrap(lambda a, b: a * math.log(b / 1e-9))(m.input(2.0, std=0.1, bias=0.0), 1e-8))
+    assert q.std == approx(0.1 * math.log(10), rel=1e-8) and abs(q.bias) < 1e-6 * q.std
+
+
+@pytest.mark.parametrize("name", ["tanh", "peak", "log"])
+def test_the_values_do_not_depend_on_check(name):
+    F, dF, _ = SHAPES[name]
+    for x in (1e-9, 3e-4, 0.05):
+        for kw in ({}, {"gradient": lambda t: [dF(t / x) / x]}):
+            a, b = (silent(lambda: one(lambda t: F(t / x), x, 0.05 * x, check=c, **kw)) for c in (True, False))
+            assert (a.std, a.bias) == (b.std, b.bias)
+
+
+def test_sensitivities_of_a_wrapped_function():
+    """Inputs of error 1 there, a convention: the scale is |x|."""
+    L = 5e-8
+    f = ec.wrap(lambda t: math.tanh(t / L), gradient=lambda t: [sech2(t / L) / L])
+    g, H = silent(lambda: ec.sensitivities(f, at=[L], hessian=True))
+    assert H[0, 0] == approx(-2 * math.tanh(1) * sech2(1) / L ** 2, rel=1e-6)
+    m = ec.Model(order=2)
+    both = silent(lambda: ec.compare_methods(f, [m.input(L, std=0.05 * L, bias=0.0)], methods=("calculus", "taylor2")))
+    assert both.results["taylor2"].bias == approx(both.results["calculus"].bias, rel=1e-6)
