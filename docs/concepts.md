@@ -58,14 +58,16 @@ structural: `x − x` still depends on the group of x. Declare `bias=0.0` to sta
 use `Model(order=2, require_bias=True)` to make declarations mandatory.
 
 One exception: an input declared with `std=0` and no bias is an **exact constant**. It has no group, so nothing is
-marked. A constant whose systematic error is unknown must be declared with its bias (`bias=b`, a group without
-source); `require_bias=True` refuses `std=0` without `bias=` like any other input.
+marked. A constant with an error of known value b, left uncorrected, is declared by `std=0, bias=b` (a group without
+source); an error of unknown value, by its standard deviation, `std=u, bias=0.0`. `require_bias=True` refuses `std=0` without `bias=` like any other input.
 
 ## The scale
 
 Inputs are declared in physical units at gauge 1: `std=σ` and `bias=b` mean Γ[X] = σ² and A[X] = b.
-`q.summary(scale=s)` returns the variance s·Γ, the standard deviation √(s·Γ), the bias s·A and the corrected value
-value + s·A. The scale is s = ε², so that variance and bias are of the same order in s.
+`q.summary(scale=s)` returns the variance s·Γ, the standard deviation √(s·Γ), the bias s·A and `corrected_value`, equal
+to value + s·A: the mean of the results when the values declared are the true ones. To correct a result computed from
+measurements, subtract the bias instead
+([What the bias means](getting-started.md#what-the-bias-means-and-how-to-correct-by-it)). The scale is s = ε², so that variance and bias are of the same order in s.
 
 ```{warning}
 There are two ways to declare inputs, and they must not be mixed.

@@ -51,6 +51,10 @@ print(ec.contributions(f))          # Γ[f] split by input
 print(f.summary(scale=1.0))         # ... (bias assumed zero for: y)
 ```
 
+The bias is the mean of the error of f: a curved function creates one, even from errors of mean 0. To correct a result
+computed from measurements, subtract it
+([What the bias means](https://errorcalculus.readthedocs.io/en/latest/getting-started.html#what-the-bias-means-and-how-to-correct-by-it)).
+
 In a first-order model, asking for a bias raises `FirstOrderError` instead of returning 0 or `None`: Gauss's calculus
 excludes biases by construction, and the library says so.
 

@@ -246,7 +246,7 @@ class ComplexQuantity:
         return f"({self._u}) + i({self._v})"
 
     def summary(self, *, scale: float = 1.0) -> "ComplexErrorSummary":
-        """The error at scale s = ε² (Bouleau's gauge): s·G, s·P (with its modulus and its phase), s·A and the corrected
+        """The error at scale s = ε², ε being Bouleau's gauge: s·G, s·P (with its modulus and its phase), s·A and the corrected
         value F + s·A, the summaries of the two parts (each with its own checks, DegenerateFirstOrderWarning included)
         and the groups whose bias was assumed to be zero. See :class:`ComplexErrorSummary`."""
         return _summary(self, scale)

@@ -200,7 +200,7 @@ print(round(errors.mean(), 4), round(errors.std() / 100_000**0.5, 4))    # 0.004
 
 The mean error agrees with 0.0046, and excludes 0.0094.
 
-**Correct by subtracting.** The bias is the mean of (estimate − true value): the corrected half-life is
+**Correct by subtracting.** The bias is the mean of (estimate − true value), as in {doc}`getting-started`: the corrected half-life is
 `half_life.value - half_life.bias`. Adding would double the bias. In particular, do not take
 `summary().corrected_value` here: it is value + bias, the mean of the results when the value is the true one.
 

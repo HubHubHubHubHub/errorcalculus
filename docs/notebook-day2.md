@@ -236,8 +236,8 @@ print(s.std)                                # 0.0
 print(s.corrected_value)                    # 2.0 = 2σ², the exact mean of T
 ```
 
-T follows the exponential distribution of mean 2σ², whose standard deviation is 2σ² as well: the corrected value is exact, the
-standard deviation 0 is wrong, and the warning is given all the same.
+T follows the exponential distribution of mean 2σ², whose standard deviation is 2σ² as well: value + bias is exactly the mean
+of T, the standard deviation 0 is wrong, and the warning is given all the same.
 
 Far from a critical point at this scale, the criterion is silent. Two phases at φ₁ = φ₂ = 1/2, with σ = 0.1, and their
 sum cos φ₁ + cos φ₂:

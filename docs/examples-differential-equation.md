@@ -65,7 +65,7 @@ K.
 **The bias** is the mean of the solutions over the errors of the parameters, minus the solution at their nominal values.
 Here the mean population at 6 h is about 708, not 713: the mean of the solutions is not the solution for the mean
 parameters. This is what to compare with the average of many cultures whose parameters vary; to correct a single result,
-see {doc}`examples-metrology` for the sign. The bias is small against the standard deviation here; it would be
+computed from measured parameters, subtract the bias ({doc}`getting-started`). The bias is small against the standard deviation here; it would be
 four times larger for errors twice as large, and the standard deviation twice larger.
 
 ### Which parameter matters, and when

@@ -44,6 +44,9 @@ f.bias   # FirstOrderError: a first-order model does not propagate biases: decla
 
 ## Second order: error variances and biases
 
+The *bias* of a result is the mean of its error. At order 2, a model propagates it too; `bias=` declares the mean of the
+error of an input, measured value minus true value.
+
 ```python
 m = ec.Model(order=2)
 x = m.input(2.0, std=0.1, bias=0.01, name="x")
@@ -52,7 +55,7 @@ y = m.input(3.0, std=0.2, name="y")        # bias not declared
 f = x * ec.exp(y / 10)
 print(f)                     # 2.6997176151520064 ± 0.1453842429031768 [bias 0.014038531598790434]
 s = f.summary(scale=1.0)
-print(s.corrected_value)     # 2.713756146750797, value + s·A
+print(s.corrected_value)     # 2.713756146750797, value + bias: not a correction, see below
 print(s.assumed_zero_bias)   # ('y',)
 print(f"{f:.3f}")            # 2.700 ± 0.145 [bias 0.014]
 print(f"{f:S}")              # 2.70(15) [bias 0.01]
@@ -64,6 +67,45 @@ codes.
 
 The bias of `y` was not declared: it is taken as zero, and `summary().assumed_zero_bias` names `y` for every result that
 depends on it (`print` does not show it). With `Model(order=2, require_bias=True)`, an undeclared bias raises {class}`~errorcalculus.MissingBiasError` instead.
+
+### What the bias means, and how to correct by it
+
+Let x be the true value of an input and x + h a measurement of it. The bias of f is the mean of f(x + h) − f(x) over the
+errors h. A curved function creates one, even if h has mean 0. Take a square of side 2, whose measured side is 1.5 or
+2.5, each half of the time: the error has mean 0 and standard deviation 0.5. The areas computed are 2.25 and 6.25. Their
+mean is 4.25, too large by 0.25. The model finds this bias from the standard deviation:
+
+```python
+m = ec.Model(order=2)
+side = m.input(2.0, std=0.5, bias=0.0, name="side")     # the true side
+area = side ** 2
+print(area.value, area.bias)               # 4.0 0.25
+print(area.summary().corrected_value)      # 4.25
+```
+
+**If the value declared is the true one**, value + bias is the mean of the results computed from measurements. Despite its
+name, `corrected_value` is this number, value + bias.
+
+**If the value declared is a measurement**, as is usual, the result computed from it exceeds the true one by the bias, on average (it is
+too small if the bias is negative): to correct it, **subtract** the bias. For the two measurements of the example:
+
+```python
+corrected = []
+for measured in (1.5, 2.5):
+    area = ec.Model(order=2).input(measured, std=0.5, bias=0.0) ** 2
+    corrected.append(area.value - area.bias)
+print(corrected, sum(corrected) / 2)       # [2.0, 6.0] 4.0
+```
+
+The mean of the corrected results is the true area. Adding the bias would give 2.5 and 6.5, of mean 4.5: the error would be
+doubled instead of removed. The same rule holds for the bias of an input: an instrument that reads 0.01 too high on average
+has `bias=0.01`, to be subtracted. The correction is exact here because the function is quadratic; in general it leaves
+errors of higher order.
+
+Correcting a single result changes little when the bias is small against the standard deviation. It matters when many
+results are averaged: the standard deviation of their mean decreases, the bias stays. An uncertainty budget that follows
+Supplement 1 to the GUM asks another question, and adds the bias: see
+[Add the bias, or subtract it?](examples-metrology.md#add-the-bias-or-subtract-it)
 
 ## Repeated measurements
 

@@ -76,7 +76,8 @@ as not resolved, with the reason `constant`); `fourth`, the limit of E[(Δφ)⁴
 
 - The **theoretical** bias is the one that the first layer propagates (the bias A of a quantity): it is the bias at a
   point, averaged.
-- The **practical** bias is read from the perturbed point Ỹ, the point of the approximating model.
+- The **practical** bias is read from the perturbed point Ỹ, the point of the approximating model: it is made of
+  φ(Y) − φ(Ỹ), unperturbed minus perturbed, the opposite of an error.
 - The **symmetric** bias is −ℰ[φ, χ]: it depends on the germ only through Γ.
 - The **singular** bias measures how far the germ is from being reversible with respect to the distribution of x.
 
