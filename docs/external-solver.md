@@ -73,8 +73,8 @@ print(wrong.verdict, len(caught))                # incompatible 1
 
 `converged=True` declares that the function is computed accurately (a formula, a direct linear solver as here, an
 iterative solver of tight tolerance): a gap above 1 % is then `"incompatible"` (5 % at the second order). Without it, a
-gap below 45 % of the largest derivative is `"undetermined"`, without a warning, because a loose tolerance of the solver
-can explain it: a factor 1.5 stays in this case, and so can a wrong sign in a small component. Tighten the tolerance for the
+gap below 45 % of the largest derivative, and any gap at the second order, is `"undetermined"`, without a warning, because
+a loose tolerance of the solver can explain it: a factor 1.5 stays in this case, and so can a wrong sign in a small component. Tighten the tolerance for the
 check, give `converged=True`, and read the verdict.
 
 A random direction sees a wrong component only in proportion to its size. `directions=np.eye(n)` looks along the axes, one
