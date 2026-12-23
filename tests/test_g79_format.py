@@ -92,7 +92,14 @@ def test_first_order(args, spec, text):
     ((12.0, 1.04, 0.51), ".1uS", "12(1) [bias 1]"),
     ((1234.0, 42.0, 17.0), "S", "1.23(4)e+03 [bias 0.02e+03]"),
     ((1234.0, 42.0, 17.0), "u", "(1.23 ± 0.04)e+03 [bias 0.02e+03]"),
-    ((1234.0, 42.0, 1.7), "S", "1.23(4)e+03 [bias 2]"),
+    ((1234.0, 42.0, 1.7), "S", "1.23(4)e+03 [bias 2e+00]"),   # next to an exponent, the bias has its own
+    ((400.0, 80.0, 4.0), "S", "4.0(8)e+02 [bias 4e+00]"),
+    ((400.0, 80.0, 4.0), "u", "(4.0 ± 0.8)e+02 [bias 4e+00]"),
+    ((400.0, 80.0, -0.04), "S", "4.0(8)e+02 [bias -4e-02]"),
+    ((400.0, 80.0, 4.0), ".2uS", "400(80) [bias 4]"),
+    ((400.0, 80.0, 0.04), ".2uS", "400(80) [bias 0.04]"),
+    ((4.0, 0.8, 0.04), ".1ueS", "4.0(8)e+00 [bias 4e-02]"),
+    ((400.0, 80.0, 0.0), "S", "4.0(8)e+02 [bias 0]"),
     ((1.0, 0.0, -0.005), ".1uS", "1.000(0) [bias -0.005]"),   # no standard deviation: the digits are those of the bias
     ((1.0, 0.0, -0.0123), "S", "1.000(0) [bias -0.012]"),
     ((1.0, 0.0, -0.005), ".1f", "1.0 ± 0 [bias -0.005]"),
@@ -194,6 +201,42 @@ def test_uncertainties():
         spec = specs[i % len(specs)]
         got = format(quantity(v, s), spec).replace(" ± ", "+/-")
         assert got == format(ufloat(v, s), spec), (v, s, spec)
+
+
+def test_where_uncertainties_differs():
+    """The differences that the documentation lists: ties, a deviation rounded to zero, f with a deviation of 950 to 999."""
+    ufloat = pytest.importorskip("uncertainties").ufloat
+    for v, s, spec, ours, theirs in [(862.8, 45.0, ".1u", "(8.6 ± 0.4)e+02", "(8.6+/-0.5)e+02"),
+                                     (285.0, 9.8, ".1uS", "2.8(1)e+02", "2.9(1)e+02"),
+                                     (268.0, 0.2, ".0f", "268 ± 0.", "268+/-0"),
+                                     (495.0, 98.0, "f", "495 ± 98", "495+/-100")]:
+        assert format(quantity(v, s), spec) == ours and format(ufloat(v, s), spec) == theirs
+
+
+# --- the help, and the arrays ------------------------------------------------------------------------------------------
+def test_help():
+    doc = ec.Quantity.__format__.__doc__
+    assert "errorcalculus._" not in doc
+    q, r = quantity(1.23456, 0.0412, 0.04), quantity(254.4, 0.081, -1.5)
+    columns = re.search(r'``(f"[^`]*q\.value[^`]*")``', doc).group(1)
+    lines = [eval(columns, {"q": x}) for x in (q, r)]
+    assert lines == ["       1.235 ±    0.041     +0.040", "     254.400 ±    0.081     -1.500"]
+    assert format(quantity(0.0512345, 0.00023, 1e-5), ".3f") == "0.051 ± 0.000 [bias 1e-05]" and "0.051 ± 0.000 [bias 1e-05]" in doc
+
+
+def test_an_array_refuses_a_code_and_gives_the_loop():
+    m = ec.Model(order=1)
+    a = m.input_array([1.0, 2.0], std=[0.1, 0.2])
+    assert f"{a}" == str(a) == repr(a)
+    with pytest.raises(ec.UnsupportedOperationError) as e:
+        f"{a:.1uS}"
+    assert isinstance(e.value, TypeError)
+    loop = re.search(r"\[f.*? in a\]", str(e.value)).group()
+    assert loop == '[f"{q:.1uS}" for q in a]' and eval(loop, {"a": a}) == ["1.0(1)", "2.0(2)"]
+    M = m.input_array([[1.0, 2.0], [3.0, 4.0]], std=0.1)
+    with pytest.raises(ec.UnsupportedOperationError, match=r"a\.ravel\(\)"):
+        f"{M:S}"
+    assert [f"{q:S}" for q in M.ravel()] == ["1.00(10)", "2.00(10)", "3.00(10)", "4.00(10)"]
 
 
 # --- the bias: at most one bracket, and never a hidden one -------------------------------------------------------------

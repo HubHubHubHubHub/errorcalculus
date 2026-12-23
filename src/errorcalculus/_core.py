@@ -1890,9 +1890,25 @@ class Quantity:
         return f"{self._v!r} ± {self._std_norm()!r} [bias {self._a!r}]"
 
     def __format__(self, spec: str) -> str:
-        """``f"{q}"`` is ``str(q)``; ``f"{q:.3f}"``, ``f"{q:.3e}"``: value, standard deviation and bias with three
-        decimals; ``f"{q:S}"``: the short form 2.70(15), its digits chosen from the standard deviation (``.2uS``: two of
-        them). See :mod:`errorcalculus._format`."""
+        """``f"{q}"`` is ``str(q)``, with every digit. A format code rounds the numbers:
+
+        - ``.3f``, ``.3e``: three decimals; with ``e``, one power of ten for the value and the standard deviation.
+        - ``.2u``: the decimals that leave two digits to the standard deviation. ``u``: one or two digits, by the rule of
+          the Particle Data Group (two if its first three digits are 100 to 354, one for 355 to 949; 950 to 999 become
+          1000, written with two). ``f`` or ``e`` can follow, as in ``.2ue``.
+        - ``S``, at the end: the short form 2.70(15) of 2.70 ± 0.15. ``S`` alone is ``uS``.
+
+        At the second order the bias follows, as in ``2.70(15) [bias 0.01]``. It is the mean of the error: if the values
+        declared for the inputs are the true values, the mean of the results computed from the measurements is value +
+        bias, to the second order. It is rounded at the decimal place of the standard deviation. Where this would write
+        0 for a bias that is not zero, it is given with one significant digit, even beyond the decimals asked for:
+        ``0.051 ± 0.000 [bias 1e-05]``. A standard deviation that is rounded to zero is written ``0.000`` or ``0.``, one
+        that is zero ``0``.
+
+        An alignment and a width come first and apply to the whole text, brackets included: ``>30S``. For columns, format
+        the numbers one by one: ``f"{q.value:12.3f} ± {q.std:8.3f} {q.bias:+10.3f}"`` (no bias at the first order).
+
+        Any other code raises :class:`~errorcalculus.InputError`, a ``ValueError``."""
         return format_quantity(self, spec) if spec else str(self)
 
     # --- arithmetic ---------------------------------------------------------------------------------------------

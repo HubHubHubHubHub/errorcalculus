@@ -1,17 +1,23 @@
 """``format(q, spec)`` for a quantity (internal).
 
-The codes are those of ``uncertainties`` and print the same digits: ``[[fill]align][width][.precision][u][f|e][S]``.
-The value and the standard deviation are rounded at the same decimal place 10**last, which is given by ``.3f``
-(decimals), by ``.3e`` (decimals of the larger of the two, with one exponent for both) or, with ``u`` or without a
-precision, by the standard deviation: ``.2u`` keeps two of its digits, and ``u`` the number of digits of the Particle
-Data Group (*Review of Particle Physics* 2024, Introduction, § 5.3: two if the first three digits are at most 354, one
-up to 949; from 950 on they become 1000, and two are kept). ``S`` gives the short form 2.70(15) of the GUM (§ 7.2.2).
-The width is that of the whole text.
+The codes are a part of those of ``uncertainties``: ``[[fill]align][width][.precision][u][f|e][S]``. The value and
+the standard deviation are rounded at the same decimal place 10**last, which is given by ``.3f`` (decimals), by ``.3e``
+(decimals of the larger of the two, with one exponent for both) or, with ``u`` or without a precision, by the standard
+deviation: ``.2u`` keeps two of its digits, and ``u`` the number of digits of the Particle Data Group (*Review of
+Particle Physics* 2024, Introduction, § 5.3: two if the first three digits are at most 354, one up to 949; from 950 on
+they become 1000, and two are kept). ``S`` gives the short form 2.70(15) of the GUM (§ 7.2.2). The width is that of the
+whole text.
 
 At the second order the bias follows in brackets, at the same decimal place. One that would be written 0.00 without
-being zero is written with one significant digit of its own, so that only a zero bias is shown as 0.
+being zero is written with one significant digit of its own, so that only a zero bias is shown as 0; next to a common
+exponent it has an exponent too.
 
-Every number is rounded once, from the exact value of its float, to nearest, ties to even.
+Every number is rounded once, from the exact value of its float, to nearest, ties to even. The digits are those of
+``uncertainties`` 3.2.3 except where that package divides by the power of ten before it rounds (ties, as 862.8 ± 45 with
+``.1u``: 0.4 here, 0.5 there) or reads the three digits of a deviation such as 0.355, whose float is below it; where
+``f``, without a number of digits, meets a standard deviation of 95 to 99, 950 to 999, and so on (written as it is here,
+as 100, 1000 there); where a deviation is rounded to zero (``0.`` here, ``0`` there); and where it is zero, when no
+decimals are asked for (the whole value here).
 """
 
 from __future__ import annotations
@@ -34,7 +40,7 @@ def format_quantity(q, spec: str) -> str:
                          "(digits of the standard deviation) or 'u' (their number chosen by the rule of the Particle "
                          "Data Group), then 'S' for the short form 2.70(15); an alignment and a width come first, as in "
                          "'>12.2uS'")
-    text = _text(q._v, q.std, q._a, n, u, kind, short) if prec or u or kind or short else str(q)
+    text = _text(q._v, q.std, q._a, n, u, kind, short) if u or kind or short else str(q)
     return format(text, f"{fill or ''}{align or '>'}{width or ''}")
 
 
@@ -82,4 +88,5 @@ def _text(v, s, b, n, u, kind, short) -> str:
     if b is None:
         return text
     r = rounded(b, e)
-    return f"{text} [bias {f'{r:f}{exponent}' if r else f'{b:.1g}' if b else '0'}]"
+    small = f"{b:.0e}" if common else f"{b:.1g}"
+    return f"{text} [bias {f'{r:f}{exponent}' if r else small if b else '0'}]"

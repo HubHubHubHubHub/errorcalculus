@@ -312,6 +312,12 @@ class QuantityArray:
         return (f"QuantityArray(values={self._v.tolist()!r}, std={self._std_norm().tolist()!r}, "
                 f"bias={self._A.tolist()!r})")
 
+    def __format__(self, spec: str) -> str:
+        if spec:
+            raise UnsupportedOperationError(f'a format code applies to a quantity, not to an array: for an array a, write '
+                                            f'[f"{{q:{spec}}}" for q in a], or a.ravel() in place of a for a matrix')
+        return str(self)
+
     # --- elements -----------------------------------------------------------------------------------------------
     def _element(self, i: int) -> Quantity:
         """The flat element i, as a scalar quantity (the registered object when the array is made of them)."""
