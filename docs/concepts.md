@@ -130,7 +130,7 @@ result depends on the errors in this way.
 
 The simulation does not correct the maximum of *measured* values. These already contain their errors, and their largest
 value is already too large on average; a simulation around them adds the errors a second time. For readings of the ten
-values above, the true maximum is within two standard deviations of `max` in 92 % of the cases, and within two standard
+values above, the true maximum is within two standard deviations of `max` in 91 % of the cases, and within two standard
 deviations of the simulated mean in 18 %. To estimate the maximum of a curve a measured at the points x, use several
 readings:
 
