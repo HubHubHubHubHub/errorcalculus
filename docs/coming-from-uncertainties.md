@@ -136,7 +136,7 @@ errorcalculus does not read the short notation (`ufloat_fromstr("1.23(4)")`). Th
 `%`, `+`, `,` and the padding with zeros are refused ({class}`~errorcalculus.InputError`), and a code applies to one quantity,
 not to an array: write `[f"{q:S}" for q in a]`.
 
-These functions of `umath` have no equivalent of their own: `gamma`, `lgamma`, `degrees`, `radians`, `fmod`, `floor`,
+Some functions of `umath` have no equivalent of their own, among them `gamma`, `lgamma`, `degrees`, `radians`, `fmod`, `floor`,
 `ceil`; nor has `unumpy.ulinalg.pinv`. {func}`~errorcalculus.wrap` takes a smooth function of numbers, such as
 `math.lgamma`; for degrees, multiply by `math.pi / 180`.
 
