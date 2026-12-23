@@ -32,6 +32,7 @@ from typing import Literal, Mapping
 import numpy as np
 
 from . import _ext, _rules
+from ._format import format_quantity
 from ._real import COMPLEX_INPUT_ADVICE, complex_message as _complex_message, refuse_complex as _no_complex
 from .errors import (
     CovarianceError,
@@ -1887,6 +1888,12 @@ class Quantity:
         if self._a is None:
             return f"{self._v!r} ± {self._std_norm()!r}"
         return f"{self._v!r} ± {self._std_norm()!r} [bias {self._a!r}]"
+
+    def __format__(self, spec: str) -> str:
+        """``f"{q}"`` is ``str(q)``; ``f"{q:.3f}"``, ``f"{q:.3e}"``: value, standard deviation and bias with three
+        decimals; ``f"{q:S}"``: the short form 2.70(15), its digits chosen from the standard deviation (``.2uS``: two of
+        them). See :mod:`errorcalculus._format`."""
+        return format_quantity(self, spec) if spec else str(self)
 
     # --- arithmetic ---------------------------------------------------------------------------------------------
     def _delegate(self, ufunc, *operands):
