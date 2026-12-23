@@ -101,9 +101,9 @@ rest.
 
 | Package (version run) | What it returns | Some of what it offers and errorcalculus 0.7 does not |
 |---|---|---|
-| `uncertainties` 3.2.3 | first-order standard deviations and covariances | reading `1.23(4)`; output in LaTeX |
+| `uncertainties` 3.2.3 | first-order standard deviations and covariances | output in LaTeX |
 | GTC 1.5.2 | first-order uncertainties, complex quantities; a product with its second-order term (`mul2`) | degrees of freedom and coverage factors; straight-line fits with their degrees of freedom; output in LaTeX |
-| gvar 13.1.11 | first-order standard deviations and covariances | reading `1.23(4)`; random samples of the inputs; a scalar loop about ten times faster in plain arithmetic; splines and an integrator of differential equations |
+| gvar 13.1.11 | first-order standard deviations and covariances | random samples of the inputs; a scalar loop about ten times faster in plain arithmetic; splines and an integrator of differential equations |
 | metrolopy 1.1.1 | first-order uncertainties and Monte Carlo on the same object, complex quantities | units; degrees of freedom; coverage intervals; samples of the output; fits; output in LaTeX |
 | `auto_uncertainties` 1.3.0 | first-order errors of independent variables, with JAX | functions written in JAX; output in LaTeX |
 | scinum 2.2.2 | first-order uncertainties by named source | asymmetric uncertainties; a correlation set for each source; output in LaTeX |
@@ -125,7 +125,7 @@ samples, with a sampling error. A comparison `x < y` between two equal values wh
 {func}`~errorcalculus.compare_methods` sets up to six methods in one table.
 
 **What errorcalculus 0.7 does not do.** It has no degrees of freedom, no coverage interval and no distribution of the output of a `Model`:
-`"monte_carlo"` returns a mean and a variance with their standard errors. It writes `1.23(4)` but does not read it. It has no
+`"monte_carlo"` returns a mean and a variance with their standard errors. It has no
 units of its own, but its quantities can be the magnitudes of `pint` quantities. It does not compute skewness or kurtosis,
 `"taylor2"` accepts normal inputs only, and the adaptive Monte Carlo procedure of JCGM 101 is not implemented.
 

@@ -31,7 +31,7 @@ from typing import Literal, Mapping
 import numpy as np
 
 from . import _ext, _rules, _scope
-from ._format import format_quantity
+from ._format import format_quantity, read_quantity
 from ._real import COMPLEX_INPUT_ADVICE, complex_message as _complex_message, refuse_complex as _no_complex
 from .errors import (
     CovarianceError,
@@ -476,7 +476,19 @@ class Model:
         at gauge 1 (Γ[X] = std², A[X] = bias; see :meth:`Quantity.summary` for the scale). With ``std == 0`` and no
         (or a zero) bias, the input is an exact constant; with ``std == 0`` and a non-zero bias, a group without
         source (a purely systematic error), which is not a constant at a singular point (G17).
+
+        ``value`` may also be a text that gives the standard deviation, which is then not given again: ``"1.23(4)"``,
+        ``"1.23 ± 0.04"``, ``"1.23+/-0.04"``, ``"1.23(4)e-5"``, ``"(1.23 ± 0.04)e-5"``. It is read as **one** standard deviation. A
+        bias in brackets, ``"1.23(4) [bias 0.01]"``, as ``format(q, "S")`` writes it, declares ``bias``; without it, the bias is not
+        declared. A text with two possible readings, such as ``"1.23 ± 0.04e-5"``, is refused with :class:`InputError`.
         """
+        if isinstance(value, str):
+            if std is not None or variance is not None:
+                raise InputError(f"the text gives the standard deviation: input({str(value)!r}) without std= or variance=")
+            value, std, read = read_quantity(value)
+            if read is not None and bias is not None:
+                raise InputError("the bias is given twice, in the text and by bias=")
+            bias = bias if read is None else read
         v = _finite_real(value, "value", complex_input=True)
         sigma = _std_arg(std, variance)
         b, declared = self._bias_arg(bias, None)
@@ -809,6 +821,8 @@ def _real_array(o, what: str, shape=None) -> np.ndarray:
         return a if shape is None else np.broadcast_to(a, shape)
     except (TypeError, ValueError) as exc:
         target = "" if shape is None else f" of a shape compatible with {shape}"
+        if what == "values" and raw.dtype.kind == "U":
+            target = "; for texts such as '1.23(4)', write ec.array([m.input(t) for t in texts])"
         raise InputError(f"{what} must be an array of real numbers{target}") from exc
 
 
