@@ -46,6 +46,20 @@ signatures, and says so below.
 
 - A `TieWarning` met inside NumPy (`np.max` of a list of quantities, `np.less`), and the `DegenerateFirstOrderWarning` of
   the `summary` of an array or of a complex quantity, are attributed to the line of the user.
+- The field `corrected_value` of `ErrorSummary` and `ComplexErrorSummary` is now called `mean_value`: the same number,
+  value + s·A, the mean of the results when the value is the true one. The former name suggested the value to report; to
+  correct a result computed from measurements, subtract the bias, both read on the summary `s`: `s.value - s.bias`. The
+  message of `DegenerateFirstOrderWarning` says "mean" in place of "corrected value".
+- This renaming breaks, without a transition: `dataclasses.asdict(s)["corrected_value"]` and
+  `vars(s)["corrected_value"]` (`KeyError`); `ErrorSummary(..., corrected_value=...)`, `ComplexErrorSummary(...,
+  corrected_value=...)` and `dataclasses.replace(s, corrected_value=...)` (`TypeError`); a program that parses `str(s)`,
+  which says "mean" in place of "corrected value", or `repr(s)`. The order of the fields is unchanged. Summaries pickled
+  by an earlier version are read; those pickled by this one are not usable in an earlier version.
+
+### Deprecated
+
+- `corrected_value`, in a summary: read `mean_value`. The former name still gives the same number, with a
+  `DeprecationWarning` at the line that reads it, and will be removed in 0.8.
 
 ## 0.6.0 — 2026-12-24
 
