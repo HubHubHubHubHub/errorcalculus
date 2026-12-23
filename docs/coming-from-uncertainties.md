@@ -39,6 +39,7 @@ print(f.value, f.std)                 # 2.6997176151520064 0.1453842429031768
 | `f.n`, `f.s` | `f.value`, `f.std` |
 | `f"{f:.3f}"`, `f"{f:.1uS}"` | the same codes, with the bias at the second order (see *What differs*) |
 | `umath.sin(x)` | `ec.sin(x)`, or `np.sin(x)` |
+| `umath.gamma(x)` (the function Γ) | `ec.wrap(math.gamma)(x)`; `ec.gamma(x)` is the variance of the error of x |
 | `f.error_components()` (standard deviations) | `ec.contributions(f)` (variances: their sum is `f.std**2`; one term for a group of correlated inputs) |
 | `f.derivatives[x]` | `ec.sensitivities(func, at=[2.0, 3.0])`, the gradient of a function |
 | `correlated_values(values, cov)` | `m.correlated(values, cov=cov)` |
@@ -109,6 +110,7 @@ shape of their distributions, as the example with a rectangular tilt in {doc}`ex
   does not apply there. `uncertainties` returns nan for the standard deviation.
 - **Comparisons.** `x < y` compares the values; at a tie between two errors that differ, a
   {class}`~errorcalculus.TieWarning` says that the branch chosen may not carry the error of the result.
+  `x == y` is true if the values and the errors are the same, as in `uncertainties`, and gives no warning.
 - **Printing.** `print(f)` gives every digit. The format codes `.3f`, `.3e`, `.2u`, `u` and `S` round as in
   `uncertainties`, with " ± " for `+/-`, and the bias follows in brackets. It is the mean of the error, in the unit of the
   value; one too small for the decimals of the standard deviation keeps one digit, so that only a zero bias is written 0.
@@ -133,6 +135,10 @@ print(f"{f.value:12.3f} ± {f.std:8.3f} {f.bias:+10.3f}")   # 2.700 ± 0.145 +0.
 errorcalculus does not read the short notation (`ufloat_fromstr("1.23(4)")`). The format codes `L` (LaTeX), `P`, `p`, `g`,
 `%`, `+`, `,` and the padding with zeros are refused ({class}`~errorcalculus.InputError`), and a code applies to one quantity,
 not to an array: write `[f"{q:S}" for q in a]`.
+
+These functions of `umath` have no equivalent of their own: `gamma`, `lgamma`, `degrees`, `radians`, `fmod`, `floor`,
+`ceil`; nor has `unumpy.ulinalg.pinv`. {func}`~errorcalculus.wrap` takes a smooth function of numbers, such as
+`math.lgamma`; for degrees, multiply by `math.pi / 180`.
 
 A quantity can be the magnitude of a `pint` quantity: `(d * ureg.m / (t * ureg.s)).to("km/h")` propagates the errors of `d`
 and `t`.

@@ -142,9 +142,13 @@ Every guarantee is tested; the register of the guarantees, each with its test fi
 ## Relation to other libraries
 
 The propagation engine is the forward recursion of value, gradient and Laplacian known as the *Forward Laplacian*
-(R. Li et al., 2023, arXiv:2307.08214), here applied to error variances and biases; it is cited, not claimed. The
-first-order part covers what `uncertainties` and GTC compute, and the second-order moments are those of soerp and of
-R `propagate`. The test suite checks parity with `uncertainties`, GTC, soerp and folx (guarantee G15).
+(R. Li et al., 2023, arXiv:2307.08214), here applied to error variances and biases; it is cited, not claimed.
+
+On the quantities compared in the test suite (value, standard deviation, covariances, components), the first-order
+part gives the results of `uncertainties` and GTC, and the second-order mean and variance under normal inputs are
+those of soerp; Γ and A agree with folx (guarantee G15). The library has neither the degrees of freedom of GTC nor the
+higher moments of soerp: [Comparing methods](https://errorcalculus.readthedocs.io/en/latest/comparison.html) says what
+fourteen other packages offer.
 
 ## Documentation
 
