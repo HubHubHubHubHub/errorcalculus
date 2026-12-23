@@ -3,6 +3,7 @@ forms and the element chosen by hand; a tie at the maximum gives one TieWarning,
 
 import itertools
 import math
+import os
 import warnings
 from fractions import Fraction
 
@@ -205,7 +206,7 @@ def test_a_tie_warns_once_at_the_line_of_the_call_and_gives_the_first(name, orde
         r, rec = _ties(call)
         assert r is first and len(rec) == 1
         assert rec[0].filename == __file__ and "tie" in str(rec[0].message) and "2.0" in str(rec[0].message)
-    for axis, first in ((0, x[0]), (1, x[:, 0]), ((0, 1), x[0, 0])):
+    for axis, first in ((0, x[0]), (1, x[:, 0]), ((0, 1), x[0, 0]), ((1, 0), x[0, 0])):
         r, rec = _ties(lambda: getattr(x, name)(axis))
         assert len(rec) == 1 and (r is first or all(p is q for p, q in zip(r, first)))
     assert _ties(lambda: max([x[0, 0], x[0, 1], x[0, 2]]))[0] is x[0, 0]          # the one of max(list)
@@ -226,6 +227,11 @@ def test_only_a_tie_at_the_maximum_between_different_errors_warns():
                 [m.input(1.0, std=0.0, bias=0.1), m.input(1.0, std=0.0, bias=0.2)], [x, x + (z - 2.0) * 1e-300]):
         r, rec = _ties(ec.array(tie).max)
         assert len(rec) == 1 and r.value == 1.0 and parts(r) == parts(ec.array(tie)[0])
+    near = m.input(math.nextafter(1.0, 2.0), std=0.2, bias=0.0)      # one unit in the last place: not a tie
+    assert silent(ec.array([x, near]).max) is near and silent(ec.array([x, near]).min) is x
+    d = m.input_array([[1.0, 2.0], [2.0, 1.0]], std=0.1, bias=0.0)
+    for axis in ((0, 1), (1, 0)):                                # the first in C order, whatever the order of the axes
+        assert _ties(lambda: d.max(axis))[0] is d[0, 1] and _ties(lambda: d.min(axis))[0] is d[0, 0]
     # a tie in one line only, among lines without a tie
     c = ec.array([[z, x], [x, y], [y, z]])
     r, rec = _ties(lambda: c.max(axis=1))
@@ -239,6 +245,14 @@ def test_zeros_of_either_sign_are_a_tie():
         for f in (ec.array(pair).max, ec.array(pair).min):
             r, rec = _ties(f)
             assert r is pair[0] and len(rec) == 1
+
+
+def test_a_tie_met_inside_numpy_is_reported_at_the_line_of_the_user():
+    x = ec.Model(order=1).input_array([1.0, 1.0], std=0.1)
+    for f in (lambda: np.max([x[0], x[1]]), lambda: np.less(x, 1.0), lambda: np.sort([x[0], x[1]]), lambda: x[0] < x[1],
+              lambda: x[0] < 1.0, lambda: x <= x[::-1], lambda: max([x[0], x[1]])):
+        rec = _ties(f)[1]
+        assert rec and all(w.filename == __file__ for w in rec)
 
 
 def test_a_tie_warning_turned_into_an_error_propagates():
@@ -284,7 +298,17 @@ def test_an_internal_model_records_the_tie():
         assert not m._tie_met
 
 
-def test_a_coefficient_with_a_corner_is_reported_as_with_the_max_of_a_list():
+def test_a_function_with_a_corner_is_refused_with_the_max_of_a_list_and_warned_with_that_of_an_array():
+    """The two sides are compared for max([x, 0.5]); this check does not follow an array: a value, with a warning."""
+    S, one, half = st.uniform(0.0, 1.0, gamma=1.0), np.array([1.0, 0.0]), np.array([0.0, 0.5])
+    for read in (S.gamma, S.local_bias):
+        with pytest.raises(ec.NonDifferentiableError):
+            read(lambda x: max([x, 0.5]), at=0.5)
+        rec = _ties(lambda: read(lambda x: np.max(one * x + half), at=0.5))[1]
+        assert len(rec) == 1 and "cannot follow the function" in str(rec[0].message)
+
+
+def test_the_drift_of_a_coefficient_with_a_corner_has_the_value_of_the_max_of_a_list_and_one_warning():
     def structure(top):
         return silent(lambda: st.ErrorStructure.from_density(lambda x: 1 + 0 * x, top, support=(0.0, 1.0)))
 
@@ -300,10 +324,9 @@ def test_a_coefficient_with_a_corner_is_reported_as_with_the_max_of_a_list():
 # ---------------------------------------------------------------------------------------------------------------------
 def test_neutral_arguments_are_accepted_and_the_others_refused_by_name():
     a = table((2, 3))
-    assert parts(np.max(a, axis=None, out=None, keepdims=False)) == parts(a.max())
+    assert parts(np.max(a, axis=None, out=None, keepdims=False)) == parts(a.max(keepdims=False)) == parts(a.max())
     assert parts(np.cumsum(a, axis=None, dtype=None, out=None)[-1]) == parts(a.cumsum()[-1])
-    for call in (lambda f: f(a, out=np.zeros(3)), lambda f: f(a, keepdims=True), lambda f: f(a, initial=0.0),
-                 lambda f: f(a, where=a.values > 0)):
+    for call in (lambda f: f(a, out=np.zeros(3)), lambda f: f(a, initial=0.0), lambda f: f(a, where=a.values > 0)):
         for f in (np.max, np.min, np.amax, np.amin):
             with pytest.raises(ec.UnsupportedOperationError, match=r"np\.(max|min) on quantities supports only"):
                 call(f)
@@ -338,18 +361,103 @@ def test_complex_quantities_have_no_order():
             f()
 
 
-def test_the_refusals_say_where_to_go():
+def advice(fn, expression, **names):
+    """The value of ``expression``, which the refusal of fn must print word for word."""
+    with pytest.raises(ec.UnsupportedOperationError) as e:
+        fn()
+    assert expression in str(e.value), str(e.value)
+    return eval(expression, {"np": np, "ec": ec, **names})
+
+
+def check(got, F, a):
+    """got, computed from the inputs a (std 0.1), against F on arrays of floats: the values, and Γ by differences of F."""
+    got = ec.array([got]) if isinstance(got, (ec.Quantity, ec.ComplexQuantity)) else ec.array(got)
+    v = a.values
+    want = np.asarray(F(v))
+    np.testing.assert_allclose(got.values.reshape(want.shape), want, rtol=1e-14, atol=1e-14)
+    g = np.zeros(want.shape)
+    for ix in np.ndindex(v.shape):
+        h = np.zeros(v.shape)
+        h[ix] = 1e-6
+        g += ((np.asarray(F(v + h)) - np.asarray(F(v - h))) / 2e-6 * 0.1) ** 2
+    np.testing.assert_allclose(got.gamma.reshape(want.shape), g, rtol=1e-7, atol=1e-12)
+
+
+V1 = np.array([1.3, 4.1, 2.2, 3.6, 0.7])
+V2 = np.array([[1.3, 4.1, 2.2], [3.6, 0.7, 2.9], [0.4, 9.0, 0.2], [0.1, 0.5, 0.3]])
+
+
+@pytest.mark.parametrize("v", [V1, V2])
+def test_each_refusal_prints_an_expression_that_runs(v):
+    a = ec.Model(order=1).input_array(v, std=0.1)
+    t = np.arange(v.shape[-1]) ** 2 / 3.0
+    trapezoid = getattr(np, "trapezoid", None) or np.trapz              # NumPy 2 renamed it
+    for f, expression in ((np.argmax, "a.values.argmax()"), (np.argmin, "a.values.argmin()"),
+                          (np.argsort, "a.values.argsort()")):
+        assert np.array_equal(advice(lambda: f(a), expression, a=a), f(v))
+    for f, expression, F in (
+            (np.argmax, "a.ravel()[a.values.argmax()]", np.max),
+            (np.argmin, "a.ravel()[a.values.argmin()]", np.min),
+            (np.sort, "a.ravel()[a.values.argsort(axis=None)]", lambda u: np.sort(u, axis=None)),
+            (np.ptp, "a.max() - a.min()", np.ptp),
+            (np.diff, "a[..., 1:] - a[..., :-1]", np.diff),
+            (lambda a: trapezoid(a, t), "((a[..., 1:] + a[..., :-1]) / 2 * np.diff(t)).sum(axis=-1)",
+             lambda u: trapezoid(u, t)),
+            (np.std, "ec.sqrt(((a - a.mean()) ** 2).mean())", np.std),
+            (np.var, "((a - a.mean()) ** 2).mean()", np.var)):
+        check(advice(lambda: f(a), expression, a=a, t=t), F, a)
+
+
+@pytest.mark.parametrize("v", [V1, V2])
+def test_the_wrapping_that_the_other_refusals_print_runs(v):
+    a = ec.Model(order=1).input_array(v, std=0.1)
+    expression = "ec.wrap(f, array_input=True)(a.ravel())"
+    for F in (np.median, np.prod, np.linalg.norm, lambda u: np.percentile(u, 30), lambda u: np.average(u, weights=v)):
+        check(advice(lambda: F(a), expression, a=a, f=lambda u: F(u.reshape(v.shape))), F, a)
+    for F in (lambda u: np.clip(u, 0.45, 3.0), lambda u: np.cumprod(u, axis=0), lambda u: np.where(u > 2.0, u, 0.0),
+              lambda u: np.gradient(u, axis=-1), np.flip):
+        with pytest.raises(ec.UnsupportedOperationError, match="n_outputs=k"):
+            np.clip(a, 0.45, 3.0)
+        f = ec.wrap(lambda u: F(u.reshape(v.shape)).ravel(), array_input=True, n_outputs=v.size)
+        check(f(a.ravel()), F, a)
+
+
+@pytest.mark.parametrize("v", [V1, V2])
+def test_the_refusals_of_maximum_print_what_to_write(v):
     m = ec.Model(order=1)
-    a, b = m.input_array([1.0, 4.0], std=0.1), m.input_array([2.0, 3.0], std=0.1)
-    for f in (np.argmax, np.sort, np.ptp, np.median):
-        with pytest.raises(ec.UnsupportedOperationError, match=rf"function {f.__name__} is not supported.*a\.values"):
-            f(a)
-    assert a[a.values.argmax()] is a[1] and a[a.values.argsort()[::-1]][0] is a[1]          # what the message suggests
-    for f, name in ((np.maximum, "max"), (np.minimum, "min"), (np.fmax, "max"), (np.fmin, "min")):
-        for args in ((a, b), (a[0], b[0]), (a, 2.0)):
-            with pytest.raises(ec.UnsupportedOperationError, match=rf"np\.stack\(\[a, b\]\)\.{name}\(axis=0\)"):
-                f(*args)
-    assert [q.value for q in np.stack([a, b]).max(axis=0)] == [2.0, 4.0]
+    a, b, q = m.input_array(v, std=0.1), v[::-1] + 0.05, m.input(2.0, std=0.3)
+    for f, name in ((np.maximum, "max"), (np.fmax, "max"), (np.minimum, "min"), (np.fmin, "min")):
+        F = getattr(np, name + "imum")
+        two = f"np.stack([a, b]).{name}(axis=0)"
+        check(advice(lambda: f(a, b), two, a=a, b=b), lambda u: F(u, b), a)
+        c = a[::-1] + 0.05
+        check(advice(lambda: f(a, c), two, a=a, b=c), lambda u: F(u, u[::-1] + 0.05), a)
+        one = f"np.stack([a, np.full(a.shape, c)]).{name}(axis=0)"
+        check(advice(lambda: f(a, 2.0), one, a=a, c=2.0), lambda u: F(u, 2.0), a)
+        r = advice(lambda: f(a, q), one, a=a, c=q)
+        python = {"max": max, "min": min}[name]
+        assert [parts(e) for e in r.ravel()] == [parts(python(e, q)) for e in a.ravel()]
+        x = a.ravel()[1]
+        for y in (q, 2.5):
+            assert advice(lambda: f(x, y), f"{name}(x, y)", x=x, y=y) is python(x, y)
+
+
+@pytest.mark.parametrize("name", ["sum", "mean", "max", "min"])
+def test_the_refusal_of_keepdims_prints_the_indexing(name):
+    for v in (V1, V2, np.arange(24.0).reshape(2, 3, 4) % 7.3, np.array(2.0)):
+        a = ec.Model(order=1).input_array(v, std=0.1) if v.ndim else ec.array(ec.Model(order=1).input(2.0, std=0.1))
+        axes = [None, *range(-v.ndim, v.ndim), *([(0, -1), ()] if v.ndim > 1 else [])]
+        for z in (a, a * (1 + 2j)) if name in ("sum", "mean") else (a,):
+            for axis in axes:
+                for f in (lambda: getattr(z, name)(axis=axis, keepdims=True),
+                          lambda: getattr(np, name)(z, axis, keepdims=True)):
+                    with pytest.raises(ec.UnsupportedOperationError, match="keepdims") as e:
+                        f()
+                    expression = str(e.value).split(": ")[1].split(" keeps")[0]
+                    r = eval(expression, {"ec": ec, "a": z})
+                    want = getattr(np, name)(z.values, axis=axis, keepdims=True)
+                    assert np.shape(r.values if v.ndim else r.value) == want.shape
+                    np.testing.assert_allclose(r.values if v.ndim else r.value, want, rtol=1e-14)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -391,6 +499,37 @@ def test_the_example_of_the_concepts_page():
     r = ns["result"].results["monte_carlo"]
     assert ns["hottest"].value == 20.09 and ns["hottest"].bias == 0.0
     assert abs(r.bias - (mean - 20.09)) < 5 * r.bias_stderr and round(mean - 20.09, 2) == 0.12
+
+
+def test_what_the_concepts_page_says_of_a_measured_maximum():
+    """Coverage of the true maximum at ± 2 standard deviations, for readings y = truth + error: the page says 92 %
+    for the largest reading, 18 % for a simulation around the readings, and gives the conditions of its advice."""
+    rng = np.random.default_rng(3)
+    truth, sd = 20.0 + 0.01 * np.arange(10), 0.1
+    y = truth + sd * rng.standard_normal((3000, 10))
+    top = y.max(axis=1)
+    sim = (y[:, None] + sd * rng.standard_normal((3000, 500, 10))).max(axis=2)
+    assert np.mean(abs(top - 20.09) <= 2 * sd) == pytest.approx(0.92, abs=0.02)
+    assert np.mean(abs(sim.mean(axis=1) - 20.09) <= 2 * sim.std(axis=1)) == pytest.approx(0.18, abs=0.03)
+    mean = ec.Model(order=1).input_array(truth, std=sd)[0:10].mean()         # the window that is not flat enough
+    assert round(20.09 - mean.value, 3) == 0.045 and round(mean.std, 3) == 0.032
+
+
+def test_the_top_of_a_fitted_parabola_as_the_concepts_page_writes_it():
+    """The expression of the page, its standard deviation and its coverage on a parabola (a curve that it describes)."""
+    page = open(os.path.join(os.path.dirname(__file__), "..", "docs", "concepts.md"), encoding="utf-8").read()
+    fit, top = "c = np.linalg.pinv(np.vander(x, 3, increasing=True)) @ a", "c[0] - c[1] ** 2 / (4 * c[2])"
+    assert fit in page and top in page
+    x, rng, hits = np.linspace(-0.6, 0.6, 31), np.random.default_rng(4), 0
+    for _ in range(300):
+        a = ec.Model(order=1).input_array(5.0 - 2.0 * x ** 2 + 0.1 * rng.standard_normal(31), std=0.1)
+        ns = {"np": np, "x": x, "a": a}
+        exec(fit, ns)
+        q = eval(top, ns)
+        hits += abs(q.value - 5.0) <= 2 * q.std
+    assert 0.91 < hits / 300 < 0.99                                          # 95 % for a Gaussian error
+    b, k, h = np.polyfit(x, a.values, 2)
+    assert q.value == pytest.approx(h - k * k / (4 * b), rel=1e-12)
 
 
 def test_the_energy_of_the_getting_started_page():

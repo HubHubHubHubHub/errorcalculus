@@ -383,7 +383,8 @@ def _phi(a: _D, b: _D) -> _D:
 
 
 def _rn1(n: int, d: int, e: int) -> float:
-    """The float nearest to (n/d)·2^e (n, d ≠ 0): inf beyond the largest float, 0 below half the smallest one."""
+    """The float nearest to (n/d)·2^e (d ≠ 0; 0 for n = 0 and e ≤ 1025): inf beyond the largest float, 0 below half
+    the smallest one."""
     t = n.bit_length() - abs(d).bit_length() + e
     neg = (n < 0) != (d < 0)
     if t >= 1025:                                   # |n/d|·2^e > 2^(t−1) ≥ 2^1024
@@ -575,7 +576,7 @@ def cumulate(P: np.ndarray, axis: int) -> np.ndarray:
         s, E = 0, min(e)
         for j, a, b in zip(js.tolist(), n, e):
             s += a << (b - E)
-            out[ix][j:] = _rn1(s, 1, E) if s else 0.0
+            out[ix][j:] = _rn1(s, 1, E)
     return np.moveaxis(out, -1, axis)
 
 

@@ -1740,16 +1740,13 @@ def _tie_message(v) -> str:
             "it explicitly")
 
 
-def _tie(m: Model, v, stacklevel: int | None = 4) -> None:
-    """A tie met by a comparison of quantities of the model m (G55): TieWarning (``stacklevel`` None: at the first line
-    outside the package), or, in an internal model of layer 3, the record of it (layer 3 then compares the two sides of
-    the interface itself)."""
+def _tie(m: Model, v) -> None:
+    """A tie met by a comparison of quantities of the model m (G55): TieWarning, or, in an internal model of layer 3,
+    the record of it (layer 3 then compares the two sides of the interface itself)."""
     if m._quiet_ties:
         m._tie_met = True
-    elif stacklevel is None:
-        _scope.warn(_tie_message(v), TieWarning)
     else:
-        warnings.warn(_tie_message(v), TieWarning, stacklevel=stacklevel)
+        _scope.warn(_tie_message(v), TieWarning)
 
 
 def _unsupported(what: str):

@@ -20,6 +20,8 @@ import sys
 import types
 import warnings
 
+import numpy as np
+
 REPORT = False
 QUIET = True
 
@@ -28,8 +30,9 @@ if "_STATE" not in globals():                         # importlib.reload keeps t
     _PASS = contextvars.ContextVar("errorcalculus_layer3_tie_pass", default=False)   # set by call, taken by one block
     _ENTRIES: set = set()                             # the public readings of the package, by identity of the function
 
-_PACKAGE = os.path.dirname(os.path.abspath(__file__)) + os.sep
-_INSIDE = (_PACKAGE, "<__array_function__ internals>")    # the second: the dispatcher of NumPy before 1.25
+# the package, NumPy, and the dispatcher of NumPy before 1.25
+_INSIDE = (os.path.dirname(os.path.abspath(__file__)) + os.sep, os.path.dirname(os.path.abspath(np.__file__)) + os.sep,
+           "<__array_function__ internals>")
 
 
 class _Block:
@@ -97,7 +100,7 @@ def call(obj, name: str, *args, **kwargs):
 
 
 def warn(message: str, category: type) -> None:
-    """A warning attributed to the first line outside the package (the line of the user that called it). Only the
+    """A warning attributed to the first line outside the package and NumPy (the line of the user). Only the
     place of the warning depends on the frames, never whether it is given."""
     if sys.version_info >= (3, 12):
         warnings.warn(message, category, skip_file_prefixes=_INSIDE)

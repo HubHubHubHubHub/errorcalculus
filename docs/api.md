@@ -246,8 +246,8 @@ raise `InputError`.
 
 **Other axes.** `sum`, `mean`, `max` and `min` accept `None`, an integer axis or a tuple of distinct integer axes, and
 `cumsum` accepts `None` (the flattened array) or an integer axis; boolean axes, duplicate axes and axes out of bounds
-raise `InputError`. `mean`, `max` and `min` of no element raise `DomainError`. `np.size` accepts `None` or an integer
-axis in bounds.
+raise `InputError`. `mean`, `max` and `min` of no element raise `DomainError`; `max` and `min` of complex quantities are
+refused. `np.size` accepts `None` or an integer axis in bounds.
 `transpose` follows NumPy's permutations, with invalid axes reported as `InputError`.
 
 **Real binary curvature.** The real scalar and array engines keep the original arithmetic on finite curvature sums.
@@ -366,6 +366,10 @@ The names of `errorcalculus.limits` stay in that module (only its two exceptions
 intermediate expressions. The arithmetic of the internal models `_ties`, `_rounding` and `_diagnostics._Dual` is
 unchanged; their historical large-exponent behaviour is outside this public correction. Ordinary energies retain
 the original evaluation order and floating-point operations.
+
+**A function with a corner.** At a point where a function f decides a branch at a tie, `gamma` and `local_bias` compare its
+two sides, and refuse a corner. Write such an f with `max([…])` or `min([…])` of a list: this check does not follow the
+maximum of an array, for which the value of one side is given, with a `TieWarning`.
 
 **Provisional API (0.3).** This module is new. It covers dimension 1, products of structures of dimension 1
 (their pointwise values, energy and bias by sections), images (diffeomorphisms onto a box, finitely many branches,

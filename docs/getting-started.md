@@ -149,6 +149,14 @@ t = m.input(0.3, std=0.01, bias=0.0, name="t")
 print(h(u, t))                # 0.4432803099920093 ± 0.02058350645646124 [bias -2.21640150894018e-05]
 ```
 
+With `array_input=True`, the function receives one array. This gives the NumPy functions that arrays of quantities do
+not support, for example the median of the powers above:
+
+```python
+middle = ec.wrap(np.median, array_input=True)(P)
+print(middle.value, round(middle.std, 2))         # 131.5 3.38
+```
+
 The gradient and the Hessian of a function are available exactly:
 
 ```python

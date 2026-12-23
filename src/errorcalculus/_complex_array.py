@@ -314,14 +314,16 @@ class ComplexQuantityArray:
 
     conj = conjugate
 
-    def sum(self, axis=None):
+    def sum(self, axis=None, keepdims=False):
         """Sum (linear, exact rule) over the given axes (all by default), part by part; a zero value of a part has the
         sign of the sum of the terms in order (−0 only when every term is −0), as F + H + … gives it."""
+        self._u._no_keepdims("sum", axis, keepdims)
         return self._wrap(*(_signed_zeros(p.sum(axis=axis), p._v, axis) for p in (self._u, self._v)))
 
-    def mean(self, axis=None):
+    def mean(self, axis=None, keepdims=False):
         """Mean (linear, exact rule) over the given axes (all by default), part by part; the sign of a zero value as
         for ``sum``."""
+        self._u._no_keepdims("mean", axis, keepdims)
         out = []
         for p in (self._u, self._v):
             s = _signed_zeros(p.sum(axis=axis), p._v, axis)
@@ -1029,15 +1031,15 @@ def _np_concatenate(arrays, axis=0, out=None, **kwargs):
 
 
 def _np_sum(a, axis=None, dtype=None, out=None, keepdims=False, **kwargs):
-    if dtype is not None or out is not None or keepdims or kwargs:
+    if dtype is not None or out is not None or kwargs:
         raise UnsupportedOperationError("np.sum on quantities supports only the argument axis")
-    return a.sum(axis=axis)
+    return a.sum(axis=axis, keepdims=keepdims)
 
 
 def _np_mean(a, axis=None, dtype=None, out=None, keepdims=False, **kwargs):
-    if dtype is not None or out is not None or keepdims or kwargs:
+    if dtype is not None or out is not None or kwargs:
         raise UnsupportedOperationError("np.mean on quantities supports only the argument axis")
-    return a.mean(axis=axis)
+    return a.mean(axis=axis, keepdims=keepdims)
 
 
 def _np_cumsum(a, axis=None, dtype=None, out=None):
