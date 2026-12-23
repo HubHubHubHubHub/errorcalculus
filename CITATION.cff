@@ -18,7 +18,7 @@ abstract: >-
   arrays, linear algebra, user functions, the bias operator and its transport,
   a comparison with sigma points, Monte Carlo and second-order Taylor moments, a
   certified mode, the limits from an error germ to (Γ, A) as the scale goes to 0,
-  and error structures: a law with its carré du champ Γ and the generator A it
+  and error structures: a distribution with its carré du champ Γ and the generator A it
   determines, with images, products and an optional formal layer.
 keywords:
   - error calculus

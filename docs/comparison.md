@@ -31,10 +31,10 @@ term, ½ s² tr((HC)²): near a point where the gradient is zero, the two agree 
 ## Monte Carlo
 
 The variance returned is the centred variance Var F(x̃), as in [JCGM 101](references.md) (7.6); it differs from
-s·Γ by terms of order s² for the symmetric laws `"normal"` and `"uniform"`, and of order s^{3/2} for a law
-with a non-zero third moment. For the laws `"normal"` and `"uniform"` (on [−√3, √3]) the samples are drawn in antithetic
-pairs (z, −z); for a law supplied as a callable `(rng, shape) -> z`, they are drawn independently, so that an
-asymmetric law keeps its odd moments. The variance is estimated without bias: the two members of an antithetic
+s·Γ by terms of order s² for the symmetric distributions `"normal"` and `"uniform"`, and of order s^{3/2} for a distribution
+with a non-zero third moment. For the distributions `"normal"` and `"uniform"` (on [−√3, √3]) the samples are drawn in antithetic
+pairs (z, −z); for a distribution supplied as a callable `(rng, shape) -> z`, they are drawn independently, so that an
+asymmetric distribution keeps its odd moments. The variance is estimated without bias: the two members of an antithetic
 pair are correlated, and the estimate accounts for it (the usual Σ(v − v̄)²/(2P − 1) over the 2P samples would
 overestimate the variance of a linear F by the factor 2P/(2P − 1)). Standard errors are computed by batches;
 `n_samples` is at least 400.
@@ -46,8 +46,8 @@ overestimate the variance of a linear F by the factor 2P/(2P − 1)). Standard e
 variance = s Γ + s² [½ tr((HC)²) + 2 ∇FᵀCHb] + s³ bᵀHCHb,   bias = s A + ½ s² bᵀHb.
 
 With b = 0 this is the "second-order variance" s Γ + ½ s² tr((HC)²) computed by soerp and by R `propagate`. It is not
-the s² term of the true variance, which also needs third derivatives ([GUM](references.md), 5.1.2, note). Laws other
-than normal raise {class}`~errorcalculus.UnsupportedDistributionError`.
+the s² term of the true variance, which also needs third derivatives ([GUM](references.md), 5.1.2, note). Distributions
+other than normal raise {class}`~errorcalculus.UnsupportedDistributionError`.
 
 ## Readings
 
@@ -68,9 +68,9 @@ divided by s. The estimators are those above, applied to the vector (U, V):
   inputs is 2);
 - `"monte_carlo"`: Σ(m_j − m̄)(m_j − m̄)ᵀ/(P − 1) + Σ d_j d_jᵀ/P over the P antithetic pairs (m_j, d_j the half sum
   and half difference of a pair), the extension of the paired variance above; the covariance of the 2P outputs taken
-  as independent would be wrong. A user law, possibly asymmetric, is sampled by independent draws: antithetic pairs
+  as independent would be wrong. A user distribution, possibly asymmetric, is sampled by independent draws: antithetic pairs
   would cancel its odd moments, hence Im P for F = Z + iZ². Standard errors of G, Re P, Im P (from the same 20
-  batches) and of the bias (from the pair means, or the draws for a user law);
+  batches) and of the bias (from the pair means, or the draws for a user distribution);
 - `"taylor2"`: C_ij = d_iᵀd_j + ½⟨M_i, M_j⟩_F with d_i = √s Lᵀ(∇F_i + s H_i b) and M_i = s LᵀH_iL, computed as a
   Gram matrix of these coefficients (no cancellation between terms), the bias of part i
   s ∇F_iᵀb + ½ s² bᵀH_i b + ½ tr M_i; both parts come from the same evaluations;
@@ -138,7 +138,7 @@ Each ingredient of layer 3 exists elsewhere: the propagation of an error varianc
 propagate, soerp, OpenTURNS), Γ computed symbolically (Suncal), the symbolic drift of Itô's formula (Sim.DiffProc),
 generators estimated from data (gEDMD, kramersmoyal), a drift deduced from a density (pyDiffMap, TMDmap) and a carré
 du champ computed from data (DiffusionGeometry). We are not aware of a publicly documented general-purpose software
-library that combines, in one implementation, probability-space error structures specified by a law, a form domain or
+library that combines, in one implementation, probability-space error structures specified by a distribution, a form domain or
 core, and a carré du champ; construction of their associated symmetric generators with explicit attention to domain
 and boundary conditions; non-injective images by conditional expectation and independent products as operations on
 those structures; and propagation of both error variance and bias through user computations.

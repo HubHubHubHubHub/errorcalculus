@@ -16,7 +16,7 @@ $$
 **Whose method.** Estimating the bias by drawing points in a neighbourhood of x, averaging F(X) − F(x) (and, for Γ,
 its square) and letting the radius of the neighbourhood go to 0 is the method of N. Bouleau, *The Mathematics of
 Errors* ([Bouleau 2021](references.md), section 11.1, "The Bias Simulated by Clusters", p. 249–251). Bouleau suggests
-drawing the points under several laws to see whether the choice matters (p. 250), and section 18.2.1, p. 406, leaves
+drawing the points under several distributions to see whether the choice matters (p. 250), and section 18.2.1, p. 406, leaves
 open "what distribution to take for the cluster". What the library adds is that distribution as an argument of a
 function (a germ, with its noise), the measured order of convergence, the extrapolation to s = 0, the error indicators
 and, under sampling, standard errors.
@@ -168,7 +168,7 @@ print(lim.check_germ(wiggle, at=0.4).regime)   # not resolved
 
 ## 5. Averaged limits: the Euler scheme
 
-Averaged over a law of x, the brackets may converge where the limits at a point do not.
+Averaged over a distribution of x, the brackets may converge where the limits at a point do not.
 {func}`~errorcalculus.limits.weak_limits` averages them over Y ~ `law`. The same graduation has an averaged limit:
 under X ~ N(0, 1), E[(Δ(x²))²]/s → 4, that is twice the energy ℰ[x²] = E[(2x)²]/2 = 2.
 

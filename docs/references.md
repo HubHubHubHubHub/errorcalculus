@@ -5,7 +5,7 @@
   Cited: chap. I § 2.1, p. 3 (error variance and bias at a gauge ε); chap. II, p. 26–27, eq. (10)–(13) (the
   Ornstein–Uhlenbeck generator on N(0, 1); Γ from the generator); chap. II–III (generator and error structures); chap. V § 1.2, p. 71, and the preface (classification of
   error calculi); chap. V § 2, p. 78–80 (gradient and sharp). Layer 3: Example III.2, p. 34 (the Ornstein–Uhlenbeck
-  structure); Example III.3, p. 34, and Remark III.5, p. 35–36 (the uniform law, the domain of its generator);
+  structure); Example III.3, p. 34, and Remark III.5, p. 35–36 (the uniform distribution, the domain of its generator);
   Example III.6, p. 36 (H¹ on a domain of ℝ^d); Definition III.20, Proposition III.21 and Example III.22, p. 46–47
   (Hamza's criterion); Examples III.26 and III.27, p. 48–49; § IV.1, p. 51–56, and Example IV.2, p. 53–54 (images);
   § IV.2, p. 56–59 (finite products); § V.1.3, p. 72–73 (choice of Γ[X] and A[X]: the lemma of p. 73, whose proof

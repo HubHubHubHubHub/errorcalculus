@@ -1,12 +1,12 @@
 # The four biases
 
-At a point x, an error germ has one bias, A[φ] = lim E[φ(x̃) − φ(x)]/s. Averaged over a law of x, the bias of φ is
+At a point x, an error germ has one bias, A[φ] = lim E[φ(x̃) − φ(x)]/s. Averaged over a distribution of x, the bias of φ is
 read against a test function χ, and there are four ways to do it, named in [Bouleau 2021](references.md), chap. 10.
 {func}`~errorcalculus.limits.weak_limits` computes all four, with the energy, from the same brackets.
 
 ## Definitions
 
-Let Y follow the law of x, Ỹ be the point perturbed by the germ at the scale s, Δφ = φ(Ỹ) − φ(Y) and Δχ likewise.
+Let Y follow the distribution of x, Ỹ be the point perturbed by the germ at the scale s, Δφ = φ(Ỹ) − φ(Y) and Δχ likewise.
 As s → 0:
 
 | Name | Limit of | Operator (Bouleau's notation) |
@@ -21,8 +21,8 @@ The definitions and the names are those of [Bouleau 2021](references.md), sectio
 (H1)–(H3), Theorem 10.3, the singular operator, Proposition 10.8 for the two weighted variances).
 
 At every scale, symmetric = (theoretical + practical)/2, singular = (theoretical − practical)/2, and
-energy = −symmetric (guarantee G31). The singular bias is 0 when the germ is reversible with respect to the law (the
-pair (Y, Ỹ) has the same law as (Ỹ, Y)); the energy depends on the germ only through Γ, the theoretical bias also
+energy = −symmetric (guarantee G31). The singular bias is 0 when the germ is reversible with respect to the distribution (the
+pair (Y, Ỹ) has the same distribution as (Ỹ, Y)); the energy depends on the germ only through Γ, the theoretical bias also
 through its drift.
 
 These are numbers, one element of a matrix (φ against χ), not operators.
@@ -78,8 +78,8 @@ as not resolved, with the reason `constant`); `fourth`, the limit of E[(Δφ)⁴
   point, averaged.
 - The **practical** bias is read from the perturbed point Ỹ, the point of the approximating model.
 - The **symmetric** bias is −ℰ[φ, χ]: it depends on the germ only through Γ.
-- The **singular** bias measures how far the germ is from being reversible with respect to the law of x.
+- The **singular** bias measures how far the germ is from being reversible with respect to the distribution of x.
 
-A germ given as a black box can be averaged too: under the uniform law on (0, 1), the empirical approximation of
+A germ given as a black box can be averaged too: under the uniform distribution on (0, 1), the empirical approximation of
 Glivenko–Cantelli, Ỹ = Bin(n, Y)/n with s = 1/n, gives the four biases of its limit structure within their indicators
 (guarantee G32; [Bouleau 2021](references.md), section 10.2).

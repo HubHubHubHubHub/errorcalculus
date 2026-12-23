@@ -2,7 +2,7 @@
 
 This page follows the first day of a course on the error calculus, in the order of the course: the formula of Gauss
 for small independent errors, an exercise in which a rule of thumb makes the identity amplify errors, and Bertrand's
-chords: three laws, three models of error, and a quadratic error whose mean over the drawing is infinite in two of
+chords: three distributions, three models of error, and a quadratic error whose mean over the drawing is infinite in two of
 them. A textbook problem runs through it: the light scattered by a small particle whose size is uncertain. The last
 section takes it to the second order, where the bias of the error appears, and shows that the bias of an input is a
 modelling choice that an error structure can make for you.
@@ -111,7 +111,7 @@ structure, variances and covariances. This is what the library propagates.
 
 An equilateral triangle is inscribed in the unit circle, and a chord of the circle is drawn "at random": what is the
 probability that it is longer than a side of the triangle, √3 ([Bertrand 1889](references.md))? "At random" does not
-fix a law on the chords, and three natural constructions give three answers:
+fix a distribution on the chords, and three natural constructions give three answers:
 
 1. a point A is fixed on the circle, and a point P is drawn uniformly on it, at the signed angle θ ∈ [−π, π) between
    the radius opposite A and the radius OP: the chord AP has the length ℓ = 2 cos(θ/2), longer than √3 when
@@ -136,13 +136,13 @@ r3 = m.input(0.4, variance=0.16, name="r3")          # method 3, Γ[R] = R²
 print((2 * ec.sqrt(1 - r3**2)).gamma)                # 0.12190476190476195 = 64/525
 ```
 
-There is no contradiction in the three answers 1/3, 1/2 and 1/4: they belong to three laws on the chords, and "a chord
+There is no contradiction in the three answers 1/3, 1/2 and 1/4: they belong to three distributions on the chords, and "a chord
 at random" is incomplete until the drawing is specified. Here the three constructions have been given three models of
-precision as well: the quadratic error on ℓ needs the error model, as the probability needs the law. In methods 2 and
+precision as well: the quadratic error on ℓ needs the error model, as the probability needs the distribution. In methods 2 and
 3, the factor 1/(1 − r²) makes the linearised error explode when the midpoint of the chord approaches the circle, where
 ℓ′(r) is singular.
 
-**The angle and the distance drawn at random.** Now let the angle and the distance follow the laws they were drawn
+**The angle and the distance drawn at random.** Now let the angle and the distance follow the distributions they were drawn
 from: Γ[ℓ] becomes a random variable, and its mean, twice the energy ℰ[ℓ] of ℓ, is finite in method 1,
 E[sin²(Θ/2)] = 1/2, and infinite in methods 2 and 3: near r = 1, 4r³/(1 − r²) (density 1) and 4r⁴/(1 − r²) · 2r
 (density 2r) are not integrable. At each fixed true value, the leading coefficient of the quadratic error is given by
@@ -153,7 +153,7 @@ bound is this variance, over the drawing and the measurement, divided by ε², a
 fixed r, the conditional variance of the error on ℓ, divided by ε², tends to Γ[ℓ](r), which is what the local model of
 Gauss says (by the law of total variance and Fatou's lemma). The conductance 1/R of a resistance measured with a
 Gaussian error, in the same course, is a harsher case: there the error is not even integrable. An error structure
-carries the law together with Γ, and computes the energy by quadrature, checked with half the nodes:
+carries the distribution together with Γ, and computes the energy by quadrature, checked with half the nodes:
 
 ```python
 from errorcalculus import structures as st
@@ -188,7 +188,7 @@ print(S1.local_bias(chord1, at=1.0))             # -0.2193956404725932 = −¼ c
 S1.bias(chord1, at=1.0)                          # BoundaryError: the flux p c ℓ′ at ±π is not zero
 ```
 
-**Second order, method 3: two models of the bias for one law.** At second order the bias of ℓ needs the bias of R. A
+**Second order, method 3: two models of the bias for one distribution.** At second order the bias of ℓ needs the bias of R. A
 first choice is to declare it zero:
 
 ```python
@@ -198,7 +198,7 @@ print((2 * ec.sqrt(1 - r**2)).bias)                      # -0.2078265621295166 =
 ```
 
 In method 3, M is uniform in the disc: its distance R to the centre has the density 2r on [0, 1]. The error structure
-`S3`, with this law and Γ[R] = R², is symmetric, and its generator is then fixed by the law: its drift is
+`S3`, with this distribution and Γ[R] = R², is symmetric, and its generator is then fixed by the distribution: its drift is
 (p c)′/(2p) = 3r/2, not 0 ({doc}`choosing-gamma-and-a`). The structure gives the interior expression of the bias,
 `local_bias`; `bias`, the value of the generator, also checks that the function is in its domain:
 
@@ -249,8 +249,8 @@ order.
 
 The bias of the radius is a choice of model. Suppose the radius is that of a particle drawn from a population whose
 radii are log-normal (median 0.2, parameter s = 0.25), measured with an error proportional to the radius,
-Γ[a] = (a/100)². The error structure with this law and this Γ fixes the bias of the radius: (p c)′/(2p) = (a/2)·10⁻⁴
-at the median. (The log-normal law also gives a tiny probability to radii beyond the regime of Rayleigh, ka ≥ 1: the
+Γ[a] = (a/100)². The error structure with this distribution and this Γ fixes the bias of the radius: (p c)′/(2p) = (a/2)·10⁻⁴
+at the median. (The log-normal distribution also gives a tiny probability to radii beyond the regime of Rayleigh, ka ≥ 1: the
 formula is used here as a model on the whole half-line.) The structure passes its coordinate to a second-order
 `Model`, and the rest of the computation is unchanged:
 
