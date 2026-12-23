@@ -15,16 +15,21 @@ signatures, and says so below.
 - Documentation: a page *From a fit to a result* (`docs/from-a-fit.md`): which matrix each tool returns and when to multiply it by χ²/ν, what to do when
   the noise grows with the signal or with a few readings per point, a decay from the readings to the half-life, the bias of the least-squares estimates and the direction of its correction, the
   matrices that `fitted` refuses, and those that it cannot tell from right ones.
-- `cumsum`, `max` and `min` of arrays of quantities (`a.cumsum(axis)`, `a.max(axis)`, `a.min(axis)`, `np.cumsum`, `np.max`,
-  `np.min`, `np.amax`, `np.amin`), refused until now. `cumsum` is the exact linear rule on the value, the sharps, the bias and
-  its breakdown, also for complex quantities. `max` and `min` give the element of largest or smallest value with all its
-  errors; when several elements have that value and their errors differ, the first one is given, with one `TieWarning` per
-  call. For close values that are not equal, no warning is given and the bias is that of the element: *Concepts* explains
-  what is left out, how `compare_methods` shows it, and what to compute for the maximum of a measured curve.
+- `cumsum`, `max` and `min` of arrays of quantities (`a.cumsum(axis)`, `a.max(axis)`, `a.min(axis)`, `np.cumsum`,
+  `np.max`, `np.min`, `np.amax`, `np.amin`), refused until now. `cumsum` is the exact linear rule on the value, the
+  sharps, the bias and its breakdown, also for complex quantities. `max` and `min` give the element of largest or
+  smallest value with all its errors; when several elements have that value and their errors differ, the first one is
+  given, with one `TieWarning` per call. For close values that are not equal, no warning is given and the bias is that
+  of the element: *Concepts* explains what is left out, how `compare_methods` shows it, and what to compute for the
+  maximum of a measured curve. `np.cumsum` of a list of quantities, such as `fitted` and `correlated` return, still
+  gives a plain NumPy array of objects (NumPy does not consult the elements of the list): write
+  `np.cumsum(ec.array(p))`, or use `as_array=True`.
 - The refusals of NumPy functions on arrays print what to write instead: an expression for `np.maximum`, `np.minimum`,
-  `np.argmax`, `np.sort`, `np.diff`, `np.trapezoid`, `np.std` and their neighbours, for the functions that move elements
-  (`np.flip`, `np.roll`, `np.take`, …) or join arrays, and for `keepdims=True`; otherwise `wrap` with `array_input=True`.
-  The message says when it does not read the other arguments of the call.
+  `np.argmax`, `np.sort`, `np.diff`, `np.trapezoid`, `np.polyval`, `np.std` and their neighbours, for `np.add.reduce`,
+  `np.add.accumulate`, `np.maximum.reduce` and `np.minimum.reduce` (`np.max` of a single quantity is one of them), for
+  the functions that move elements (`np.flip`, `np.roll`, `np.take`, …) or join arrays, and for `keepdims=True`;
+  otherwise `wrap` with `array_input=True`. The message says when it does not read the other arguments of the call. For
+  complex arrays, only the refusals of `np.diff`, `np.trapezoid` and `np.polyval` print an expression.
 - Documentation: two pages of worked examples. `docs/examples-metrology.md` computes again two published uncertainty
   budgets, the gauge block of the GUM (H.1) and the comparison loss of its Supplement 1 (9.4), with what the first order
   does not see, the sign of the correction by the bias, the budget of correlated inputs and the part of the shape of the
@@ -38,9 +43,9 @@ signatures, and says so below.
   decimals; `f"{q:S}"` gives the short form 2.70(15), its digits chosen from the standard deviation by the rule of the
   Particle Data Group, and `f"{q:.2uS}"` keeps two of them. The bias follows in brackets, as in `0.09(30) [bias 0.25]`,
   and a bias that is not zero is never shown as zero (next to a common exponent it has its own: `4.0(8)e+02 [bias
-  4e+00]`). A width applies to the whole text. A code on a `QuantityArray` is refused, with the loop to write. `str(q)`,
-  `repr(q)` and `f"{q}"` are unchanged. A specification that is not supported raises `InputError` (a `ValueError`);
-  before, every one raised `TypeError`.
+  4e+00]`). A width applies to the whole text. A code on a `QuantityArray` or a `ComplexQuantityArray` is refused, with
+  the loop to write. `str(q)`, `repr(q)` and `f"{q}"` are unchanged. A specification that is not supported raises
+  `InputError` (a `ValueError`); before, every one raised `TypeError`.
 
 ### Changed
 
