@@ -40,10 +40,11 @@ def page():
     ns = {}
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        assert run("python", ns) == 11
+        assert run("python", ns) == 12
     return ns
 
 
+@pytest.mark.parity
 def test_the_blocks_of_scipy_and_lmfit(page):
     pytest.importorskip("scipy")
     pytest.importorskip("lmfit")
@@ -118,6 +119,77 @@ def test_the_estimates_and_the_correction_against_200_000_fits(page):
     own = ec.Model(order=2).fitted([a[i], k[i]], [[caa[i], cak[i]], [cak[i], ckk[i]]], bias=[ba[i], bk[i]])
     assert (ec.log(2.0) / own[1]).bias == pytest.approx(bias[i], rel=1e-9)
     assert abs((T - bias).mean() - T0) < 4 * error < abs((T + bias).mean() - T0)
+
+
+def test_the_bias_of_the_estimates_by_sensitivities(page):
+    """The formula of the page for any model: gradient and Hessian of the model at each point."""
+    d = [ec.sensitivities(lambda a, k: a * ec.exp(-k * s), at=page["popt"], hessian=True) for s in page["t"]]
+    J, m = np.array([g for g, _ in d]) / 0.5, np.array([np.sum(page["pcov"] * h) for _, h in d]) / 0.5
+    np.testing.assert_allclose(-0.5 * np.linalg.pinv(J) @ m, page["b"], rtol=1e-9)
+
+
+@pytest.mark.parametrize("noise", ["constant", "proportional"])
+def test_three_readings_per_point(noise):
+    """20 000 straight lines through 12 points, three readings each: how often the slope is within the standard deviation
+    announced (0.683 is right), with the deviation of each point, and with the two recipes of the page."""
+    rng, x = np.random.default_rng(3), np.linspace(0, 10, 12)
+    line, X = 2 * x + 1, np.stack([x, np.ones(12)], axis=1)
+    y = line + 0.1 * (line if noise == "proportional" else 1) * rng.standard_normal((20_000, 3, 12))
+    each, y = y.var(axis=1, ddof=1), y.mean(axis=1)
+
+    def straight(shape):
+        """The fit with σᵢ = q·shape/√3, q² the mean of (sᵢ/shape)²; the curve, the coverage and the bias of the slope."""
+        w = 3 / (np.mean(each / shape**2, axis=1, keepdims=True) * shape**2)
+        C = np.linalg.inv(np.einsum("pi,pj,np->nij", X, X, w))
+        p = np.einsum("nij,pj,np->ni", C, X, w * y)
+        errors, std = p[:, 0] - 2, np.sqrt(C[:, 0, 0])
+        return p @ X.T, np.mean(np.abs(errors) < std), errors.mean() / errors.std()
+
+    assert straight(np.sqrt(each))[1] < 0.36
+    curve, cover, bias = straight(np.ones(12))
+    if noise == "proportional":
+        assert cover < 0.65                                      # a common s
+        assert straight(y)[1] < 0.65 and straight(y)[2] < -0.25   # weights computed from the readings
+        curve, *_ = straight(curve)
+        curve, cover, bias = straight(curve)
+    assert 0.66 < cover < 0.69 and abs(bias) < 0.03
+
+
+def test_what_passes_unseen():
+    """The cases that the page lists as undetected: if one of them is refused one day, the page is to be changed."""
+    x = np.arange(2000.0, 2025.0)
+    C = np.linalg.inv(np.vander(x, 2).T @ np.vander(x, 2)) * 0.01
+    copied = np.array([[float(f"{v:.4e}") for v in row] for row in C])                 # five digits
+    slope, intercept = ec.Model(order=1).fitted([0.0, 0.0], copied)
+    assert (2012 * slope + intercept).std < 0.5 * (0.01 / 25) ** 0.5
+    C = np.array([[0.04, 0.001], [0.001, 0.0025]])
+    for wrong in (np.sqrt(C), np.diag(np.sqrt(np.diag(C))), [[0.04, 0.0], [0.0, 0.0]]):
+        assert len(ec.Model(order=1).fitted([1.0, 2.0], wrong)) == 2
+
+
+def test_curve_fit_with_bounds_and_a_very_small_parameter():
+    """A lifetime of 2 ns in seconds: with bounds, SciPy 1.17 steps by 1.5e-8 to differentiate, and the matrix is wrong; the
+    two remedies of the page. (The wrong matrix is SciPy's: only the remedies are asserted.)"""
+    curve_fit = pytest.importorskip("scipy.optimize").curve_fit
+
+    def f(t, a, tau, c):
+        return a * np.exp(-t / tau) + c
+
+    def jac(t, a, tau, c):
+        e = np.exp(-t / tau)
+        return np.stack([e, a * t / tau**2 * e, np.ones_like(t)], axis=1)
+
+    t = np.linspace(0, 12, 40)
+    y = f(t, 1e4, 2.0, 50.0)
+    s = np.sqrt(y)
+    y = y + s * np.random.default_rng(3).standard_normal(40)
+    options = dict(sigma=s, absolute_sigma=True, bounds=(0, np.inf))
+    ns = ec.Model(order=1).fitted(*curve_fit(f, t, y, [1.2e4, 2.4, 40.0], **options))
+    seconds = ec.Model(order=1).fitted(*curve_fit(f, t * 1e-9, y, [1.2e4, 2.4e-9, 40.0], jac=jac, **options))
+    J = jac(t, *(q.value for q in ns)) / s[:, None]
+    exact = np.sqrt(np.diag(np.linalg.inv(J.T @ J)))
+    np.testing.assert_allclose([q.std for q in ns], exact, rtol=1e-4)
+    np.testing.assert_allclose([q.std for q in seconds], exact * [1, 1e-9, 1], rtol=1e-4)
 
 
 def test_the_scaled_deviation_is_known_to_one_over_root_two_nu():
