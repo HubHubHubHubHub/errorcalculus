@@ -7,6 +7,16 @@ signatures, and says so below.
 
 ### Added
 
+- `cumsum`, `max` and `min` of arrays of quantities (`a.cumsum(axis)`, `a.max(axis)`, `a.min(axis)`, `np.cumsum`, `np.max`,
+  `np.min`, `np.amax`, `np.amin`), refused until now. `cumsum` is the exact linear rule on the value, the sharps, the bias and
+  its breakdown, also for complex quantities. `max` and `min` give the element of largest or smallest value with all its
+  errors; when several elements have that value and their errors differ, the first one is given, with one `TieWarning` per
+  call. For close values that are not equal, no warning is given and the bias is that of the element: *Concepts* explains
+  what is left out, how `compare_methods` shows it, and what to compute for the maximum of a measured curve.
+- The refusals of NumPy functions on arrays print what to write instead: an expression for `np.maximum`, `np.minimum`,
+  `np.argmax`, `np.sort`, `np.diff`, `np.trapezoid`, `np.std` and their neighbours, for the functions that move elements
+  (`np.flip`, `np.roll`, `np.take`, …) or join arrays, and for `keepdims=True`; otherwise `wrap` with `array_input=True`.
+  The message says when it does not read the other arguments of the call.
 - `format(q, spec)` and f-strings accept a format specification for a `Quantity`, with the codes of `uncertainties`:
   `f"{q:.3f}"` and `f"{q:.3e}"` give the value, the standard deviation and, at the second order, the bias with three
   decimals; `f"{q:S}"` gives the short form 2.70(15), its digits chosen from the standard deviation by the rule of the
@@ -15,6 +25,11 @@ signatures, and says so below.
   4e+00]`). A width applies to the whole text. A code on a `QuantityArray` is refused, with the loop to write. `str(q)`,
   `repr(q)` and `f"{q}"` are unchanged. A specification that is not supported raises `InputError` (a `ValueError`);
   before, every one raised `TypeError`.
+
+### Changed
+
+- A `TieWarning` met inside NumPy (`np.max` of a list of quantities, `np.less`), and the `DegenerateFirstOrderWarning` of
+  the `summary` of an array or of a complex quantity, are attributed to the line of the user.
 
 ## 0.6.0 — 2026-12-24
 

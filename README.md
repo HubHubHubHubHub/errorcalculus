@@ -93,7 +93,7 @@ Layer 1, the calculus in finite dimension:
   (`errorcalculus.linalg.solve`, `inv`, `det`);
 - a certified mode, `Model(certified=True)`: each output of a certified operation (the value, each coefficient of the
   sharp, the bias) is the floating-point number nearest to the exact value of its rule, computed on integers; the
-  arithmetic, `sum`, `mean`, `@`, the elementary functions and the powers listed in guarantee G41, `wrap` given its
+  arithmetic, `sum`, `mean`, `cumsum`, `max`, `min`, `@`, the elementary functions and the powers listed in guarantee G41, `wrap` given its
   derivatives and `linalg` are certified, and any other operation raises `UncertifiedError`;
 - complex quantities (`complex_quantity`, `Model.complex_input`, `ComplexQuantityArray`): arithmetic, holomorphic functions,
   hermitian variance and pseudo-variance;
