@@ -498,6 +498,32 @@ def test_the_edge_of_the_domain_at_a_distance_of_the_coarse_steps():
     assert (r.first_order, r.second_order) == ("undetermined", "undetermined")
 
 
+@pytest.mark.parametrize("edge", [0.003, 0.01, 0.02, 0.05, 0.075, 0.1, 0.1 + 1e-7])
+@pytest.mark.parametrize("name", ["inf", "log", "pole", "raise"])
+def test_the_two_orders_are_independent(name, edge):
+    """The second order is judged on its own points: the same verdict, gap and notes whatever the gradient."""
+    c = 1 + edge
+
+    def refuse(x):
+        if x >= c:
+            raise RuntimeError("no convergence")
+        return x ** 3
+
+    f, g, h = {"inf": (lambda x: x ** 3 if x < c else math.inf, lambda x: 3 * x * x, lambda x: 6 * x),
+               "raise": (refuse, lambda x: 3 * x * x, lambda x: 6 * x),
+               "log": (lambda x: math.log(c - x) if x < c else -math.inf, lambda x: -1 / (c - x), lambda x: -1 / (c - x) ** 2),
+               "pole": (lambda x: 1 / (c - x) ** 3, lambda x: 3 / (c - x) ** 4, lambda x: 12 / (c - x) ** 5)}[name]
+    for factor in (1.0, 1.5, -1.0):
+        seen = []
+        for wrong in (1.0, 1.3, -1.0):
+            r = quiet(lambda: ec.check_derivatives(f, lambda x: [wrong * g(x)], lambda x: [[factor * h(x)]], at=[1.0],
+                                                   converged=True))
+            seen.append((r.second_order, repr(r.hessian_gap), [n for n in r.notes if n.startswith("second")]))
+            assert wrong != 1 or r.first_order != "incompatible"
+        assert seen[0] == seen[1] == seen[2]
+        assert seen[0][0] != ("incompatible" if factor == 1 else "agreement")
+
+
 def test_displaced_points_outside_the_domain():
     r = silent(lambda: ec.check_derivatives(math.log, lambda x: [1 / x], at=[1e-4], scale=1.0))
     assert r.verdict == "undetermined" and any("scale" in s for s in r.notes)

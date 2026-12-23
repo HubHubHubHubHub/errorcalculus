@@ -150,11 +150,13 @@ class _Sampler:
         self.call, self.x, self.D, self.y0, self.parts = call, x, D, y0, parts
         self.count = 1
         self.memo: dict = {}
+        self.met: set = set()                                # the points used since ``start``
 
     def __call__(self, j: int, t: float) -> np.ndarray:
         """The values at x + t·D[j]; nan where the function is not defined (an ArithmeticError, a ValueError or a
         RuntimeError, a number that is not finite, a real function that becomes complex)."""
         key = (j, t)
+        self.met.add(key)
         if key not in self.memo:
             self.count += 1
             try:
@@ -164,10 +166,14 @@ class _Sampler:
             else:
                 c = _outputs(r)
                 y = _split(c, self.parts) if c.shape == self.y0.shape[:1] else np.full(self.y0.shape, np.nan)
-                if self.parts == 1 and np.any(c.imag):
+                if (self.parts == 1 and np.any(c.imag)) or not np.all(np.isfinite(y)):
                     y = np.full(self.y0.shape, np.nan)
             self.memo[key] = y
         return self.memo[key]
+
+    def start(self) -> None:
+        """A new order: ``largest`` and ``resolution`` read its own points only (the values are kept)."""
+        self.met = set()
 
     def differences(self, order: int, h: float) -> np.ndarray:
         """Centred differences (k, outputs, parts) of the first or second order, of step h along each direction."""
@@ -186,7 +192,7 @@ class _Sampler:
 
     def resolution(self) -> np.ndarray:
         """The smallest non-zero gap between the values met, by output (0 if they are all equal)."""
-        v = np.sort(np.array([self.y0, *self.memo.values()]), axis=0)
+        v = np.sort(np.array([self.y0, *(self.memo[k] for k in sorted(self.met))]), axis=0)
         gaps = np.diff(v, axis=0)
         gaps = np.where(gaps > 0, gaps, np.inf).min(axis=0, initial=np.inf)            # a nan compares False
         return np.max(np.where(np.isfinite(gaps), gaps, 0.0), axis=-1)
@@ -198,7 +204,7 @@ class _Sampler:
 
     def largest(self) -> np.ndarray:
         """The largest modulus met, by output (the points where the function is not defined are left out)."""
-        return np.nanmax(np.abs(np.array([self.y0, *self.memo.values()])), axis=(0, 2))
+        return np.nanmax(np.abs(np.array([self.y0, *(self.memo[k] for k in sorted(self.met))])), axis=(0, 2))
 
 
 def _outputs(r) -> np.ndarray:
@@ -218,7 +224,7 @@ def _by_output(a: np.ndarray) -> np.ndarray:
     return np.max(np.abs(a), axis=(0, 2))
 
 
-def _confirmed(F: _Sampler, S, order: int, rtol: float, size, U, rounding, D1) -> tuple:
+def _confirmed(F: _Sampler, S, order: int, rtol: float, size, U, largest, D1) -> tuple:
     """(outputs whose incompatibility is confirmed at other steps, outputs with a corner that may explain the gap).
 
     An exact derivative can lie far from D(h) when the function is not smooth at the scale of the step. An
@@ -235,10 +241,11 @@ def _confirmed(F: _Sampler, S, order: int, rtol: float, size, U, rounding, D1) -
     h, fine = _STEP[order], _STEP[order] / _FINER[order]
     D3 = F.differences(order, fine)
     J3 = _by_output(F.jump(order, fine))
+    rounding = _ULPS[order] * _EPS * largest / h ** order
     margin = np.maximum(U, 3 * _by_output(D3 - D1)) + rounding * _FINER[order] ** order + rtol * size
     before, reproduced = _by_output(S - D1), np.zeros(len(U), dtype=bool)
     for e in _FINEST[order]:
-        decides = _ULPS[order] * _EPS * F.largest() / e ** order < 0.3 * before
+        decides = _ULPS[order] * _EPS * largest / e ** order < 0.3 * before
         gaps, half = np.abs(S - F.differences(order, e)), 0.5 * np.abs(F.jump(order, e))
         gaps = np.minimum(gaps, np.abs(gaps - half))         # or the derivative of one side: a node of a table, a spline
         reproduced |= decides & (_by_output(gaps) < 0.3 * before)
@@ -248,8 +255,8 @@ def _confirmed(F: _Sampler, S, order: int, rtol: float, size, U, rounding, D1) -
     # F(x + e d) + F(x − e d) − 2F(x) is divided by 100 for a smooth function, by 10 at a corner (by more when e comes
     # below its distance), and not at all for a noise
     b1, b2, b3 = (_by_output(F.differences(2, e)) * e ** 2 for e in (1e-6, 1e-5, 1e-4))
-    corner |= (order == 2) & (b2 > 8 * _ULPS[2] * _EPS * F.largest()) & (4 * b1 <= b2) & (b3 <= 40 * b2)
-    floor = 8 * _EPS * F.largest()
+    corner |= (order == 2) & (b2 > 8 * _ULPS[2] * _EPS * largest) & (4 * b1 <= b2) & (b3 <= 40 * b2)
+    floor = 8 * _EPS * largest
     resolved = np.all([F.variation(e) <= 0.35 * F.variation(h) + floor for e in _RESOLVED[order]], axis=0)
     coarser = (F.differences(order, c) for c in _COARSER[order])       # not defined there: nothing is learnt
     reach = np.array([D1, D3, *(np.where(np.isfinite(E), E, D1) for E in coarser)])
@@ -273,11 +280,13 @@ def _judge(F: _Sampler, S: np.ndarray, order: int, rtol: float, converged: bool,
     computes a smooth function whose derivatives differ by that much from those of the exact solution, and nothing in
     its values tells it."""
     h = _STEP[order]
+    F.start()
     D1, D2 = F.differences(order, h), F.differences(order, 2 * h)
     if not (np.all(np.isfinite(D1)) and np.all(np.isfinite(D2))):
         return UNDETERMINED, math.nan, ("the function is not defined, or not finite, at a displaced point: give a "
                                         "smaller scale=",)
-    rounding = _ULPS[order] * _EPS * F.largest() / h ** order
+    largest = F.largest()
+    rounding = _ULPS[order] * _EPS * largest / h ** order
     U = 3 * _by_output(D1 - D2) + rounding
     # a derivative that vanishes at the point (a minimum) is judged on the size of the other derivative over the scale
     other = _by_output(F.jump(1, h)) / h if order == 1 else _by_output(F.differences(1, h))
@@ -288,7 +297,7 @@ def _judge(F: _Sampler, S: np.ndarray, order: int, rtol: float, converged: bool,
     accused = gap > U + rtol * size
     notes = []
     if np.any(accused):
-        confirmed, corner = _confirmed(F, S, order, rtol, size, U, rounding, D1)
+        confirmed, corner = _confirmed(F, S, order, rtol, size, U, largest, D1)
         if np.any(accused & confirmed & (converged | (gap > _LOOSE[order] * size))):
             return INCOMPATIBLE, relative, ()
         if np.any(accused & confirmed):
@@ -439,10 +448,11 @@ def check_derivatives(func, gradient, hessian=None, *, at, order=2, array_input=
     parts = 2 if any(np.any(a.imag) for a in (y0, first) + (() if second is None else (second,))) else 1
     F = _Sampler(lambda p: call(func, p), x, D, _split(y0, parts), parts)
     v1, gap1, notes = _judge(F, _split(first, parts), 1, grtol, converged)
+    notes = tuple(f"first order: {t}" for t in notes)
     v2 = gap2 = None
     if order == 2 and second is None:
-        v2, gap2, notes = UNDETERMINED, math.nan, (*notes, "the gradient is not defined, or not finite, at a displaced "
-                                                           "point: give a smaller scale=")
+        v2, gap2, notes = UNDETERMINED, math.nan, (*notes, "second order: the gradient is not defined, or not finite, at a "
+                                                           "displaced point: give a smaller scale=")
     elif order == 2:
         what = "gradient (its differences give the second derivatives)" if hessian is None else "second derivatives"
         v2, gap2, more = _judge(F, _split(second, parts), 2, hrtol, converged, what)
@@ -451,13 +461,13 @@ def check_derivatives(func, gradient, hessian=None, *, at, order=2, array_input=
             if again is None or _judge(F, _split(again, parts), 2, hrtol, converged)[0] != INCOMPATIBLE:
                 v2, more = UNDETERMINED, ("the differences of the gradient depend on their step (a corner of the "
                                           "function near the point, or a noise of the gradient)",)
-        notes += more
+        notes += tuple(f"second order: {t}" for t in more)
     if order == 2 and n > 1 and np.max(np.count_nonzero(unit, axis=1)) == 1:
         notes += ("directions along the axes read the diagonal of the Hessian only: its other entries are not checked",)
     verdicts = [v for v in (v1, v2) if v is not None]
     verdict = next(v for v in (INCOMPATIBLE, UNDETERMINED, AGREEMENT) if v in verdicts)
     unit.setflags(write=False)
-    result = DerivativeCheck(verdict, v1, v2, gap1, gap2, unit, F.count, tuple(dict.fromkeys(notes)))
+    result = DerivativeCheck(verdict, v1, v2, gap1, gap2, unit, F.count, notes)
     if verdict == INCOMPATIBLE:
         if strict:
             raise SuppliedDerivativeError(str(result))
