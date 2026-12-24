@@ -75,6 +75,10 @@ RULES = (
     "gap that matters.",
     "**One estimate counts once.** The formula supposes that the standard deviations were estimated independently of each other.",
     "Nothing shows that the same s was given to two calls of `m.input`: the result would then have too many degrees of freedom.",
+    "The loss comes from the formula of Welch and Satterthwaite, which is an approximation, bad when an estimate with 1 or 2 degrees of "
+    "freedom is neither dominant nor negligible.",
+    "The interval is centred on the value, not on the value corrected",
+    "Subtract a bias that you know before you read the interval.",
     "it is printed beside the interval, `[bias …]`, and is neither added nor subtracted")
 
 
@@ -91,7 +95,7 @@ def _block(start):
 
 
 def test_every_printed_value_is_the_one_written(page):
-    assert page[1] == 13
+    assert page[1] == 14
 
 
 @pytest.mark.parametrize("rule", RULES)

@@ -78,9 +78,11 @@ def effective_df(q) -> float:
     """The degrees of freedom of the standard deviation of a scalar quantity."""
     if not q._s:
         if q._d:
-            raise UnsupportedOperationError("the first order gives no error to this quantity, which depends on erroneous "
-                                            "inputs (x ** 2 at 0, for instance): its standard deviation has no degrees of "
-                                            "freedom and makes no interval; simulate, or see errorcalculus.compare_methods")
+            raise UnsupportedOperationError("the first order gives the standard deviation 0 to this quantity, which depends on "
+                                            "inputs with errors, and does not tell why. Either the errors cancel, as in x - x: "
+                                            "the value has no error. Or their effect starts at the second order, as in x ** 2 at "
+                                            "0: simulate, or see errorcalculus.compare_methods. Or only a bias was declared, with "
+                                            "std=0: read .bias. No degrees of freedom and no interval")
         return math.inf
     m, u = q._m, q._std_norm()
     parts: dict[int, list] = {}
@@ -94,18 +96,22 @@ def effective_df(q) -> float:
 
 def interval(q, level) -> CoverageInterval:
     level = _finite_real(level, "level")
-    if not 0.0 < level < 1.0:
-        raise InputError(f"level must be between 0 and 1, both excluded (0.95 for 95 %), got {level:g}")
+    if not 0.0 < level <= 0.999999:                                     # beyond, the factor for ν = 1 loses its digits
+        raise InputError(f"level must be positive and at most 0.999999 (0.95 for 95 %), got {level!r}")
     df, s = effective_df(q), q.summary()                                # summary warns of a doubtful first order
     k = student_factor(level, df)
     U = k * s.std
     return CoverageInterval(s.value, s.std, df, level, k, U, s.value - U, s.value + U, s.bias)
 
 
+class _NotAReading(UnsupportedOperationError, AttributeError):
+    """So that ``hasattr(a, "df")`` is False."""
+
+
 def refused(what: str, advice: str) -> tuple:
     """``df`` and ``interval`` of a class of which they are not readings."""
     def refuse(self, *args, **kwargs):
         """Refused, as a reading of a real scalar quantity only."""
-        raise UnsupportedOperationError(f"df and interval are readings of a real scalar quantity, not of {what}: {advice}")
+        raise _NotAReading(f"df and interval are readings of a real scalar quantity, not of {what}: {advice}")
 
     return property(refuse), refuse

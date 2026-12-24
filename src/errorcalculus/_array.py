@@ -296,7 +296,7 @@ class QuantityArray:
                                   "to obtain A")
         return self._A
 
-    df, interval = refused("an array", "read them for each element, as in [q.interval() for q in a]")
+    df, interval = refused("an array", "read them for each element, as in [q.interval() for q in a.ravel()]")
 
     def cov(self) -> np.ndarray:
         """Matrix of Γ of the flattened array (N × N), symmetrised explicitly."""

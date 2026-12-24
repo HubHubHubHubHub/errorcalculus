@@ -481,7 +481,8 @@ class Model:
 
         ``df``: the degrees of freedom of ``std``, a number ≥ 1, when it is itself an estimate: n − 1 for the mean of n
         readings and ``std`` = s/√n. By default ``std`` is known. Only :attr:`Quantity.df` and
-        :meth:`Quantity.interval` read it.
+        :meth:`Quantity.interval` read it. One call is one estimate: if the same s is given to several calls, nothing shows it and
+        the result has too many degrees of freedom. Use :meth:`input_array` with one number ``std``, or :meth:`correlated`.
         """
         v = _finite_real(value, "value", complex_input=True)
         sigma = _std_arg(std, variance)
@@ -526,7 +527,8 @@ class Model:
 
         ``df``: the degrees of freedom of ``std`` (see :meth:`input`). One number ``std`` is one estimate, shared by the
         elements: the mean of n readings of the same estimated ``std`` has the same ``df``. An array ``std`` holds one estimate
-        per element, independent of the others, and ``df`` is then a number or an array.
+        per element, independent of the others, and ``df`` is then a number or an array: the same s repeated in an array would
+        give too many degrees of freedom to the results.
         """
         from ._array import QuantityArray
 
@@ -836,6 +838,8 @@ def _std_arg(std, variance) -> float:
 
 def _df_arg(df, shape=None) -> np.ndarray:
     """Degrees of freedom: one number, or an array broadcast to ``shape``."""
+    if np.asarray(df).dtype.kind == "b":
+        raise InputError("df must be a number, not a bool")
     nu = _real_array(df, "df", shape)
     if shape is None and nu.ndim:
         raise InputError("df must be one number: it is that of one estimate")
@@ -1994,7 +1998,7 @@ class Quantity:
         with the inputs; ``math.inf`` if every standard deviation is known. The variances estimated must be independent of
         each other, except in one declaration, which counts as one estimate: ``correlated``, ``fitted``, or ``input_array`` with
         one number ``std``. :class:`~errorcalculus.UnsupportedOperationError` where the first order gives no error to a quantity
-        that depends on inputs with errors (x² at 0)."""
+        that depends on inputs with errors (x² at 0, but also x - x: the first order does not tell them apart)."""
         from ._intervals import effective_df
 
         return effective_df(self)
@@ -2004,10 +2008,17 @@ class Quantity:
         factor of Student's t for :attr:`df` degrees of freedom, 1.96 at 95 % if every standard deviation is known.
 
         It supposes that the errors are normal, or that several of comparable size add up, and that the function is
-        nearly linear over them. The interval is too wide when one rectangular distribution dominates. It is wrong when the
-        function is curved at the scale of the error, or when the bias is not small compared with ``std``: the bias is
-        returned beside, neither added nor subtracted. In these cases, simulate. A first order that
-        describes nothing (x² near 0) is refused as in :attr:`df`, or gives the warning of :meth:`summary`.
+        nearly linear over them. The interval is too wide when one rectangular distribution dominates, and often too short when
+        an estimate with 1 or 2 degrees of freedom is added to other errors (88 % instead of 95 % for the means of 2 and of 20
+        readings): the formula of :attr:`df` is an approximation.
+
+        The interval is centred on ``value``. The bias is returned beside, neither added nor subtracted: when it is not small
+        compared with ``std``, the interval does not hold the true value with the probability ``level``. Subtract a bias that
+        you know.
+
+        When the function is curved at the scale of the error, the interval is wrong: simulate. Near a point where the
+        derivative is 0 (x² near 0), a model of ``order=2`` gives the warning of :meth:`summary`; at order 1, nothing shows it.
+        At the point itself, the interval is refused as in :attr:`df`.
 
         Returns a :class:`CoverageInterval`, which prints as ``10.2 ± 1.1 (95 %, k = 2.78, df = 4)``."""
         from ._intervals import interval

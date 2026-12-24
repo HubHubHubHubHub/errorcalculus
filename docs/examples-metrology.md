@@ -282,6 +282,22 @@ shared = m.input_array(readings, std=s, df=4)
 print(shared.mean().interval())                      # 10.20 ± 0.36 (95 %, k = 2.78, df = 4)
 ```
 
+The same holds for a calibration line and a new reading whose scatter is that of the fit: one estimate, so one group, whose
+matrix holds that of the fit and the variance s² of the reading. Here x is read on a line fitted to five points; `np.polyfit`
+multiplies its matrix by s², which has 5 − 2 = 3 degrees of freedom:
+
+```python
+at, seen = np.arange(5.0), np.array([1.02, 2.97, 5.04, 7.01, 8.93])
+line, pcov = np.polyfit(at, seen, 1, cov=True)
+cov = np.zeros((3, 3))
+cov[:2, :2], cov[2, 2] = pcov, np.sum((seen - np.polyval(line, at)) ** 2) / 3
+slope, start, reading = m.correlated([*line, 6.40], cov=cov, df=3)
+print(((reading - start) / slope).interval())        # 2.708 ± 0.079 (95 %, k = 3.18, df = 3)
+```
+
+With `m.fitted` for the line and `m.input` for the reading, s would count as two estimates: the interval at 95 % holds the true
+value in 92.5 % of cases.
+
 Nothing shows that the same s was given to two calls of `m.input`: the result would then have too many degrees of freedom.
 
 **What the interval supposes.** The errors are normal, or several contributions of comparable size add up; the function is nearly
@@ -292,12 +308,25 @@ linear over the errors. Here is how often `interval(0.95)` holds the true value,
 | the mean of 3 normal readings | 95 % |
 | the sum of two means, of 4 and 6 readings | 96 % |
 | the mean of 3 readings, plus a rectangular error twice as large | 97 % |
-| exp(x), x being the mean of 5 readings with a standard deviation of 0.3 | 94 % |
-| x² at x = 1, x being the mean of 5 readings with a standard deviation of 0.5 | 88 % |
+| the mean of 2 readings, plus a known normal error half as large | 89 % |
+| the mean of 3 readings, plus the same | 92 % |
+| the sum of the means of 2 and of 20 readings of the same scatter | 88 % |
+| exp(x), x being the mean of 5 readings; the mean has the standard deviation 0.3 | 94 % |
+| x² at x = 1, x being the mean of 5 readings; the mean has the standard deviation 0.5 | 89 % |
 
-In the last case, nine misses in ten are intervals that lie too low. The bias, a quarter of the standard deviation there, is the sign to
-look for: at order 2, it is printed beside the interval, `[bias …]`, and is neither added nor subtracted (see above for its sign). At
-x = 0, where the first order gives no error to x², the interval is refused. When the function is curved, simulate.
+**Two or three readings plus another error.** For the three sums at 88 to 92 %, every hypothesis holds: the errors are normal and
+the function is linear. The loss comes from the formula of Welch and Satterthwaite, which is an approximation, bad when an
+estimate with 1 or 2 degrees of freedom is neither dominant nor negligible. GTC gives the same degrees of freedom and the same
+intervals. Take more readings: for the first of these sums, with 10 readings instead of 2, the rate is 95 %.
+
+**A curved function.** For x², nine misses in ten are intervals that lie too low. The bias, a quarter of the standard deviation there, is
+the sign to look for: at order 2, it is printed beside the interval, `[bias …]`, and is neither added nor subtracted (see above for
+its sign). To subtract it is not enough: the rate would be 86 %. Simulate. Closer to x = 0, `interval` gives at order 2 the warning
+of `summary`. At order 1, nothing shows it: take `order=2` when you doubt. At x = 0, where the first order gives no error
+to x², the interval is refused.
+
+**A declared bias.** The interval is centred on the value, not on the value corrected: an unsubtracted bias
+of three standard deviations leaves 38 % instead of 95. Subtract a bias that you know before you read the interval.
 
 ## What the library does not do
 

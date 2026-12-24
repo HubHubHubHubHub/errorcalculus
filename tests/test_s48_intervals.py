@@ -7,6 +7,7 @@ import copy
 import math
 import pickle
 import re
+import warnings
 from statistics import NormalDist
 
 import numpy as np
@@ -193,14 +194,35 @@ def test_the_bias_is_beside_never_inside():
 def test_a_degenerate_first_order_is_refused_or_warned():
     m = ec.Model(order=2)
     x = m.input(0.0, std=0.1, bias=0.0, df=4)
-    for q in (x ** 2, x - x, ec.Model(order=1).input(0.0, std=0.1) ** 2):
+    y, one = m.input(0.0, std=0.1, bias=0.0), ec.Model(order=1).input(0.0, std=0.1)
+    p, q = m.correlated([1.0, 2.0], cov=[[0.01, 0.01], [0.01, 0.01]], bias=0.0)                        # of rank 1
+    square = x ** 2 - y ** 2
+    assert square.bias == 0                    # as for x - x, although its error is not 0: a null bias does not tell them apart
+    for q in (x ** 2, one ** 2, x - x, (x + 1) / (x + 1), p - q, square, m.input(1.0, std=0.0, bias=0.3)):
         for read in (lambda: q.df, q.interval):
-            with pytest.raises(ec.UnsupportedOperationError, match="first order"):
+            with pytest.raises(ec.UnsupportedOperationError, match=r"first order.* cancel.*x - x.*x \*\* 2 at 0.*simulate.*only a bias"):
                 read()
-    with pytest.warns(ec.DegenerateFirstOrderWarning):
-        ((x + 0.01) ** 2).interval()
     c = m.input(5.0, std=0.0)
     assert c.df == INF and (c.interval().low, c.interval().high) == (5.0, 5.0)
+    a, b = m.input(1.0, std=0.1, df=3), m.input(2.0, std=0.1, df=5)
+    assert (a / (a + b) + b / (a + b)).interval().half_width < 1e-15               # errors that cancel but for the rounding
+
+
+def _warns(read):
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        read()
+    return [w.category for w in seen] == [ec.DegenerateFirstOrderWarning]
+
+
+def test_the_warning_of_summary_is_that_of_the_interval():
+    """x² near 0, σ = 0.1: std = 2|x|σ falls below √2 σ² at x = σ/√2. The same threshold for the two readings at order 2; at order 1,
+    nothing can warn, and the documentation says so."""
+    at = {v: ec.Model(order=2).input(v, std=0.1, bias=0.0, df=4) ** 2 for v in (1e-3, 0.0707, 0.0708, 0.5)}
+    assert [_warns(q.interval) for q in at.values()] == [_warns(q.summary) for q in at.values()] == [True, True, False, False]
+    assert not _warns((ec.Model(order=1).input(1e-3, std=0.1, df=4) ** 2).interval)
+    page = (DOCS / "examples-metrology.md").read_text(encoding="utf-8")
+    assert "order=2" in ec.Quantity.interval.__doc__ and "At order 1, nothing shows it" in page
 
 
 def test_arrays_and_complex_quantities_are_refused_by_name():
@@ -211,9 +233,14 @@ def test_arrays_and_complex_quantities_are_refused_by_name():
         for read in (lambda: q.df, lambda: q.interval(0.95)):
             with pytest.raises(ec.UnsupportedOperationError, match=hint):
                 read()
+        assert not hasattr(q, "df")
+    grid = m.input_array(np.ones((2, 2)), std=0.1, df=4)
+    with pytest.raises(ec.UnsupportedOperationError, match=r"for q in a\.ravel\(\)"):
+        grid.interval()
+    assert [q.interval().df for q in grid.ravel()] == pytest.approx([4] * 4)
 
 
-@pytest.mark.parametrize("df", [0, 0.5, -1, math.nan, -INF, "4", None, 1j, [3]])
+@pytest.mark.parametrize("df", [0, 0.5, -1, math.nan, -INF, "4", None, 1j, [3], True, np.True_])
 def test_invalid_degrees_of_freedom(df):
     m = ec.Model(order=1)
     for call in (lambda: m.input(1.0, std=0.1, df=df, name="x"), lambda: m.input_array([1.0, 2.0], std=0.1, df=df, name="x"),
@@ -223,13 +250,16 @@ def test_invalid_degrees_of_freedom(df):
     assert m.inputs == () and m.groups == {}                                    # nothing is registered
     with pytest.raises(ec.InputError, match="df"):
         m.input_array([1.0, 2.0], std=[0.1, 0.2], df=0.5)
+    with pytest.raises(ec.InputError, match="df"):
+        m.input_array([1.0, 2.0], std=[0.1, 0.2], df=[True, True])
     assert m.input(1.0, std=0.1, df=np.int64(3)).df == pytest.approx(3) and m.input(1.0, std=0.1, df=1).df == 1
 
 
-@pytest.mark.parametrize("level", [0, 1, 95, -0.5, math.nan, "0.95", None])
+@pytest.mark.parametrize("level", [0, 1, 95, -0.5, math.nan, "0.95", None, True, 1 - 1e-7, 1 - 1e-16])
 def test_invalid_levels(level):
     with pytest.raises(ec.InputError, match="level"):
         ec.Model(order=1).input(1.0, std=0.1).interval(level)
+    assert "(99.9999 %, k = 4.89)" in str(ec.Model(order=1).input(1.0, std=0.1).interval(0.999999))
 
 
 def test_nothing_changes_without_df():
@@ -271,6 +301,52 @@ def test_the_coverage_of_two_sources_by_simulation():
         assert q.interval().half_width == pytest.approx(U[j], rel=1e-3)
 
 
+def test_a_calibration_line_and_a_new_reading_of_the_same_s():
+    """x0 = (y0 - a)/b: the line fitted to 5 points and the new reading share the estimate s. In one group, 3 degrees of freedom, and the
+    right coverage; in two declarations, more than 3 (each counted as an estimate of its own)."""
+    stdtrit = pytest.importorskip("scipy.special").stdtrit
+    rng, N, t = np.random.default_rng(9), 200_000, np.arange(5.0)
+    J = np.stack([np.ones(5), t], axis=1)
+    C = np.linalg.inv(J.T @ J)
+    d = 1.0 + 2.0 * t + 0.05 * rng.standard_normal((N, 5))
+    p = d @ J @ C
+    s2 = np.sum((d - p @ J.T) ** 2, axis=1) / 3
+    y0 = 6.4 + 0.05 * rng.standard_normal(N)
+    x0 = (y0 - p[:, 0]) / p[:, 1]
+    line, new = s2 * (C[0, 0] + 2 * x0 * C[0, 1] + x0 ** 2 * C[1, 1]) / p[:, 1] ** 2, s2 / p[:, 1] ** 2
+    assert line + new == pytest.approx(s2 * (1 + 1 / 5 + (x0 - 2) ** 2 / 10) / p[:, 1] ** 2)               # inverse prediction, by hand
+    u, two = np.sqrt(line + new), 3 * (line + new) ** 2 / (line ** 2 + new ** 2)
+    assert 100 * np.mean(np.abs(x0 - 2.7) <= stdtrit(3, 0.975) * u) == pytest.approx(95.0, abs=0.25)
+    assert 100 * np.mean(np.abs(x0 - 2.7) <= stdtrit(two, 0.975) * u) == pytest.approx(92.5, abs=0.4)
+    for j in range(5):
+        m, cov = ec.Model(order=1), np.zeros((3, 3))
+        cov[:2, :2], cov[2, 2] = s2[j] * C, s2[j]
+        a, b, y = m.correlated([*p[j], y0[j]], cov=cov, df=3)
+        i = ((y - a) / b).interval()
+        assert i.df == pytest.approx(3) and i.half_width == pytest.approx(stdtrit(3, 0.975) * u[j], rel=1e-8)
+        a, b = m.fitted(p[j], s2[j] * C, df=3)
+        assert ((m.input(y0[j], std=math.sqrt(s2[j]), df=3) - a) / b).df == pytest.approx(two[j])
+
+
+def test_gtc_gives_the_same_intervals_in_the_cases_below_95():
+    GTC = pytest.importorskip("GTC")
+    rng = np.random.default_rng(3)
+    for n, k in ((2, None), (3, None), (2, 20)):
+        r = rng.standard_normal(n)
+        other = (0.1, 0.5) if k is None else (0.1, rng.standard_normal(k).std(ddof=1) / math.sqrt(k), k - 1)
+        first = (r.mean(), r.std(ddof=1) / math.sqrt(n), n - 1)
+        m = ec.Model(order=1)
+        i = sum(m.input(v[0], std=v[1], df=v[2] if len(v) > 2 else INF) for v in (first, other)).interval()
+        g = GTC.ureal(*first) + GTC.ureal(*other)
+        assert i.df == pytest.approx(g.df, rel=1e-10) and i.half_width == pytest.approx(GTC.reporting.k_factor(g.df, 95) * g.u, rel=1e-8)
+    assert "GTC gives the same degrees of freedom and the same intervals" in " ".join((DOCS / "examples-metrology.md").read_text(encoding="utf-8").split())
+
+
+def test_the_docstrings_say_that_one_estimate_is_declared_once():
+    for f in (ec.Model.input, ec.Model.input_array):
+        assert "too many degrees of freedom" in " ".join(f.__doc__.split())
+
+
 def test_the_table_of_the_page():
     """How often the interval at 95 % holds the true value: the table of docs/examples-metrology.md, by simulation. The formulas of the
     interval are written here without the library."""
@@ -284,7 +360,13 @@ def test_the_table_of_the_page():
     def held(y, true, u, nu):
         return 100 * np.mean(np.abs(y - true) <= stdtrit(nu, 0.975) * u)
 
+    def known_too(n, r):
+        y, s = readings(0.0, 1.0, n)
+        return held(y + r * rng.standard_normal(N), 0.0, np.sqrt(s ** 2 + r ** 2), (s ** 2 + r ** 2) ** 2 * (n - 1) / s ** 4)
+
     x, u = readings(1.0, 1.0, 3)
+    c, d = readings(0.0, 1 / math.sqrt(2), 2), readings(0.0, 1 / math.sqrt(20), 20)
+    w = c[1] ** 2 + d[1] ** 2
     known = 2 * rng.uniform(-math.sqrt(3), math.sqrt(3), N)
     a, b = readings(0.0, 1.0, 4), readings(0.0, 1.0, 6)
     e, square = readings(0.5, 0.3, 5), readings(1.0, 0.5, 5)
@@ -294,14 +376,23 @@ def test_the_table_of_the_page():
              "the sum of two means, of 4 and 6 readings": held(a[0] + b[0], 0.0, np.sqrt(v), v ** 2 / (a[1] ** 4 / 3 + b[1] ** 4 / 5)),
              "the mean of 3 readings, plus a rectangular error twice as large":
                  held(x + known, 1.0, np.sqrt(u ** 2 + 4), (u ** 2 + 4) ** 2 / (u ** 4 / 2)),
-             "exp(x), x being the mean of 5 readings with a standard deviation of 0.3":
+             "the mean of 2 readings, plus a known normal error half as large": known_too(2, 0.5),
+             "the mean of 3 readings, plus the same": known_too(3, 0.5),
+             "the sum of the means of 2 and of 20 readings of the same scatter": held(c[0] + d[0], 0.0, np.sqrt(w), w ** 2 / (c[1] ** 4 + d[1] ** 4 / 19)),
+             "exp(x), x being the mean of 5 readings; the mean has the standard deviation 0.3":
                  held(np.exp(e[0]), math.exp(0.5), np.exp(e[0]) * e[1], 4),
-             "x² at x = 1, x being the mean of 5 readings with a standard deviation of 0.5":
+             "x² at x = 1, x being the mean of 5 readings; the mean has the standard deviation 0.5":
                  held(square[0] ** 2, 1.0, 2 * np.abs(square[0]) * square[1], 4)}
     page = (DOCS / "examples-metrology.md").read_text(encoding="utf-8")
     for case, rate in rates.items():
         written = re.search(re.escape(f"| {case} | ") + r"(\d+) % \|", page)
         assert written and rate == pytest.approx(float(written.group(1)), abs=0.65), (case, rate)
+    assert known_too(10, 0.5) == pytest.approx(95, abs=0.65) and "with 10 readings instead of 2, the rate is 95 %" in page
+    shifted, su = readings(1.3, 0.1, 5)                                                           # a declared bias of 0.3, true value 1
+    U3 = stdtrit(4, 0.975) * su
+    rates = [100 * np.mean(np.abs(v - 1.0) <= half) for v, half in ((shifted, U3), (shifted - 0.3, U3), (square[0] ** 2 - square[1] ** 2, U))]
+    assert rates == pytest.approx([38, 95, 86], abs=0.65)
+    assert "of three standard deviations leaves 38 % instead of 95" in page and "the rate would be 86 %" in page
     below, above = np.mean(square[0] ** 2 + U < 1), np.mean(square[0] ** 2 - U > 1)
     assert round(10 * below / (below + above)) == 9 and "nine misses in ten are intervals that lie too low" in page
     assert 0.5 ** 2 / (2 * 0.5) == 0.25 and "The bias, a quarter of the standard deviation there" in page
