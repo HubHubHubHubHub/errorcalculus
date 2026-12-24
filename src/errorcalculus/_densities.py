@@ -142,7 +142,7 @@ def _evaluate(fn, X):
         with np.errstate(all="ignore"):
             r = fn(X)
             complex_ = _has_complex(r)
-            v = None if complex_ else np.asarray(r, dtype=float)
+            v = None if complex_ else np.array(r, dtype=float)      # a copy: fn may return the same array at each call
     except Warning:
         raise
     except Exception:   # noqa: BLE001 — a scalar function: called point by point below

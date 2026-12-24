@@ -50,7 +50,7 @@ def _symmetric_psd(D: np.ndarray, m: int) -> np.ndarray:
 
 
 def _drift(b, m: int) -> np.ndarray:
-    b = np.asarray(_no_complex(b, "the drift"), dtype=float)
+    b = np.array(_no_complex(b, "the drift"), dtype=float)          # a copy: the same array may come back
     if b.shape != (m,):
         raise InputError(f"the drift must have shape ({m},), got {b.shape}")
     if not np.all(np.isfinite(b)):
@@ -139,9 +139,9 @@ class BiasOperator:
         if self._coef is not None:
             b, D = self._coef(w)
         else:
-            b = self._drift(w) if callable(self._drift) else self._drift
+            b = _drift(self._drift(w) if callable(self._drift) else self._drift, self._m)
             D = self._diffusion(w) if callable(self._diffusion) else self._diffusion
-        return _drift(b, self._m).copy(), _symmetric_psd(D, self._m)
+        return _drift(b, self._m), _symmetric_psd(D, self._m)
 
     def _inputs_at(self, w: np.ndarray) -> list:
         b, D = _scope.call(self, "coefficients", at=w)
@@ -233,7 +233,7 @@ def _own(F, xs, what: str):
 def _vector(r, m: int, what: str) -> np.ndarray:
     _no_complex(r, what, TransportError)
     try:
-        out = np.asarray(r, dtype=float)
+        out = np.array(r, dtype=float)            # a copy: u and its inverse may return the same array
     except (TypeError, ValueError) as exc:
         raise TransportError(f"{what} must return {m} numbers when called with numbers") from exc
     if out.shape != (m,):

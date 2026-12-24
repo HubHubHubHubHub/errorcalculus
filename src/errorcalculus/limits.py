@@ -478,7 +478,7 @@ class Law:
         if self._kind == "sampler":
             z = _no_complex(self._sampler(rng, (self._dim, size)), "the sampler", GermError)
             try:
-                z = np.asarray(z, dtype=float)
+                z = np.array(z, dtype=float)      # a copy: the sampler may return the same array at each call
             except (TypeError, ValueError) as exc:
                 raise GermError("the sampler must return real numbers") from exc
             if z.shape != (self._dim, size) or not np.all(np.isfinite(z)):
@@ -636,7 +636,7 @@ class Germ:
             out = self._sampler(rng, X.copy(), s)       # a copy: the sampler may modify x in place
         _no_complex(out, "the sampler", GermError)
         try:
-            out = np.asarray(out, dtype=float)
+            out = np.array(out, dtype=float)      # a copy: the sampler may return the same array at each call
         except (TypeError, ValueError) as exc:
             raise GermError("the sampler must return real numbers") from exc
         if out.shape != X.shape:
@@ -711,7 +711,7 @@ class Germ:
                 out = self._perturb(X, np.asarray(_no_complex(z, "z"), dtype=float), s)
         _no_complex(out, "perturb", GermError)
         try:
-            out = np.asarray(out, dtype=float)
+            out = np.array(out, dtype=float)      # a copy: perturb may return the same array at each call
         except (TypeError, ValueError) as exc:
             raise GermError("perturb must return real numbers") from exc
         if out.shape != X.shape:

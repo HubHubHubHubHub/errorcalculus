@@ -1480,3 +1480,12 @@ def test_the_shortcuts_of_the_usual_case_refuse_what_was_refused():
     for bad in ([1j], [2.0 + 0j]):
         with pytest.raises(ec.InputError, match="complex"):
             ec.wrap(lambda t: 2.0 * t, gradient=lambda t: bad)(a)
+
+
+@pytest.mark.parametrize("scale", [1e-307, 1e-312])
+def test_the_gap_of_a_warning_exceeds_its_threshold_for_tiny_values(scale):
+    """The relative gap was divided by 1e-300 at least: 3e-15 > 0.001 for a derivative below 1e-300."""
+    x = ec.Model(order=1).input(2.0, std=0.1)
+    _, texts = warned(lambda: ec.wrap(lambda t: scale * math.tanh((t - 2) / 1e-5))(x))
+    gaps = [re.search(r"relative gap (\S+) > (\S+) ", t) for t in texts]
+    assert any(gaps) and all(0.01 < float(g[1]) < 10 for g in gaps if g)
