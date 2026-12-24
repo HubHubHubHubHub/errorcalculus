@@ -14,11 +14,12 @@ over such draws keeps its mean and reduces its spread. This costs further evalua
 (``"triplet"``), or n for each complete draw (``"blocks"``).
 
 A usual alternative, which draws from the normal distribution fitted to the measurements and takes the variance of the
-outputs, is biased: for F = |x|² in two dimensions, a true variance of 6 and six measurements, its mean is 8.13.
+outputs, is biased: for ``F = |x|²`` in two dimensions, a true variance of 6 and six measurements, its mean is 8.13.
 
 If F is *known* to be a polynomial of degree at most 2, the mean of the sample variance over all such draws is computed
 exactly from a few values of F (``"interpolation"``): no unbiased estimate has a smaller risk. ``"simplex"`` and
-``"reflection"`` are cheaper in high dimension. :func:`plan` gives the risks before any measurement.
+``"reflection"`` are cheaper in high dimension. :func:`plan` gives the risks before any measurement. ``"control"`` and
+``"gradient"`` use such a polynomial as a control for a function that is not quadratic.
 
 *Sources.* A sample drawn given its mean and its covariance matrix: R. C. H. Cheng, *J. Statist. Comput. Simul.* 21
 (1985) 39–49, and Ø. Langsrud, *Statistics and Computing* 15 (2005) 53–60, eq. (1)–(4) and (12)–(17) (random rotations,
@@ -27,7 +28,9 @@ Averaging an estimator over such draws: J. E. Angus (1993). The three measuremen
 rotation restricted to a subspace (Langsrud 2005, eq. (43)–(45)); ``"pair"`` is one step of the random walk of M. Kac on
 a sphere (E. A. Carlen, J. S. Geronimo and M. Loss, 2008, eq. (1.1)). The points of ``"simplex"`` are those of S. J.
 Julier, *Proc. American Control Conference* (2003) 2430–2434, turned at random as in A. Genz and J. Monahan, *SIAM J.
-Sci. Comput.* 19 (1998) 426–439. The best unbiased estimate for a polynomial in one dimension: M. H. Hoyle (1968).
+Sci. Comput.* 19 (1998) 426–439. The best unbiased estimate for a polynomial in one dimension: M. H. Hoyle (1968). A
+control whose mean given the estimated parameters is known: J. E. Angus (1993); a quadratic control for a variance under a
+prescribed distribution: P. Chen, U. Villa and O. Ghattas (2019).
 """
 
 from __future__ import annotations
@@ -46,6 +49,7 @@ from .limits import _freeze_fields, _reduce_frozen, _seed_sequence
 
 __all__ = ["Calibration", "VarianceEstimate", "Options", "MethodOption", "plan", "Plan", "PlanRow", "CalibrationWarning"]
 
+_PILOT = 4                                               # the default number of blocks of a pilot
 _TARGET = "variance of F over one measurement (not of the mean of the n measurements)"
 _NORMAL = "for independent normal measurements "
 _ONLY = '. Outside this normal model, only "direct" keeps its guarantee'
@@ -64,6 +68,10 @@ _GUARANTEE = {
     "simplex": f"unbiased {_NORMAL}{{model}}{_DEGREE}; equal to \"interpolation\" if the second derivatives of F are "
                f"proportional to C⁻¹{_ONLY}",
     "reflection": f"unbiased {_NORMAL}{{model}}{_DEGREE}{_ONLY}",
+    "control": f"unbiased {_NORMAL}{{model}} if F has a finite fourth moment (not checked), whatever its degree; its risk "
+               f"may be above that of \"blocks\" for the same cost, or of \"direct\"{_ONLY}",
+    "gradient": f"unbiased {_NORMAL}of any covariance if F has bounded third derivatives (not checked); its risk may be "
+                f"above that of \"blocks\" for the same cost, or of \"direct\"{_ONLY}",
 }
 _CONDITIONS = {                                          # the same conditions in a few words, for the table of the options
     "direct": "independent measurements, any distribution",
@@ -73,38 +81,48 @@ _CONDITIONS = {                                          # the same conditions i
     "interpolation": "normal measurements, F known to be quadratic (quadratic=True)",
     "simplex": "normal measurements, covariance known up to a factor, F known to be quadratic (quadratic=True)",
     "reflection": "normal measurements, F known to be quadratic (quadratic=True)",
+    "control": "normal measurements, F nearly quadratic; look at .residual_ratio",
+    "gradient": "normal measurements, F nearly quadratic; look at .residual_ratio",
 }
 _METHODS = tuple(_GUARANTEE)
 _QUADRATIC = ("interpolation", "simplex", "reflection")  # they evaluate F at chosen points, not at the measurements
+_CONTROLS = ("control", "gradient")
 _SETTINGS = {"direct": ("outputs",), "pair": ("outputs",), "triplet": ("outputs",), "blocks": ("outputs", "blocks"),
-             "reflection": ("pairs",)}                   # the settings that each method uses
+             "reflection": ("pairs",), "control": ("outputs", "blocks", "pilot"),
+             "gradient": ("outputs", "blocks", "pilot", "gradient", "gradient_cost")}    # the settings that each method uses
 
 
 def _missing(method, n, d, known) -> str | None:
     """What prevents a method, for n measurements in dimension d."""
     if method != "direct" and n < 3:
         return 'at least 3 measurements are needed (with 2, use "direct")'
-    if method in ("pair", "simplex") and not known:
+    if method in ("pair", "simplex", "control") and not known:
         return ("the covariance must be known up to a factor (shape=)"
-                + (': with a free covariance, a pair cannot move; use "triplet" or "blocks"' if method == "pair" else ""))
+                + {"pair": ': with a free covariance, a pair cannot move; use "triplet" or "blocks"',
+                   "simplex": '; use "interpolation" or "reflection"', "control": '; use "blocks" or "gradient"'}[method])
     if method == "pair" and d == 1:
         return 'in dimension 1 a renewed pair only exchanges its members; use "triplet" or "blocks"'
     return None
 
 
-def _fitting(method, n, budget) -> dict:
-    """The settings of a method: the default ones, or the largest that a budget allows."""
-    if method == "blocks":
-        return {"blocks": 1 if budget is None else max(1, budget // n - 1)}
+def _cost(method, n, d, known, rank, gradient_cost=0, blocks=0, pairs=0, pilot=0):
+    """The number of evaluations of F; ``rank`` is the number of directions that the measurements span."""
+    r = d if known else rank
+    polynomial = (r + 1) * (r + 2) // 2
+    return {"direct": n, "pair": n + 2, "triplet": n + 3, "blocks": (blocks + 1) * n, "interpolation": polynomial,
+            "simplex": d + 2, "reflection": 2 * pairs, "control": polynomial + (pilot + blocks + 1) * n,
+            "gradient": (rank + 1) * (1 + gradient_cost) + (pilot + blocks + 1) * n}[method]
+
+
+def _fitting(method, n, budget, fixed=0) -> dict:
+    """The settings of a method: the default ones, or the largest that a budget allows; ``fixed`` is the cost without any
+    fresh block."""
     if method == "reflection":
         return {"pairs": n if budget is None else max(2, budget // 2)}
+    pilot = {"pilot": _PILOT} if method in _CONTROLS else {}
+    if method == "blocks" or pilot:
+        return {"blocks": 1 if budget is None else max(1, int((budget - fixed) // n)), **pilot}
     return {}
-
-
-def _cost(method, n, d, rank, blocks=0, pairs=0) -> int:
-    """The number of evaluations of F; ``rank`` is the number of directions of the polynomial of the interpolation."""
-    return {"direct": n, "pair": n + 2, "triplet": n + 3, "blocks": (blocks + 1) * n,
-            "interpolation": (rank + 1) * (rank + 2) // 2, "simplex": d + 2, "reflection": 2 * pairs}[method]
 
 
 # ======================================================================================================================
@@ -120,9 +138,19 @@ def _centred(X):
     return c, X - c
 
 
+def _whiten(R, L):
+    """R L⁻ᵀ, by one linear system for all the rows."""
+    return np.linalg.solve(L, R.reshape(-1, len(L)).T).T.reshape(R.shape)
+
+
 def _norm(R, L):
     """√tr(R C⁻¹ Rᵀ), C = L Lᵀ, shape (..., 1, 1)."""
-    return np.sqrt(np.sum(np.linalg.solve(L, np.swapaxes(R, -1, -2))**2, (-2, -1), keepdims=True))
+    return np.sqrt(np.sum(_whiten(R, L)**2, (-2, -1), keepdims=True))
+
+
+def _scale(R, L):
+    """The estimate s of σ, shape (..., 1, 1), for a covariance σ²C."""
+    return _norm(R, L) / np.sqrt(R.shape[-1] * (R.shape[-2] - 1))
 
 
 def _contrasts(n):
@@ -216,7 +244,7 @@ def _frame(X, L, rank):
     if L is None:
         B, s = _axes(R, rank)
         return c, B * s[..., None, :]
-    return c, _norm(R, L) / np.sqrt(R.shape[-1] * (R.shape[-2] - 1)) * L
+    return c, _scale(R, L) * L
 
 
 def _interpolation(f, X, L, rank):
@@ -249,6 +277,53 @@ def _reflection(f, X, L, rng, N):
     return np.mean(odd**2, -1) + ((n - 1) / n if L is None else _weight(n, d)) * _s2(even)
 
 
+def _surrogate(beta, D, Z):
+    """The polynomial of slope β and second derivatives D (0 at 0) at the points Z, shape (..., k, r)."""
+    return np.einsum("...kr,...r->...k", Z, beta) + np.einsum("...ki,...ij,...kj->...k", Z, D, Z) / 2
+
+
+def _corrected(f, q, mean, X, y, L, rng, m, pilot, coefficient):
+    """γ·``mean`` + the average of W_F − γ·W_q over the measurements and m new blocks, W the sample variances of f and q on
+    a block, ``mean`` the exact mean of W_q over the draws; γ and the ratio Var(W_F − γ W_q)/Var(W_F).
+
+    γ is 1, or estimated on ``pilot`` other blocks and brought into [0, 1]. The pilot depends on the measurements through
+    their mean and estimated covariance only, and never on y, so that γ creates no bias."""
+    Y = [_draw(X, L, rng) for _ in range(pilot + m)]
+    F = np.stack([_s2(f(P)) for P in Y] + [_s2(y)], -1)
+    Q = np.stack([_s2(q(P)) for P in Y + [X]], -1)
+    a, b = F[..., :pilot], Q[..., :pilot]
+    gamma = np.ones(a.shape[:-1])
+    if coefficient:
+        var = _s2(b)
+        cov = np.sum((a - a.mean(-1, keepdims=True)) * b, -1) / (pilot - 1)
+        gamma = np.clip(cov / np.where(var > 0, var, 1.0), 0.0, 1.0)
+    rest = F - gamma[..., None] * Q
+    varies = np.sqrt(_s2(a)) > 1e-9 * a.mean(-1)         # otherwise there is nothing to remove, only rounding errors
+    ratio = np.where(varies, _s2(rest[..., :pilot]) / np.where(varies, _s2(a), 1.0), np.nan)
+    return gamma * mean + rest[..., pilot:].mean(-1), gamma, ratio
+
+
+def _control(f, X, y, L, rng, m, pilot):
+    c, R = _centred(X)
+    s = _scale(R, L)
+    beta, D = _polynomial(f, c, s * L)
+    return _corrected(f, lambda Y: _surrogate(beta, D, _whiten(Y - c, L) / s),
+                      _mean_direct(beta, D, X.shape[-2], True), X, y, L, rng, m, pilot, True)
+
+
+def _gradient(f, g, X, y, rng, rank, m, pilot):
+    """g takes points (..., k, d) and returns the gradients (..., k, d)."""
+    c, R = _centred(X)
+    B, s = _axes(R, rank)
+    h = np.sqrt(np.sum(s**2, -1) / rank)[..., None, None]
+    G = g(np.concatenate([c, c + h * np.swapaxes(B, -1, -2)], -2)) @ B
+    K = (G[..., 1:, :] - G[..., :1, :]) / h
+    beta, D = s * G[..., 0, :], s[..., None] * (K + np.swapaxes(K, -1, -2)) / 2 * s[..., None, :]
+    value, _, ratio = _corrected(f, lambda Y: _surrogate(beta, D, (Y - c) @ B / s[..., None, :]),
+                                 _mean_direct(beta, D, X.shape[-2], False), X, y, None, rng, m, pilot, False)
+    return value, ratio
+
+
 def _scatter(W):
     """The relative spread that the draws leave in the average of the variances W: s(W)/√k over the average."""
     v = W.mean(-1)
@@ -275,6 +350,12 @@ class VarianceEstimate:
     ``spread`` is, for ``"blocks"``, the sample standard deviation of the variances of the m fresh blocks (None for one
     block, and for the other methods).
 
+    ``residual_ratio`` is, for ``"control"`` and ``"gradient"``, the diagnostic of the pilot: the variance over the draws of
+    what the polynomial leaves, over that of a block without control. The control is worth its cost when this ratio is below
+    (m + 1)·n/evaluations (all of them); a :class:`~errorcalculus.CalibrationWarning` says when it is not. It is estimated
+    on a few blocks, hence uncertain: no warning is not a proof that the control helps; NaN if the variance does not change from a block to another. ``coefficient`` is the
+    coefficient γ of ``"control"``.
+
     An estimate may be negative: it is returned as it is, with a :class:`~errorcalculus.CalibrationWarning`; replacing it
     by 0 would create a bias."""
 
@@ -285,6 +366,8 @@ class VarianceEstimate:
     guarantee: str
     outputs: np.ndarray | None
     spread: float | np.ndarray | None = None
+    coefficient: float | np.ndarray | None = None
+    residual_ratio: float | np.ndarray | None = None
     target: str = _TARGET
 
     def __post_init__(self):
@@ -332,6 +415,17 @@ def _count(value, name, least=1) -> int:
     return int(value)
 
 
+def _gradient_cost(value) -> float:
+    try:
+        c = float(refuse_complex(value, "gradient_cost"))
+    except (TypeError, ValueError):
+        c = np.nan
+    if isinstance(value, bool) or not 0 <= c < np.inf:
+        raise InputError("gradient_cost must be given for \"gradient\": what a gradient costs in addition to a value of F, "
+                         "in evaluations of F (0 if it comes with the value, d for forward differences)")
+    return c
+
+
 def _values(r, name) -> np.ndarray:
     """A copy of what a function of the user returned."""
     if isinstance(r, (Quantity, QuantityArray)):
@@ -377,9 +471,9 @@ class Calibration:
         self._L = None if shape is None else self._factor(shape)
         c, R = _centred(X)
         self.mean = c[0]
-        self._rank = self.d if shape is not None else int(np.linalg.matrix_rank(R))
+        self._rank = int(np.linalg.matrix_rank(R))
         self.cov = (R.T @ R / (self.n - 1) if shape is None else
-                    _norm(R, self._L)**2 / (self.d * (self.n - 1)) * (self._L @ self._L.T))
+                    _scale(R, self._L)[0]**2 * (self._L @ self._L.T))
         self.mean.setflags(write=False)
         self.cov.setflags(write=False)
 
@@ -400,33 +494,49 @@ class Calibration:
         return (f"Calibration({self.n} measurements, dimension {self.d}, "
                 f"{'covariance unknown' if self._L is None else 'covariance known up to a factor'})")
 
-    def options(self, budget=None) -> Options:
+    def _cost(self, method, gradient_cost=0, **settings):
+        return _cost(method, self.n, self.d, self._L is not None, self._rank, gradient_cost, **settings)
+
+    def options(self, budget=None, *, gradient_cost=None) -> Options:
         """The methods available for this calibration, with their number of evaluations of F: a table to choose a method
         from *before* evaluating F, which is not an argument here. The estimates are unbiased for a method chosen
         without looking at the values of F; choosing it from the values at the measurements would create a bias.
 
         With a ``budget`` (a number of evaluations, those at the n measurements included), the settings are the largest
-        that it allows, and the methods that exceed it are not available."""
+        that it allows, and the methods that exceed it are not available. ``gradient_cost`` is that of :meth:`variance`;
+        without it, the line of ``"gradient"`` is not available.
+
+        This table does not recommend a method: it cannot know whether F is quadratic or nearly so."""
         if budget is not None:
             budget = _count(budget, "budget")
+        cost_g = 0 if gradient_cost is None else _gradient_cost(gradient_cost)
         rows = []
         for method in _METHODS:
             note = _missing(method, self.n, self.d, self._L is not None)
+            if note is None and method == "gradient" and gradient_cost is None:
+                note = "give gradient_cost= (and gradient= to variance)"
             if note is None:
-                settings = _fitting(method, self.n, budget)
-                cost = _cost(method, self.n, self.d, self._rank, **settings)
+                pilot = {"pilot": _PILOT} if method in _CONTROLS else {}
+                settings = _fitting(method, self.n, budget, self._cost(method, cost_g, **pilot))
+                cost = self._cost(method, cost_g, **settings)
                 if budget is None or cost <= budget:
                     rows.append(MethodOption(method, cost, True, settings, _CONDITIONS[method]))
                     continue
-                note = f"needs {cost} evaluations, more than the budget"
+                note = f"needs {cost:g} evaluations, more than the budget"
             rows.append(MethodOption(method, None, False, {}, note))
         return Options(tuple(rows))
 
     def _guarantee(self, method) -> str:
         return _GUARANTEE[method].format(model="of any covariance" if self._L is None else _KNOWN)
 
-    def variance(self, F, method="direct", *, quadratic=False, blocks=None, pairs=None, outputs=None, vectorized=False,
-                 seed=None) -> VarianceEstimate:
+    def _slopes(self, gradient, F, vectorized):
+        """The gradient as a function of points (k, d), its values with the shape (..., k, d), and its counter."""
+        g = _Function(gradient, "gradient", self._number, vectorized)
+        g.shape = F.shape if self._number else (*F.shape, self.d)
+        return (lambda P: g(P)[..., None] if self._number else np.swapaxes(g(P), -1, -2)), g
+
+    def variance(self, F, method="direct", *, quadratic=False, blocks=None, pairs=None, pilot=None, gradient=None,
+                 gradient_cost=None, outputs=None, vectorized=False, seed=None) -> VarianceEstimate:
         """An estimate of the variance of F over one measurement (not over the mean of the n measurements: see
         :meth:`errorcalculus.Model.readings` for the mean).
 
@@ -457,6 +567,24 @@ class Calibration:
           random. It equals ``"interpolation"`` when the second derivatives of F are proportional to C⁻¹.
         - ``"reflection"`` (2N evaluations, N = ``pairs`` ≥ 2, n by default): N random pairs symmetric about the mean.
 
+        Two methods are for a function *nearly* quadratic, at the scale of the errors (n ≥ 3). A polynomial of degree 2 is
+        subtracted, whose mean over the draws is known exactly; the rest is averaged over the measurements and m = ``blocks``
+        fresh blocks (1 by default). The estimate is unbiased even if the polynomial is a poor approximation, but the risk
+        can then be larger than that of ``"direct"``, for a larger cost. ``pilot`` other blocks (4 by default, at least 2),
+        counted in the cost, tell: see ``residual_ratio`` in :class:`VarianceEstimate`. A warning advises ``"blocks"`` when
+        the control is not worth its cost; read it before using the result.
+
+        - ``"control"`` (``shape`` given): the polynomial equal to F at (d + 1)(d + 2)/2 points; the pilot also gives the
+          coefficient γ, in [0, 1], that multiplies it.
+        - ``"gradient"`` (any covariance): the polynomial comes from ``gradient``, the gradient of F, at the mean and at r
+          points around it, r = min(d, n − 1): cheaper than ``"control"`` in high dimension. ``gradient`` receives a point as
+          F does, and returns an array of the shape of F(x) with a last axis of length d (the derivative itself if X is a
+          sequence of numbers); with ``vectorized=True``, the points are on the last axis, after that of the d
+          coordinates. ``gradient_cost`` is what a gradient costs in addition to a value of F, in evaluations of F:
+          each gradient is counted 1 + ``gradient_cost``. A wrong gradient creates no bias, but makes the estimate less precise in general. The
+          second derivatives come from differences on one side of the mean, so that the risk (not the mean) also depends
+          on the orientation of the axes.
+
         The choices at random do not look at the measurements, so that their order in X (sorted, for instance) creates no
         bias.
 
@@ -476,7 +604,8 @@ class Calibration:
         missing = _missing(method, self.n, self.d, self._L is not None)
         if missing:
             raise InputError(f"method {method!r}: {missing}")
-        for name, value in (("blocks", blocks), ("pairs", pairs), ("outputs", outputs)):
+        for name, value in (("blocks", blocks), ("pairs", pairs), ("pilot", pilot), ("gradient", gradient),
+                            ("gradient_cost", gradient_cost), ("outputs", outputs)):
             if value is not None and name not in _SETTINGS.get(method, ()):
                 raise InputError(f"{name}= is not used by method {method!r}")
         if method in _QUADRATIC and quadratic is not True:
@@ -485,12 +614,20 @@ class Calibration:
                              '"triplet" or "blocks"')
         m = 1 if blocks is None else _count(blocks, "blocks")
         N = self.n if pairs is None else _count(pairs, "pairs", 2)
+        k = _PILOT if pilot is None else _count(pilot, "pilot", 2)
+        cost_g = 0
+        if method == "gradient":
+            if not callable(gradient):
+                raise InputError('method "gradient" needs gradient=, a callable that returns the gradient of F at a point')
+            cost_g = _gradient_cost(gradient_cost)
+        if method in _CONTROLS and not np.any(np.ptp(self.X, axis=0)):
+            raise InputError(f'method {method!r}: the measurements are all equal, there is nothing to control; use "direct"')
         if isinstance(seed, (np.random.Generator, np.random.RandomState)):
             raise InputError("seed must be an integer, a sequence of integers or a numpy SeedSequence, not a generator: "
                              "the same seed gives the same estimate")
         rng = np.random.default_rng(_seed_sequence(seed))
         f = _Function(F, "F", self._number, vectorized)
-        X, L, y, gain, spread = self.X, self._L, None, None, None
+        X, L, y, gain, spread, gamma, ratio, evaluations = self.X, self._L, None, None, None, None, None, 0
         if outputs is not None:
             y = self._given(outputs)
             f.shape = y.shape[:-1]
@@ -502,6 +639,12 @@ class Calibration:
             value = _simplex(f, X, L, rng)
         elif method == "reflection":
             value = _reflection(f, X, L, rng, N)
+        elif method == "control":
+            value, gamma, ratio = _control(f, X, y, L, rng, m, k)
+        elif method == "gradient":
+            slopes, g = self._slopes(gradient, f, vectorized)
+            value, ratio = _gradient(f, slopes, X, y, rng, self._rank, m, k)
+            evaluations = g.count * (1 + cost_g)
         elif method == "direct":
             value = _s2(y)
         elif method in ("pair", "triplet"):
@@ -518,8 +661,21 @@ class Calibration:
                                 f"other draws would change it by about {100 * np.max(_scatter(W)):.0f} % (.spread gives the "
                                 "standard deviation of the variances of the fresh blocks). The value is returned as it "
                                 "is; for a stable average, start again with many more blocks", CalibrationWarning)
-        return VarianceEstimate(_number(value), method, f.count, _number(gain), self._guarantee(method),
-                                None if y is None else np.moveaxis(y, -1, 0), _number(spread))
+        if method in _CONTROLS:
+            limit = (m + 1) * self.n / self._cost(method, cost_g, blocks=m, pilot=k)
+            if np.any(ratio > limit):
+                _scope.warn(f"on the pilot, the polynomial leaves {100 * np.nanmax(ratio):.0f} % of the variance of the draws; "
+                            f"for this cost it should leave less than {100 * limit:.0f} %: \"blocks\" with the same number of "
+                            "evaluations is probably more precise. The value is returned as it is (choose the method on "
+                            "the pilot, not on the values)", CalibrationWarning)
+            if np.any(value < 0):
+                _scope.warn("the estimate of the variance is negative: the correction of the polynomial is larger than its "
+                            "own part. The value is returned as it is: replacing it by 0 would create a bias, and so would "
+                            "another method chosen because of this value (a method is chosen before evaluating F, or on "
+                            "the pilot, not because of this value)", CalibrationWarning)
+        return VarianceEstimate(_number(value), method, f.count + evaluations, _number(gain), self._guarantee(method),
+                                None if y is None else np.moveaxis(y, -1, 0), _number(spread), _number(gamma),
+                                _number(ratio))
 
     def _given(self, outputs):
         y = _values(outputs, "outputs")
@@ -563,7 +719,7 @@ class _Function:
             k = int(np.argmax(bad.reshape(-1, len(P)).any(0)))
             value = y.reshape(-1, len(P))[:, k]
             raise NonFiniteError(f"{self.name} is not finite ({value[~np.isfinite(value)][0]}) at the point {P[k]}: no "
-                                 "draw is left out, since this would change the target; F must be defined wherever the "
+                                 "point is left out, since this would change the target; F must be defined wherever the "
                                  "normal distribution of the measurements puts them")
         return y
 
@@ -571,8 +727,8 @@ class _Function:
         if self.shape is None:
             self.shape = shape
         if shape != self.shape:
-            raise InputError(f"{self.name} must return arrays of the same shape at every point, got {self.shape} and "
-                             f"{shape}")
+            raise InputError(f"{self.name} must return arrays of the same shape at every point: {self.shape} expected, "
+                             f"{shape} received")
 
 
 # ======================================================================================================================
@@ -612,17 +768,18 @@ class Plan:
 def plan(n, d, *, ratio, budget=None) -> Plan:
     """The exact risks of the methods of :meth:`Calibration.variance`, *before* any measurement, for a reference function:
     n normal measurements in dimension d, and F quadratic with an isotropic curvature (second derivatives proportional to
-    the inverse of the covariance), like |x|² for independent coordinates of the same variance.
+    the inverse of the covariance), like ``|x|²`` for independent coordinates of the same variance.
 
     For such an F, the variance is G + V: G is that of the linear part of F at the true mean (the first-order variance),
-    V that of its curvature. ``ratio`` is G/V: 0 at a stationary point, large when F is nearly affine. For F = |x|² and
-    the covariance σ²I, G = 4σ²|q|² and V = 2dσ⁴, q the mean.
+    V that of its curvature. ``ratio`` is G/V: 0 at a stationary point, large when F is nearly affine. For ``F = |x|²`` and
+    the covariance σ²I, ``G = 4σ²|q|²`` and ``V = 2dσ⁴``, q the mean.
 
     The risk is E(estimate − variance)²/variance²; its square root, printed in %, says how far the estimate typically is
     from the true variance: with few measurements it is large for every method, and no number of evaluations of F brings
     it below that of ``"interpolation"``. With a ``budget``, the settings are the largest that it allows, and the methods
     that exceed it are left out. ``"reflection"`` is given for a known shape only (no closed form is used here for a free
-    covariance). For another function the risks differ: the table compares the methods, it does not predict an error."""
+    covariance), and ``"control"`` and ``"gradient"`` are not, since they are for functions that are not quadratic. For
+    another function the risks differ: the table compares the methods, it does not predict an error."""
     n, d = _count(n, "n", 2), _count(d, "d")
     if budget is not None:
         budget = _count(budget, "budget")
@@ -635,10 +792,10 @@ def plan(n, d, *, ratio, budget=None) -> Plan:
     rows = []
     for known in (True, False):
         for method in _METHODS:
-            if _missing(method, n, d, known) or (method == "reflection" and not known):
+            if _missing(method, n, d, known) or method in _CONTROLS or (method == "reflection" and not known):
                 continue
-            settings = _fitting(method, n, budget)
-            cost = _cost(method, n, d, d if known else min(d, n - 1), **settings)
+            settings = _fitting(method, n, budget, n)
+            cost = _cost(method, n, d, known, min(d, n - 1), **settings)
             if budget is None or cost <= budget:
                 rows.append(PlanRow("known" if known else "free", method, cost, settings,
                                     _risk(method, n, d, r, known, **settings) / (r + 1)**2))

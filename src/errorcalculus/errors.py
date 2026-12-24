@@ -216,7 +216,8 @@ class StructureWarning(UserWarning):
 
 class CalibrationWarning(UserWarning):
     """An estimate of a variance from a few measurements to be read with care (:mod:`errorcalculus.calibration`): an
-    average over fresh draws that is not stable. The value is returned as it is."""
+    average over fresh draws that is not stable, a control that is not worth its cost according to its pilot, or a negative
+    estimate. The value is returned as it is."""
 
 
 # The public name of every exception is at the root of the package (``errorcalculus.DomainError``): tracebacks, the

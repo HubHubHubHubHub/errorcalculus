@@ -649,7 +649,7 @@ def test_the_risks_of_plan_are_those_of_a_simulation(n, d, ratio):
     q = np.zeros(d)
     q[0] = np.sqrt(ratio * d / 2)
     rng = np.random.default_rng(51)
-    X, I = sample(q, np.eye(d), n, rng), np.eye(d)
+    X, I = sample(q, np.eye(d), n, rng, 50_000), np.eye(d)
     y, theta = square(X), 2 * d * (1 + ratio)
     r = risks(cal.plan(n, d, ratio=ratio, budget=3 * n))
     N = r["known", "reflection"].settings["pairs"]
@@ -689,3 +689,237 @@ def test_plan_refuses_and_prints():
     assert [r.method for r in cal.plan(2, 2, ratio=1.0).rows] == ["direct", "direct"]
     assert cal.plan(6, 2, ratio=0.5, budget=1).rows == ()
     assert "pair" not in {r.method for r in cal.plan(6, 1, ratio=0.5).rows}
+
+
+# --- a quadratic control: a polynomial that need not be F ---------------------------------------------------------------
+def curved_slope(x):
+    return np.stack([1.3 * np.cos(1.3 * x[..., 0]) + 0.3 * x[..., 1], 0.4 * np.exp(0.4 * x[..., 1]) + 0.3 * x[..., 0]], -1)
+
+
+def decibels(x):
+    return 10 * np.log10(2 + (x**2).sum(-1))
+
+
+def silent(f, *args, **kwargs):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ec.CalibrationWarning)
+        return f(*args, **kwargs)
+
+
+@pytest.mark.parametrize("n, d", [(6, 2), (3, 1), (3, 4), (5, 3)])
+def test_a_quadratic_function_leaves_nothing_to_the_draws(n, d):
+    X, C = data(n, d, 9), spd(d, 3)
+    f, b, A = polynomial(d, 4)
+    v = cal.Calibration(X, shape=C).variance(one(f), "control", seed=1)
+    assert v.value == pytest.approx(smallest(X, C, b, A), rel=1e-9) and v.coefficient == pytest.approx(1.0, abs=1e-6)
+    assert v.evaluations == (d + 1) * (d + 2) // 2 + (4 + 2) * n
+    slope = lambda x: b + A @ x
+    for shape in (None, C):                             # with a known shape too, it is the estimate of the free covariance
+        w = cal.Calibration(X, shape=shape).variance(one(f), "gradient", gradient=slope, gradient_cost=1.5, seed=1)
+        assert w.value == pytest.approx(smallest(X, None, b, A), rel=1e-9) and w.coefficient is None
+        assert w.evaluations == (min(d, n - 1) + 1) * 2.5 + 6 * n
+        assert w.residual_ratio < 1e-12 or np.isnan(w.residual_ratio)
+
+
+def test_control_is_the_formula():
+    # the polynomial by least squares on its own points, the coefficient on the pilot blocks, then the other blocks
+    X = data(5, 2, 10)
+    n, L = 5, np.linalg.cholesky(C2)
+    F = Recorder(decibels)
+    v = silent(cal.Calibration(X, shape=C2).variance, F, "control", blocks=2, pilot=3, seed=4)
+    P = np.array(F.points)
+    assert len(P) == v.evaluations == 5 + 6 + 15 + 10 and np.array_equal(P[:5], X)
+    design = lambda x: np.c_[np.ones(len(x)), x, x[:, 0]**2, x[:, 0] * x[:, 1], x[:, 1]**2]
+    k = np.linalg.solve(design(P[5:11]), decibels(P[5:11]))
+    b, A = k[1:3], np.array([[2 * k[3], k[4]], [k[4], 2 * k[5]]])
+    blocks = [P[i:i + n] for i in range(11, 36, n)]
+    Wf = np.array([s2(decibels(B)) for B in blocks + [X]])
+    Wq = np.array([s2(design(B) @ k) for B in blocks + [X]])
+    c = np.cov(Wf[:3], Wq[:3])
+    g = min(max(c[0, 1] / c[1, 1], 0), 1)
+    assert v.coefficient == pytest.approx(g, rel=1e-8) and 0 < g < 1
+    assert v.value == pytest.approx(g * smallest(X, C2, b, A) + np.mean(Wf[3:] - g * Wq[3:]), rel=1e-9)
+    assert v.residual_ratio == pytest.approx(np.var(Wf[:3] - g * Wq[:3]) / np.var(Wf[:3]), rel=1e-8)
+    np.testing.assert_allclose(v.outputs, decibels(X))
+
+
+@pytest.mark.parametrize("n, d", [(5, 2), (4, 6)])
+def test_gradient_is_the_formula(n, d):
+    X = data(n, d, 11)
+    f = lambda x: np.sin(x).sum(-1) + 0.3 * x[..., 0] * x[..., 1]
+    slope = lambda x: np.cos(x) + 0.3 * np.r_[x[1], x[0], np.zeros(d - 2)]
+    F, G = Recorder(f), []
+    v = silent(cal.Calibration(X).variance, F, "gradient", gradient=lambda x: G.append(x.copy()) or slope(x), gradient_cost=2,
+               blocks=2, pilot=3, seed=3)
+    r, P = min(d, n - 1), np.array(F.points)
+    assert len(G) == r + 1 and len(P) == 6 * n and v.evaluations == 3 * (r + 1) + 6 * n
+    m, S = X.mean(0), (X - X.mean(0)).T @ (X - X.mean(0))
+    h = np.sqrt(np.trace(S) / r)
+    np.testing.assert_allclose(G[0], m)
+    B = (np.array(G[1:]) - m) / h
+    np.testing.assert_allclose(B @ B.T, np.eye(r), atol=1e-12)
+    np.testing.assert_allclose(B.T @ B @ S, S, atol=1e-10)                      # the directions that the measurements span
+    a, K = B @ slope(m), np.array([[B[i] @ (slope(m + h * B[j]) - slope(m)) / h for j in range(r)] for i in range(r)])
+    b, A = B.T @ a, B.T @ (K + K.T) @ B / 2
+    q = lambda x: (x - m) @ b + np.einsum("ki,ij,kj->k", x - m, A, x - m) / 2
+    blocks = [P[i:i + n] for i in range(n, 6 * n, n)] + [X]
+    Wf, Wr = np.array([s2(f(Y)) for Y in blocks]), np.array([s2(f(Y)) - s2(q(Y)) for Y in blocks])
+    assert v.value == pytest.approx(smallest(X, None, b - A @ m, A) + Wr[3:].mean(), rel=1e-9)
+    assert v.residual_ratio == pytest.approx(np.var(Wr[:3]) / np.var(Wf[:3]), rel=1e-6)
+
+
+def test_the_directions_do_not_depend_on_more_than_the_covariance():
+    # a rotation of the measurements that keeps their mean and covariance gives the same points to the gradient
+    X = data(5, 3, 12)
+    Y = cal._draw(X, None, np.random.default_rng(1))
+    points = []
+    for Z in (X, Y):
+        silent(cal.Calibration(Z).variance, one(lambda x: np.sin(x).sum(-1)), "gradient",
+               gradient=lambda x: points.append(x.copy()) or np.cos(x), gradient_cost=1, seed=1)
+    np.testing.assert_allclose(points[:4], points[4:], atol=1e-10)
+
+
+@pytest.mark.parametrize("f, slope", [(curved, curved_slope), (decibels, lambda x: 8.685889638 * x / (2 + (x**2).sum(-1, keepdims=True)))])
+def test_the_controls_have_the_true_variance_as_mean(f, slope):
+    rng = np.random.default_rng(61)
+    for C in (np.eye(2), C2):
+        X, L, theta = sample(Q, C, 6, rng, 20_000), np.linalg.cholesky(C), truth(f, Q, C)
+        y = f(X)
+        close_to(cal._control(f, X, y, L, rng, 1, 4)[0], theta)
+        close_to(cal._gradient(f, slope, X, y, rng, 2, 2, 2)[0], theta)
+    # a wrong gradient costs precision, not the mean
+    wrong = cal._gradient(f, lambda x: 2.5 * slope(x), X, y, rng, 2, 1, 2)[0]
+    close_to(wrong, theta)
+    assert wrong.std() > 1.5 * cal._gradient(f, slope, X, y, rng, 2, 1, 2)[0].std()
+
+
+def test_rule_3_the_pilot_says_when_the_gradient_does_not_help():
+    # at this amplitude the gradient has a larger risk than the direct variance, and the pilot says so two times out of three
+    rng = np.random.default_rng(62)
+    X = sample(Q, np.eye(2), 6, rng, 50_000)
+    y, theta = curved(X), truth(curved, Q, np.eye(2))
+    value, ratio = cal._gradient(curved, curved_slope, X, y, rng, 2, 1, 4)
+    direct = ((s2(y) - theta)**2).mean()
+    assert 1.05 < ((value - theta)**2).mean() / direct < 1.25
+    # the gradient is taken on one side of the mean: on the mirror image of the same problem the risk is another one
+    mirror = cal._gradient(lambda x: curved(-x), lambda x: -curved_slope(-x), -X, y, rng, 2, 1, 4)[0]
+    close_to(mirror, theta)
+    assert 1.35 < ((mirror - theta)**2).mean() / direct < 1.65
+    assert 0.6 < (ratio > 2 / 7).mean() < 0.75          # 6 + 36 evaluations: the cost of 7 blocks, of which 2 are averaged
+    # and at a small amplitude, where F is nearly quadratic, it is right to be silent
+    X = Q + 0.05 * (X - Q)
+    value, ratio = cal._gradient(curved, curved_slope, X, curved(X), rng, 2, 1, 4)
+    assert (ratio < 2 / 7).mean() > 0.95
+
+
+def test_rule_3_the_warning_and_the_note():
+    X = data(6, 2, 13)
+    c = cal.Calibration(X)
+    with pytest.warns(ec.CalibrationWarning, match='"blocks"') as w:
+        v = c.variance(one(curved), "gradient", gradient=curved_slope, gradient_cost=1, seed=1)
+    assert w[0].filename == __file__ and v.residual_ratio > 2 / 7
+    small = cal.Calibration(Q + 0.02 * X)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert small.variance(one(curved), "gradient", gradient=curved_slope, gradient_cost=1, seed=1).residual_ratio < 0.1
+        # an affine function: the blocks do not vary, there is nothing to compare
+        v = c.variance(one(affine), "gradient", gradient=lambda x: np.array([2.0, -1.0]), gradient_cost=0, seed=1)
+    assert np.isnan(v.residual_ratio) and v.value == pytest.approx(s2(affine(X)))
+    for pilot in (0, 1):
+        for method, k in (("gradient", {"gradient": curved_slope, "gradient_cost": 1}), ("control", {})):
+            with pytest.raises(ec.InputError, match="pilot must be an integer, at least 2"):
+                cal.Calibration(X, shape=np.eye(2)).variance(one(curved), method, pilot=pilot, **k)
+    row = {r.method: r for r in c.options(gradient_cost=1).rows}["gradient"]
+    assert row.available and "residual_ratio" in row.note
+    row = {r.method: r for r in c.options().rows}["gradient"]
+    assert not row.available and "gradient_cost=" in row.note
+    with pytest.raises(ec.InputError, match="gradient="):
+        c.variance(one(curved), "gradient", gradient_cost=1)
+    for bad in (None, -1, np.nan, "a"):
+        with pytest.raises(ec.InputError, match="gradient_cost"):
+            c.variance(one(curved), "gradient", gradient=curved_slope, gradient_cost=bad)
+
+
+def test_rule_2_the_pilot_does_not_see_the_measured_outputs():
+    c = cal.Calibration(data(6, 2, 14), shape=np.eye(2))
+    y = decibels(c.X)
+    a, b = (silent(c.variance, one(decibels), "control", outputs=o, seed=5) for o in (y, 3 * y[::-1]))
+    assert a.coefficient == b.coefficient and a.residual_ratio == b.residual_ratio and a.value != b.value
+    assert a.evaluations == b.evaluations == 6 + 5 * 6
+    a, b = (silent(c.variance, one(curved), "gradient", gradient=curved_slope, gradient_cost=1, outputs=o, seed=5)
+            for o in (y, 3 * y[::-1]))
+    assert a.residual_ratio == b.residual_ratio and a.value != b.value
+
+
+def test_rule_5_a_negative_estimate_is_returned_as_it_is():
+    found = 0
+    for seed in range(60):
+        c = cal.Calibration(np.random.default_rng(seed).standard_normal((4, 2)) * 1.5)
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            v = c.variance(one(curved), "gradient", gradient=curved_slope, gradient_cost=1, seed=seed)
+        negative = [m for m in w if "negative" in str(m.message)]
+        assert len(negative) == (v.value < 0)
+        found += len(negative)
+        assert all(m.category is ec.CalibrationWarning and "bias" in str(m.message)
+                   and "not because of this value" in str(m.message) for m in negative)
+    assert found >= 3
+
+
+def test_the_costs_of_the_controls_and_the_budget():
+    c = cal.Calibration(data(5, 3, 15), shape=np.eye(3))
+    f, b, A = polynomial(3, 6)
+    for budget in (None, 60, 95):
+        for r in c.options(budget=budget, gradient_cost=1.5).rows[-2:]:
+            k = {"gradient": lambda x: b + A @ x, "gradient_cost": 1.5} if r.method == "gradient" else {}
+            assert r.available and r.settings.keys() == {"blocks", "pilot"}
+            v = c.variance(one(f), r.method, **k, **r.settings)
+            assert v.evaluations == r.evaluations and (budget is None or budget - 5 < r.evaluations <= budget)
+    assert not any(r.available for r in c.options(budget=30, gradient_cost=1).rows[-2:])
+    with pytest.raises(ec.InputError, match="gradient_cost"):
+        c.options(gradient_cost=-1)
+    assert "gradient" not in {r.method for r in cal.plan(5, 3, ratio=1.0).rows}
+
+
+def test_the_controls_with_several_outputs_with_numbers_and_vectorized():
+    X = data(6, 2, 16)
+    c = cal.Calibration(X, shape=C2)
+    F, G = lambda x: np.array([curved(x), decibels(x)]), lambda x: np.array([curved_slope(x), 8.685889638 * x / (2 + x @ x)])
+    k = {"gradient": G, "gradient_cost": 1, "seed": 4}
+    v, w = silent(c.variance, F, "gradient", **k), silent(c.variance, F, "control", seed=4)
+    for i, f in enumerate((curved, decibels)):
+        a = silent(c.variance, one(f), "gradient", gradient=lambda x: G(x)[i], gradient_cost=1, seed=4)
+        b = silent(c.variance, one(f), "control", seed=4)
+        assert v.value[i] == pytest.approx(a.value, rel=1e-10) and v.residual_ratio[i] == pytest.approx(a.residual_ratio)
+        assert w.value[i] == pytest.approx(b.value, rel=1e-10) and w.coefficient[i] == pytest.approx(b.coefficient)
+    many = lambda x: np.array([curved(x.T), decibels(x.T)])
+    slopes = lambda x: np.array([curved_slope(x.T).T, 8.685889638 * x / (2 + (x**2).sum(0))])
+    u = silent(c.variance, many, "gradient", gradient=slopes, gradient_cost=1, seed=4, vectorized=True)
+    np.testing.assert_allclose(u.value, v.value, rtol=1e-10)
+    line = cal.Calibration(X[:, 0])
+    a = silent(line.variance, np.sin, "gradient", gradient=np.cos, gradient_cost=1, seed=2)
+    b = silent(line.variance, np.sin, "gradient", gradient=np.cos, gradient_cost=1, seed=2, vectorized=True)
+    column = silent(cal.Calibration(X[:, :1]).variance, lambda x: np.sin(x[0]), "gradient", gradient=np.cos, gradient_cost=1, seed=2)
+    assert a.value == pytest.approx(b.value) and a.value == pytest.approx(column.value) and a.evaluations == 4 + 36
+    with pytest.raises(ec.InputError, match="gradient must return"):
+        c.variance(one(curved), "gradient", gradient=lambda x: 1.0, gradient_cost=1)
+    with pytest.raises(ec.NonFiniteError, match="gradient is not finite"):
+        c.variance(one(curved), "gradient", gradient=lambda x: x * np.nan, gradient_cost=1)
+
+
+def test_equal_measurements_leave_nothing_to_control():
+    c = cal.Calibration(np.ones((4, 2)), shape=np.eye(2))
+    for method, k in (("control", {}), ("gradient", {"gradient": curved_slope, "gradient_cost": 1})):
+        with pytest.raises(ec.InputError, match="all equal"):
+            c.variance(one(curved), method, **k)
+    assert c.variance(one(curved), "blocks", seed=1).value == 0.0
+
+
+def test_the_guarantees_of_the_controls():
+    c = cal.Calibration(data(), shape=np.eye(2))
+    v = silent(c.variance, one(curved), "control", seed=1)
+    w = silent(c.variance, one(curved), "gradient", gradient=curved_slope, gradient_cost=1, seed=1)
+    assert "finite fourth moment" in v.guarantee and "bounded third derivatives" in w.guarantee
+    for g in (v.guarantee, w.guarantee):
+        assert "normal" in g and 'only "direct" keeps its guarantee' in g and "not checked" in g
+        assert "may be above" in g                      # no smaller risk is promised

@@ -70,6 +70,7 @@ getting-started
 lab-work
 coming-from-uncertainties
 from-a-fit
+calibration
 external-solver
 complex-quantities
 ```
