@@ -302,7 +302,8 @@ print(round(coverage.low_stderr, 3), round(coverage.high_stderr, 3))         # 0
 standard deviation. `ec.student(s / math.sqrt(n), n - 1)` is the distribution that the Supplement gives to the mean of n readings
 (6.4.9); its standard deviation is larger than s/√n, and exists from four readings on. If the function contains the square of this
 input, its variance exists from six readings on, and the simulated variance has a standard error from ten on; the interval below
-needs neither. An input declared with a number is
+needs neither. Below five degrees of freedom, the simulated variance converges slowly, and near two it has no meaning; the ends
+of the interval are right. An input declared with a number is
 simulated as normal, and correlated inputs as jointly normal. If the number was given with `df=`, or by `m.readings`, it is taken as known, and the
 interval below is too narrow: see "Which interval". `repr` of an input shows its distribution, and `result.notes` those that were
 simulated.

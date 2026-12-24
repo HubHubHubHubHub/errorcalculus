@@ -284,29 +284,39 @@ def test_the_two_intervals_are_read_in_the_same_way():
 
 
 def test_the_text_of_a_simulated_interval():
-    """Two digits of half its length by default, one power of ten for both ends; an end is written 0 only if it is 0."""
+    """Both ends are written as the value of a quantity is: at one decimal place, with one power of ten for the two."""
     make = ec.compare.SimulatedInterval
     for (low, high), spec, text in (((1.26e-6, 1.8444e-4), "", "[0.000001, 0.000184]"), ((-0.123456, 0.2), ".3f", "[-0.123, 0.200]"),
-                                    ((-0.123456, 0.2), ".1e", "[-1.2e-01, 2.0e-01]"), ((0.0, 1.0), "", "[0, 1.00]"), ((2e-9, 1.0), "", "[2e-09, 1.00]"),
-                                    ((2.0, 2.0), "", "[2.0, 2.0]"), ((-1500.0, 25_000.0), "", "[-0.2e+04, 2.5e+04]"), ((-25_000.0, 1500.0), "", "[-2.5e+04, 0.2e+04]"),
-                                    ((-3.0, 3.0), "", "[-3.0, 3.0]"), ((-3.0, -1.0), ".1f", "[-3.0, -1.0]"), ((-6.29, -0.0488), "", "[-6.3, -0.05]"),
-                                    ((0.0488, 6.29), "", "[0.05, 6.3]")):
+                                    ((-0.123456, 0.2), ".1e", "[-1.2, 2.0]e-01"), ((9.84, 10.56), ".2e", "[0.98, 1.06]e+01"),
+                                    ((1.3e-6, 1.844e-4), ".3f", "[0.000, 0.000]"), ((-2.5e-7, -1e-7), ".3f", "[-0.000, -0.000]"),
+                                    ((0.0, 0.0), "", "[0.0, 0.0]"), ((0.0, 0.0), ".2f", "[0.00, 0.00]"), ((0.0, 1.0), "", "[0.00, 1.00]"), ((-1.0, 0.0), "", "[-1.00, 0.00]"),
+                                    ((2e-9, 1.0), "", "[0.00, 1.00]"), ((2.0, 2.0), "", "[2.0, 2.0]"), ((-5.25, -5.25), "", "[-5.25, -5.25]"),
+                                    ((-1500.0, 25_000.0), "", "[-0.2, 2.5]e+04"), ((-25_000.0, 1500.0), "", "[-2.5, 0.2]e+04"),
+                                    ((-3.0, 3.0), "", "[-3.0, 3.0]"), ((-3.0, -1.0), ".1f", "[-3.0, -1.0]"), ((-6.29, -0.0488), "", "[-6.3, -0.0]"),
+                                    ((0.0488, 6.29), "", "[0.0, 6.3]"), ((50000746.2, 50000931.1), ".0f", "[50000746, 50000931]"),
+                                    ((1.3e-7, 2.6e-7), "u", "[1.3, 2.6]e-07"), ((99.96, 100.04), ".1e", "[1.0, 1.0]e+02")):
         assert format(make(low, high, None, None, 0.99), spec) == text + " (99 %)"
-    assert f"{make(-1.5e-4, 2e-4, None, None, 0.95):.1eL}" == r"[-1.5 \times 10^{-4},\ 2.0 \times 10^{-4}]\ (95\,\%)"
+    assert f"{make(-1.5e-4, 2e-4, None, None, 0.95):.1eL}" == r"[-1.5,\ 2.0] \times 10^{-4}\ (95\,\%)"
+    assert f"{make(-1.5, 2, None, None, 0.95):.1fL}" == r"[-1.5,\ 2.0]\ (95\,\%)"
 
 
 def test_the_ends_printed_are_those_of_the_interval():
-    """Read again, each end is the one given, to half a unit of the second digit of half the length."""
+    """Read again, each end is the one given, to half a unit of the second digit of half the length; the number of decimals is the same. The code
+    ``f`` gives the two texts of Python."""
     rng = np.random.default_rng(3)
+    seen = set()
     for _ in range(3000):
         low, high = np.sort(rng.normal(size=2) * 10.0 ** rng.integers(-12, 12, 2) * rng.choice([1, 0], 2, p=[0.95, 0.05]))
         half, i = (high - low) / 2, ec.compare.SimulatedInterval(float(low), float(high), None, None, 0.95)
         for spec in ("", ".1u", ".4u", ".3e"):
-            a, b = map(float, re.fullmatch(r"\[(\S+), (\S+)\] \(95 %\)", format(i, spec)).groups())
+            a, b, e = re.fullmatch(r"\[(-?[0-9.]+), (-?[0-9.]+)\](e[+-][0-9]+)? \(95 %\)", format(i, spec)).groups("")
+            assert len(a.partition(".")[2]) == len(b.partition(".")[2]) and (spec != ".3e" or e)
+            assert not e or 1 <= max(abs(float(a)), abs(float(b))) < 10 or low == high == 0                  # the exponent of the larger end
             digit = max(abs(low), abs(high)) * 1e-3 if spec == ".3e" else half * {"": 0.05, ".1u": 0.5, ".4u": 5e-4}[spec]
-            for read, end in ((a, low), (b, high)):                      # an end below the last digit keeps one digit of its own
-                assert abs(read - end) <= max(digit, abs(end) * 1e-12) * 1.001 or abs(read - end) <= 0.5 * abs(end), (low, high, spec)
-        assert format(i, "L").count(r",\ ") == 1
+            assert max(abs(float(a + e) - low), abs(float(b + e) - high)) <= max(digit, 1e-12 * max(-low, high)) * 1.001, (low, high, spec)
+            seen.add(bool(e))
+        assert format(i, ".3f") == f"[{low:.3f}, {high:.3f}] (95 %)" and format(i, "L").count(r",\ ") == 1
+    assert seen == {True, False}
 
 
 def test_a_format_code_for_a_budget():
