@@ -31,6 +31,9 @@ the bias of an instrument: a known systematic error is corrected before the budg
 | limits ±a, values near the centre more probable (triangular distribution) | a/√6 | GUM 4.3.9 |
 | a sinusoidal cycle of amplitude a (arcsine, or U-shaped, distribution) | a/√2 | JCGM 101, 6.4.6 |
 
+The last three can be declared as they are, `std=ec.rectangular(a)`, `std=ec.triangular(a)` and `std=ec.u_shaped(a)`: the
+standard deviation is the same, and a simulation then follows the distribution (see "A distribution for each input").
+
 ## The calibration of a gauge block
 
 A gauge block of nominal length 50 mm is compared with a standard of known length l_s; the comparator gives the
@@ -237,6 +240,60 @@ Independent errors would give 0.0071 g. **Correlated inputs share one line of th
 the correlation: `balance`, of standard deviation 0.005 √0.8, added to both readings, and an error of 0.005 √0.2 for
 each. The standard deviation is the same, and `balance` has no line: its error cancels.
 
+## A distribution for each input
+
+The first order and the bias depend on the standard deviations and the correlations, not on the shape
+of the distributions. **The second order of the variance depends on the shape** when the effect of an input is not
+linear: the square of an error of mean 0 has the variance 2σ⁴ if the error is normal, 0.8σ⁴ if it is rectangular, 0.5σ⁴
+if it is U-shaped. **A coverage interval always depends on the shape.** Take l cos β, with
+l = 2500.0 ± 0.3 mm (normal) and a tilt β between −2° and 2° (rectangular). Without the distributions, `"taylor2"` and the
+simulation suppose normal errors; the right simulation is written by hand:
+
+```python
+def projected(l, beta):
+    return l * np.cos(beta)
+
+m, bound, rng = ec.Model(order=2), math.radians(2), np.random.default_rng(1)
+x = [m.input(2500.0, std=0.3, bias=0.0), m.input(0.0, std=bound / math.sqrt(3), bias=0.0)]
+normal = ec.compare_methods(projected, x, methods=("monte_carlo",), seed=1).results["monte_carlo"]
+own = projected(2500 + 0.3 * rng.standard_normal(1_000_000), rng.uniform(-bound, bound, 1_000_000))
+print(round(normal.variance ** 0.5, 2), round(own.std(), 2))                 # 0.78 0.54
+```
+
+The right value is 0.54 (F.2.4.4 gives the variance of the rectangular case); `"taylor2"` gives 0.78 as well. With
+the distribution in the place of the standard deviation, there is nothing else to write:
+
+```python
+x = [m.input(2500.0, std=0.3, bias=0.0), m.input(0.0, std=ec.rectangular(bound), bias=0.0)]
+result = ec.compare_methods(projected, x, methods=("monte_carlo",), seed=1).results["monte_carlo"]
+low, high, low_stderr, high_stderr = result.interval(0.95)
+print(round(result.variance ** 0.5, 2), round(low, 2), round(high, 2))       # 0.54 2498.37 2500.4
+print(round(low_stderr, 4), round(high_stderr, 4))                           # 0.0013 0.001
+```
+
+`ec.rectangular(a)`, `ec.triangular(a)` and `ec.u_shaped(a)` take the limit a of the table of the second section, and compute the
+standard deviation. `ec.student(s / math.sqrt(n), n - 1)` is the distribution that the Supplement gives to the mean of n readings
+(6.4.9); its standard deviation is larger than s/√n, and exists from four readings on. An input declared with a number is
+simulated as normal, and correlated inputs as jointly normal.
+
+`interval(0.95)` holds 95 % of the simulated values, with as many values below it as above it (7.7 of the Supplement). Its ends are
+estimates: `low_stderr` and `high_stderr` say how much another seed would move them. When the values accumulate at a limit, ask
+for the shortest interval. For the loss of the power meter with x₁ = x₂ = 0 and r = 0, it is [0, 150·10⁻⁶] (Table 8), which no
+"± 2 std" gives:
+
+```python
+m = ec.Model(order=2)
+pair = [m.input(0.0, std=0.005, bias=0.0) for _ in range(2)]
+result = ec.compare_methods(loss, pair, methods=("monte_carlo",), seed=1).results["monte_carlo"]
+for interval in (result.interval(0.95), result.interval(0.95, shortest=True)):
+    print(f"[{1e6 * interval.low:.0f}, {1e6 * interval.high:.0f}]")
+```
+
+```text
+[1, 185]
+[0, 150]
+```
+
 ## What the library does not do
 
 **Coverage factors and degrees of freedom.** The library knows standard deviations, not how well each is known. The
@@ -252,35 +309,10 @@ print(round(2.92 * length.std))                      # 92
 
 The GUM finds 16.7 as well, reads t₉₉(16) = 2.92 in its Table G.2, and gives U₉₉ = 93 nm, from u_c = 32 nm (H.1.6).
 
-**Distributions.** The first order and the bias depend on the standard deviations and the correlations, not on the shape
-of the distributions. **The second order of the variance depends on the shape** when the effect of an input is not
-linear: the square of an error of mean 0 has the variance 2σ⁴ if the error is normal, 0.8σ⁴ if it is rectangular, 0.5σ⁴
-if it is U-shaped. `"taylor2"` and, by default, the simulation suppose normal errors. Take l cos β, with
-l = 2500.0 ± 0.3 mm (normal) and a tilt β between −2° and 2° (rectangular):
-
-```python
-def projected(l, beta):
-    return l * np.cos(beta)
-
-m, bound, rng = ec.Model(order=2), math.radians(2), np.random.default_rng(1)
-x = [m.input(2500.0, std=0.3, bias=0.0), m.input(0.0, std=bound / math.sqrt(3), bias=0.0)]
-normal, uniform = (ec.compare_methods(projected, x, methods=("monte_carlo",), distribution=shape, seed=1)
-                   .results["monte_carlo"] for shape in ("normal", "uniform"))
-own = projected(2500 + 0.3 * rng.standard_normal(1_000_000), rng.uniform(-bound, bound, 1_000_000))
-print(round(normal.variance ** 0.5, 2), round(uniform.variance ** 0.5, 2), round(own.std(), 2))      # 0.78 0.54 0.54
-```
-
-The right value is 0.54 (F.2.4.4 gives the variance of the rectangular case); `"taylor2"` gives 0.78 as well.
-`distribution="uniform"` gives this shape to all the inputs. It is right here because l, which is normal, acts linearly:
-only the shape of the inputs whose effect is not linear matters. If these have different shapes, or a U shape, simulate
-the function yourself, each input with its distribution, as in `own`.
-
-A coverage interval always depends on the shape: for x₁ = x₂ = 0 and r = 0, the shortest 95 % interval of the loss is
-[0, 150·10⁻⁶] (Table 8), which no "± 2 std" gives. `compare_methods` gives no quantiles: simulate.
-
 **Standard deviations that are themselves uncertain.** The Supplement gives 36 nm, not 34, for the gauge block (Table
 11): it replaces some normal distributions by Student's t, whose standard deviations are √(ν/(ν − 2)) times larger for ν
-degrees of freedom, and widens two rectangular ones. To follow it, declare these larger standard deviations.
+degrees of freedom, and widens two rectangular ones. To follow it, declare these larger standard deviations: `ec.student(25, 18)`
+for l_s has that of its Table 10.
 
 ## Your own budget
 
@@ -289,9 +321,9 @@ degrees of freedom, and widens two rectangular ones. To follow it, declare these
    inputs that share a cause (the same instrument, the same standard) are correlated: use `m.correlated`, or write the
    common effect as an input of its own.
 3. Read `ec.contributions`, input by input as above: the largest line says what to improve; correlated inputs share one.
-4. In every case, run `compare_methods` with `"taylor2"` and `"monte_carlo"`. A gap that matters between `"calculus"`
-   and `"taylor2"` means that the first order is not enough. `"taylor2"` and the simulation suppose normal errors: if
-   there is a gap and an input is not normal, simulate with the true distributions (see "Distributions" above). Where
-   the simulation differs from `"taylor2"` by more than its own error (`variance_stderr`, `bias_stderr`), keep the
-   simulation.
+4. In every case, run `compare_methods` with `"calculus"`, `"taylor2"` and `"monte_carlo"`. A gap that matters between
+   `"calculus"` and the others means that the first order is not enough. `"taylor2"` and the simulation suppose normal
+   errors: if there is a gap and an input is not normal, declare its distribution (see "A distribution for each input")
+   and simulate again, without `"taylor2"`, which is then refused. Where the simulation differs from `"taylor2"` by more
+   than its own error (`variance_stderr`, `bias_stderr`), keep the simulation.
 5. Compare the bias with the standard deviation, and choose its sign by the question that you answer.

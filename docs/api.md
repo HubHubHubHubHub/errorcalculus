@@ -19,6 +19,15 @@ The names of the first sections are exported at the root of the package (`import
 .. autofunction:: errorcalculus.array
 ```
 
+## Distributions of an input
+
+```{eval-rst}
+.. autofunction:: errorcalculus.rectangular
+.. autofunction:: errorcalculus.triangular
+.. autofunction:: errorcalculus.u_shaped
+.. autofunction:: errorcalculus.student
+```
+
 ## Readings
 
 ```{eval-rst}
@@ -294,6 +303,11 @@ half-curvature is then retained; non-finite derivatives and results still raise 
 .. autoclass:: errorcalculus.Comparison
 
 .. autoclass:: errorcalculus.MethodResult
+   :no-members:
+
+   .. automethod:: interval
+
+.. autoclass:: errorcalculus.compare.SimulatedInterval
    :no-members:
 
 .. autoclass:: errorcalculus.ComplexMethodResult

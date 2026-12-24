@@ -1,0 +1,86 @@
+"""The distribution of the error of an input, given in place of its standard deviation (private; the public names live in
+``calculus``). The calculus reads the standard deviation only; the simulations of ``compare`` draw the distribution."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+
+from .errors import InputError
+
+__all__ = ["rectangular", "triangular", "u_shaped", "student"]
+
+
+@dataclass(frozen=True)
+class Distribution:
+    """A distribution of mean 0, symmetric, made by one of the four functions below. Not a number: ``2 * d`` raises
+    TypeError, rather than giving a standard deviation whose distribution would be forgotten."""
+
+    name: str
+    args: tuple
+    std: float
+
+    def __repr__(self) -> str:
+        return f"{self.name}({', '.join(map(repr, self.args))})"
+
+    def draw(self, rng, n: int) -> np.ndarray:
+        """n independent draws divided by ``std`` (JCGM 101, 6.4)."""
+        if self.name == "rectangular":
+            return rng.uniform(-math.sqrt(3.0), math.sqrt(3.0), n)
+        if self.name == "triangular":
+            return math.sqrt(6.0) * (rng.random(n) + rng.random(n) - 1.0)
+        if self.name == "u_shaped":
+            return math.sqrt(2.0) * np.sin(2.0 * math.pi * rng.random(n))
+        df = self.args[1]
+        return math.sqrt((df - 2.0) / df) * rng.standard_t(df, n)
+
+
+def _positive(x, what: str) -> float:
+    from ._core import _finite_real
+
+    v = _finite_real(x, what)
+    if v < 0:
+        raise InputError(f"{what} must be non-negative, got {v!r}")
+    return v
+
+
+def rectangular(half_width):
+    """The rectangular distribution between limits ± ``half_width``, all values equally probable, to be given as the ``std`` of
+    an input: ``m.input(11.5e-6, std=ec.rectangular(2e-6))``. Its standard deviation is ``half_width``/√3 (GUM, 4.3.7).
+
+    The error calculus uses the standard deviation only (attribute ``std``). By default, :func:`compare_methods` and
+    :func:`errorcalculus.compare.monte_carlo` simulate each input with the distribution of its declaration."""
+    a = _positive(half_width, "half_width")
+    return Distribution("rectangular", (a,), a / math.sqrt(3.0))
+
+
+def triangular(half_width):
+    """The symmetric triangular distribution between limits ± ``half_width``, for the ``std`` of an input (see
+    :func:`rectangular`). Its standard deviation is ``half_width``/√6 (GUM, 4.3.9)."""
+    a = _positive(half_width, "half_width")
+    return Distribution("triangular", (a,), a / math.sqrt(6.0))
+
+
+def u_shaped(half_width):
+    """The arcsine, or U-shaped, distribution between limits ± ``half_width``, that of a sinusoidal cycle of this amplitude seen
+    at a random time, for the ``std`` of an input (see :func:`rectangular`). Its standard deviation is ``half_width``/√2
+    (JCGM 101, 6.4.6)."""
+    a = _positive(half_width, "half_width")
+    return Distribution("u_shaped", (a,), a / math.sqrt(2.0))
+
+
+def student(scale, df):
+    """``scale`` times Student's t with ``df`` degrees of freedom, for the ``std`` of an input (see :func:`rectangular`): the
+    distribution that JCGM 101 (6.4.9) gives to the mean of n readings of standard deviation s, with ``scale`` = s/√n and
+    ``df`` = n − 1.
+
+    Its standard deviation is ``scale``·√(``df``/(``df`` − 2)), larger than the s/√n of the GUM, which counts the degrees of
+    freedom apart. It exists only for ``df`` > 2, that is from four readings on. For ``df`` ≤ 4, the variance of a simulation
+    converges slowly and its standard error is not reliable; the ends of :meth:`MethodResult.interval` are not concerned."""
+    s, nu = _positive(scale, "scale"), _positive(df, "df")
+    if nu <= 2.0:
+        raise InputError(f"df must be greater than 2, got {nu:g}: with fewer degrees of freedom, Student's t has no standard "
+                         "deviation (the mean of n readings has n - 1: take four readings at least)")
+    return Distribution("student", (s, nu), s * math.sqrt(nu / (nu - 2.0)))

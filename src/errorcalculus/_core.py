@@ -31,6 +31,7 @@ from typing import Literal, Mapping
 import numpy as np
 
 from . import _ext, _rules, _scope
+from ._distributions import Distribution
 from ._format import format_quantity
 from ._real import COMPLEX_INPUT_ADVICE, complex_message as _complex_message, refuse_complex as _no_complex
 from ._real import unmasked as _unmasked
@@ -339,6 +340,8 @@ class Model:
     # such a model only records that a tie was met (_tie_met), and layer 3 compares the two sides where it has not.
     _quiet_ties = False
     _tie_met = False
+    # source -> the distribution declared with it, if any, for the simulations of compare
+    _distributions: Mapping = MappingProxyType({})
 
     def __init__(self, *, order: Literal[1, 2], require_bias: bool = False, bias_breakdown: bool = False,
                  name: str | None = None, certified: bool = False) -> None:
@@ -478,15 +481,19 @@ class Model:
         error, measured value minus true value. With ``std == 0`` and no
         (or a zero) bias, the input is an exact constant; with ``std == 0`` and a non-zero bias, a group without
         source (a purely systematic error), which is not a constant at a singular point (G17).
+
+        ``std`` may be a distribution, :func:`rectangular`, :func:`triangular`, :func:`u_shaped` or :func:`student`: its
+        standard deviation is taken, and :func:`compare_methods` simulates the input with it, instead of a normal one.
         """
         v = _finite_real(value, "value", complex_input=True)
+        std, shape = _split(std)
         sigma = _std_arg(std, variance)
         b, declared = self._bias_arg(bias, None)
         name = self._new_name("x") if name is None else _check_name(name)
         self._reserve([name])
-        return self._make_input(v, sigma, b, declared, name)
+        return self._make_input(v, sigma, b, declared, name, shape)
 
-    def _make_input(self, v: float, sigma: float, b, declared: bool, name: str) -> Quantity:
+    def _make_input(self, v: float, sigma: float, b, declared: bool, name: str, shape: Distribution | None = None) -> Quantity:
         bb = {} if self._bb else None
         if sigma == 0.0 and not b:
             self._names.add(name)
@@ -497,6 +504,8 @@ class Model:
         else:
             assumed = self._order == 2 and not declared
             gid, ids = self._add_group(name, np.array([[sigma]]), [name], assumed=assumed)
+            if shape is not None:
+                self.__dict__.setdefault("_distributions", {})[ids[0]] = shape
             beta = ({gid: b} if b else {}) if self._bb else None
             q = _new_input(self, v, {ids[0]: sigma}, b, frozenset((gid,)) if assumed else _EMPTY, beta,
                            {} if self._bb else None)
@@ -507,7 +516,8 @@ class Model:
         """Declare an array of independent inputs (n groups of one source each, named ``name[i]``).
 
         ``std`` / ``variance`` / ``bias`` are numbers or arrays of the shape of ``values``. The elements of the
-        returned :class:`QuantityArray` are the registered inputs themselves.
+        returned :class:`QuantityArray` are the registered inputs themselves. ``std`` may be one distribution (see :meth:`input`),
+        that of each element.
         """
         from ._array import QuantityArray
 
@@ -518,6 +528,7 @@ class Model:
         vals = _real_array(values, "values")
         if not np.all(np.isfinite(vals)):
             raise InputError("values must be finite")
+        std, shape = _split(std)
         if (std is None) == (variance is None):
             raise InputError("give exactly one of std= and variance=")
         spread = _real_array(std if std is not None else variance, "std / variance", vals.shape)
@@ -546,7 +557,7 @@ class Model:
         objs = np.empty(vals.shape, dtype=object)
         for ix, nm in zip(idxs, names):
             b = None if self._order == 1 else float(bs[ix])
-            objs[ix] = self._make_input(float(vals[ix]), float(sig[ix]), b, declared, nm)
+            objs[ix] = self._make_input(float(vals[ix]), float(sig[ix]), b, declared, nm, shape)
         return QuantityArray._from_quantities(objs, self)
 
     def complex_input(self, value, *, std=None, variance=None, pseudo_variance, bias=None, name=None):
@@ -593,6 +604,7 @@ class Model:
         decides the rank r ≤ n (the eigenvalues greater than m·1e-15 are kept, m inputs of non-zero variance). The
         sources are named ``group[0]``, ..., ``group[r-1]``. ``names`` are labels, in the order of ``values``; the
         contributions and the summaries name the group (``c0`` by default): give ``group`` a name that recalls the inputs.
+        A simulation draws them jointly normal: a distribution (see :meth:`input`) is refused in ``std``.
         """
         from ._array import QuantityArray
 
@@ -616,6 +628,10 @@ class Model:
         else:
             if std is None or corr is None:
                 raise InputError("give either cov=, or std= and corr=")
+            if any(isinstance(u, Distribution) for u in np.asarray(std, dtype=object).ravel()):
+                raise InputError("correlated inputs are taken as jointly normal: a standard deviation and a correlation do not define "
+                                 "another joint distribution. Give numbers in std= (the attribute std of a distribution), or "
+                                 "write the common effect as an independent input of its own")
             sd = _float_array(_no_complex(std, "std"), "std must be finite and non-negative")
             R = _float_array(_no_complex(corr, "corr"), "corr must be finite", CovarianceError)
             if sd.shape != (n,):
@@ -786,6 +802,11 @@ class Model:
             self._inputs.append(q)
             out.append(q)
         return out
+
+
+def _split(std):
+    """(standard deviation, distribution or None) of the argument ``std`` of an independent input."""
+    return (std.std, std) if isinstance(std, Distribution) else (std, None)
 
 
 def _std_arg(std, variance) -> float:

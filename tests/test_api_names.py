@@ -15,7 +15,7 @@ CLASSES = ["Model", "Quantity", "QuantityArray", "ErrorSummary", "BiasOperator",
            "ComplexQuantity", "ComplexMethodResult", "DerivativeCheck"]
 TOOLS = ["gamma", "gamma_via_bias", "covariance_matrix", "correlation_matrix", "contributions", "sensitivities",
          "array", "complex_quantity", "hermitian_gamma", "pseudo_gamma", "hermitian_covariance", "pseudo_covariance",
-         "check_derivatives", "from_derivatives", "error_directions"]
+         "check_derivatives", "from_derivatives", "error_directions", "rectangular", "triangular", "u_shaped", "student"]
 FUNCTIONS = ["exp", "expm1", "log", "log1p", "log2", "log10", "sqrt", "sin", "cos", "tan", "asin", "acos", "atan",
              "atan2", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "hypot", "erf", "erfc"]
 EXCEPTIONS = ["ErrorCalculusError", "ModelError", "ModelMismatchError", "DuplicateNameError", "NotAnInputError",
@@ -36,7 +36,7 @@ def test_names():
     for n in CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS:
         assert hasattr(ec, n), n
         assert getattr(calc, n) is getattr(ec, n)
-    assert len(CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS) + 1 == 76  # + __version__
+    assert len(CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS) + 1 == 80  # + __version__
     for n in EXCEPTIONS + LAYER_EXCEPTIONS:
         assert getattr(errs, n) is getattr(ec, n)
     assert set(errs.__all__) == set(EXCEPTIONS + LAYER_EXCEPTIONS)
@@ -47,9 +47,9 @@ def test_names():
     for n in STRUCTURES_EXCEPTIONS[:2] + STRUCTURES_EXCEPTIONS[3:]:
         assert getattr(ec.structures, n) is getattr(ec, n)
     assert set(ec.linalg.__all__) == {"solve", "inv", "det"}
-    # errorcalculus.compare: the four names of the root, plus three elementary functions
+    # errorcalculus.compare: the four names of the root, plus three elementary functions and an interval
     assert set(cmp.__all__) == {"compare_methods", "Comparison", "MethodResult", "ComplexMethodResult",
-                                "sigma_points", "monte_carlo", "taylor2_variance"}
+                                "SimulatedInterval", "sigma_points", "monte_carlo", "taylor2_variance"}
     for n in ("compare_methods", "Comparison", "MethodResult", "ComplexMethodResult"):
         assert getattr(cmp, n) is getattr(ec, n)
     assert ec.compare is cmp

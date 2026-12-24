@@ -34,10 +34,25 @@ The variance returned is the centred variance Var F(x̃), as in [JCGM 101](refer
 s·Γ by terms of order s² for the symmetric distributions `"normal"` and `"uniform"`, and of order s^{3/2} for a distribution
 with a non-zero third moment. For the distributions `"normal"` and `"uniform"` (on [−√3, √3]) the samples are drawn in antithetic
 pairs (z, −z); for a distribution supplied as a callable `(rng, shape) -> z`, they are drawn independently, so that an
-asymmetric distribution keeps its odd moments. The variance is estimated without bias: the two members of an antithetic
+asymmetric distribution keeps its odd moments. By default, each input follows the distribution given in its declaration,
+`std=ec.rectangular(a)`, `ec.triangular(a)`, `ec.u_shaped(a)` or `ec.student(scale, df)`, all symmetric and drawn in antithetic
+pairs, and is normal without one ({doc}`examples-metrology` has an example).
+
+The variance is estimated without bias: the two members of an antithetic
 pair are correlated, and the estimate accounts for it (the usual Σ(v − v̄)²/(2P − 1) over the 2P samples would
 overestimate the variance of a linear F by the factor 2P/(2P − 1)). Standard errors are computed by batches;
 `n_samples` is at least 400.
+
+Some variances do not exist. For a·b/c with c = 1 ± 0.3 and normal, the denominator comes near 0, and the simulated standard
+deviation is 812, 1737 or 421 for the seeds 1, 2 and 3. A `RuntimeWarning` is given when the standard error of the variance exceeds 30 %
+of it. It does not see everything: with c = 1 ± 0.2, a million samples seldom come near enough to 0, and most seeds agree on 7.2. A
+denominator that cannot vanish needs a distribution that says so, such as `ec.triangular(a)`. The coverage interval exists in every case.
+
+`results["monte_carlo"].interval(0.95)` is the coverage interval of the simulated values (JCGM 101, 7.7): the probabilistically
+symmetric one, or the shortest with `shortest=True`. It needs 4000 samples at 95 % and 20 000 at 99 %. With each end comes its
+standard error. For the symmetric interval, 300 repetitions with 10 000 samples gave ends whose scatter agrees with it to 20 %. The
+ends of the shortest interval vary more from one seed to another, and their standard errors are
+approximate: between 0.8 and 1.8 times the true ones in the cases tried.
 
 ## Second-order Taylor moments
 
@@ -104,13 +119,13 @@ rest.
 | `uncertainties` 3.2.3 | first-order standard deviations and covariances | reading `1.23(4)`; output in LaTeX |
 | GTC 1.5.2 | first-order uncertainties, complex quantities; a product with its second-order term (`mul2`) | degrees of freedom and coverage factors; straight-line fits with their degrees of freedom; output in LaTeX |
 | gvar 13.1.11 | first-order standard deviations and covariances | reading `1.23(4)`; random samples of the inputs; a scalar loop about ten times faster in plain arithmetic; splines and an integrator of differential equations |
-| metrolopy 1.1.1 | first-order uncertainties and Monte Carlo on the same object, complex quantities | units; degrees of freedom; coverage intervals; samples of the output; fits; output in LaTeX |
+| metrolopy 1.1.1 | first-order uncertainties and Monte Carlo on the same object, complex quantities | units; degrees of freedom; first-order coverage intervals; samples of the output; fits; output in LaTeX |
 | `auto_uncertainties` 1.3.0 | first-order errors of independent variables, with JAX | functions written in JAX; output in LaTeX |
 | scinum 2.2.2 | first-order uncertainties by named source | asymmetric uncertainties; a correlation set for each source; output in LaTeX |
 | soerp 1.0.1 | mean, variance, skewness and kurtosis at second order | the third and fourth moments; the second-order variance for inputs that are not normal |
 | folx 0.2.31 | Jacobian and Laplacian of a JAX function, hence Γ and A | derivatives of whole functions compiled by JAX |
 | OpenTURNS 1.28 | Taylor moments (mean at second order), Monte Carlo | a library of distributions and copulas; quantiles of the output; Sobol indices, reliability methods (FORM, SORM), surrogate models |
-| suncal 1.7.1 | GUM uncertainty and Monte Carlo side by side, complex quantities | units; degrees of freedom; coverage intervals; a check of the GUM result by the simulation; a symbolic expression of the uncertainty from the same model as the numbers (here, `errorcalculus.symbolic` gives Γ and A as expressions, for an operator declared apart) |
+| suncal 1.7.1 | GUM uncertainty and Monte Carlo side by side, complex quantities | units; degrees of freedom; first-order coverage intervals; a check of the GUM result by the simulation; a symbolic expression of the uncertainty from the same model as the numbers (here, `errorcalculus.symbolic` gives Γ and A as expressions, for an operator declared apart) |
 | punpy 1.1.0 | first-order and Monte Carlo propagation through a function | correlation structures of measured arrays, given by a keyword; samples of the output |
 | jacobi 1.0.0 | first-order covariance of the output of a function | numerical derivatives with an adaptive step |
 | mcerp 1.1.1 | Latin hypercube samples of the output | the distribution of the output; many distributions for the inputs, with imposed correlations |
@@ -124,8 +139,8 @@ samples, with a sampling error. A comparison `x < y` between two equal values wh
 {func}`~errorcalculus.check_derivatives` compares the derivatives you supply with your function, and
 {func}`~errorcalculus.compare_methods` sets up to six methods in one table.
 
-**What errorcalculus 0.7 does not do.** It has no degrees of freedom, no coverage interval and no distribution of the output of a `Model`:
-`"monte_carlo"` returns a mean and a variance with their standard errors. It writes `1.23(4)` but does not read it. It has no
+**What errorcalculus 0.7 does not do.** It has no degrees of freedom and does not return the distribution of the output of a `Model`:
+`"monte_carlo"` gives a mean, a variance and a coverage interval, with their standard errors, not the simulated values. It writes `1.23(4)` but does not read it. It has no
 units of its own, but its quantities can be the magnitudes of `pint` quantities. It does not compute skewness or kurtosis,
 `"taylor2"` accepts normal inputs only, and the adaptive Monte Carlo procedure of JCGM 101 is not implemented.
 
