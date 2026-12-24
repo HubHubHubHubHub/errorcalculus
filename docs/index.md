@@ -23,6 +23,7 @@ mean 0, as here. With `order=1`, only the standard deviations are computed.
 |---|---|
 | a series of measurements | [Repeated measurements](getting-started.md#repeated-measurements) |
 | the parameters of a fit | {doc}`from-a-fit` |
+| a fit to a series in time | {doc}`from-a-fit`, then {doc}`examples-carbon-dioxide` |
 | readings from a lab session: a line, a decay, a peak, a calibration | {doc}`lab-work` |
 | a formula, and an uncertainty budget to write | {doc}`getting-started`, then {doc}`examples-metrology` |
 | a code in Python that computes | [Your own functions](getting-started.md#your-own-functions), then {doc}`examples-differential-equation` |
@@ -78,6 +79,7 @@ complex-quantities
 
 examples-metrology
 examples-differential-equation
+examples-carbon-dioxide
 examples-thermodynamics
 ```
 

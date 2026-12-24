@@ -57,7 +57,9 @@ signatures, and says so below.
     each time, correlations between times, the error of the integrator apart), names three cases that give a wrong result
     without a message (an event, the maximum of a solution, a long duration), then wraps a solver that has its own
     sensitivity equations;
-  - each value printed in the two pages of examples is checked by a test, and against closed forms or published numbers;
+  - `docs/examples-carbon-dioxide.md` fits the annual means of CO₂ at Mauna Loa (NOAA) and extrapolates the date of 450 ppm: how to
+    recognise correlated residuals, three error bars for this date, how often each holds the true one, and what none of them contains;
+  - each value printed in the three pages of examples is checked by a test, and against closed forms or published numbers;
   - *Comparing methods, and other packages* says what fourteen other packages return and offer, and what errorcalculus does
     not do (degrees of freedom, coverage intervals, distribution of the output). A quantity can be the magnitude of a
     `pint` quantity (parity test);

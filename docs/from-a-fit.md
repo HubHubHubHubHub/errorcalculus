@@ -100,6 +100,11 @@ between them, they held it in 92 to 94 % of the cases with 8 readings, but in as
 readings, whose weights favour those that are too low by chance. With few points the plot may show nothing: what you know
 of the instrument decides.
 
+**Are the errors independent?** Plot the residuals in the order of the readings. Long runs of the same sign, or an autocorrelation
+Σ rᵢ rᵢ₊₁ / Σ rᵢ² well above 2/√n for n readings at regular intervals, say that neighbouring errors are alike, or that the curve is wrong. The
+standard deviations are then too small, and χ²/ν does not repair them: {doc}`examples-carbon-dioxide` shows on real data what to do, and how
+often each error bar holds the true value.
+
 **Repeated readings.** A standard deviation sᵢ computed at each point from its own few readings is not a known σᵢ: the
 points whose readings agree by chance take nearly all the weight. With three readings per point, the standard deviation
 of the slope of a line through 12 points comes out more than twice too small, and χ²/ν does not repair it. Fit the means
