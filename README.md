@@ -12,7 +12,7 @@ F♯   = Σᵢ ∂ᵢF · xᵢ♯                                    (the "sharp
 A[F] = Σᵢ ∂ᵢF A[xᵢ] + ½ Σᵢⱼ ∂ᵢⱼF Γ[xᵢ, xⱼ]
 ```
 
-> **Status: 0.7.0, alpha.** Three layers: the calculus in finite dimension, with a certified mode; the limits
+> **Status: 0.7.1, alpha.** Three layers: the calculus in finite dimension, with a certified mode; the limits
 > (`errorcalculus.limits`, from a model of the error to Γ and A); the error structures (`errorcalculus.structures`, a
 > distribution with its Γ, and the generator it determines), with an optional formal layer (`errorcalculus.symbolic`). A
 > first application is `errorcalculus.applications.thermo`. The APIs of layers 2 and 3 and of the applications are
