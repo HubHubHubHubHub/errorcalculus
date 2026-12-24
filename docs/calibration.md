@@ -99,9 +99,9 @@ The first line is what {class}`~errorcalculus.Model` computes. If F is nearly li
 
 ## The methods
 
-All the methods but the first take the measurements as **normal**, independent, with the same mean and the same covariance.
+All methods but the first take the measurements as **normal**, independent, with the same mean and covariance.
 The distribution of the measurements given their mean and their estimated covariance does not depend on the unknown parameters.
-New sets of measurements, or *blocks*, can therefore be drawn with the same mean and the same estimated covariance. Averaging their
+New sets of measurements, or *blocks*, can therefore be drawn with the same mean and estimated covariance. Averaging their
 sample variances keeps the mean and never increases the scatter. Two methods first subtract from F a polynomial of degree 2, tested on
 a few extra blocks, the *pilot*.
 
@@ -117,11 +117,12 @@ a few extra blocks, the *pilot*.
 | `"control"` | a polynomial from values of F, a pilot, and blocks | (d + 1)(d + 2)/2 + (m + 5)·n | `shape`; F nearly quadratic to be useful |
 | `"gradient"` | the same, from the gradient of F | (d + 1)(1 + c) + (m + 5)·n | the gradient, of cost c; F nearly quadratic to be useful |
 
-Details: {meth}`~errorcalculus.calibration.Calibration.variance`. One to five more evaluations check F, and a warning gives the gap if it is
+Details: {meth}`~errorcalculus.calibration.Calibration.variance`. One to five more evaluations check F, and a warning gives any gap
 above 1 % of the standard deviation:
 
-- **F must have no noise of its own.** That of a random code, or the tolerance of an iterative solver, would be counted in the variance.
-  A smaller noise passes, and one point misses a large noise about 1 time in 100. Nothing shows an error that is the same at each call.
+- **F must have no noise of its own.** A random code, or the tolerance of an iterative solver, would count in the variance.
+  A smaller noise passes. One point misses a large normal noise about 1 time in 100, discrete outputs (counts, rounded values) far more
+  often (1 time in 2 for two equally likely values). An error identical at each call is never seen.
 - **`quadratic=True`** declares the degree, from the formula of F: values of F cannot prove it. If it is false, the estimate may be wrong
   by any factor: for F = 10 log₁₀(2 + |x|²) in the example, `"interpolation"` gives on average 1.7 times the variance, 1.9 with the shape known.
   A warning refutes the declaration; no warning proves nothing.
@@ -130,8 +131,7 @@ above 1 % of the standard deviation:
 
 `plan` gives the exact root-mean-square error of each method, relative to the true variance, for a quadratic function whose
 curvature is the same in all directions: a guide if yours has comparable curvatures of the same sign. `ratio` is the linear part of
-the variance of F divided by the part due to curvature. For your own F, guess x and its error (if the second part is 0, F is linear, and
-{class}`~errorcalculus.Model` is enough):
+the variance of F divided by the part due to curvature. For your own F, guess x and its error (exact for F of degree 2 at most):
 
 ```python
 import errorcalculus as ec

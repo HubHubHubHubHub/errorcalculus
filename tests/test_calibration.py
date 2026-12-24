@@ -1575,3 +1575,73 @@ def test_small_things():
     for method in ("control", "gradient"):
         assert not same[method].available and "all equal" in same[method].note
     assert same["blocks"].available
+
+
+# --- a budget, empty outputs, the draws of two children, a noise that takes two values ----------------------------------
+@pytest.mark.parametrize("n, d", [(16, 1), (7, 2), (6, 3), (4, 2)])      # (4, 2): "gradient" with 19 blocks costs 99.75, and 100.75 with its check
+def test_a_method_is_available_when_its_call_is_within_the_budget(n, d):
+    # around 100 evaluations, where the check goes from one point to five; the cost of a gradient need not be a whole number
+    X, (f, b, A) = data(n, d, 71), polynomial(d, 8)
+    c = cal.Calibration(X, shape=np.eye(d))
+    F, G = lambda x: f(x.T), lambda x: (b + x.T @ A).T
+    spent = {}
+
+    def evaluations(method, g, settings):
+        key = method, g if method == "gradient" else None, tuple(settings.items())
+        if key not in spent:
+            k = {"quadratic": True} if method in ("interpolation", "simplex", "reflection") else {}
+            k |= {"gradient": G, "gradient_cost": g} if method == "gradient" else {}
+            spent[key] = silent(c.variance, F, method, vectorized=True, seed=1, **k, **settings).evaluations
+        return spent[key]
+
+    for g, budget in itertools.product((0.25, 0.75, 1, 2), (40, 60, *range(94, 116))):
+        for r in c.options(budget=budget, gradient_cost=g).rows:
+            if cal._missing(r.method, n, d, True):
+                continue
+            free = {"blocks": "blocks", "control": "blocks", "gradient": "blocks", "reflection": "pairs"}.get(r.method)
+            fixed = {"pilot": 4} if r.method in ("control", "gradient") else {}
+            least = {**fixed, **({free: 2 if free == "pairs" else 1} if free else {})}
+            assert r.available == (evaluations(r.method, g, least) <= budget), (r, budget, g)
+            if r.available:
+                assert r.evaluations == evaluations(r.method, g, r.settings) <= budget, (r, budget, g)
+                if free:                                # and one more block, or one more pair, would exceed it
+                    assert evaluations(r.method, g, {**r.settings, free: r.settings[free] + 1}) > budget, (r, budget, g)
+    if d == 1:
+        row = {r.method: r for r in cal.Calibration(np.arange(16.0)).options(budget=101, gradient_cost=0.75).rows}["gradient"]
+        assert row.available and row.evaluations == 100.5
+
+
+def test_an_empty_output_is_refused():
+    c = cal.Calibration(data(6, 2, 72))
+    for method in ("direct", "blocks"):
+        with pytest.raises(ec.InputError, match="F returned an empty array: it must return at least one number"):
+            c.variance(lambda x: [], method)
+        with pytest.raises(ec.InputError, match="F returned an empty array: it must return at least one number"):
+            c.variance(lambda x: np.empty((0, x.shape[1])), method, vectorized=True)
+    with pytest.raises(ec.InputError, match="outputs is an empty array: it must hold at least one number per measurement"):
+        c.variance(None, outputs=np.empty((6, 0)))
+
+
+def test_two_children_of_a_seed_give_different_draws():
+    c = cal.Calibration(data(6, 2, 73), shape=np.eye(2))
+    children = np.random.SeedSequence(5).spawn(3)
+    v = [c.variance(one(curved), "blocks", seed=s).variance for s in children]
+    assert len(set(v)) == 3 and v[0] == c.variance(one(curved), "blocks", seed=np.random.SeedSequence(5).spawn(3)[0]).variance
+
+
+def test_a_noise_that_takes_two_values_is_often_missed():
+    # the check of one point misses a normal noise about once in 100 times, and a noise of two values every other time
+    X, many = data(6, 2, 74), 2_000
+    rng = np.random.default_rng(75)
+    missed = {}
+    for name, noise in (("normal", rng.standard_normal), ("two", lambda: float(rng.integers(2)))):
+        c = cal.Calibration(X)
+        missed[name] = 0
+        for _ in range(many):
+            with warnings.catch_warnings(record=True) as w:
+                warnings.simplefilter("always")
+                c.variance(lambda x: noise())
+            missed[name] += not any("two different values" in str(m.message) for m in w)
+    assert missed["normal"] < 0.02 * many and missed["two"] == pytest.approx(0.5 * many, abs=0.05 * many)
+    text = " ".join(cal.Calibration.variance.__doc__.split())
+    assert "about 1 time in 100 if it is normal" in text and "1 time in 2" in text

@@ -125,13 +125,19 @@ def _again(method, cost) -> int:
     return _DEGREE_CHECK.get(method) or (_TWICE if cost >= _FROM else 1)
 
 
+def _total(method, cost):
+    """The evaluations of a call, the check included: a method is available if this number is within the budget."""
+    return cost + _again(method, cost)
+
+
 def _room(method, budget):
-    """The largest cost of an estimate, its check left out, that a budget allows."""
+    """The largest cost, the check left out, that a budget allows, to choose the settings: the largest x with :func:`_total` ≤ budget
+    (a cost need not be a whole number, because of ``gradient_cost``)."""
     if budget is None:
         return None
     if method in _QUADRATIC:
         return budget - _again(method, 0)
-    return budget - _TWICE if budget - _TWICE >= _FROM else min(budget - 1, _FROM - 1)
+    return budget - _TWICE if budget - _TWICE >= _FROM else min(budget - 1, np.nextafter(_FROM, 0))
 
 
 def _cost(method, n, d, known, rank, gradient_cost=0, blocks=0, pairs=0, pilot=0):
@@ -148,7 +154,7 @@ def _fitting(method, n, budget, fixed=0) -> dict:
     """The settings of a method: the default ones, or the largest that a budget allows; ``fixed`` is the cost without any
     fresh block."""
     if method == "reflection":
-        return {"pairs": 2 * n if budget is None else max(2, budget // 2)}
+        return {"pairs": 2 * n if budget is None else max(2, int(budget // 2))}
     pilot = {"pilot": _PILOT} if method in _CONTROLS else {}
     if method == "blocks" or pilot:
         return {"blocks": 1 if budget is None else max(1, int((budget - fixed) // n)), **pilot}
@@ -563,9 +569,13 @@ def _values(r, name) -> np.ndarray:
         raise InputError(f"{name} returned None: it has no return statement, or one without a value")
     refuse_complex(r, name)
     try:
-        return np.array(r, dtype=float)
+        r = np.array(r, dtype=float)
     except (TypeError, ValueError) as exc:
         raise InputError(f"{name} must return real numbers, or arrays of them of a fixed shape") from exc
+    if r.size == 0:
+        raise InputError("outputs is an empty array: it must hold at least one number per measurement" if name == "outputs" else
+                         f"{name} returned an empty array: it must return at least one number")
+    return r
 
 
 class Calibration:
@@ -695,13 +705,12 @@ class Calibration:
                 note = "the measurements are all equal, there is nothing to control"
             if note is None:
                 pilot = {"pilot": _PILOT} if method in _CONTROLS else {}
-                room = _room(method, budget)
-                settings = _fitting(method, self.n, room, self._cost(method, cost_g, **pilot))
-                cost = self._cost(method, cost_g, **settings)
-                if room is None or cost <= room:
-                    rows.append(MethodOption(method, _whole(cost + _again(method, cost)), True, settings, _CONDITIONS[method]))
+                settings = _fitting(method, self.n, _room(method, budget), self._cost(method, cost_g, **pilot))
+                total = _whole(_total(method, self._cost(method, cost_g, **settings)))
+                if budget is None or total <= budget:
+                    rows.append(MethodOption(method, total, True, settings, _CONDITIONS[method]))
                     continue
-                note = f"needs {_whole(cost + _again(method, cost))} evaluations, more than the budget"
+                note = f"needs {total} evaluations, more than the budget"
             rows.append(MethodOption(method, None, False, {}, note))
         return Options(tuple(rows))
 
@@ -799,8 +808,10 @@ class Calibration:
         ``quadratic``, F is evaluated again at one of its points, or at five in another order from 100 evaluations on. All the
         evaluations that check F are counted in the result. A
         :class:`~errorcalculus.CalibrationWarning` gives the gap if two values differ by more than 1 % of the standard deviation
-        of F. An error that is the same at each call is not seen (a solver that always starts from the same point); a smaller noise, or a noise that seldom acts, can escape, and one point misses a large noise about 1 time in 100. Another one says when F has the same value at all the
-        points, or when the estimate is 0: this is not a proof that the variance is 0.
+        of F. An error that is the same at each call is not seen (a solver that always starts from the same
+        point); a smaller noise, or a noise that seldom acts, can escape. One point misses a large noise about 1 time in 100 if it
+        is normal, but far more often if F takes separate values (counts, rounded numbers): 1 time in 2 for two values that come
+        equally often. Another one says when F has the same value at all the points, or when the estimate is 0: this is not a proof that the variance is 0.
 
         The choices at random do not look at the measurements, so that their order in X (sorted, for instance) creates no
         bias.
@@ -1102,7 +1113,8 @@ def plan(n, d, *, ratio, budget=None) -> Plan:
     V that of its curvature. ``ratio`` is G/V: 0 at a stationary point, large when F is nearly affine. For ``F = |x|²`` and
     the covariance σ²I, ``G = 4σ²|q|²`` and ``V = 2dσ⁴``, q the mean. For your own F, declare a guess of its input and of its error
     in a :class:`~errorcalculus.Model` (without bias): G is the first-order variance ``f.std**2``, and G + V that of
-    :func:`errorcalculus.compare.taylor2_variance`, for any F of degree 2. V is 0 if F is affine. The table itself supposes a curvature of
+    :func:`errorcalculus.compare.taylor2_variance`, for any F of degree 2 at most; V = 0 then means that F is
+    affine. For another F this V can be 0 while the curvature matters (x³ about 0). The table itself supposes a curvature of
     comparable size and of the same sign in all the directions.
 
     The risk is E(estimate − variance)²/variance²; its square root, printed in %, says how far the estimate typically is
@@ -1124,11 +1136,10 @@ def plan(n, d, *, ratio, budget=None) -> Plan:
         for method in _METHODS:
             if _missing(method, n, d, known) or method in _CONTROLS or (method == "reflection" and not known):
                 continue
-            room = _room(method, budget)
-            settings = _fitting(method, n, room, n)
-            cost = _cost(method, n, d, known, min(d, n - 1), **settings)
-            if room is None or cost <= room:
-                rows.append(PlanRow("known" if known else "free", method, cost + _again(method, cost), settings,
+            settings = _fitting(method, n, _room(method, budget), n)
+            total = _total(method, _cost(method, n, d, known, min(d, n - 1), **settings))
+            if budget is None or total <= budget:
+                rows.append(PlanRow("known" if known else "free", method, total, settings,
                                     _risk(method, n, d, r, known, **settings) / (r + 1)**2))
     return Plan(n, d, r, tuple(rows))
 
