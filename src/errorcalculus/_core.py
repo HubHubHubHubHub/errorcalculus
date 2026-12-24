@@ -24,7 +24,7 @@ import inspect
 import math
 import numbers
 import struct
-from dataclasses import dataclass
+from dataclasses import MISSING, dataclass, fields
 from types import MappingProxyType
 from typing import Literal, Mapping
 
@@ -342,6 +342,8 @@ class Model:
     # such a model only records that a tie was met (_tie_met), and layer 3 compares the two sides where it has not.
     _quiet_ties = False
     _tie_met = False
+    # False in the internal models, whose errors are not those that the user declared (see QuantityArray._near_tie)
+    _declared_errors = True
     # group -> (first group of the estimate, degrees of freedom), for the groups declared with df (see _intervals)
     _df: Mapping = MappingProxyType({})
     # source -> the distribution declared with it, if any, for the simulations of compare
@@ -927,6 +929,7 @@ class Model:
 
         Used by :func:`sensitivities`, :class:`BiasOperator` and ``compare``.
         """
+        self._declared_errors = False
         L = np.asarray(L, dtype=float)
         n, r = L.shape
         gname = self._new_name("_g")
@@ -2242,7 +2245,7 @@ class Quantity:
                 m_, k_ = 2.0 * m_, k_ - 1
             sd = _ext.xval((math.sqrt(m_), k_ // 2))
         if self._a is None:
-            return ErrorSummary(self._v, s, 1, var, sd, None, None, ())
+            return ErrorSummary(self._v, s, 1, var, sd, None, None, (), not self._s and self._d)
         if s and (self._kappa is not None or (self._a and (not _ext.normal(b) or sd < 1.5 * abs(b)))):   # G57
             _degenerate_first_order(self, s, sd)        # the cheap test first (n ≥ 1; b = 0 or subnormal: no margin)
         names = self._m._grp_names
@@ -2613,7 +2616,9 @@ def _corrected_value(self):
 
 
 def _set_summary_state(self, state) -> None:
-    """``__setstate__`` of the summaries: reads also the pickles of 0.6 and before, which hold the former name."""
+    """``__setstate__`` of the summaries: reads also the pickles of 0.6 and before, which hold the former name, and those
+    without the fields added since, which take their default values."""
+    self.__dict__.update({f.name: f.default for f in fields(self) if f.default is not MISSING})
     self.__dict__.update({"mean_value" if k == "corrected_value" else k: v for k, v in state.items()})
 
 
@@ -2625,7 +2630,9 @@ class ErrorSummary:
     and R propagate): the mean of the results computed from measurements, when the values declared are the true ones. To
     correct a result computed from measurements, for a summary s, subtract the bias: ``s.value - s.bias``.
     ``bias`` and ``mean_value`` are ``None`` at order 1. ``assumed_zero_bias`` lists the groups on which the quantity
-    depends and whose bias was assumed to be zero.
+    depends and whose bias was assumed to be zero. ``first_order_zero`` is true at order 1 when the standard deviation is 0
+    although the quantity depends on inputs with errors: they cancel (x - x), or their effect starts beyond the first
+    order (x ** 2 at 0), which the first order does not tell apart.
     """
 
     value: float
@@ -2636,6 +2643,7 @@ class ErrorSummary:
     bias: float | None
     mean_value: float | None
     assumed_zero_bias: tuple
+    first_order_zero: bool = False
     corrected_value = _corrected_value                       # no annotation: not a field
     __setstate__ = _set_summary_state
 
@@ -2643,6 +2651,9 @@ class ErrorSummary:
         text = f"{self.value!r} ± {self.std!r}"
         if self.scale != 1.0:
             text += f" (scale {self.scale!r})"
+        if self.first_order_zero:
+            text += (" (no error at the first order: the errors cancel, as in x - x, or their effect starts beyond it, as in "
+                     "x ** 2 at 0: see errorcalculus.compare_methods)")
         if self.bias is not None:
             text += f" [bias {self.bias!r}, mean {self.mean_value!r}]"
         if self.assumed_zero_bias:

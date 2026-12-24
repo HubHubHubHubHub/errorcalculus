@@ -14,7 +14,7 @@ import operator
 
 import numpy as np
 
-from . import _rules, _wide
+from . import _rules, _scope, _wide
 from ._real import refuse_complex as _no_complex, unmasked as _unmasked
 from ._core import (
     _UNCERTIFIED,
@@ -51,6 +51,7 @@ from .errors import (
     ModelMismatchError,
     NonDifferentiableError,
     NonFiniteError,
+    TieWarning,
     UncertifiedError,
     UnsupportedOperationError,
 )
@@ -499,7 +500,9 @@ class QuantityArray:
         """The element of largest value over the given axes (all by default), with all its errors. Among elements of
         equal value, the first one (C order), with a :class:`~errorcalculus.TieWarning` when their errors differ. The
         bias is that of the element: where several values lie within their errors, the largest of them is too large on
-        average, by an amount that no local calculus gives (see *Concepts*)."""
+        average, by an amount that no local calculus gives (see *Concepts*). The same warning then gives a lower bound of
+        it, when it exceeds a tenth of the standard deviation. The function ``max`` of Python, on a list of quantities,
+        warns of equal values only."""
         return self._extremum("max", axis, keepdims)
 
     def min(self, axis=None, keepdims=False):
@@ -527,7 +530,39 @@ class QuantityArray:
                 differ |= self._A.ravel()[i] != self._A.ravel()[j]
             if differ.any():
                 _tie(self._m, float(flat[j[differ][0]]))
+                return self._gather(pick[..., 0])
+        if self.size and self._m._declared_errors and not _scope.is_quiet():
+            self._near_tie(name, pos, pick)
         return self._gather(pick[..., 0])
+
+    def _near_tie(self, name: str, pos, pick) -> None:
+        """TieWarning where the errors decide which element is the largest (or the smallest), so that its mean moves: a
+        lower bound of the move, for Gaussian errors. Let σ be the standard deviation of the element chosen and θ that of the
+        error of its difference d with another one. The largest of all is at least the larger of these two, whose mean is
+        θ φ(d/θ) − d Φ(−d/θ) above the element chosen. Given when this exceeds σ/10 and d < 2 θ (without this second
+        condition, a value almost without error would count a move that is nothing beside the other errors).
+        Unlike a tie, this depends on the size of the errors: only the errors declared by the user are judged."""
+        v, sd, S = self._v.ravel(), self._std_norm().ravel(), self._S.reshape(self.size, -1)
+        with np.errstate(all="ignore"):
+            pick = np.broadcast_to(pick, pos.shape)
+            near = np.abs(v[pos] - v[pick]) < 2.0 * (sd[pos] + sd[pick])         # θ ≤ the sum of the two
+            i, j = pick[near], pos[near]
+            d, theta = np.abs(v[i] - v[j]), np.linalg.norm(S[i] - S[j], axis=-1)
+            r = d / theta
+            least = theta * np.exp(-0.5 * r * r) / math.sqrt(2.0 * math.pi) - 0.5 * d * _rules._erfc_np(r / math.sqrt(2.0))
+            given = np.flatnonzero((d < 2.0 * theta) & (least > 0.1 * sd[i]))
+        if not given.size:
+            return
+        k = given[np.argmax(least[given])]
+        what, side = ("largest", "above") if name == "max" else ("smallest", "below")
+        top = float(v[i[k]])
+        _scope.warn(
+            f"{name} of close values: the {what}, {top!r}, is at {d[k]:.3g} from another one, and the error of their difference "
+            f"has the standard deviation {theta[k]:.3g}. For Gaussian errors of the size declared, the {what} of the values with "
+            f"their errors is {side} {top!r} by at least {least[k]:.3g} on average, and its standard deviation is not "
+            f"{sd[i[k]]:.3g}: the result does not contain this. A simulation shows it, here for a one-dimensional array a of "
+            f"inputs: errorcalculus.compare_methods(lambda v: np.{name}(v, axis=0), [a], methods=('calculus', 'monte_carlo')). "
+            "For measured values, see Concepts, 'The largest of several close values'", TieWarning)
 
     # --- operators ----------------------------------------------------------------------------------------------
     def __add__(self, o):

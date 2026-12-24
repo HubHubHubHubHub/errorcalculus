@@ -156,7 +156,11 @@ class TieWarning(UserWarning):
     """An ordering comparison (``<``, ``<=``, ``>``, ``>=``, hence ``max``, ``min``, ``sorted``, and ``max``, ``min`` of
     an array) of two operands of equal value whose errors differ: the branch it selects keeps the error of one operand,
     which need not be the error of the result at a tie. The comparison itself is unchanged (it compares the nominal
-    values)."""
+    values).
+
+    Also ``max`` and ``min`` of an array where the largest value, or the smallest, is so close to another one that the errors
+    move its mean by more than a tenth of its standard deviation: the message gives a lower bound of this move, for
+    Gaussian errors of the size declared. The value returned is unchanged."""
 
 
 class DegenerateFirstOrderWarning(UserWarning):

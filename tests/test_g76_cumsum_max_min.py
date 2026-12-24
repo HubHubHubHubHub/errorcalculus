@@ -22,6 +22,14 @@ def silent(fn):
         return fn()
 
 
+def value(fn):
+    """fn(), whatever is said of close values (tests/test_s48_near_ties.py)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warnings.filterwarnings("ignore", "(max|min) of close values", ec.TieWarning)
+        return fn()
+
+
 def parts(q):
     """Everything a quantity carries, as text: equal only when every number is, bit for bit (−0.0 is not 0.0)."""
     out = [q.value, dict(q.sharp)]
@@ -165,12 +173,12 @@ def test_complex_cumsum_is_that_of_the_parts():
 def test_the_element_chosen_with_all_its_errors(name, order, bb):
     a = table((2, 3, 4), order, bb)
     method, arg = getattr(a, name), getattr(np, "arg" + name)
-    q = silent(method)
+    q = value(method)
     assert isinstance(q, ec.Quantity) and parts(q) == parts(a.ravel()[int(arg(a.values))])
     for axis in (0, 1, 2, -1, (0, 2), (2, 0), (1, -1), (), (0, 1, 2)):
         want = getattr(np, name)(a.values, axis=axis)
-        for r in (silent(lambda: method(axis)), silent(lambda: getattr(np, name)(a, axis=axis)),
-                  silent(lambda: getattr(np, "a" + name)(a, axis))):
+        for r in (value(lambda: method(axis)), value(lambda: getattr(np, name)(a, axis=axis)),
+                  value(lambda: getattr(np, "a" + name)(a, axis))):
             if np.ndim(want) == 0:
                 assert parts(r) == parts(q)
                 continue
@@ -227,8 +235,10 @@ def test_only_a_tie_at_the_maximum_between_different_errors_warns():
                 [m.input(1.0, std=0.0, bias=0.1), m.input(1.0, std=0.0, bias=0.2)], [x, x + (z - 2.0) * 1e-300]):
         r, rec = _ties(ec.array(tie).max)
         assert len(rec) == 1 and r.value == 1.0 and parts(r) == parts(ec.array(tie)[0])
-    near = m.input(math.nextafter(1.0, 2.0), std=0.2, bias=0.0)      # one unit in the last place: not a tie
-    assert silent(ec.array([x, near]).max) is near and silent(ec.array([x, near]).min) is x
+    near = m.input(math.nextafter(1.0, 2.0), std=0.2, bias=0.0)      # one unit in the last place: not a tie, close values
+    for f, chosen in ((ec.array([x, near]).max, near), (ec.array([x, near]).min, x)):
+        r, rec = _ties(f)
+        assert r is chosen and len(rec) == 1 and "of close values" in str(rec[0].message)
     d = m.input_array([[1.0, 2.0], [2.0, 1.0]], std=0.1, bias=0.0)
     for axis in ((0, 1), (1, 0)):                                # the first in C order, whatever the order of the axes
         assert _ties(lambda: d.max(axis))[0] is d[0, 1] and _ties(lambda: d.min(axis))[0] is d[0, 0]
@@ -658,11 +668,11 @@ def test_the_mean_of_the_larger_of_two_against_an_integral():
         assert mean_of_the_larger(d, theta) == pytest.approx(float(exact), rel=1e-12)
 
 
-def test_a_near_tie_is_silent_and_a_simulation_shows_the_bias():
+def test_a_near_tie_and_the_bias_that_a_simulation_shows():
     m = ec.Model(order=2)
     x = m.input_array([1.05, 1.0], std=0.1, bias=0.0)
-    q = silent(x.max)
-    assert (q.value, q.std, q.bias) == (1.05, 0.1, 0.0)
+    q, rec = _ties(x.max)
+    assert (q.value, q.std, q.bias) == (1.05, 0.1, 0.0) and len(rec) == 1
     r = silent(lambda: ec.compare_methods(lambda v: np.max(v, axis=0), [x], seed=2, n_samples=200_000,
                                           methods=("calculus", "monte_carlo"))).results
     want = mean_of_the_larger(0.05, 0.1 * math.sqrt(2))             # θ = σ√2: the error of the difference
@@ -672,8 +682,8 @@ def test_a_near_tie_is_silent_and_a_simulation_shows_the_bias():
 
 def test_the_example_of_the_concepts_page():
     """Ten readings 0.01 apart, std 0.1: E max by one integral, ∫ (1 − Π F_i) − ∫ Π F_i, against the page."""
-    ns, checked = silent(lambda: run("concepts.md"))
-    assert checked >= 5
+    (ns, checked), rec = _ties(lambda: run("concepts.md"))
+    assert checked >= 5 and [w.filename for w in rec] == ["concepts.md"]                # hottest = t.max(), and nothing else
     x = 20.0 + 0.01 * np.arange(10)
     t = np.linspace(18.0, 22.0, 40001)
     F = np.prod([[0.5 * math.erfc(-(u - v) / 0.1 / math.sqrt(2)) for u in t[::10]] for v in x], axis=0)
