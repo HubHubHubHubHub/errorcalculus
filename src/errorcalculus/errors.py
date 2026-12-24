@@ -156,7 +156,13 @@ class TieWarning(UserWarning):
     """An ordering comparison (``<``, ``<=``, ``>``, ``>=``, hence ``max``, ``min``, ``sorted``, and ``max``, ``min`` of
     an array) of two operands of equal value whose errors differ: the branch it selects keeps the error of one operand,
     which need not be the error of the result at a tie. The comparison itself is unchanged (it compares the nominal
-    values)."""
+    values).
+
+    Also ``max`` and ``min`` of an array, for close values: the mean of the larger of the element returned and of one other
+    is above that of the element returned by more than a tenth of its standard deviation, for errors of the size declared
+    (*Concepts*, "The largest of several close values", gives the rule and its limits). The result is unchanged. The
+    message starts with "max of close values" or "min of close values":
+    ``warnings.filterwarnings("ignore", "(max|min) of close values")`` silences it alone."""
 
 
 class DegenerateFirstOrderWarning(UserWarning):

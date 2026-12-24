@@ -35,6 +35,10 @@ that every program states which calculus it uses. At order 1, a bias is **refuse
 ({class}`~errorcalculus.FirstOrderError`), not reported as zero: 0 would be a wrong value, and `None` would spread
 silently through arithmetic. The value and the sharp are the same at both orders, bit for bit (guarantee G7).
 
+At order 1, a result can have the standard deviation 0 although its inputs have errors. Either these errors cancel, as in
+x − x, and the result has no error; or their effect starts beyond the first order, as in x² at 0. The first order does not tell
+which: the text of `q.summary()` then says so, and {func}`~errorcalculus.compare_methods` shows the error.
+
 The four cells of Bouleau's classification of error calculi (infinitesimal or finite errors, deterministic or
 probabilistic; [Bouleau 2003](references.md), preface and chap. V § 1.2) correspond to the methods of
 {doc}`comparison`.
@@ -131,7 +135,7 @@ explicit, and state the limit separately.
 - `<`, `<=`, `>`, `>=` compare nominal values: a branch is chosen at the nominal value.
 - `max` and `min` of an array give the element of largest or smallest nominal value, with its own error. When several
   elements have this value and their errors differ, the first one is given, with a
-  {class}`~errorcalculus.TieWarning`.
+  {class}`~errorcalculus.TieWarning`. Close values give this warning too: see below.
 - `q == r` is true when `q − r` is an exact zero (value 0, empty sharp, and zero bias at order 2); quantities are
   therefore not hashable.
 
@@ -140,7 +144,7 @@ explicit, and state the limit separately.
 Near the nominal values, the maximum of an array is one of its elements, a function with no curvature: `max` gives this
 element, with its error and its bias. The maximum bends only where two values cross. When the values differ by much more
 than their errors, the errors do not reach a crossing and the result is right. When they differ by less, the errors
-decide which value is the largest, and favour the values whose error is positive; no warning is given. Take ten values,
+decide which value is the largest, and favour the values whose error is positive. Take ten values,
 0.01 apart, each with an error of standard deviation 0.1:
 
 ```python
@@ -149,7 +153,7 @@ import errorcalculus as ec
 
 m = ec.Model(order=2)
 t = m.input_array(20.0 + 0.01 * np.arange(10), std=0.1, bias=0.0, name="t")
-hottest = t.max()
+hottest = t.max()                                          # TieWarning: max of close values
 print(hottest)                                             # 20.09 ± 0.1 [bias 0.0]
 result = ec.compare_methods(lambda v: np.max(v, axis=0), [t], methods=("calculus", "monte_carlo"), seed=1)
 simulated = result.results["monte_carlo"]
@@ -162,7 +166,23 @@ of ten readings? It is above the true maximum by 0.12 on average, with a standar
 whose true difference d ≥ 0 is read with a Gaussian error of standard deviation θ, the largest is too large by
 θ φ(d/θ) − d Φ(−d/θ) on average, with φ and Φ the density and the distribution function of the normal distribution:
 0.4 θ at d = 0, 0.08 θ at d = θ, less than 0.01 θ from d = 2 θ (θ is the standard deviation of the error of the
-difference: σ√2 for two independent readings of standard deviation σ). For a function that contains `max`, `min` or a
+difference: σ√2 for two independent readings of standard deviation σ).
+
+`max` and `min` of an array give a {class}`~errorcalculus.TieWarning` when this number, for the value returned and one of the
+others, exceeds a tenth of the standard deviation, with d < 2 θ. At order 2, d is the difference of the means, value + bias.
+The result is unchanged. The warning does not say:
+
+- that several values are too large together, when each one alone is below this limit;
+- what the size of the error is: with standard deviations declared without ε ([The scale](#the-scale)), it can appear for nothing;
+- that a value which is not among those examined, with a much larger error, can also be the largest, sometimes by many
+  standard deviations. Examined are the 16 values nearest to the one returned; with an `axis`, the nearest one of each line,
+  and 16 others for the whole array.
+
+An error common to all the values, such as that of a calibration, is not in θ, but it is in the standard deviation of the
+result. In a model where a distribution other than the normal one is declared, the limit is d < θ. The function `max` of
+Python, for two quantities or a list, and the test `x < y` warn at equal values only: write `ec.array([x, y]).max()`.
+
+For a function that contains `max`, `min` or a
 branch, a gap between the lines of the table of {func}`~errorcalculus.compare_methods`, `result.table()`, shows that the
 result depends on the errors in this way.
 

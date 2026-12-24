@@ -742,6 +742,7 @@ def _jet_model(order: int) -> Model:
     model records that a tie was met, for :func:`_tie_sides`."""
     m = Model(order=order)
     m._quiet_ties = True
+    m._declared_errors = False
     return m
 
 

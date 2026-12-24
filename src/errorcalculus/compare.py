@@ -550,8 +550,14 @@ def _result(method, s, value, gamma=None, a=None, *, var_se=None, bias_se=None, 
                     bias_stderr=bias_se, gradient=gradient, n_eval=n_eval, notes=notes)
 
 
+def _run_calculus(func, inp: _Inputs):
+    """func of the quantities themselves. The close values of a maximum are not reported: the simulation shows them."""
+    with _scope.quiet():
+        return func(*inp.args_from_quantities(inp.quantities))
+
+
 def _calculus(func, inp: _Inputs, s: float) -> MethodResult:
-    F = _scalar_output(func(*inp.args_from_quantities(inp.quantities)), "calculus", inp.model)
+    F = _scalar_output(_run_calculus(func, inp), "calculus", inp.model)
     if not isinstance(F, Quantity):
         return _result("calculus", s, float(F), 0.0, None if inp.model._order == 1 else 0.0, notes=inp.notes())
     notes = list(inp.notes())
@@ -967,7 +973,7 @@ def _cresult(method, s, value, C=None, B=None, *, local=False, gp=None, se=None,
 
 
 def _c_calculus(func, inp: _Inputs, s: float) -> ComplexMethodResult:
-    U, V = _complex_parts(func(*inp.args_from_quantities(inp.quantities)), "calculus", inp.model)
+    U, V = _complex_parts(_run_calculus(func, inp), "calculus", inp.model)
     B = None if inp.model._order == 1 else complex(_cpart_bias(U), _cpart_bias(V))
     C = _local_cov(U, V)
     return _cresult("calculus", s, complex(_val(U), _val(V)), C, B, local=True, gp=_local_gp(U, V, "calculus"),
