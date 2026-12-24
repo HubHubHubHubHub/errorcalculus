@@ -1,7 +1,7 @@
 # errorcalculus
 
 **Bouleau's error calculus for Python.** errorcalculus propagates the *error variance* Γ (the quadratic error) and,
-at second order, the *bias* A of quantities through a computation, exactly in the sense of the chain rule, at the
+at second order, the *bias* A of quantities through a computation, by the chain rule, with the derivatives taken at the
 nominal values. It follows the error calculus of N. Bouleau (*Error Calculus for Finance and Physics: The Language of
 Dirichlet Forms*, de Gruyter, 2003), in which Γ and A are two operators with their own calculus: a C² function F of
 quantities x₁, …, xₙ satisfies
@@ -13,10 +13,11 @@ A[F] = Σᵢ ∂ᵢF A[xᵢ] + ½ Σᵢⱼ ∂ᵢⱼF Γ[xᵢ, xⱼ]
 ```
 
 > **Status: 0.6.0, alpha.** Three layers: the calculus in finite dimension, with a certified mode; the limits
-> (`errorcalculus.limits`, from an error germ to Γ and A); and the error structures (`errorcalculus.structures`, a distribution
-> with its Γ and the generator it determines), with an optional formal layer (`errorcalculus.symbolic`); and a first
-> application (`errorcalculus.applications.thermo`). The APIs of layers 2 and 3 and of the applications are provisional. The API of the 0.x series is not stable: names and signatures may still change, and
-> every change is listed in the [changelog](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/CHANGELOG.md).
+> (`errorcalculus.limits`, from a model of the error to Γ and A); the error structures (`errorcalculus.structures`, a
+> distribution with its Γ, and the generator it determines), with an optional formal layer (`errorcalculus.symbolic`). A
+> first application is `errorcalculus.applications.thermo`. The APIs of layers 2 and 3 and of the applications are
+> provisional. Names and signatures may still change in the 0.x series; every change is listed in the
+> [changelog](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/CHANGELOG.md).
 
 ## Install
 
@@ -110,7 +111,8 @@ Layer 1, the calculus in finite dimension:
   computed, optionally along the directions of the errors (`error_directions`);
 - readings: `gamma`, `covariance_matrix`, `correlation_matrix`, `contributions` (of the error variance, and of the
   bias by source), `summary(scale=s)` with s = ε², where ε is Bouleau's gauge;
-- printing: `f"{q:.3f}"`, `f"{q:.2uS}"` and the other codes of `uncertainties`, with the bias in brackets;
+- printing: `f"{q:.3f}"`, `f"{q:.3e}"`, `f"{q:.2u}"`, `f"{q:.2uS}"`, that is the codes `f`, `e`, `u` and `S` of
+  `uncertainties`, with the bias in brackets (`L`, `P`, `p`, `g` and `%` are refused);
 - `BiasOperator`: the bias operator L as an operator on functions, the identity Γ(φ, ψ) = L(φψ) − φL(ψ) − ψL(φ), and
   its transport by a diffeomorphism;
 - `compare_methods`: the same model computed by several methods (error calculus, first order, sensitivities, sigma

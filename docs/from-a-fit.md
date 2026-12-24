@@ -7,7 +7,7 @@ provided that the matrix is the right one.
 ## An example
 
 A signal decays as a·exp(−k t). Eight readings were taken, one per hour, with independent errors of standard deviation
-0.5, known from the instrument. The wanted result is the half-life, ln 2 / k. The fit takes a few lines of NumPy:
+0.5, known from the instrument. We want the half-life, ln 2 / k. The fit takes a few lines of NumPy:
 
 ```python
 import numpy as np
@@ -90,13 +90,15 @@ independent, and small enough for the model to be nearly linear over them.
   parameters, and the matrix to give is C·χ²/ν. A model that is wrong gives larger residuals, read as larger errors.
 
 **Is the noise the same everywhere?** Plot the residuals against the fitted curve fᵢ. If they spread as the curve rises, equal
-σᵢ are wrong, and χ²/ν does not repair them: for simulated decays with a noise of 5 to 10 % of the signal, the intervals
-at 95 % held the true half-life in 64 to 93 % of the cases. For a noise proportional to the signal, fit without weights,
-fit again with σᵢ = fᵢ, once more with the new curve, and keep the factor χ²/ν: the 95 % are back. For counts, do the same
-with σᵢ = √fᵢ. With the wrong one of these two models, or a noise between them, the intervals held the true
-value in 90 to 94 % of the cases. Take fᵢ and not the readings, whose
-weights favour those that are too low by chance. With few points the plot may show nothing: what you know of the
-instrument decides.
+σᵢ are wrong, and χ²/ν does not repair them. We simulated decays 10·exp(−0.5 t), read once per hour from t = 0, with a normal
+noise of 5 or 10 % of the signal (20 000 series in each case). With equal σᵢ, the intervals at 95 % held the true half-life in
+94 % of the cases with 4 readings, but in about 75 % with 8 and 48 % with 16: the readings of the tail, the most
+precise, do not get their weight. For a noise proportional to the signal, fit without weights, fit again with
+σᵢ = fᵢ, once more with the new curve, and keep the factor χ²/ν: the intervals held the true value in 95 % of the cases, for
+the three numbers of readings. For counts, do the same with σᵢ = √fᵢ. With the wrong one of these two models, or a noise
+between them, they held it in 92 to 94 % of the cases with 8 readings, but in as few as 77 % with 16. Take fᵢ and not the
+readings, whose weights favour those that are too low by chance. With few points the plot may show nothing: what you know
+of the instrument decides.
 
 **Repeated readings.** A standard deviation sᵢ computed at each point from its own few readings is not a known σᵢ: the
 points whose readings agree by chance take nearly all the weight. With three readings per point, the standard deviation

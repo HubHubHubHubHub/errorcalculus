@@ -111,7 +111,8 @@ shape of their distributions, as the example with a rectangular tilt in {doc}`ex
   does not apply there. `uncertainties` returns nan for the standard deviation.
 - **Comparisons.** `x < y` compares the values; at a tie between two errors that differ, a
   {class}`~errorcalculus.TieWarning` says that the branch chosen may not carry the error of the result.
-  `x == y` is true if the values and the errors are the same, as in `uncertainties`, and gives no warning.
+  `x == y` is true only if x − y is exactly 0, without error and without bias, and gives no warning: two independent
+  inputs 2.0 ± 0.1 are not equal, as in `uncertainties`.
 - **Printing.** `print(f)` gives every digit. The format codes `.3f`, `.3e`, `.2u`, `u` and `S` round as in
   `uncertainties`, with " ± " for `+/-`, and the bias follows in brackets. It is the mean of the error, in the unit of the
   value; one too small for the decimals of the standard deviation keeps one digit, so that only a zero bias is written 0.

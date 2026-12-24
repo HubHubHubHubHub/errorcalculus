@@ -131,7 +131,7 @@ def test_width():
 
 
 @pytest.mark.parametrize("spec", ["d", ".3", ".2S", ".3g", "g", ".0u", ".0uS", ".00uf", "x", "+.3f", "010.3f", "=10.3f", ",.3f", "S.2f",
-                                  ".2fSS", ".f", " ", "%", ".3F", ".2uS ", "\n", "S\n", "10\n", "\n>10S", ".٣f"])
+                                  ".2fSS", ".f", " ", "%", ".3F", "L", "P", "p", ".2uL", ".2uS ", "\n", "S\n", "10\n", "\n>10S", ".٣f"])
 def test_invalid(spec):
     with pytest.raises(ValueError, match="format") as e:
         format(quantity(*Q), spec)

@@ -665,15 +665,19 @@ def test_the_example_of_the_concepts_page():
 
 
 def test_what_the_concepts_page_says_of_a_measured_maximum():
-    """Coverage of the true maximum at ± 2 standard deviations, for readings y = truth + error: the page says 92 %
-    for the largest reading, 18 % for a simulation around the readings, and gives the conditions of its advice."""
+    """Coverage of the true maximum at ± 2 standard deviations, for readings y = truth + error: the page says 91 %
+    for the largest reading (exactly 91.1 %, a difference of two products of normal distribution functions), 18 % for a simulation around the readings, and gives the conditions of its advice."""
     rng = np.random.default_rng(3)
     truth, sd = 20.0 + 0.01 * np.arange(10), 0.1
     y = truth + sd * rng.standard_normal((3000, 10))
     top = y.max(axis=1)
     sim = (y[:, None] + sd * rng.standard_normal((3000, 500, 10))).max(axis=2)
-    assert np.mean(abs(top - 20.09) <= 2 * sd) == pytest.approx(0.92, abs=0.02)
+    below = lambda t: math.prod(0.5 * math.erfc((v - t) / sd / math.sqrt(2)) for v in truth)  # noqa: E731
+    exact = below(20.09 + 2 * sd) - below(20.09 - 2 * sd)
+    assert exact == pytest.approx(0.911327, abs=1e-6) and np.mean(abs(top - 20.09) <= 2 * sd) == pytest.approx(exact, abs=0.02)
     assert np.mean(abs(sim.mean(axis=1) - 20.09) <= 2 * sim.std(axis=1)) == pytest.approx(0.18, abs=0.03)
+    page = open(os.path.join(os.path.dirname(__file__), "..", "docs", "concepts.md"), encoding="utf-8").read()
+    assert f"standard deviations of `max` in {100 * exact:.0f} % of the cases" in page
     mean = ec.Model(order=1).input_array(truth, std=sd)[0:10].mean()         # the window that is not flat enough
     assert round(20.09 - mean.value, 3) == 0.045 and round(mean.std, 3) == 0.032
 
