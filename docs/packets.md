@@ -152,7 +152,7 @@ The function x³ is odd about 0: its even part, its bias and its gradient there 
 E[W⁶] = 15:
 
 ```python
-c = packets.packet(lambda x: x**3, at=0.0, std=1.0, pairs=100_000, seed=0, vectorized=True, gradient=0.0)
+c = packets.packet(lambda x: x * x * x, at=0.0, std=1.0, pairs=100_000, seed=0, vectorized=True, gradient=0.0)
 print(c)
 ```
 
