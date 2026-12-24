@@ -168,9 +168,10 @@ function lost in the rounding of a larger one (exp(x) − 1: use `math.expm1`), 
 - *A table of rounded values*, interpolated linearly, with two equal neighbours around the point: the derivative of the table
   is 0 there, that of the quantity tabulated is not.
 - *A slow iteration that starts from the solution at the nominal point* and stops as soon as it enters its tolerance: its values
-  are constant, then follow a line shifted by the tolerance, as beyond a plateau. For y = 3t computed by `y += 0.03 * (3 * t - y)`
-  from y = 6, down to a relative residual of 1e-5, the standard deviation at t = 2 ± 0.05 is 0 instead of 0.15. With a tolerance
-  of 1e-12, or with `gradient=`, it is 0.15.
+  are constant, then follow a line shifted by the tolerance, as beyond a plateau. For y = 3t computed from y = 6 by
+  `while abs(3 * t - y) >= 6e-5: y += 0.03 * (3 * t - y)`, the standard deviation at t = 2 ± 0.05 is 0 instead of 0.15. With a
+  tolerance of 1e-12, or with `gradient=`, it is 0.15. (With the relative tolerance `1e-5 * abs(3 * t)` it is 0 as well, but
+  with a warning.)
 - *A structure much narrower than |x| and σ* (than |x| alone if it is 1 or more), or a period that divides the steps exactly.
 - *A parameter equal to 0 without error*, or with an error of 1 or more: it has no small scale. The bias is lost, for instance,
   when the error is far larger than max(|x|, 1).
