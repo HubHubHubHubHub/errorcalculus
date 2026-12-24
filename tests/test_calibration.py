@@ -80,9 +80,9 @@ def test_direct_is_the_sample_variance_of_the_outputs():
     X = data()
     F = Recorder(square)
     v = cal.Calibration(X).variance(F)
-    assert v.method == "direct" and v.evaluations == 6 and v.gain is None
+    assert v.method == "direct" and v.evaluations == 7 and v.gain is None
     assert v.value == pytest.approx(np.var((X**2).sum(1), ddof=1), rel=1e-14)
-    assert np.array_equal(v.outputs, (X**2).sum(1)) and np.array_equal(F.points, X)
+    assert np.array_equal(v.outputs, (X**2).sum(1)) and np.array_equal(F.points, np.r_[X, X[:1]])
     assert cal.Calibration(X[:2]).variance(one(square)).value == pytest.approx(np.var((X[:2]**2).sum(1), ddof=1))
 
 
@@ -123,8 +123,8 @@ def test_pair_moves_two_measurements_and_keeps_their_mean_and_their_distance():
     X, L = data(), np.linalg.cholesky(C2)
     F = Recorder(curved)
     v = cal.Calibration(X, shape=C2).variance(F, "pair", seed=5)
-    A, B = F.points[6:]
-    assert v.evaluations == len(F.points) == 8
+    A, B = F.points[6:8]
+    assert v.evaluations == len(F.points) == 9
     (i, j), = [p for p in itertools.combinations(range(6), 2) if np.allclose(A + B, X[p[0]] + X[p[1]], rtol=1e-12)]
     assert np.linalg.norm(np.linalg.solve(L, A - B)) == pytest.approx(np.linalg.norm(np.linalg.solve(L, X[i] - X[j])))
     assert np.linalg.norm(A - X[i]) > 1e-3 and np.linalg.norm(A - X[j]) > 1e-3
@@ -137,8 +137,8 @@ def test_triplet_reflects_three_measurements_through_their_mean():
     X = data()
     F = Recorder(curved)
     v = cal.Calibration(X).variance(F, "triplet")
-    P = np.array(F.points[6:])
-    assert v.evaluations == len(F.points) == 9
+    P = np.array(F.points[6:9])
+    assert v.evaluations == len(F.points) == 10
     i, = [list(t) for t in itertools.combinations(range(6), 3) if np.allclose(P.sum(0), X[list(t)].sum(0), rtol=1e-12)]
     key = lambda A: A[np.argsort(A[:, 0])]
     np.testing.assert_allclose(key(P), key(2 * X[i].mean(0) - X[i]), rtol=1e-12)
@@ -157,8 +157,8 @@ def test_blocks_keep_the_mean_and_the_estimated_covariance(n, d):
     for shape in (None, C):
         F = Recorder(lambda x: np.cos(x).sum())
         v = cal.Calibration(X, shape=shape).variance(F, "blocks", blocks=2, seed=4)
-        assert v.evaluations == len(F.points) == 3 * n
-        P = np.array(F.points).reshape(3, n, d)
+        assert v.evaluations == len(F.points) == 3 * n + 1
+        P = np.array(F.points[:-1]).reshape(3, n, d)
         for Y in P[1:]:
             np.testing.assert_allclose(Y.mean(0), X.mean(0), rtol=1e-12)
             T = Y - Y.mean(0)
@@ -175,7 +175,7 @@ def test_blocks_keep_the_mean_and_the_estimated_covariance(n, d):
 def test_one_fresh_block_has_the_gain_of_a_pair_of_variances():
     v = cal.Calibration(data()).variance(one(curved), "blocks", seed=1)
     W = s2(v.outputs)
-    assert v.evaluations == 12 and v.gain == pytest.approx((2 * (v.value - W))**2 / 4)
+    assert v.evaluations == 13 and v.gain == pytest.approx((2 * (v.value - W))**2 / 4)
 
 
 def test_the_rotations_are_uniform():
@@ -236,8 +236,8 @@ def test_the_measurements_moved_are_drawn_at_random():
         found = {}
         for seed in range(many):
             F = Recorder(square)
-            c.variance(F, method, seed=seed, outputs=np.zeros(5))
-            total = int(round(np.sum(F.points, axis=0)[0]))
+            c.variance(F, method, seed=seed, outputs=square(X))
+            total = int(round(np.sum(F.points[:-1], axis=0)[0]))
             found[total] = found.get(total, 0) + 1
         assert set(found) == {sum(int(x[i]) for i in t) for t in itertools.combinations(range(5), k)}
         counts = np.array(list(found.values()))
@@ -280,7 +280,7 @@ def test_blocks_warns_when_the_average_is_not_stable():
         warnings.simplefilter("ignore")
         P = []
         c.variance(lambda t: P.append(t) or np.exp(t), "blocks", blocks=100, seed=3, vectorized=True)
-    W = s2(np.exp(np.array(P)))
+    W = s2(np.exp(np.array(P[:-1])))
     assert v.value == pytest.approx(W.mean()) and v.spread == pytest.approx(np.std(W[1:], ddof=1))
     assert np.sqrt(s2(W) / 101) > v.value * np.sqrt(2 / 49)
 
@@ -301,7 +301,7 @@ def test_options_evaluates_nothing_and_takes_no_function():
     assert "F" not in inspect.signature(cal.Calibration.options).parameters
     o = cal.Calibration(data(), shape=np.eye(2)).options()
     costs = {r.method: r.evaluations for r in o.rows if r.available}
-    assert [costs[m] for m in ("direct", "pair", "triplet", "blocks")] == [6, 8, 9, 12]
+    assert [costs[m] for m in ("direct", "pair", "triplet", "blocks")] == [7, 9, 10, 13]
 
 
 def test_options_says_what_is_missing():
@@ -316,9 +316,9 @@ def test_options_says_what_is_missing():
 def test_options_uses_the_budget():
     c = cal.Calibration(data(), shape=np.eye(2))
     rows = {r.method: r for r in c.options(budget=20).rows}
-    assert rows["blocks"].settings == {"blocks": 2} and rows["blocks"].evaluations == 18
-    assert not {r.method: r for r in c.options(budget=8).rows}["triplet"].available
-    assert "budget" in {r.method: r for r in c.options(budget=8).rows}["triplet"].note
+    assert rows["blocks"].settings == {"blocks": 2} and rows["blocks"].evaluations == 19
+    assert not {r.method: r for r in c.options(budget=9).rows}["triplet"].available
+    assert "budget" in {r.method: r for r in c.options(budget=9).rows}["triplet"].note
     for r in c.options(budget=30).rows[:4]:
         assert c.variance(one(curved), r.method, seed=0, **r.settings).evaluations == r.evaluations <= 30
     assert all(m in str(c.options(budget=20)) for m in rows)
@@ -386,7 +386,7 @@ def test_the_gaussian_condition_is_in_the_guarantee():
 def test_outputs_already_computed_are_not_computed_again():
     X = data()
     c = cal.Calibration(X, shape=np.eye(2))
-    for method, new in (("direct", 0), ("pair", 2), ("triplet", 3), ("blocks", 6)):
+    for method, new in (("direct", 0), ("pair", 3), ("triplet", 4), ("blocks", 7)):
         F = Recorder(curved)
         v = c.variance(F, method, outputs=curved(X), seed=2)
         assert v.evaluations == len(F.points) == new
@@ -418,13 +418,14 @@ def test_a_series_of_numbers_gives_numbers_to_the_function():
     x = np.array([1.1, 0.9, 1.3, 0.8])
     got = []
     v = cal.Calibration(x).variance(lambda t: got.append(t) or t**2, "triplet", seed=1)
-    assert all(type(t) is float for t in got) and v.evaluations == 7
+    assert all(type(t) is float for t in got) and v.evaluations == 8
     column = cal.Calibration(x[:, None]).variance(lambda t: float(t[0])**2, "triplet", seed=1)
     assert column.value == v.value
     w = cal.Calibration(x).variance(np.square, "blocks", vectorized=True, seed=1)
     assert w.value == pytest.approx(cal.Calibration(x).variance(lambda t: t * t, "blocks", seed=1).value)
 
 
+@pytest.mark.filterwarnings("ignore:F has the same value")
 def test_several_outputs_are_treated_one_by_one():
     X = data()
     c = cal.Calibration(X, shape=np.eye(2))
@@ -531,7 +532,7 @@ def test_interpolation_is_the_conditional_mean_of_the_direct_variance(n, d, know
     v = c.variance(one(f), "interpolation", quadratic=True)
     U = smallest(X, C, b, A)
     r = d if known else min(d, n - 1)
-    assert v.value == pytest.approx(U, rel=1e-9) and v.evaluations == (r + 1) * (r + 2) // 2
+    assert v.value == pytest.approx(U, rel=1e-9) and v.evaluations == (r + 1) * (r + 2) // 2 + 1
     assert v.outputs is None and v.gain is None and v.spread is None
     # the oracle itself: the mean of the variances of many complete draws
     rng = np.random.default_rng(41)
@@ -545,8 +546,9 @@ def test_interpolation_where_the_measurements_span_less_than_expected():
     X = np.outer([0.0, 1.0, 2.5, 4.0], [1.0, 2.0]) + 1.0
     f, b, A = polynomial(2)
     v = cal.Calibration(X).variance(one(f), "interpolation", quadratic=True)
-    assert v.evaluations == 3 and v.value == pytest.approx(smallest(X, None, b, A), rel=1e-9)
-    assert cal.Calibration(np.ones((4, 2))).variance(one(f), "interpolation", quadratic=True).value == 0.0
+    assert v.evaluations == 4 and v.value == pytest.approx(smallest(X, None, b, A), rel=1e-9)
+    with pytest.warns(ec.CalibrationWarning, match="same value"):
+        assert cal.Calibration(np.ones((4, 2))).variance(one(f), "interpolation", quadratic=True).value == 0.0
 
 
 @pytest.mark.parametrize("n, d", [(6, 2), (3, 1), (3, 5), (8, 3)])
@@ -556,7 +558,7 @@ def test_simplex_is_the_same_number_when_the_curvature_is_isotropic(n, d):
     c = cal.Calibration(X, shape=C)
     for seed in range(5):
         v = c.variance(one(f), "simplex", quadratic=True, seed=seed)
-        assert v.value == pytest.approx(smallest(X, C, b, A), rel=1e-9) and v.evaluations == d + 2
+        assert v.value == pytest.approx(smallest(X, C, b, A), rel=1e-9) and v.evaluations == d + 3
     f, b, A = polynomial(d, 2)
     values = cal._simplex(f, np.broadcast_to(X, (40_000, n, d)), np.linalg.cholesky(C), np.random.default_rng(42))
     assert values.min() >= 0
@@ -574,10 +576,10 @@ def test_reflection_has_the_same_conditional_mean(n, d, known):
     close_to(cal._reflection(f, np.broadcast_to(X, (40_000, n, d)), L, np.random.default_rng(43), 3), smallest(X, C, b, A))
     F = Recorder(f)
     v = cal.Calibration(X, shape=C).variance(F, "reflection", quadratic=True, pairs=4, seed=1)
-    P = np.array(F.points)
-    assert v.evaluations == len(P) == 8 and v.value >= 0
+    P = np.array(F.points[:-1])
+    assert v.evaluations - 1 == len(P) == 8 and v.value >= 0
     np.testing.assert_allclose(P[:4] + P[4:], np.broadcast_to(2 * X.mean(0), (4, d)), atol=1e-12)
-    assert cal.Calibration(X, shape=C).variance(one(f), "reflection", quadratic=True).evaluations == 2 * n
+    assert cal.Calibration(X, shape=C).variance(one(f), "reflection", quadratic=True).evaluations == 2 * n + 1
     with pytest.raises(ec.InputError, match="pairs"):
         cal.Calibration(X, shape=C).variance(one(f), "reflection", quadratic=True, pairs=1)
 
@@ -623,7 +625,7 @@ def risks(p):
 
 
 def test_plan_gives_the_exact_risks():
-    r = risks(cal.plan(6, 2, ratio=0.5, budget=12))
+    r = risks(cal.plan(6, 2, ratio=0.5, budget=13))
     F = Fraction
     for key, value in {("known", "direct"): F(58, 45), ("known", "interpolation"): F(811, 1215), ("known", "simplex"): F(811, 1215),
                        ("known", "pair"): F(58, 45) - F(1, 50) * F(17, 9), ("known", "triplet"): F(2386, 2025),
@@ -635,11 +637,11 @@ def test_plan_gives_the_exact_risks():
     assert r["known", "reflection"].risk == pytest.approx(float((F(811, 540) + F(487, 270) + F(224, 675)) / F(9, 4)))
     assert r["known", "reflection"].settings == {"pairs": 6} and ("free", "reflection") not in r
     assert ("free", "pair") not in r and ("free", "simplex") not in r
-    r = risks(cal.plan(6, 10, ratio=0.5, budget=21))
+    r = risks(cal.plan(6, 10, ratio=0.5, budget=22))
     for key, value in {("free", "direct"): F(26, 45), ("known", "simplex"): F(5491, 43875), ("free", "interpolation"): F(1322, 4725),
                        ("free", "triplet"): F(1726, 3375)}.items():
         assert r[key].risk == pytest.approx(float(value), rel=1e-12), key
-    assert r["free", "blocks"].settings == {"blocks": 2} and ("known", "interpolation") not in r      # 66 evaluations
+    assert r["free", "blocks"].settings == {"blocks": 2} and ("known", "interpolation") not in r      # 67 evaluations
     assert risks(cal.plan(6, 10, ratio=0.5))["free", "blocks"].risk == pytest.approx(2026 / 4725)
 
 
@@ -651,7 +653,7 @@ def test_the_risks_of_plan_are_those_of_a_simulation(n, d, ratio):
     rng = np.random.default_rng(51)
     X, I = sample(q, np.eye(d), n, rng, 50_000), np.eye(d)
     y, theta = square(X), 2 * d * (1 + ratio)
-    r = risks(cal.plan(n, d, ratio=ratio, budget=3 * n))
+    r = risks(cal.plan(n, d, ratio=ratio, budget=3 * n + 1))
     N = r["known", "reflection"].settings["pairs"]
     values = {("known", "direct"): s2(y), ("known", "pair"): cal._pair(square, X, y, I, rng)[0],
               ("known", "triplet"): cal._triplet(square, X, y)[0],
@@ -679,7 +681,7 @@ def test_plan_counts_as_options_and_as_variance_do():
 
 
 def test_plan_refuses_and_prints():
-    text = str(cal.plan(6, 2, ratio=0.5, budget=12))
+    text = str(cal.plan(6, 2, ratio=0.5, budget=13))
     assert "one measurement" in text and "quadratic" in text and "114 %" in text and "82 %" in text
     for bad in ({"ratio": -1.0}, {"ratio": np.inf}, {"ratio": 0.5, "budget": 0}, {"ratio": None}):
         with pytest.raises(ec.InputError):
@@ -712,23 +714,24 @@ def test_a_quadratic_function_leaves_nothing_to_the_draws(n, d):
     f, b, A = polynomial(d, 4)
     v = cal.Calibration(X, shape=C).variance(one(f), "control", seed=1)
     assert v.value == pytest.approx(smallest(X, C, b, A), rel=1e-9) and v.coefficient == pytest.approx(1.0, abs=1e-6)
-    assert v.evaluations == (d + 1) * (d + 2) // 2 + (4 + 2) * n
+    assert v.evaluations == (d + 1) * (d + 2) // 2 + (4 + 2) * n + 1
     slope = lambda x: b + A @ x
     for shape in (None, C):                             # with a known shape too, it is the estimate of the free covariance
         w = cal.Calibration(X, shape=shape).variance(one(f), "gradient", gradient=slope, gradient_cost=1.5, seed=1)
         assert w.value == pytest.approx(smallest(X, None, b, A), rel=1e-9) and w.coefficient is None
-        assert w.evaluations == (min(d, n - 1) + 1) * 2.5 + 6 * n
+        assert w.evaluations == (min(d, n - 1) + 1) * 2.5 + 6 * n + 1
         assert w.residual_ratio < 1e-12 or np.isnan(w.residual_ratio)
 
 
-def test_control_is_the_formula():
+@pytest.mark.parametrize("seed, inside", [(4, True), (2, False)])
+def test_control_is_the_formula(seed, inside):
     # the polynomial by least squares on its own points, the coefficient on the pilot blocks, then the other blocks
     X = data(5, 2, 10)
     n, L = 5, np.linalg.cholesky(C2)
     F = Recorder(decibels)
-    v = silent(cal.Calibration(X, shape=C2).variance, F, "control", blocks=2, pilot=3, seed=4)
-    P = np.array(F.points)
-    assert len(P) == v.evaluations == 5 + 6 + 15 + 10 and np.array_equal(P[:5], X)
+    v = silent(cal.Calibration(X, shape=C2).variance, F, "control", blocks=2, pilot=3, seed=seed)
+    P = np.array(F.points[:-1])
+    assert len(P) == v.evaluations - 1 == 5 + 6 + 15 + 10 and np.array_equal(P[:5], X)
     design = lambda x: np.c_[np.ones(len(x)), x, x[:, 0]**2, x[:, 0] * x[:, 1], x[:, 1]**2]
     k = np.linalg.solve(design(P[5:11]), decibels(P[5:11]))
     b, A = k[1:3], np.array([[2 * k[3], k[4]], [k[4], 2 * k[5]]])
@@ -737,7 +740,7 @@ def test_control_is_the_formula():
     Wq = np.array([s2(design(B) @ k) for B in blocks + [X]])
     c = np.cov(Wf[:3], Wq[:3])
     g = min(max(c[0, 1] / c[1, 1], 0), 1)
-    assert v.coefficient == pytest.approx(g, rel=1e-8) and 0 < g < 1
+    assert v.coefficient == pytest.approx(g, rel=1e-8) and (0 < c[0, 1] / c[1, 1] < 1) == inside
     assert v.value == pytest.approx(g * smallest(X, C2, b, A) + np.mean(Wf[3:] - g * Wq[3:]), rel=1e-9)
     assert v.residual_ratio == pytest.approx(np.var(Wf[:3] - g * Wq[:3]) / np.var(Wf[:3]), rel=1e-8)
     np.testing.assert_allclose(v.outputs, decibels(X))
@@ -751,8 +754,8 @@ def test_gradient_is_the_formula(n, d):
     F, G = Recorder(f), []
     v = silent(cal.Calibration(X).variance, F, "gradient", gradient=lambda x: G.append(x.copy()) or slope(x), gradient_cost=2,
                blocks=2, pilot=3, seed=3)
-    r, P = min(d, n - 1), np.array(F.points)
-    assert len(G) == r + 1 and len(P) == 6 * n and v.evaluations == 3 * (r + 1) + 6 * n
+    r, P = min(d, n - 1), np.array(F.points[:-1])
+    assert len(G) == r + 1 and len(P) == 6 * n and v.evaluations == 3 * (r + 1) + 6 * n + 1
     m, S = X.mean(0), (X - X.mean(0)).T @ (X - X.mean(0))
     h = np.sqrt(np.trace(S) / r)
     np.testing.assert_allclose(G[0], m)
@@ -843,11 +846,12 @@ def test_rule_3_the_warning_and_the_note():
 def test_rule_2_the_pilot_does_not_see_the_measured_outputs():
     c = cal.Calibration(data(6, 2, 14), shape=np.eye(2))
     y = decibels(c.X)
-    a, b = (silent(c.variance, one(decibels), "control", outputs=o, seed=5) for o in (y, 3 * y[::-1]))
+    other = np.r_[y[0], 3 * y[:0:-1]]                   # the first output is checked
+    a, b = (silent(c.variance, one(decibels), "control", outputs=o, seed=5) for o in (y, other))
     assert a.coefficient == b.coefficient and a.residual_ratio == b.residual_ratio and a.value != b.value
-    assert a.evaluations == b.evaluations == 6 + 5 * 6
+    assert a.evaluations == b.evaluations == 6 + 5 * 6 + 1
     a, b = (silent(c.variance, one(curved), "gradient", gradient=curved_slope, gradient_cost=1, outputs=o, seed=5)
-            for o in (y, 3 * y[::-1]))
+            for o in (curved(c.X), np.r_[curved(c.X[0]), other[1:]]))
     assert a.residual_ratio == b.residual_ratio and a.value != b.value
 
 
@@ -900,7 +904,7 @@ def test_the_controls_with_several_outputs_with_numbers_and_vectorized():
     a = silent(line.variance, np.sin, "gradient", gradient=np.cos, gradient_cost=1, seed=2)
     b = silent(line.variance, np.sin, "gradient", gradient=np.cos, gradient_cost=1, seed=2, vectorized=True)
     column = silent(cal.Calibration(X[:, :1]).variance, lambda x: np.sin(x[0]), "gradient", gradient=np.cos, gradient_cost=1, seed=2)
-    assert a.value == pytest.approx(b.value) and a.value == pytest.approx(column.value) and a.evaluations == 4 + 36
+    assert a.value == pytest.approx(b.value) and a.value == pytest.approx(column.value) and a.evaluations == 4 + 36 + 1
     with pytest.raises(ec.InputError, match="gradient must return"):
         c.variance(one(curved), "gradient", gradient=lambda x: 1.0, gradient_cost=1)
     with pytest.raises(ec.NonFiniteError, match="gradient is not finite"):
@@ -912,7 +916,7 @@ def test_equal_measurements_leave_nothing_to_control():
     for method, k in (("control", {}), ("gradient", {"gradient": curved_slope, "gradient_cost": 1})):
         with pytest.raises(ec.InputError, match="all equal"):
             c.variance(one(curved), method, **k)
-    assert c.variance(one(curved), "blocks", seed=1).value == 0.0
+    assert silent(c.variance, one(curved), "blocks", seed=1).value == 0.0
 
 
 def test_the_guarantees_of_the_controls():
@@ -923,3 +927,84 @@ def test_the_guarantees_of_the_controls():
     for g in (v.guarantee, w.guarantee):
         assert "normal" in g and 'only "direct" keeps its guarantee' in g and "not checked" in g
         assert "may be above" in g                      # no smaller risk is promised
+
+
+# --- traps of use -------------------------------------------------------------------------------------------------------
+EVERY = [("direct", {}), ("pair", {}), ("triplet", {}), ("blocks", {"blocks": 2}), ("interpolation", {"quadratic": True}),
+         ("simplex", {"quadratic": True}), ("reflection", {"quadratic": True}), ("control", {}),
+         ("gradient", {"gradient": lambda x: 2 * x, "gradient_cost": 0})]
+
+
+@pytest.mark.parametrize("method, k", EVERY)
+def test_a_function_with_a_noise_of_its_own_is_refused(method, k):
+    c = cal.Calibration(data(6, 2, 17), shape=np.eye(2))
+    rng = np.random.default_rng(3)
+    noisy = lambda x: square(x) + 0.3 * rng.standard_normal()
+    with pytest.raises(ec.InputError, match="two different values at the same point") as e:
+        silent(c.variance, noisy, method, seed=1, **k)
+    assert "noise of its own" in str(e.value) and "average" in str(e.value)
+    # rounding errors, or a noise a thousand times smaller than the dispersion of F, are not refused
+    tiny = lambda x: square(x) + 1e-4 * rng.standard_normal()
+    assert silent(c.variance, tiny, method, seed=1, **k).value == pytest.approx(
+        silent(c.variance, one(square), method, seed=1, **k).value, rel=0.02)
+
+
+def test_the_other_forms_of_a_noisy_or_wrong_function():
+    c = cal.Calibration(data(6, 2, 18))
+    y = square(c.X)
+    simulator = ec.limits.RandomFunction(lambda x, rng: rng.standard_normal(), estimand="mean")
+    with pytest.raises(ec.InputError, match="noise of its own"):
+        c.variance(simulator)
+    # outputs given in another order than the rows
+    with pytest.raises(ec.InputError, match="outputs="):
+        c.variance(one(square), "triplet", outputs=y[::-1], seed=1)
+    F = Recorder(square)
+    assert c.variance(F, outputs=y).evaluations == len(F.points) == 0       # nothing to evaluate, nothing to check
+    bits = iter([1.0] * 6 + [1.0 + 4e-16])
+    silent(c.variance, lambda x: next(bits), vectorized=False)            # rounding errors are not a noise
+    many = lambda x: np.array([square(x), square(x) + 0.5 * np.random.default_rng().standard_normal()])
+    with pytest.raises(ec.InputError, match="two different values"):
+        c.variance(many)
+
+
+@pytest.mark.parametrize("method, k", EVERY)
+def test_equal_values_are_not_a_proof_of_a_zero_variance(method, k):
+    c = cal.Calibration(data(6, 2, 19), shape=np.eye(2))
+    k = k | ({"gradient": lambda x: 0 * x} if method == "gradient" else {})
+    with pytest.warns(ec.CalibrationWarning, match="same value at the") as w:
+        v = c.variance(lambda x: float(x[0] > 50), method, seed=1, **k)
+    assert len(w) == 1 and v.value == 0.0 == v.std and "not a proof" in str(w[0].message)
+
+
+def test_equal_values_of_one_output_or_of_given_outputs():
+    c = cal.Calibration(data(6, 2, 20))
+    with pytest.warns(ec.CalibrationWarning, match="1 of the 2 outputs"):
+        c.variance(lambda x: np.array([x[0], 3.0]))
+    with pytest.warns(ec.CalibrationWarning, match="same value"):
+        c.variance(one(square), outputs=np.ones(6))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        c.variance(one(square))
+
+
+def test_the_standard_deviation_and_the_standard_error():
+    X = data(7, 2, 21)
+    c = cal.Calibration(X, shape=np.eye(2))
+    v = c.variance(lambda x: np.array([square(x), curved(x)]))
+    y = np.stack([square(X), curved(X)])
+    left = np.stack([np.var(np.delete(y, i, 1), axis=1, ddof=1) for i in range(7)])
+    np.testing.assert_allclose(v.stderr["variance"], np.sqrt(6 / 7 * ((left - left.mean(0))**2).sum(0)), rtol=1e-12)
+    np.testing.assert_allclose(v.std, np.sqrt(v.value), rtol=1e-15)
+    np.testing.assert_allclose(v.stderr["std"], v.stderr["variance"] / (2 * v.std), rtol=1e-12)
+    assert sorted(v.stderr) == ["std", "variance"] and pickle.loads(pickle.dumps(v)).stderr["std"].shape == (2,)
+    v = c.variance(one(square), "triplet", seed=1)
+    assert v.std == v.value**0.5 and v.stderr is None
+    assert np.isnan(cal.Calibration(X[:2]).variance(one(square)).stderr["std"])
+    found = 0
+    for seed in range(60):
+        c = cal.Calibration(np.random.default_rng(seed).standard_normal((4, 2)) * 1.5)
+        v = silent(c.variance, one(curved), "gradient", gradient=curved_slope, gradient_cost=1, seed=seed)
+        assert np.isnan(v.std) == (v.value < 0)
+        found += v.value < 0
+    assert found
+    assert f"standard deviation {c.variance(one(square)).std:.6g}" in str(c.variance(one(square)))

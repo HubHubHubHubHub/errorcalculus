@@ -13,7 +13,8 @@ F at the *mean* of the n measurements is another question, about n times smaller
 ## An example
 
 The input is a point of the plane, measured six times; the errors of the two coordinates are independent, normal, with the
-same unknown variance. F is the square of the distance to the origin.
+same unknown variance, and **independent from a measurement to the next**. The successive points of a time series, or neighbouring pixels of an
+image that was interpolated or filtered, are not: see [below](#when-this-brings-nothing). F is the square of the distance to the origin.
 
 ```python
 import numpy as np
@@ -30,7 +31,8 @@ print(c.variance(F))
 
 ```text
 variance of F over one measurement (not of the mean of the n measurements): 1.00981
-method 'direct', 6 evaluations of F
+standard deviation 1.00489
+method 'direct', 7 evaluations of F
 unbiased for independent measurements with the same distribution, whatever this distribution (if the variance of F is finite)
 ```
 
@@ -40,11 +42,25 @@ polynomial of degree 2, a better estimate exists:
 
 ```python
 v = c.variance(F, "interpolation", quadratic=True)
-print(round(v.value, 3), v.evaluations)           # 1.924 6
+print(round(v.value, 3), v.evaluations)           # 1.924 7
 ```
 
 It is far from 6 too: these six measurements are close to each other by chance. No method repairs that. What a method
 changes is the error made on average, and `plan` gives it [before the measurements](#choose-before-measuring).
+
+### What the standard error is worth
+
+For `"direct"`, the result also gives standard errors, estimated from the same outputs:
+
+```python
+v = c.variance(F)
+print(round(v.std, 2), round(v.stderr["variance"], 2), round(v.stderr["std"], 2))      # 1.0 0.41 0.2
+```
+
+With few measurements, they are most often too small. For this F, we drew many series of n measurements: the interval value ± 2 standard
+errors held the true variance in 62 % of the series for n = 6, 75 % for n = 20, 83 % for n = 50 and 90 % for n = 200, instead of
+95 %. Here it is 1.01 ± 0.41, and the truth is 6. For a small n, rely on [`plan`](#choose-before-measuring), and not on `stderr`. The standard
+deviation `std` is the square root of an unbiased variance, and is itself too small on average.
 
 ## Why not simulate with the estimated parameters?
 
@@ -111,6 +127,10 @@ drawn: the average of sample variances over such draws has the same mean as the 
 
 d is the number of coordinates; r = d if `shape` is given, min(d, n − 1) otherwise, and always min(d, n − 1) for
 `"gradient"`; k is the number of blocks of the pilot, c the cost of a gradient. All the methods but `"direct"` need n ≥ 3.
+One more evaluation, counted in the results, checks that F gives the same value twice at the same point.
+
+**A function without noise.** If F is random inside (a Monte Carlo code, a stochastic simulator), its own noise would be counted in the
+variance. It is refused when the check sees it; a noise below 1 % of the standard deviation of F can pass. Average runs of F until its noise is negligible.
 
 **The shape.** `shape=C` says that the covariance of the measurements is σ²C, with C known and σ unknown. It leaves one number
 to estimate instead of d(d + 1)/2, and reduces the risk. If C is wrong, so are the estimates that use it, and nothing detects it: without a
@@ -137,24 +157,24 @@ quadratic, with the same curvature in all directions. `ratio` is the first-order
 here 2/4.
 
 ```python
-print(plan(6, 2, ratio=0.5, budget=20))
+print(plan(6, 2, ratio=0.5, budget=21))
 ```
 
 ```text
 error on the variance of F over one measurement: 6 normal measurements in dimension 2,
 F quadratic with an isotropic curvature, first-order part over curvature part = 0.5
 covariance  method          evaluations  rms error  settings
-known       direct                    6      114 %
-known       pair                      8      112 %
-known       triplet                   9      109 %
-known       blocks                   18       94 %  blocks=2
-known       interpolation             6       82 %
-known       simplex                   4       82 %
-known       reflection               20      111 %  pairs=10
-free        direct                    6      114 %
-free        triplet                   9      109 %
-free        blocks                   18       98 %  blocks=2
-free        interpolation             6       89 %
+known       direct                    7      114 %
+known       pair                      9      112 %
+known       triplet                  10      109 %
+known       blocks                   19       94 %  blocks=2
+known       interpolation             7       82 %
+known       simplex                   5       82 %
+known       reflection               21      111 %  pairs=10
+free        direct                    7      114 %
+free        triplet                  10      109 %
+free        blocks                   19       98 %  blocks=2
+free        interpolation             7       89 %
 ```
 
 With six measurements, a variance is known to within a factor of about 2, whatever the method. The line `"interpolation"` is a floor
@@ -164,18 +184,18 @@ for every unbiased estimate, however many times F is evaluated. More measurement
 `options` lists the methods for measurements already made. It takes no function: it cannot look at the values.
 
 ```python
-print(Calibration(X).options(budget=20))
+print(Calibration(X).options(budget=21))
 ```
 
 ```text
 method          evaluations  settings, conditions
-direct                    6  independent measurements, any distribution
+direct                    7  independent measurements, any distribution
 pair                      —  not available: the covariance must be known up to a factor (shape=): with a free covariance, a pair cannot move; use "triplet" or "blocks"
-triplet                   9  normal measurements; no effect if F is affine
-blocks                   18  blocks=2, normal measurements
-interpolation             6  normal measurements, F known to be quadratic (quadratic=True)
+triplet                  10  normal measurements; no effect if F is affine
+blocks                   19  blocks=2, normal measurements
+interpolation             7  normal measurements, F known to be quadratic (quadratic=True)
 simplex                   —  not available: the covariance must be known up to a factor (shape=); use "interpolation" or "reflection"
-reflection               20  pairs=10, normal measurements, F known to be quadratic (quadratic=True)
+reflection               21  pairs=10, normal measurements, F known to be quadratic (quadratic=True)
 control                   —  not available: the covariance must be known up to a factor (shape=); use "blocks" or "gradient"
 gradient                  —  not available: give gradient_cost= (and gradient= to variance)
 ```
@@ -193,7 +213,7 @@ The values of F at the measurements, if you already have them, are given by `out
 
 ```python
 v = c.variance(F, "blocks", blocks=200, seed=1)
-print(round(v.value, 2), round(v.spread, 2), v.evaluations)      # 1.93 1.03 1206
+print(round(v.value, 2), round(v.spread, 2), v.evaluations)      # 1.93 1.03 1207
 ```
 
 The result approaches that of `"interpolation"`, 1.92, without knowing that F is quadratic. `spread` is the standard deviation of the
@@ -219,18 +239,22 @@ def slope(x):
     return np.array([-0.2 * e * x[1], e])
 
 v = c.variance(decay, "gradient", gradient=slope, gradient_cost=1, seed=1)
-print(round(v.value, 3), round(v.residual_ratio, 4), v.evaluations)      # 0.413 0.0006 42.0
+print(round(v.value, 3), round(v.residual_ratio, 4), v.evaluations)      # 0.413 0.0006 43.0
 ```
 
-The ratio is to be compared with (m + 1)·n/evaluations, here 12/42; above it, `"blocks"` for the same cost is probably
+The ratio is to be compared with (m + 1)·n/evaluations, the check left out: here 12/42; above it, `"blocks"` for the same cost is probably
 better, and a warning says so. The pilot uses a few blocks only: it can be wrong, and no warning is not a proof. On sin(1.3 x₁) + exp(0.4 x₂) + 0.3 x₁x₂, with
 the measurements of the example (σ = 1), the mean square error of `"gradient"` was 1.1 to 1.5 times that of `"direct"`, according to the
 orientation of the axes, and the warning came two times out of three.
 
 ## When this brings nothing
 
-- **The measurements are not normal**, or not independent, or drift: only `"direct"` keeps its guarantee, and only for independent
-  measurements with the same distribution. The other methods draw points from a normal distribution, where F must also be defined.
+- **The measurements are not independent**: a time series, an instrument that drifts, neighbouring pixels of an image that was interpolated. No
+  method of this page is then unbiased, `"direct"` included: neighbours are alike, their dispersion is too small, and so is the
+  estimate. With a correlation of 0.9 between successive measurements, 0.81 at two steps, and so on, `"direct"` gives on average 32 % of the variance for n = 6 in
+  the example, and 80 % for n = 50. Nothing detects it. Take measurements far enough apart, or repeat the whole series.
+- **The measurements are not normal**: only `"direct"` keeps its guarantee. The other methods draw points from a normal distribution, where F must
+  also be defined.
 - **F is affine**: `"direct"` is already the best unbiased estimate when the covariance is unknown.
 - **Many measurements.** The gains above do not vanish when n increases, but the error of `"direct"` decreases as 1/√n, without any
   assumption on the distribution: with 500 measurements it is 12 % in the example, against 9 % for `"interpolation"`.

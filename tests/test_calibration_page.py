@@ -20,7 +20,7 @@ def test_the_page_prints_what_it_says():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         ns, checked = run(PAGE, stated=["the two parts of the variance under N(mean, s2)"])
-    assert checked == 12
+    assert checked == 13
 
 
 def test_the_table_of_the_path():
@@ -79,3 +79,17 @@ def test_the_simulations_of_the_prose():
     assert "was 1.1 to 1.5 times that" in page and "two times out of three" in page
     assert a == pytest.approx(1.13, abs=0.06) and b == pytest.approx(1.48, abs=0.1)
     assert np.mean(warned > 12 / 42) == pytest.approx(2 / 3, abs=0.03)
+
+
+def test_the_standard_error_and_the_correlated_measurements():
+    rng, page = np.random.default_rng(72), text(PAGE)
+    for n, many, share in ((6, 40_000, 62), (20, 20_000, 75), (50, 20_000, 83), (200, 5_000, 90)):
+        y = square(q + rng.standard_normal((many, n, 2)))
+        v = y.var(-1, ddof=1)
+        inside = np.mean(np.abs(v - 6) < 2 * cal._errors(y, v)[1]["variance"])
+        assert f"{share} % " in page and f"n = {n}" in page and 100 * inside == pytest.approx(share, abs=1.5)
+    for n, share in ((6, 32), (50, 80)):
+        x = rng.standard_normal((20_000, n, 2))
+        for i in range(1, n):
+            x[:, i] = 0.9 * x[:, i - 1] + np.sqrt(0.19) * x[:, i]
+        assert f"{share} % " in page and 100 * square(q + x).var(-1, ddof=1).mean() / 6 == pytest.approx(share, abs=2)

@@ -45,12 +45,14 @@ from ._array import QuantityArray
 from ._core import Quantity
 from ._real import real_array, refuse_complex
 from .errors import CalibrationWarning, InputError, NonFiniteError
-from .limits import _freeze_fields, _reduce_frozen, _seed_sequence
+from .limits import RandomFunction, _freeze_fields, _FrozenMap, _reduce_frozen, _seed_sequence
 
 __all__ = ["Calibration", "VarianceEstimate", "Options", "MethodOption", "plan", "Plan", "PlanRow", "CalibrationWarning"]
 
 _PILOT = 4                                               # the default number of blocks of a pilot
 _TARGET = "variance of F over one measurement (not of the mean of the n measurements)"
+_NOISE = ("noise of its own, which would be counted in the variance: only functions without noise are accepted (average runs of F "
+          "until this noise is negligible against the dispersion of F)")
 _NORMAL = "for independent normal measurements "
 _ONLY = '. Outside this normal model, only "direct" keeps its guarantee'
 _KNOWN = "of covariance σ²C, C the given shape"
@@ -106,7 +108,8 @@ def _missing(method, n, d, known) -> str | None:
 
 
 def _cost(method, n, d, known, rank, gradient_cost=0, blocks=0, pairs=0, pilot=0):
-    """The number of evaluations of F; ``rank`` is the number of directions that the measurements span."""
+    """The number of evaluations of F, without the one that checks F (:meth:`_Function.check`); ``rank`` is the number of
+    directions that the measurements span."""
     r = d if known else rank
     polynomial = (r + 1) * (r + 2) // 2
     return {"direct": n, "pair": n + 2, "triplet": n + 3, "blocks": (blocks + 1) * n, "interpolation": polynomial,
@@ -337,8 +340,8 @@ def _scatter(W):
 class VarianceEstimate:
     """An estimate of the variance of F over one measurement (:meth:`Calibration.variance`).
 
-    ``value`` is a number, or an array when F has several outputs; ``evaluations`` counts the evaluations of F made by
-    the call; ``guarantee`` gives the conditions under which the estimate is unbiased, which the program does not check;
+    ``value`` is a number, or an array when F has several outputs; ``std`` is √value, a standard deviation, and NaN if the
+    estimate is negative. ``evaluations`` counts the evaluations of F made by the call; ``guarantee`` gives the conditions under which the estimate is unbiased, which the program does not check;
     ``target`` recalls what is estimated; ``outputs`` holds the values of F at the measurements, one per row of X (first
     axis; None if the method does not use them).
 
@@ -347,12 +350,16 @@ class VarianceEstimate:
     ``"pair"`` and ``"triplet"``, m/(m + 1) times the sample variance of the m + 1 variances averaged by ``"blocks"``;
     None for the other methods. It is itself very uncertain: it describes a method, not one estimate.
 
+    ``stderr`` holds, for ``"direct"``, the standard errors of ``"variance"`` and ``"std"`` by the delete-one jackknife (NaN
+    for two measurements), and is None for the other methods. With a few measurements they are themselves rough, and most
+    often too small: compare the methods with :func:`plan` instead.
+
     ``spread`` is, for ``"blocks"``, the sample standard deviation of the variances of the m fresh blocks (None for one
     block, and for the other methods).
 
     ``residual_ratio`` is, for ``"control"`` and ``"gradient"``, the diagnostic of the pilot: the variance over the draws of
     what the polynomial leaves, over that of a block without control. The control is worth its cost when this ratio is below
-    (m + 1)·n/evaluations (all of them); a :class:`~errorcalculus.CalibrationWarning` says when it is not. It is estimated
+    (m + 1)·n/evaluations (all of them but the one that checks F); a :class:`~errorcalculus.CalibrationWarning` says when it is not. It is estimated
     on a few blocks, hence uncertain: no warning is not a proof that the control helps; NaN if the variance does not change from a block to another. ``coefficient`` is the
     coefficient γ of ``"control"``.
 
@@ -360,6 +367,8 @@ class VarianceEstimate:
     by 0 would create a bias."""
 
     value: float | np.ndarray
+    std: float | np.ndarray
+    stderr: dict | None
     method: str
     evaluations: float
     gain: float | np.ndarray | None
@@ -377,15 +386,16 @@ class VarianceEstimate:
         return _reduce_frozen(self)
 
     def __str__(self) -> str:
-        v = f"{self.value:.6g}" if np.ndim(self.value) == 0 else "\n" + np.array2string(self.value, precision=6)
-        return (f"{self.target}: {v}\nmethod {self.method!r}, {self.evaluations:g} evaluations of F\n"
-                f"{self.guarantee}")
+        def show(a):
+            return f"{a:.6g}" if np.ndim(a) == 0 else "\n" + np.array2string(a, precision=6)
+        return (f"{self.target}: {show(self.value)}\nstandard deviation {show(self.std)}\nmethod {self.method!r}, "
+                f"{self.evaluations:g} evaluations of F\n{self.guarantee}")
 
 
 @dataclass(frozen=True)
 class MethodOption:
     """One line of :class:`Options`: a method, the number of evaluations of F it needs with these ``settings`` (those at
-    the measurements included), whether it is available, and a ``note`` that says what it requires or what is missing."""
+    the measurements, and the one that checks F, included), whether it is available, and a ``note`` that says what it requires or what is missing."""
 
     method: str
     evaluations: float | None
@@ -424,6 +434,19 @@ def _gradient_cost(value) -> float:
         raise InputError("gradient_cost must be given for \"gradient\": what a gradient costs in addition to a value of F, "
                          "in evaluations of F (0 if it comes with the value, d for forward differences)")
     return c
+
+
+def _errors(y, value):
+    """The standard deviation, and the standard errors of ``"direct"`` (y its outputs; None for another method)."""
+    std = np.sqrt(np.where(value >= 0, value, np.nan))
+    if y is None:
+        return std, None
+    n = y.shape[-1]
+    if n < 3:
+        se = np.full(np.shape(value), np.nan)
+    else:                                                # the jackknife: s² without yᵢ is linear in (yᵢ − mean)²
+        se = np.std((y - y.mean(-1, keepdims=True))**2, axis=-1, ddof=1) * np.sqrt(n) / (n - 2)
+    return std, {"variance": se, "std": np.where(se == 0, 0.0, se / np.where(std > 0, 2 * std, 1.0))}
 
 
 def _values(r, name) -> np.ndarray:
@@ -508,7 +531,7 @@ class Calibration:
 
         This table does not recommend a method: it cannot know whether F is quadratic or nearly so."""
         if budget is not None:
-            budget = _count(budget, "budget")
+            budget = _count(budget, "budget") - 1        # one evaluation checks F
         cost_g = 0 if gradient_cost is None else _gradient_cost(gradient_cost)
         rows = []
         for method in _METHODS:
@@ -520,9 +543,9 @@ class Calibration:
                 settings = _fitting(method, self.n, budget, self._cost(method, cost_g, **pilot))
                 cost = self._cost(method, cost_g, **settings)
                 if budget is None or cost <= budget:
-                    rows.append(MethodOption(method, cost, True, settings, _CONDITIONS[method]))
+                    rows.append(MethodOption(method, cost + 1, True, settings, _CONDITIONS[method]))
                     continue
-                note = f"needs {cost:g} evaluations, more than the budget"
+                note = f"needs {cost + 1:g} evaluations, more than the budget"
             rows.append(MethodOption(method, None, False, {}, note))
         return Options(tuple(rows))
 
@@ -585,6 +608,12 @@ class Calibration:
           second derivatives come from differences on one side of the mean, so that the risk (not the mean) also depends
           on the orientation of the axes.
 
+        F must give the same value twice at the same point: the numbers of evaluations above are those of the estimate, and one
+        more, at the first point, checks it. A function that is random inside is refused if the two values differ by more than
+        1 % of the standard deviation of F; a smaller noise, or a noise that seldom acts, can escape. A
+        :class:`~errorcalculus.CalibrationWarning` also says when F has the same value at all the points: 0 is then not a proof
+        that the variance is 0.
+
         The choices at random do not look at the measurements, so that their order in X (sorted, for instance) creates no
         bias.
 
@@ -595,8 +624,10 @@ class Calibration:
         array of a fixed shape, whose elements are treated one by one. With ``vectorized=True``, F receives several points
         at once, on the last axis (shape (d, k), or (k,)), and returns its values with the points on the last axis.
         ``outputs`` gives the values of F at the measurements when they are already known, one per row of X (first axis);
-        they are not computed again, nor counted. ``seed`` (None, an integer, a sequence of integers or a NumPy
+        they are not computed again, nor counted, except the first one, for the check (``"direct"`` then evaluates nothing). ``seed`` (None, an integer, a sequence of integers or a NumPy
         ``SeedSequence``) fixes the draws; in a simulation over many calibrations, give a different one to each."""
+        if isinstance(F, RandomFunction):
+            raise InputError("F is a RandomFunction: it has a " + _NOISE)
         if not callable(F):
             raise InputError("F must be a callable: F(x) -> number, or array of a fixed shape")
         if method not in _METHODS:
@@ -631,6 +662,7 @@ class Calibration:
         if outputs is not None:
             y = self._given(outputs)
             f.shape = y.shape[:-1]
+            f.note(X, y)
         elif method not in _QUADRATIC:
             y = f(X)
         if method == "interpolation":
@@ -661,6 +693,13 @@ class Calibration:
                                 f"other draws would change it by about {100 * np.max(_scatter(W)):.0f} % (.spread gives the "
                                 "standard deviation of the variances of the fresh blocks). The value is returned as it "
                                 "is; for a stable average, start again with many more blocks", CalibrationWarning)
+        if f.count:
+            f.check(np.sqrt(value if y is None else _s2(y)), outputs is not None)
+        if np.any(same := f.low == f.high):
+            some = f" for {np.count_nonzero(same)} of the {same.size} outputs" if np.ndim(same) else ""
+            _scope.warn(f"F has the same value at the points where it was evaluated{some}: either it does not depend on x, or it "
+                        "changes too rarely to be seen with so few points. An estimate of 0 is not a proof that the variance is "
+                        "0", CalibrationWarning)
         if method in _CONTROLS:
             limit = (m + 1) * self.n / self._cost(method, cost_g, blocks=m, pilot=k)
             if np.any(ratio > limit):
@@ -673,7 +712,9 @@ class Calibration:
                             "own part. The value is returned as it is: replacing it by 0 would create a bias, and so would "
                             "another method chosen because of this value (a method is chosen before evaluating F, or on "
                             "the pilot, not because of this value)", CalibrationWarning)
-        return VarianceEstimate(_number(value), method, f.count + evaluations, _number(gain), self._guarantee(method),
+        std, stderr = _errors(y if method == "direct" else None, value)
+        return VarianceEstimate(_number(value), _number(std), None if stderr is None else _FrozenMap(
+                                    {k: _number(v) for k, v in stderr.items()}), method, f.count + evaluations, _number(gain), self._guarantee(method),
                                 None if y is None else np.moveaxis(y, -1, 0), _number(spread), _number(gamma),
                                 _number(ratio))
 
@@ -697,7 +738,7 @@ class _Function:
 
     def __init__(self, func, name, number, vectorized):
         self.func, self.name, self.number, self.vectorized = func, name, number, vectorized
-        self.count, self.shape = 0, None
+        self.count, self.shape, self.first = 0, None, None
 
     def __call__(self, P):
         with np.errstate(all="ignore"):
@@ -721,7 +762,23 @@ class _Function:
             raise NonFiniteError(f"{self.name} is not finite ({value[~np.isfinite(value)][0]}) at the point {P[k]}: no "
                                  "point is left out, since this would change the target; F must be defined wherever the "
                                  "normal distribution of the measurements puts them")
+        self.note(P, y)
         return y
+
+    def note(self, P, y):
+        """Keeps the first value, and the smallest and the largest one of each output."""
+        low, high = y.min(-1), y.max(-1)
+        if self.first is None:
+            self.first, self.low, self.high = (P[0].copy(), y[..., 0].copy()), low, high
+        self.low, self.high = np.minimum(self.low, low), np.maximum(self.high, high)
+
+    def check(self, std, given):
+        """Evaluates F again at the first point, and refuses it if the value has changed by more than 1 % of ``std``."""
+        point, value = self.first
+        again = self(point[None])[..., 0]
+        if np.any(np.abs(again - value) > 0.01 * std + 1e-12 * np.abs(value)):
+            raise InputError(f"F gives two different values at the same point {point}: {value}, then {again}. It has a {_NOISE}"
+                             + (", or outputs= does not hold its values at the rows of X, in their order" if given else ""))
 
     def _check(self, shape):
         if self.shape is None:
@@ -782,7 +839,7 @@ def plan(n, d, *, ratio, budget=None) -> Plan:
     another function the risks differ: the table compares the methods, it does not predict an error."""
     n, d = _count(n, "n", 2), _count(d, "d")
     if budget is not None:
-        budget = _count(budget, "budget")
+        budget = _count(budget, "budget") - 1            # one evaluation checks F
     try:
         r = float(refuse_complex(ratio, "ratio"))
     except (TypeError, ValueError) as exc:
@@ -797,7 +854,7 @@ def plan(n, d, *, ratio, budget=None) -> Plan:
             settings = _fitting(method, n, budget, n)
             cost = _cost(method, n, d, known, min(d, n - 1), **settings)
             if budget is None or cost <= budget:
-                rows.append(PlanRow("known" if known else "free", method, cost, settings,
+                rows.append(PlanRow("known" if known else "free", method, cost + 1, settings,
                                     _risk(method, n, d, r, known, **settings) / (r + 1)**2))
     return Plan(n, d, r, tuple(rows))
 
