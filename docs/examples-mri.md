@@ -107,8 +107,8 @@ Limits of this correction:
 - The error bar is that of the first order: it means little when it is not small against the signal.
 - σ must be the same in the region and in the background. With parallel imaging it can vary over the image, and with several channels the
   magnitude need not have the distribution of Rice ([St-Jean et al. 2020](references.md)).
-- An average below 1.25 σ, which happens by chance when the signal is weak, has no solution: `signal_from_mean` raises a `DomainError`. To drop
-  these cases would leave too large a signal in the others.
+- An average below 1.25 σ, which happens by chance when the signal is weak, has no solution: `signal_from_mean` raises a `DomainError`, which
+  says how many values are concerned. For an array, `below="nan"` gives NaN for them instead, and a mean that ignores these NaN is too large.
 
 ## A noise model fitted to a few scans
 
@@ -142,6 +142,7 @@ What these numbers are worth:
 
 - The means and variances of a magnitude are exact formulas. `fitted` and `actual` are integrals computed numerically, under the hypotheses of
   {func}`~errorcalculus.applications.mri.fitted_variance`: normal noise, independent channels of the same σ, σ known, the same signal in all scans.
+- The error of σ is not counted. If σ is estimated from the same scans, this error adds to the effect shown here.
 - They are checked against simulations of the channels, not against measurements on a scanner.
 - They are means over the series of scans. One series can fall on the other side.
 

@@ -114,6 +114,58 @@ def test_a_mean_at_or_below_that_of_the_noise():
         mri.signal_from_mean(m.input(0.8, std=0.1), 0.7)
 
 
+def test_below_nan_for_the_values_below_the_noise_only():
+    floor = mri.rice_mean(0.0, 0.7)
+    mean = np.array([[0.8, 1.0, floor], [0.0, 3.0, 40.0]])
+    low = np.array([[True, False, False], [True, False, False]])
+    got = mri.signal_from_mean(mean, 0.7, below="nan")
+    assert np.array_equal(np.isnan(got), low)
+    kept = mri.signal_from_mean(np.where(low, 2.0, mean), 0.7)              # the others: the same bits
+    assert got[~low].tobytes() == kept[~low].tobytes()
+    ok = np.array([1.0, 3.0, 40.0])
+    assert mri.signal_from_mean(ok, 0.7, below="nan").tobytes() == mri.signal_from_mean(ok, 0.7).tobytes()
+    one = mri.signal_from_mean(0.8, 0.7, below="nan")
+    assert isinstance(one, float) and math.isnan(one)
+    assert np.isnan(mri.signal_from_mean(1.0, [0.7, 0.9], below="nan")).tolist() == [False, True]
+
+
+def test_the_message_counts_the_values_below_the_noise():
+    with pytest.raises(ec.DomainError, match=r'2 of 4 .*below="nan"'):
+        mri.signal_from_mean([0.8, 3.0, 0.1, 5.0], 0.7)
+    with pytest.raises(ec.DomainError, match=r'1 of 1 .*below="nan"'):
+        mri.signal_from_mean(0.8, 0.7, below="raise")
+    with pytest.raises(ec.DomainError, match="1 of 3 "):
+        mri.signal_from_mean(1.0, [0.7, 0.9, 0.5])
+
+
+@pytest.mark.parametrize("below", ["raise", "nan"])
+def test_invalid_arguments_whatever_below(below):
+    for mean, sigma in ((math.nan, 1.0), ([2.0, math.nan], 1.0), ([2.0, math.inf], 1.0), (-1.0, 1.0), (2.0, 0.0), (2.0, -1.0),
+                        (2.0, math.nan), (2.0, [1.0, math.inf]), (2.0 + 0j, 1.0)):
+        with pytest.raises(ec.InputError):
+            mri.signal_from_mean(mean, sigma, below=below)
+
+
+def test_another_value_of_below_is_refused():
+    x = ec.Model(order=1).input(3.0, std=0.1)
+    for below in ("NaN", "ignore", None, math.nan, True, ["nan"], np.array(["nan", "nan"])):
+        for mean in (3.0, 0.1, x):
+            with pytest.raises(ec.InputError, match="below must be"):
+                mri.signal_from_mean(mean, 1.0, below=below)
+
+
+def test_a_quantity_below_the_noise_is_refused_whatever_below():
+    m = ec.Model(order=2)
+    low, high = m.input(0.8, std=0.1, bias=0.0), m.input(3.0, std=0.1, bias=0.0)
+    for below in ("raise", "nan"):
+        for mean, sigma in ((low, 0.7), (0.8, m.input(0.7, std=0.01, bias=0.0))):
+            with pytest.raises(ec.DomainError, match="a quantity cannot be NaN") as e:
+                mri.signal_from_mean(mean, sigma, below=below)
+            assert "below=" not in str(e.value)
+    a, b = mri.signal_from_mean(high, 0.7), mri.signal_from_mean(high, 0.7, below="nan")
+    assert (a.value, a.std, a.bias) == (b.value, b.std, b.bias)
+
+
 # --- quantities --------------------------------------------------------------------------------------------------------
 def inverse(mean, sigma):
     return mp.findroot(lambda x: exact_mean(x, sigma) - mean, mp.sqrt(mean ** 2 - sigma ** 2))

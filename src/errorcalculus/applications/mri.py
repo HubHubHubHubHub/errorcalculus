@@ -63,11 +63,8 @@ def _mean(t) -> tuple:
 
 
 def _signal(r) -> tuple:
-    """The solution t of f(t) = r and its first two derivatives. As f is an increasing concave function of t², Newton's
+    """The solution t of f(t) = r ≥ f(0) and its first two derivatives. As f is an increasing concave function of t², Newton's
     method on t², started below the solution (f² ≤ t² + π/2), goes up to it."""
-    if np.any(r < _ROOT * (1 - 1e-15)):
-        raise DomainError("the mean is below that of the noise without signal, σ√(π/2) = 1.2533 σ: no signal gives it. "
-                          "The signal is too small to be seen, or σ is too large")
     square = np.maximum(r * r - _ROOT * _ROOT, 0.0)
     for _ in range(8):
         t = np.sqrt(square)
@@ -140,25 +137,37 @@ def rice_variance(signal, sigma):
     return _plain(s * s * _mean(x / s)[3])
 
 
-def signal_from_mean(mean, sigma):
+def signal_from_mean(mean, sigma, *, below="raise"):
     """The signal whose magnitude has this mean: the inverse of :func:`rice_mean`, for the same arguments.
 
     Exact if ``mean`` is the exact mean. For the average of n measured magnitudes the result has a bias of order 1/n, which
     a second-order model gives, and which grows when the signal vanishes. The equation is that of the correction of Koay and
     Basser, as written by St-Jean et al. (2020, eq. (B.1) and (B.5), N = 1); it is solved here by Newton's method.
 
-    :class:`~errorcalculus.DomainError` if a mean is below σ√(π/2), that of the noise alone: this happens by chance for
-    an average with little or no signal, and to drop or to replace these cases gives a bias to the others.
-    :class:`~errorcalculus.NonDifferentiableError` for a quantity at this value, where the derivative is infinite."""
-    if _with_quantities(mean, sigma):
+    No signal gives a mean below σ√(π/2), that of the noise alone. An average with little or no signal falls there by chance.
+    By default it is a :class:`~errorcalculus.DomainError`, which says how many values are concerned. With ``below="nan"``
+    the result is NaN for these values, and the others are unchanged. In both cases, to keep only the others gives too large
+    a signal on average. An argument that is not valid (not finite, a negative mean, σ ≤ 0) is an error whatever ``below``.
+
+    A quantity cannot be NaN: below σ√(π/2) it is an error, even with ``below="nan"``. At this value, where the derivative
+    is infinite, it is a :class:`~errorcalculus.NonDifferentiableError`."""
+    if not isinstance(below, str) or below not in ("raise", "nan"):
+        raise InputError(f'below must be "raise" or "nan", got {below!r}')
+    quantities = _with_quantities(mean, sigma)
+    x, s = _numbers(*(v.value if isinstance(v, Quantity) else v for v in (mean, sigma)), "mean")
+    low = x / s < _ROOT * (1 - 1e-15)
+    if np.any(low) and (quantities or below == "raise"):
+        raise DomainError(f"{np.count_nonzero(low)} of {np.size(low)} value(s) of the mean below that of the noise without signal, "
+                          "σ√(π/2) = 1.2533 σ: no signal gives them. The signal is too small to be seen, or σ is too large"
+                          + (" (a quantity cannot be NaN)" if quantities else '. With below="nan", the result is NaN for them'))
+    if quantities:
         def inverse(r):
             t, first, second = _signal(r)
             if not np.isfinite(second):
                 raise NonDifferentiableError("the signal is not a differentiable function of the mean where it vanishes")
             return t, first, second
         return _propagated(signal_from_mean, inverse, mean, sigma)
-    x, s = _numbers(mean, sigma, "mean")
-    return _plain(s * _signal(x / s)[0])
+    return _plain(np.where(low, np.nan, s * _signal(x / s)[0]))
 
 
 @dataclass(frozen=True)
@@ -190,7 +199,7 @@ def fitted_variance(signal, sigma, n, *, coils=1) -> FittedVariance:
         The magnitude of the signal combined with the best weights, the norm of the vector of the channels.
     sigma : float
         The standard deviation of the noise of each part of each channel, equal and independent (channels made so by a
-        linear transformation, if they are not), and known: the error of its estimation is not counted.
+        linear transformation, if they are not). It is taken as known.
     n : int
         The number of scans averaged.
     coils : int
@@ -201,6 +210,10 @@ def fitted_variance(signal, sigma, n, *, coils=1) -> FittedVariance:
     Under these hypotheses the two averages are integrals over that mean, computed by Gauss rules of 32 nodes, to
     1e-4 (relative) or better: the largest errors are those of two channels and very few scans. With h the variance for σ = 1 and
     t = signal/σ, fitted − actual = σ² [h″(t) + (4 coils − 3) h′(t)/t]/(2n) + O(1/n²).
+
+    Not counted: the error of σ. If σ is estimated from the same n scans, as is usual, this error adds to the effect given
+    here, and changes ``fitted`` from one series of scans to the other. At a single point of the image it is large: the relative
+    standard deviation of the estimate of σ² is 1/√(coils (n − 1)).
 
     With one channel, the sample variance of the n magnitudes themselves is unbiased and needs no model.
     """

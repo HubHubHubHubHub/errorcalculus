@@ -80,6 +80,15 @@ def test_the_sample_variance_with_one_channel():
     assert v.mean() == pytest.approx(mri.rice_variance(1.0, 1.0), abs=4 * v.std() / 400_000 ** 0.5)
 
 
+def test_the_mean_of_the_solutions_that_exist_is_too_large():
+    """Averages of 25 pixels, signal of σ/2: a part of them is below the noise, the mean of the others is too large."""
+    rng = np.random.default_rng(4)
+    r = np.hypot(0.5 + rng.standard_normal((20_000, 25)), rng.standard_normal((20_000, 25))).mean(axis=1)
+    found = mri.signal_from_mean(r, 1.0, below="nan")
+    assert 0.1 < np.mean(np.isnan(found)) < 0.5 and np.nanmean(found) > 0.6
+    assert '`below="nan"` gives NaN for them instead, and a mean that ignores these NaN is too large' in text(PAGE)
+
+
 def test_what_the_page_says_of_its_limits():
     for sentence in ("not against measurements on a scanner", "σ must be the same in the region and in the background",
                      "do not combine them as independent quantities", "They are means over the series of scans"):
