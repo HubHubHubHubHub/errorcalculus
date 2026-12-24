@@ -5,8 +5,8 @@ smaller. For a smooth function F, the variance and the bias of F(x + √s W), di
 limits are the numbers of the calculus. {doc}`packets` computes the variance and the bias for an error of a given size, without a derivative,
 and its function `scan` makes this error smaller.
 
-This page takes three published statements and compares them with the results for an error of a given size. Where a result differs from Γ, the
-difference comes from the size of the error. It does not contradict the statement, which is about the limit. For the papers, the page numbers
+This page takes three published statements and compares them with the results for an error of a given size. Where a result differs from Γ
+by more than its standard error, the difference comes from the size of the error. It does not contradict the statement, which is about the limit. For the papers, the page numbers
 are those of the arXiv preprints, unless the journal is named.
 
 ## A portfolio insensitive to the volatility
@@ -74,9 +74,9 @@ with log σ.
 error variance is 1. When the number n of steps goes to infinity, the mean of Γ[max Sₖ/√n], where Sₖ is the sum of the first k steps, tends to
 the mean of the time when a Brownian motion on [0, 1] reaches its maximum.
 
-This limit is ½. For n steps, Γ is K/n, where K is the number of steps up to the maximum, since the errors of the later steps do not count.
-By symmetry, the mean of K/n is exactly (n + 1)/(2n). Here are 1000 walks of 256 steps, with a packet of 100 pairs for each, and errors of standard
-deviation 0.001:
+This limit is ½. Take normal steps, and the same error variance, 1, for each. For n steps, Γ is then K/n, where K is the number of steps up to
+the maximum, since the errors of the later steps do not count. The steps are symmetric, so that the mean of K/n is exactly (n + 1)/(2n). Here are
+1000 walks of 256 steps, with a packet of 100 pairs for each, and errors of standard deviation 0.001:
 
 ```python
 n = 256

@@ -427,7 +427,7 @@ def _same_runs(ref, std) -> str:
     if not np.any(same):
         return ""
     return (f"the two runs of the simulator gave the same values at x{_some(np.asarray(same))}, and these values change from one point to another: F does not use "
-            "the generator that it receives, for example because a seed is fixed inside it. Its internal noise is then counted in the variance and in the bias")
+            "the generator that it receives, for example because a seed is fixed inside it. Its internal noise can then be counted in the variance and in the bias")
 
 
 def _check_shared(runs, call, x, seed, std) -> None:
