@@ -262,6 +262,21 @@ def test_what_the_intervals_of_the_peak_hold(centre):
     assert x[y.argmax(axis=1)].std() == pytest.approx(1.1, abs=0.05) and "it varies by 1.1 nm between experiments" in T
 
 
+def test_the_peak_when_its_noise_is_not_known(peak):
+    """The variant of the introduction, in the code of the section: the same peak, and the noise estimated from the residuals."""
+    assert "if the noise of the peak is not known, write `cov=True` alone, without `w`" in T
+    (code,) = (b for _, b in FENCE.findall(next(s for s in SECTIONS.values() if s.startswith("A peak"))))
+    known = 'w=np.full(7, 1 / 0.010), cov="unscaled"'
+    assert code.count(known) == 1
+    ns = {}
+    exec(code.replace(known, "cov=True").replace("print(", "str("), ns)
+    a, b, c = np.polyfit(ns["x"][ns["near"]], ns["y"][ns["near"]], 2)
+    s = math.sqrt(np.sum((ns["y"][ns["near"]] - np.polyval([a, b, c], ns["x"][ns["near"]])) ** 2) / 4)
+    for name in "abc":
+        assert ns[name].value == pytest.approx(peak[name].value, rel=1e-9)
+        assert ns[name].std == pytest.approx(peak[name].std * s / 0.010, rel=1e-5)
+
+
 def test_the_width_of_the_window():
     """Half of the width at half height is a limit for the position, whatever the width; a window as wide as the peak is wrong."""
     width = 2 * math.sqrt(2 * math.log(2))
@@ -270,10 +285,14 @@ def test_the_width_of_the_window():
         x, y = spectra(530.3, full / width)
         position, height, s1, s2, _ = tops(y, x, k)
         assert 4 * k / full <= 0.5 and held(position - 530.3, s1) > 0.93 and held(height - 0.9, s2) > 0.93
-    x, y = spectra(530.5)
-    position, height, s1, s2, _ = tops(y, x, 7)
-    assert held(position - 530.5, s1) == pytest.approx(0.65, abs=0.02) and "hold the true position in 65 % of the cases" in T
-    assert held(height - 0.9, s2) < 0.01 and "and the true height almost never" in T
+    cover = []
+    for centre in (530.0, 530.5, 531.0, 531.5):                               # from an abscissa to the middle of two, and back
+        x, y = spectra(centre, 28 / width)
+        position, height, s1, s2, _ = tops(y, x, 7)
+        cover.append(held(position - centre, s1))
+        assert held(height - 0.9, s2) < 0.01 and "and the true height almost never" in T
+    assert 0.55 < min(cover) < 0.6 and 0.7 < max(cover) < 0.75 and cover[1] == pytest.approx(cover[3], abs=0.01)
+    assert "in 55 to 75 % of the cases, depending on where the top falls between two abscissae" in T
     for points in (7, 15, 201):                                              # at the limit, on the exact curve
         u = np.linspace(-width / 4, width / 4, points)
         assert 0.1 <= round(100 * (1 - np.polyfit(u, np.exp(-u ** 2 / 2), 2)[2]), 1) <= 0.2

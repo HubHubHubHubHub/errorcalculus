@@ -3,6 +3,10 @@
 Five classic measurements, from the readings to the written result: Ohm's law, a pendulum, a calibration line, the discharge of a
 capacitor, the top of a peak. The code of each section runs alone. {doc}`getting-started` presents the library.
 
+With your own readings, change also the numbers that the code takes from these: the 10 of `time / 10` (oscillations timed),
+`p0=[6, 10]` (rough values of U0 and τ, read on the curve), `i - 3`, `i + 4` and the 7 of `np.full` (the window of the peak, which
+depends on the step of the abscissae); if the noise of the peak is not known, write `cov=True` alone, without `w`.
+
 ## What ± means
 
 `±` is one standard deviation of the error, not an interval that is sure to hold the true value. For normal errors, the
@@ -160,8 +164,9 @@ print(round(a.value / a.std, 1))                  # -10.3
 
 **The window must not be wider than half of the peak's width at half height** (here, 12 nm for 28 nm). At this limit the height is
 0.1 to 0.2 % too low: with a much smaller noise, take it narrower. Beyond, both standard deviations are too small, even for a symmetrical
-peak: with a window of 28 nm, ± 2 of them hold the true position in 65 % of the cases, and the true height almost never. The
-window must also show the curvature: a negative by three standard deviations at least (here, ten).
+peak: with a window of 28 nm, ± 2 of them hold the true position in 55 to 75 % of the cases, depending on where the top falls
+between two abscissae, and the true height almost never. The window must also show the curvature: a negative by three standard
+deviations at least (here, ten).
 
 **Why not `argmax`?** The position of the largest reading jumps between abscissae, with a derivative of 0 elsewhere: `ec.wrap` can only
 find a standard deviation of 0, while it varies by 1.1 nm between experiments.
