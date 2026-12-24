@@ -577,9 +577,10 @@ _NONNEG = frozenset(("sqrt", "exp", "cosh"))
 
 class _Function:
     """A function u as a form receives it (internal): ``u(x)`` and ``u.grad(x)`` at points x of shape (d, N) ((N,) when
-    d = 1) or at one point; what is computed at the nodes of the rule is kept. ``u(x)`` asks no derivative."""
+    d = 1) or at one point; what is computed at the nodes of the rule is kept. ``u(x)`` asks no derivative. The form
+    receives copies, of the nodes (:meth:`show`) and of the values kept: it may write in them."""
 
-    __slots__ = ("f", "d", "calls", "_kept", "_nodes")
+    __slots__ = ("f", "d", "calls", "_kept", "_nodes", "_shown")
 
     def __init__(self, f, d, nodes, name="u"):
         if not callable(f):
@@ -590,12 +591,17 @@ class _Function:
             return f(*x)
 
         self.f, self.d, self._nodes, self._kept, self.calls = counted, d, nodes, {}, 0
+        self._shown = list(nodes)
+
+    def show(self, k, x):
+        """x: the copy of the nodes of the rule k that the form receives."""
+        self._shown[k] = x
 
     def _at(self, x, compute):
         for k, n in enumerate(self._nodes):
-            if x is n:
+            if x is n or x is self._shown[k] and x.tobytes() == n.tobytes():         # not if the form moved it
                 if (k, compute) not in self._kept:
-                    self._kept[k, compute] = getattr(self, compute)(np.atleast_2d(x))
+                    self._kept[k, compute] = getattr(self, compute)(np.atleast_2d(n))
                 return self._kept[k, compute], False
         a = np.asarray(_no_complex(x, "the point"), dtype=float)
         one = a.ndim == 0 if self.d == 1 else a.ndim == 1
@@ -672,13 +678,13 @@ class _Function:
 
     def __call__(self, x):
         v, one = self._at(x, "_values")
-        return float(v[0]) if one else v
+        return float(v[0]) if one else v.copy()
 
     def grad(self, x):
         g, one = self._at(x, "_gradients")
         if self.d == 1:
-            return float(g[0, 0]) if one else g[0]
-        return g[:, 0] if one else g
+            return float(g[0, 0]) if one else g[0].copy()
+        return g[:, 0] if one else g.copy("K")
 
 
 class _Difference:
@@ -692,6 +698,10 @@ class _Difference:
     @property
     def calls(self):
         return self.u.calls + self.v.calls
+
+    def show(self, k, x):
+        self.u.show(k, x)
+        self.v.show(k, x)
 
     def __call__(self, x):
         return self.u(x) - self.v(x)
@@ -1052,7 +1062,10 @@ class FormEvaluation:
             return u.calls + (v.calls if v is not u else 0)
 
         calls, vals = count(), []
-        for x, _ in self._rules:
+        for k, (nodes, _) in enumerate(self._rules):
+            x = nodes.copy("K")                            # a copy: the form may write in its argument
+            u.show(k, x)
+            v.show(k, x)
             with np.errstate(all="ignore"):
                 g = np.asarray(_no_complex(self._form(u, v, x), "form"), dtype=float)
             if g.shape not in ((), (self._size(x),)):

@@ -262,6 +262,8 @@ class _Inputs:
         self.model = model
         self.quantities = uniq
         self.structure = structure
+        ints = [st for st in structure if not isinstance(st, np.ndarray)]
+        self.again = {st for st in ints if ints.count(st) > 1} or None               # the inputs given twice
         n = len(uniq)
         self.n = n
         self.x = np.array([q._v for q in uniq])
@@ -293,8 +295,11 @@ class _Inputs:
 
     def args_from_values(self, X: np.ndarray) -> list:
         """Arguments of func from values X (n, ...): a scalar argument gets X[i], an array argument of shape S an
-        ndarray of shape S + X.shape[1:] (the axis of samples last)."""
-        return [X[st] for st in self.structure]
+        ndarray of shape S + X.shape[1:] (the axis of samples last). func may write in its arguments: X must not be read
+        again, and no two arguments share their memory (an array of inputs is a copy)."""
+        if self.again is None:
+            return [X[st] for st in self.structure]
+        return [X[st].copy() if isinstance(st, int) and st in self.again else X[st] for st in self.structure]
 
     def notes(self) -> tuple:
         out = []
@@ -498,7 +503,7 @@ def _fsum(a) -> float:
 
 def _draw(rng, distribution, shape) -> np.ndarray:
     if callable(distribution):
-        z = np.asarray(_no_complex(distribution(rng, shape), "the distribution callable"), dtype=float)
+        z = np.asarray(_no_complex(distribution(rng, shape), "the distribution callable"), dtype=float).copy("K")
         if z.shape != shape or not np.all(np.isfinite(z)):
             raise InputError(f"the distribution callable must return finite values of shape {shape}")
         return z
@@ -540,7 +545,7 @@ def _monte_carlo(func, inp: _Inputs, s: float, distribution, n_samples, seed, ve
     x, b, L, k = inp.x, inp.b, inp.L, inp.k
     c = x + s * b
     notes = list(inp.notes())
-    F0 = _eval_points(func, inp, x[:, None], vectorized, "monte_carlo")[0]
+    F0 = _eval_points(func, inp, x[:, None].copy(), vectorized, "monte_carlo")[0]
     if k == 0:  # no source: deterministic
         F1 = _eval_points(func, inp, c[:, None], vectorized, "monte_carlo")[0]
         notes.append("no error source: deterministic shift by s·b (n_samples ignored)")
@@ -886,7 +891,7 @@ def _c_monte_carlo(func, inp: _Inputs, s: float, distribution, n_samples, seed, 
     x, b, L, k = inp.x, inp.b, inp.L, inp.k
     c = x + s * b
     notes = list(inp.notes())
-    F0 = _eval_points(func, inp, x[:, None], vectorized, "monte_carlo", cplx=True)[0]
+    F0 = _eval_points(func, inp, x[:, None].copy(), vectorized, "monte_carlo", cplx=True)[0]
     if k == 0:
         F1 = _eval_points(func, inp, c[:, None], vectorized, "monte_carlo", cplx=True)[0]
         notes.append("no error source: deterministic shift by s·b (n_samples ignored)")

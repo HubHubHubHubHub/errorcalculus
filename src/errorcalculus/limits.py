@@ -127,7 +127,7 @@ def _params(value, dim, name, *, positive=False) -> np.ndarray:
     """A scalar or a vector of length dim, finite (and positive), as a float vector of length dim."""
     _no_complex(value, name)
     try:
-        a = np.asarray(value, dtype=float)
+        a = np.asarray(value, dtype=float).copy("K")     # a copy: the germs keep it
     except (TypeError, ValueError) as exc:
         raise InputError(f"{name} must be a number or a vector of {dim} numbers") from exc
     if a.ndim == 0:
@@ -573,8 +573,8 @@ class Germ:
     def _perturb_and_increment(self, X, z, s):
         """x̃ and, for a germ of the factories, its increment D (None otherwise), from one evaluation of D."""
         if self._increment is None:
-            # a copy: a function of the user may modify its x in place, and x − x̃ would then be lost
-            return self.perturb(np.array(X, dtype=float), z, s), None
+            # a copy: perturb may write in x, and x − x̃ would then be lost (z is the caller's: a new array, or a copy)
+            return self._perturbed(np.array(X, dtype=float), z, s), None
         X = np.asarray(X, dtype=float)
         with np.errstate(all="ignore"):
             D = self._increment(X, s) if self._noise is None else self._increment(X, np.asarray(z, dtype=float), s)
@@ -700,15 +700,21 @@ class Germ:
         if self._sampler is not None:
             raise GermError("a germ given by a sampler draws its own noise: use sample(x, scale=..., size=..., "
                             "seed=...)")
-        X = np.asarray(_no_complex(x, "x"), dtype=float)
+        # copies: the function of the user may write in its arguments
+        X = np.asarray(_no_complex(x, "x"), dtype=float).copy("K")
         s = float(_no_complex(scale, "scale"))
+        if self._noise is not None:
+            z = np.asarray(_no_complex(z, "z"), dtype=float).copy("K")
+        return self._perturbed(X, z, s)
+
+    def _perturbed(self, X, z, s) -> np.ndarray:
         with np.errstate(all="ignore"):
             if self._noise is None:
                 if z is not None:
                     raise GermError("this germ has no noise: z must be None")
                 out = self._perturb(X, s)
             else:
-                out = self._perturb(X, np.asarray(_no_complex(z, "z"), dtype=float), s)
+                out = self._perturb(X, np.asarray(z, dtype=float), s)
         _no_complex(out, "perturb", GermError)
         try:
             out = np.asarray(out, dtype=float).copy("K")  # a copy: perturb may return the same array at each call
@@ -815,7 +821,7 @@ def additive(*, std=None, sharp=None, bias=None, noise=None, dim=None, n_sources
     elif std is not None:
         _no_complex(std, "std")
         try:
-            sd = np.asarray(std, dtype=float)
+            sd = np.asarray(std, dtype=float).copy("K")
         except (TypeError, ValueError) as exc:
             raise InputError("std must be a number, a vector or a function of x") from exc
         if sd.ndim == 0:
@@ -836,7 +842,7 @@ def additive(*, std=None, sharp=None, bias=None, noise=None, dim=None, n_sources
     else:
         _no_complex(sharp, "sharp")
         try:
-            Lm = np.asarray(sharp, dtype=float)
+            Lm = np.asarray(sharp, dtype=float).copy("K")
         except (TypeError, ValueError) as exc:
             raise InputError("sharp must be a matrix n × k or a function of x") from exc
         if Lm.ndim == 0:
@@ -896,8 +902,8 @@ def additive(*, std=None, sharp=None, bias=None, noise=None, dim=None, n_sources
 
 def _function_value(f, X, shape, what) -> np.ndarray:
     try:
-        r = f(X)
-        v = None if _has_complex(r) else np.asarray(r, dtype=float)
+        r = f(X.copy("K"))                                # a copy: f may write in its argument
+        v = None if _has_complex(r) else np.asarray(r, dtype=float).copy("K")
     except (TypeError, ValueError) as exc:
         raise GermError(f"{what} must return real numbers") from exc
     if v is None:
@@ -1938,7 +1944,7 @@ def _emergence(func, germ, *, at, scales, method, nodes, n_samples, seed, varian
                 Xt, D = germ._perturb_and_increment(X0, None, sc)
                 Wq = np.ones(1)
             else:
-                X0 = _replicate(x, Wq.size)
+                X0, Zq = _replicate(x, Wq.size), Zq.copy()              # a copy: the nodes serve at every scale
                 Xt, D = germ._perturb_and_increment(X0, Zq[0] if Zq.shape[0] == 1 else Zq, sc)
             delta = Xt - X0
             if not np.all(np.isfinite(Xt)):
@@ -2022,7 +2028,8 @@ def _emergence(func, germ, *, at, scales, method, nodes, n_samples, seed, varian
             if rf is None:
                 Fv = _evaluate(func, germ, Xt, vectorized)
             else:
-                Fv = _evaluate_random(rf, germ, Xt, vectorized, streams[k])
+                X = Xt if k == len(refs) - 1 else Xt.copy()                   # Xt serves once for each stream
+                Fv = _evaluate_random(rf, germ, X, vectorized, streams[k])
             n_eval += Fv.size
             if not np.all(np.isfinite(Fv)):
                 raise NonFiniteError(f"func is not finite at some perturbed points, at scale {sc:.3g}: they may leave "
@@ -2418,7 +2425,7 @@ def _germ_scale(germ, x, sc, *, Z, W, reduction, Zs, units, seed_bb, control, lo
         pts = [germ._perturb_and_increment(X0, None, sc)]
         w = np.ones(1)
     else:
-        X0 = _replicate(x, W.size)
+        X0, Z = _replicate(x, W.size), Z.copy()                         # a copy: the nodes serve at every scale
         pts = [germ._perturb_and_increment(X0, Z[0] if Z.shape[0] == 1 else Z, sc)]
         w = W
     for Xt, _ in pts:
@@ -2913,10 +2920,10 @@ class _WeakPlan:
 
     def points(self, lo, hi):
         if self.mode in ("quadrature", "plain"):
-            return [(None if self.Z is None else self.Z[:, lo:hi], 1.0)]
+            return [(None if self.Z is None else self.Z[:, lo:hi].copy(), 1.0)]        # copies: Z serves at every scale
         if self.mode == "pairs":
             Zc = self.Z[:, lo:hi]
-            return [(Zc, 0.5), (-Zc, 0.5)]
+            return [(Zc.copy(), 0.5), (-Zc, 0.5)]
         Zn, Wz = self.inner
         return [(np.repeat(Zn[:, j:j + 1], hi - lo, axis=1), float(Wz[j])) for j in range(Wz.size)]
 
