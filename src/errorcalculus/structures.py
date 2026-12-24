@@ -1955,7 +1955,7 @@ class ErrorStructure:
             try:
                 r = cd(X)
                 complex_ = _has_complex(r)
-                b = None if complex_ else np.array(r, dtype=float)      # a copy: the same array may come back
+                b = None if complex_ else np.asarray(r, dtype=float).copy("K")  # a copy: the same array may come back
             except Warning:
                 raise
             except Exception:   # noqa: BLE001 — a scalar function: called point by point below
@@ -4565,7 +4565,7 @@ def _eval_points(fn, X, what):
         with np.errstate(all="ignore"):
             r = fn(*X)
             complex_ = _has_complex(r)
-            v = None if complex_ else np.array(r, dtype=float)      # a copy: fn may return the same array at each call
+            v = None if complex_ else np.asarray(r, dtype=float).copy("K")  # a copy: the same array may come back
         if v is not None and v.shape == (N,):
             return v
     except Warning:
@@ -4599,7 +4599,7 @@ def _eval_matrices(fn, X, d, what):
         with np.errstate(all="ignore"):
             r = fn(*X)
             complex_ = _has_complex(r)
-            v = np.empty(0) if complex_ else np.array(r, dtype=float)
+            v = np.empty(0) if complex_ else np.asarray(r, dtype=float).copy("K")
         if v.shape == (d, d, N):
             return v
         if v.shape == (d, d):

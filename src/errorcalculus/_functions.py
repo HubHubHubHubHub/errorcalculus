@@ -366,7 +366,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
             if not _is_number(r):
                 raise InputError("the wrapped function must return a number (or give n_outputs=)")
             return np.array([float(r)])
-        out = np.array(r, dtype=float)                     # a copy: func may return the same array at each call
+        out = np.asarray(r, dtype=float).copy("K")  # a copy: func may return the same array at each call
         if out.shape != (n_outputs,):
             raise InputError(f"the wrapped function must return {n_outputs} numbers")
         return out
@@ -500,7 +500,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
             return two_parts(r, "gradient", (len(x),))
         if type(r) is not list or any(type(v) is not float for v in r):        # the usual case needs no search
             r = _no_complex(r, "gradient")
-        g = np.array(r, dtype=float)                       # a copy, as for the values
+        g = np.asarray(r, dtype=float).copy("K")  # a copy, as for the values
         if g.shape == (len(x),) and mo_in == 1:
             g = g[None, :]
         if g.shape != (mo_in, len(x)):

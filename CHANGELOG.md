@@ -139,11 +139,12 @@ signatures, and says so below.
 - A function that returns **the same array at each call**, filled again (a buffer allocated once, `out=`), was read
   without a copy, and the next call overwrote the values already read. The result could be wrong **without a
   warning**: with `wrap(f, n_outputs=2)`, for f(a, b) = (ab, sin a + b) at a = 2 ± 0.1 and b = 3 ± 0.2, the first
-  output was 5.99998 ± 0 instead of 6 ± 0.5; with a `gradient=` of this kind at order 2, the bias was 0. The arrays of
-  numbers returned by the functions of the user are now copied. The same defect is corrected in `limits.emergence` and
-  `limits.weak_limits` (a germ or a noise given by a function), `ErrorStructure.from_drift` and `check_drift`,
-  `FormEvaluation` and `BiasOperator`. **If one of your functions returns such an array of float64, compute the
-  results again.** Functions that return numbers, lists or new arrays are not concerned.
+  output was, at order 1, 5.99998 ± 0 instead of 6 ± 0.5; with a `gradient=` of this kind at order 2, the bias was 0.
+  The arrays of numbers returned by the functions of the user are now copied. The same defect is corrected in
+  `limits.emergence` and `limits.weak_limits` (a germ or a noise given by a function), `Germ.sample`, `Germ.perturb`
+  and `Law.sample`, `ErrorStructure.from_drift` and `check_drift`, `FormEvaluation`, `hamza_report` and
+  `BiasOperator`. **If one of your functions returns such an array of float64, compute the results again.** Functions
+  that return numbers, lists or new arrays are not concerned.
 - The warnings of `wrap` named one cause only. They now list the possible causes, one by line, with the remedy of
   each: for a solver, a tolerance of about 1e-12 (1e-9 may do at order 1) or `gradient=`, computed with a tight
   tolerance as well; for a rounded result, the value before the rounding, or a step of one standard deviation if this

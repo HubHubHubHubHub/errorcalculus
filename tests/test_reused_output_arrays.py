@@ -158,3 +158,32 @@ def test_exact_results_with_one_buffer():
     e = lim.emergence(np.sin, germ(u), at=0.4, **SAMPLED)
     assert e.gamma == pytest.approx(math.cos(0.4) ** 2, rel=0.05)
 
+
+class Tensor:
+    """An object that NumPy converts, with the signature of ``__array__`` before NumPy 2 (without ``copy``)."""
+
+    def __init__(self, a):
+        self.a = np.array(a)
+
+    def __array__(self, dtype=None):
+        return self.a if dtype is None else self.a.astype(dtype)
+
+
+def converted(f):
+    def g(*args):
+        r = f(*args)
+        a = np.asarray(r)
+        return r if a.ndim == 0 or a.dtype.kind != "f" else Tensor(a)
+    return g
+
+
+@pytest.mark.parametrize("name", [
+    "wrap, two outputs", "wrap, gradient", "wrap, outputs and gradient", "emergence, germ by quadrature",
+    "emergence, germ by antithetic pairs", "emergence, noise by a sampler", "structure from a density",
+    "structure from a drift", "check_drift", "structure in the plane", "operator"])
+def test_an_object_converted_by_numpy_gives_no_new_warning(name):
+    """The copy is taken after the conversion: NumPy 2 warns when it asks such an object for a copy."""
+    new = CASES[name](fresh)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        assert CASES[name](converted) == new

@@ -50,7 +50,7 @@ def _symmetric_psd(D: np.ndarray, m: int) -> np.ndarray:
 
 
 def _drift(b, m: int) -> np.ndarray:
-    b = np.array(_no_complex(b, "the drift"), dtype=float)          # a copy: the same array may come back
+    b = np.asarray(_no_complex(b, "the drift"), dtype=float).copy("K")  # a copy: the same array may come back
     if b.shape != (m,):
         raise InputError(f"the drift must have shape ({m},), got {b.shape}")
     if not np.all(np.isfinite(b)):
@@ -233,7 +233,7 @@ def _own(F, xs, what: str):
 def _vector(r, m: int, what: str) -> np.ndarray:
     _no_complex(r, what, TransportError)
     try:
-        out = np.array(r, dtype=float)            # a copy: u and its inverse may return the same array
+        out = np.asarray(r, dtype=float).copy("K")  # a copy: u and its inverse may return the same array
     except (TypeError, ValueError) as exc:
         raise TransportError(f"{what} must return {m} numbers when called with numbers") from exc
     if out.shape != (m,):
