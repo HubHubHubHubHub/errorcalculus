@@ -30,6 +30,10 @@ def value(fn):
         return fn()
 
 
+# for the tests that read the elements chosen among close values; the warning itself: tests/test_s48_near_ties.py
+close_values = pytest.mark.filterwarnings("ignore:(max|min) of close values:errorcalculus.TieWarning")
+
+
 def parts(q):
     """Everything a quantity carries, as text: equal only when every number is, bit for bit (−0.0 is not 0.0)."""
     out = [q.value, dict(q.sharp)]
@@ -332,6 +336,7 @@ def test_the_drift_of_a_coefficient_with_a_corner_has_the_value_of_the_max_of_a_
 # ---------------------------------------------------------------------------------------------------------------------
 # Arguments, refusals, messages
 # ---------------------------------------------------------------------------------------------------------------------
+@close_values
 def test_neutral_arguments_are_accepted_and_the_others_refused_by_name():
     a = table((2, 3))
     assert parts(np.max(a, axis=None, out=None, keepdims=False)) == parts(a.max(keepdims=False)) == parts(a.max())
@@ -397,6 +402,7 @@ V1 = np.array([1.3, 4.1, 2.2, 3.6, 0.7])
 V2 = np.array([[1.3, 4.1, 2.2], [3.6, 0.7, 2.9], [0.4, 9.0, 0.2], [0.1, 0.5, 0.3]])
 
 
+@close_values
 @pytest.mark.parametrize("v", [V1, V2])
 def test_each_refusal_prints_an_expression_that_runs(v):
     a = ec.Model(order=1).input_array(v, std=0.1)
@@ -511,6 +517,7 @@ def test_the_warning_of_a_summary_is_at_the_line_of_the_user(shape):
     assert rec and all(w.category is ec.DegenerateFirstOrderWarning and w.filename == __file__ for w in rec)
 
 
+@close_values
 @pytest.mark.parametrize("v", [V1, V2])
 def test_the_refusals_of_maximum_print_what_to_write(v):
     m = ec.Model(order=1)
@@ -634,6 +641,7 @@ def test_the_cumulative_sum_of_a_list_goes_through_an_array():
         assert isinstance(c, ec.QuantityArray) and [parts(q) for q in c] == want
 
 
+@close_values
 @pytest.mark.parametrize("name", ["sum", "mean", "max", "min"])
 def test_the_refusal_of_keepdims_prints_the_indexing(name):
     for v in (V1, V2, np.arange(24.0).reshape(2, 3, 4) % 7.3, np.array(2.0)):
