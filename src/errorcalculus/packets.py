@@ -58,7 +58,7 @@ _RATES = ("odd", "even", "variance", "bias")
 _UNKNOWN = 0.3               # a standard error above this fraction of the variance is warned
 _DECLARED_DRAWS = 10_000     # draws (no evaluation of F) that check the declared properties of a noise given by a sampler
 _SHOWN = 10                  # outputs printed
-_REPEATS = 10                # points at the same x that show whether a vectorised simulator shares its draws
+_REPEATS = 10                # points at the same x that show whether a vectorised simulator shares its draws, or uses its generator
 _TWICE, _FROM = 5, 100       # points where a function is evaluated twice, from this number of pairs on; below, x only
 _SEEN = 0.01                 # two values at one point that differ by more than this fraction of the standard deviation are warned
 _CONSTANT = "A constant output must be extended to all the points, for example np.full(x.shape[-1], 20.0)"
@@ -82,7 +82,7 @@ class Packet:
     Var F(x + W) − cᵀc with c = E[O z], since the components of z have mean 0, variance 1 and no correlation (orthogonal
     projection). cᵀc is estimated by the mean of (Oᵢ zᵢ)·(Oⱼ zⱼ) over the pairs i ≠ j, which are independent: this estimate too is
     unbiased. For an affine F it varies around 0, is often negative, and is more than 2 standard errors above 0 in about 12 % of the
-    packets of 100 pairs with a normal error.
+    packets of 100 pairs with a normal error, and 5 % for 1000.
 
     ``stderr`` holds the standard errors, under the same names: those of a mean for ``odd`` and ``bias``, and the
     delete-one jackknife over the pairs for the others. That of ``std`` is that of the variance, divided by 2·std (first order).
@@ -265,7 +265,7 @@ def _estimates(O, E, z) -> tuple[dict, dict]:
 
 
 def _packet(plus, minus, at_x, z, *, scale, value, first_order, evaluations, estimand=None, twice="") -> Packet:
-    """``at_x``: what the bias is counted from, broadcast against ``plus`` (None: no bias). ``twice``: the text of :func:`_two_values`."""
+    """``at_x``: what the bias is counted from, broadcast against ``plus`` (None: no bias). ``twice``: the text of :func:`_two_values` or :func:`_same_runs`."""
     with np.errstate(over="ignore", invalid="ignore"):
         ref = 0.0 if at_x is None else at_x
         O, E = (_runs(a, estimand) for a in (0.5 * (plus - minus), 0.5 * ((plus - ref) + (minus - ref))))
@@ -292,26 +292,28 @@ def _packet(plus, minus, at_x, z, *, scale, value, first_order, evaluations, est
                   noise=z)
 
 
-def _warn(est, se, scale, zero, n, estimand, twice) -> None:
-    def some(bad):
-        if not bad.ndim:
-            return ""
-        return f" for {np.count_nonzero(bad)} of the {bad.size} outputs (the first: output [{', '.join(map(str, np.argwhere(bad)[0]))}])"
+def _some(bad) -> str:
+    """The outputs a warning is about (internal)."""
+    if not bad.ndim:
+        return ""
+    return f" for {np.count_nonzero(bad)} of the {bad.size} outputs (the first: output [{', '.join(map(str, np.argwhere(bad)[0]))}])"
 
+
+def _warn(est, se, scale, zero, n, estimand, twice) -> None:
     negative = [name for name in ("odd", "even", "variance") if np.any(est[name] < 0)]
     unknown = np.asarray(se["variance"] > _UNKNOWN * np.abs(est["variance"]))
     text = [twice] if twice else []
     if np.any(zero):
-        what = {None: f"F has the same value at the {n} points{some(zero)}",
-                "mean": f"the variance and its standard error are 0{some(zero)}: no event was seen in both runs of one pair",
-                "path": f"the variance and its standard error are 0{some(zero)}: F(x + W, ω) − F(x, ω) is the same in all the pairs"}[estimand]
+        what = {None: f"F has the same value at the {n} points{_some(zero)}",
+                "mean": f"the variance and its standard error are 0{_some(zero)}: no event was seen in both runs of one pair",
+                "path": f"the variance and its standard error are 0{_some(zero)}: F(x + W, ω) − F(x, ω) is the same in all the pairs"}[estimand]
         text.append(f"{what}. Either F does not depend on this error, or it changes too rarely to be seen with this number of pairs, and the "
                     "standard error 0 does not say so")
     if negative:
         text.append(f"a negative estimate ({', '.join(negative)}), returned as it is: the correction of the internal noise of the "
                     "simulator is right on average, and this part is probably small compared with that noise")
     if np.any(unknown):
-        text.append(f"the variance is known to ± {_UNKNOWN * 100:.0f} % or worse{some(unknown)}: " + (
+        text.append(f"the variance is known to ± {_UNKNOWN * 100:.0f} % or worse{_some(unknown)}: " + (
             "take more pairs" if estimand is None else "the internal noise of the simulator may be large compared with the effect of the error: "
             "take more pairs, or more draws in each run") +
             ". If this remains with many pairs, the variance may not exist, for example when a denominator comes near 0")
@@ -377,9 +379,12 @@ class _Calls:
             raise InputError("F returned None: is a return statement missing?")
         if isinstance(r, (Quantity, QuantityArray)):
             raise InputError("F returned a quantity on plain numbers: write it with numbers only")
-        return _real(r, "the output of F" if self.vectorized else f"the output of F at the point {_shown(x)}",
+        y = _real(r, "the output of F" if self.vectorized else f"the output of F at the point {_shown(x)}",
                      "In Python a non-integer power of a negative number is complex: if the error carries x below 0, " + _DOMAIN + ". If F is "
                      "complex by nature, give", f": with vectorized=True, one value per point for each output. {_CONSTANT}" if self.vectorized else "")
+        if y.size == 0:
+            raise InputError("F returned an empty array: it must return at least one number")
+        return y
 
 
 def _shown(x):
@@ -411,17 +416,17 @@ def _check_shared(runs, call, x, seed) -> None:
                          "rng.random((50, x.shape[-1])) instead of rng.random(50)[:, None]")
 
 
-def _differ(first, second) -> np.ndarray:
-    """The gap between two values at the same points, on the last axis, 0 within the rounding (internal)."""
+def _gap(first, second) -> np.ndarray:
+    """The gap between two values, 0 within the rounding (internal)."""
     gap = np.abs(first - second)
-    return np.max(np.where(gap > 1e-12 * np.abs(first), gap, 0), axis=-1)
+    return np.where(gap > 1e-12 * np.abs(first), gap, 0)
 
 
 def _two_values(first, second, plus, minus) -> str:
     """The warning for a function whose two values at one point differ by more than 1 % of the standard deviation of F(x + W), or "" (internal).
     For an array, the numbers are those of the output where this fraction is the largest."""
     with np.errstate(all="ignore"):
-        gap, std = _differ(first, second), np.std(np.concatenate([plus, minus], axis=-1), axis=-1)
+        gap, std = np.max(_gap(first, second), axis=-1), np.std(np.concatenate([plus, minus], axis=-1), axis=-1)
         part = np.where(gap > 0, gap / std, 0.0)
     i = np.unravel_index(np.argmax(part), part.shape)
     if not part[i] > _SEEN:
@@ -430,6 +435,17 @@ def _two_values(first, second, plus, minus) -> str:
     found = f"that is {100 * part[i]:.1f} % of the standard deviation found" if std[i] > 0 else "and the standard deviation found is 0"
     return (f"F gave two different values at the same point{where}: they differ by {gap[i]:.3g}, {found}. This noise is counted in the variance and "
             "in the bias. For a random code, use limits.RandomFunction(F, estimand=\"mean\"); for an iterative solver, a smaller tolerance")
+
+
+def _same_runs(ref) -> str:
+    """The warning for a simulator whose two runs at x, on the first axis, are equal though the values change from one point to another, or "" (internal).
+    At least 3 values must differ from the median: two equal runs of N independent values, 1 with probability p and else 0, then have a
+    probability Σ C(N, m) p^2m (1 − p)^2(N − m), 3 ≤ m ≤ N − 3, below 1e-3 at N = 10 and 1e-6 at N = 100, whatever p."""
+    same = np.all(ref[0] == ref[1], axis=-1) & (np.sum(_gap(ref[0], np.median(ref[0], axis=-1, keepdims=True)) > 0, axis=-1) >= 3)
+    if not np.any(same):
+        return ""
+    return (f"the two runs of the simulator gave the same values at x{_some(np.asarray(same))}, and these values change from one point to another: F does not use "
+            "the generator that it receives, for example because a seed is fixed inside it. Its internal noise is then counted in the variance and in the bias")
 
 
 def _spread(cov, std, d) -> np.ndarray:
@@ -515,8 +531,11 @@ def _packets(F, at, cov, std, noise, scales, pairs, gradient, seed, vectorized):
     s_z, s_check, *streams = _seed_sequence(seed).spawn(5)
     if not noise.has_quadrature:
         draws = noise.sample(_DECLARED_DRAWS, rng=np.random.default_rng(s_check))
-        _check_declared(noise, draws, "pairs")
-        _check_reduced(draws)
+        try:
+            _check_declared(noise, draws, "pairs")
+            _check_reduced(draws)
+        except GermError as exc:
+            raise GermError(f"{exc}. This can happen by chance: the declaration is wrong if another seed is refused too") from None
     z = noise.sample(n, rng=np.random.default_rng(s_z))
     W = L[:, None] * z if L.ndim == 1 else L @ z
     other, streams = streams[2], [None] if estimand is None else streams[:2 if estimand == "mean" else 1]
@@ -529,7 +548,7 @@ def _packets(F, at, cov, std, noise, scales, pairs, gradient, seed, vectorized):
     x0 = x[:, None]
     if estimand == "path":
         one, again = (values(x0) for _ in range(2))
-        if np.any(_differ(one, again) > 0):
+        if np.any(_gap(one, again) > 0):
             raise GermError("the simulator is not reproducible: two runs at the same point, with generators of the same seed, differ. "
                             "With estimand='path', it must draw all its randomness from the generator that it receives; "
                             "estimand='mean' does not need it")
@@ -543,7 +562,7 @@ def _packets(F, at, cov, std, noise, scales, pairs, gradient, seed, vectorized):
     twice = 0 if estimand is not None else _TWICE if n >= _FROM else 1
     at_x = calls.count + twice
     sides = [(values(x[:, None] + D), values(x[:, None] - D)) for D in (math.sqrt(s) * W for s in scales)]
-    text = ""
+    text = _same_runs(ref) if estimand == "mean" and n >= _REPEATS else ""
     if twice:       # x and the first points x + W of the smallest scale. Last, for a function that has a memory, and in the reverse order, for a
         plus, minus = sides[-1]                                         # value that depends on the place of the point in a vectorised call
         points = np.concatenate([x0, (x0 + math.sqrt(scales[-1]) * W)[:, :twice - 1]], axis=-1)
@@ -590,7 +609,9 @@ def packet(F, *, at, cov=None, std=None, noise=None, scale=1.0, pairs=1000, grad
     asked. ``"mean"``: the variance of m(x + W), where m(x) = E F(x, ω) is the mean of the simulator. The internal noise is
     not counted: each pair is run twice, with independent ω₁ and ω₂, and a square is replaced by the product of the two runs, whose mean is
     the square of the mean. The estimates are unbiased, also for a noisy simulator; a small even or odd part
-    can come out negative, and is returned so, with a :class:`~errorcalculus.PacketWarning`.
+    can come out negative, and is returned so, with a :class:`~errorcalculus.PacketWarning`. From 10 pairs on, another one is given if the two runs have the same values at x, and
+    at least 3 values differ from their median: the simulator then ignores the generator, for example because a seed is fixed inside it, and its noise is
+    counted. For an output with two possible values, this happens by chance with a probability below 1e-3 at 10 pairs, and 1e-6 at 100.
     ``"path"``: the variance of F(x + W, ω) − F(x, ω), with the same ω in both. The result and its table say which was asked. Two runs at x with
     generators of the same seed must give the same value, or the simulator is refused. Two values equal by chance, as is common for a discrete output, escape this check.
 

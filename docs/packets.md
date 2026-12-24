@@ -238,7 +238,7 @@ and the same for E.
 - **No warning taken for a proof.** The variance of 1/x does not exist for a normal error. With a standard deviation of 20 %, 98 % of the packets of 1000 pairs give no warning.
 - **A random code given as a function.** Its noise is counted in the variance. F is evaluated twice at 5 points (at x only below 100 pairs), and
   a `PacketWarning` says if the values differ by more than 1 % of the standard deviation found.
-- **A seed fixed inside the code.** The noise is then frozen. With one point at a time, nothing can detect it. Draw from the `rng` that F receives.
+- **A seed fixed inside the code.** The noise is then frozen. A `PacketWarning` says so with `vectorized=True`, but nothing can detect it with one point at a time. Draw from the `rng` that F receives.
 - **The same draws for all the points.** With `vectorized=True`, draw separate numbers for each point: `rng.random((50, x.shape[-1]))`, not
   `rng.random(50)[:, None]`.
 - **An event that is too rare.** If no change of F is seen, the answer is 0 ± 0, with a `PacketWarning`: a threshold may never have been reached.

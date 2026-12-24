@@ -324,6 +324,9 @@ def test_outputs_refused():
     assert len(calls) == 3                                        # the first wrong answer stops the computation
     with pytest.raises(ec.InputError, match="complex.*real part.*imaginary part"):
         packet(lambda x: x + 1j, at=0.0, std=1)
+    for vectorized in (False, True):
+        with pytest.raises(ec.InputError, match="F returned an empty array"):
+            packet(lambda x: [], at=0.0, std=1, vectorized=vectorized)
     with pytest.raises(ec.InputError, match="returned None"):
         packet(lambda x: None, at=0.0, std=1)
     with pytest.raises(ec.InputError, match="real numbers"):
@@ -405,6 +408,12 @@ def test_a_noise_declared_reduced_by_mistake():
             packet(lambda x: x, at=0.0, std=1.0, noise=declared(sample), seed=0, vectorized=True)
     with pytest.raises(ec.GermError, match=r"declared reduced.*\[[01], [01]\]"):
         packet(lambda x: x[0], at=[0.0, 0.0], std=1.0, noise=declared(correlated, 2), seed=0, vectorized=True)
+
+
+def test_the_refusal_of_a_noise_says_that_it_can_be_chance():
+    for sample in (lambda rng, shape: 2 * rng.standard_normal(shape), lambda rng, shape: rng.exponential(size=shape) - 1):
+        with pytest.raises(ec.GermError, match="declared .*This can happen by chance.*another seed"):
+            packet(lambda x: x, at=0.0, std=1.0, noise=declared(sample), seed=0, vectorized=True)
 
 
 def test_a_reduced_noise_with_heavier_tails_is_accepted():
@@ -605,6 +614,47 @@ def test_a_value_that_depends_on_the_place_of_the_point():
     for s in range(20):
         assert TWO in said_by(frozen, at=1.0, std=0.2, seed=s, pairs=100, vectorized=True)[0][0]
     assert said_by(frozen, at=1.0, std=0.2, seed=0, pairs=100)[0] == []           # one point at a time: a function of x
+
+
+SAME = "the two runs of the simulator gave the same values at x"
+
+
+def test_a_seed_fixed_inside_a_vectorised_simulator():
+    """The two runs are then the same, and their product keeps the internal noise."""
+    def frozen(x, rng):
+        return np.mean(np.random.default_rng(0).random((50, x.shape[-1])) < np.exp(-x), axis=0)
+
+    kw = dict(at=1.0, std=0.2, vectorized=True)
+    f = RandomFunction(frozen, estimand="mean")
+    found = []
+    for s in range(20):
+        told, p = said_by(f, seed=s, pairs=300, **kw)
+        assert SAME in told[0] and "does not use the generator" in told[0]
+        found.append(p.variance)
+    assert np.mean(found) > 1.2 * 0.00575                                    # the exact variance of the page
+    assert SAME in said_by(f, seed=0, pairs=10, **kw)[0][0] and not any(SAME in t for t in said_by(f, seed=0, pairs=9, **kw)[0])
+    told, _ = said_by(RandomFunction(lambda x, rng: np.stack([x + rng.random(x.shape), frozen(x, rng)]), estimand="mean"), seed=0, pairs=300, **kw)
+    assert SAME + " for 1 of the 2 outputs (the first: output [1])" in told[0]
+    told, _ = said_by(f, scan, seed=0, pairs=300, scales=[1, 0.25], **kw)
+    assert sum(SAME in t for t in told) == 1
+    for g in (lambda x, rng: x ** 2, lambda x, rng: x + 1e-15 * np.random.default_rng(0).random(x.shape)):       # a function of x, within the rounding
+        assert said_by(RandomFunction(g, estimand="mean"), seed=0, pairs=300, **kw)[0] == []
+
+
+def test_two_runs_that_are_equal_by_chance():
+    """N independent values, 1 with probability p, else 0: both runs equal, with at least 3 values of each kind. Exact probability
+    Σ C(N, m) p^2m (1 − p)^2(N − m) on 3 ≤ m ≤ N − 3, the largest over p, against what the help says."""
+    p = np.linspace(0, 0.5, 2001)[1:]
+    worst = {n: max(sum(math.comb(n, m) * p ** (2 * m) * (1 - p) ** (2 * (n - m)) for m in range(3, n - 2))) for n in (10, 11, 12, 20, 50, 100)}
+    assert max(worst.values()) == worst[10] < 1e-3 and worst[100] < 1e-6
+    said = " ".join(packet.__doc__.split())
+    assert "a probability below 1e-3 at 10 pairs, and 1e-6 at 100" in said
+    for events, warned in ((2, False), (3, True)):                           # the same places in both runs
+        f = RandomFunction(lambda x, rng: x + (np.arange(x.size) < events), estimand="mean")
+        assert any(SAME in t for t in said_by(f, at=1.0, std=0.2, pairs=50, seed=0, vectorized=True)[0]) == warned
+    for n, q in ((3, 0.5), (10, 0.5), (10, 0.3), (100, 0.03), (1000, 0.001)):
+        f = RandomFunction(lambda x, rng: (rng.random(x.shape) < q) * 1.0, estimand="mean")
+        assert sum(any(SAME in t for t in said_by(f, at=1.0, std=0.2, pairs=n, seed=s, vectorized=True)[0]) for s in range(500)) <= 3
 
 
 def test_sums_in_any_order():
@@ -852,8 +902,10 @@ def test_few_pairs():
         assert abs(share - written / 100) < 0.035 and (f"{written} % of the packets of 10 pairs" if n == 10 else f"{written} % for {n}") in said
     z = [packet(lambda x: x, at=0.0, std=1, pairs=100, seed=s, vectorized=True) for s in range(2000)]
     assert abs(np.mean([p.affine_defect > 2 * p.stderr["affine_defect"] for p in z]) - 0.12) < 0.035
-    assert "about 12 % of the packets of 100 pairs" in said
     assert 0.3 < np.mean([p.affine_defect < 0 for p in z]) < 0.8
+    z = [packet(lambda x: x, at=0.0, std=1, pairs=1000, seed=s, vectorized=True) for s in range(2000)]
+    assert abs(np.mean([p.affine_defect > 2 * p.stderr["affine_defect"] for p in z]) - 0.05) < 0.02
+    assert "about 12 % of the packets of 100 pairs with a normal error, and 5 % for 1000" in said
 
 
 def test_the_even_part_with_few_pairs():
