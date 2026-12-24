@@ -318,13 +318,15 @@ linear over the errors. Here is how often `interval(0.95)` holds the true value,
 | Case | In the interval |
 |---|---|
 | the mean of 3 normal readings | 95 % |
-| the sum of two means, of 4 and 6 readings | 96 % |
+| the sum of two means, of 4 and 6 readings of the same scatter | 95 % |
 | the mean of 3 readings, plus a rectangular error twice as large | 97 % |
 | the mean of 2 readings, plus a known normal error half as large | 89 % |
 | the mean of 3 readings, plus the same | 92 % |
 | the sum of the means of 2 and of 20 readings of the same scatter | 88 % |
 | exp(x), x being the mean of 5 readings; the mean has the standard deviation 0.3 | 94 % |
 | x² at x = 1, x being the mean of 5 readings; the mean has the standard deviation 0.5 | 89 % |
+
+For the means of 4 and 6 readings, the rate is 94 to 96 % when one scatter is up to four times the other.
 
 **Two or three readings plus another error.** For the three sums at 88 to 92 %, every hypothesis holds: the errors are normal and
 the function is linear. The loss comes from the formula of Welch and Satterthwaite, which is an approximation, bad when an

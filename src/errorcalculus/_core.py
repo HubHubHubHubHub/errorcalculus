@@ -742,8 +742,9 @@ class Model:
         in the name of the group, by default ``fit(a, k)`` for the names a and k (``fit0`` without names), which
         :func:`contributions`, ``summary().assumed_zero_bias`` and :attr:`groups` give; ``group`` replaces it. Two fits in
         one model need different names. ``bias`` is the mean of the errors of the estimates (estimate minus true value).
-        ``as_array=True`` returns a :class:`QuantityArray` instead of a list. ``df`` is ν, the number of points minus the number
-        of parameters, when the matrix was multiplied by χ²/ν (see :meth:`input`); leave it out when it was not.
+        ``as_array=True`` returns a :class:`QuantityArray` instead of a list. ``df`` (see :meth:`input`) is ν, the number
+        of points minus the number of parameters, when the matrix was multiplied by χ²/ν, or n(r − 1) when the σᵢ come from
+        the scatter of r readings at each of the n points, estimated together. Leave it out when the σᵢ are known.
 
         The matrix is taken as it is, never rescaled: whether it was multiplied by χ²/ν depends on the tool and on its
         options (see the page *From a fit to a result*, which also lists the wrong matrices that pass unseen). A variance of

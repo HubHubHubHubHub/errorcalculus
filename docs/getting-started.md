@@ -81,8 +81,8 @@ print(round(volt.value, 6), round(volt.std, 6))   # 4.999 0.003209
 print(volt.interval(0.95))                        # 4.9990 ± 0.0089 [bias 0] (95 %, k = 2.78, df = 4)
 ```
 
-`v.std(ddof=1)` is s (without `ddof=1`, NumPy divides by n). `df` is its number of degrees of freedom, n − 1. Only the interval at
-95 % reads it: without `df`, s would count as known, and the interval, too short, would hold the true value in 88 % of cases
+`v.std(ddof=1)` is s (without `ddof=1`, NumPy divides by n). `df` is its number of degrees of freedom, n − 1. Only the
+interval and `volt.df` read it: without `df`, s would count as known, and the interval at 95 %, too short, would hold the true value in 88 % of cases
 ({doc}`examples-metrology`, "An interval at 95 %"). The same holds for quantities measured *together*, at each
 repetition: declare their means, with the covariance matrix of the means, which is that of the measurements divided by n.
 

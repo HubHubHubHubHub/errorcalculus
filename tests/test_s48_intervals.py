@@ -211,6 +211,7 @@ def test_the_first_page_declares_the_degrees_of_freedom():
     """Five readings without df: the factor 1.96 holds P(|T₄| < 1.96) = 88 %."""
     page = " ".join((DOCS / "getting-started.md").read_text(encoding="utf-8").split())
     assert page.count("df=len(v) - 1") == 2 and "print(volt.interval(0.95))" in page
+    assert "Only the interval and `volt.df` read it" in page
     assert "in 88 % of cases" in page and factor(0.88, 4) == pytest.approx(1.96, abs=0.02)
 
 
@@ -376,6 +377,13 @@ def test_gtc_gives_the_same_intervals_in_the_cases_below_95():
     assert "GTC gives the same degrees of freedom and the same intervals" in " ".join((DOCS / "examples-metrology.md").read_text(encoding="utf-8").split())
 
 
+def test_the_docstring_of_fitted_covers_the_repeated_readings():
+    """3 points read twice, σᵢ from the pooled estimate: n(r − 1) = 3 degrees of freedom, whose factor is 3.18; 1.96 would hold 86 %."""
+    doc = " ".join(ec.Model.fitted.__doc__.split())
+    assert "or n(r − 1) when the σᵢ come from the scatter of r readings at each of the n points" in doc
+    assert "Leave it out when the σᵢ are known" in doc and factor(0.855, 3) == pytest.approx(1.96, abs=0.01)
+
+
 def test_the_docstrings_say_that_one_estimate_is_declared_once():
     for f in (ec.Model.input, ec.Model.input_array):
         assert "too many degrees of freedom" in " ".join(f.__doc__.split())
@@ -402,12 +410,12 @@ def test_the_table_of_the_page():
     c, d = readings(0.0, 1 / math.sqrt(2), 2), readings(0.0, 1 / math.sqrt(20), 20)
     w = c[1] ** 2 + d[1] ** 2
     known = 2 * rng.uniform(-math.sqrt(3), math.sqrt(3), N)
-    a, b = readings(0.0, 1.0, 4), readings(0.0, 1.0, 6)
+    a, b = readings(0.0, 1 / math.sqrt(4), 4), readings(0.0, 1 / math.sqrt(6), 6)                         # the same scatter
     e, square = readings(0.5, 0.3, 5), readings(1.0, 0.5, 5)
     v = a[1] ** 2 + b[1] ** 2
     U = stdtrit(4, 0.975) * 2 * np.abs(square[0]) * square[1]
     rates = {"the mean of 3 normal readings": held(x, 1.0, u, 2),
-             "the sum of two means, of 4 and 6 readings": held(a[0] + b[0], 0.0, np.sqrt(v), v ** 2 / (a[1] ** 4 / 3 + b[1] ** 4 / 5)),
+             "the sum of two means, of 4 and 6 readings of the same scatter": held(a[0] + b[0], 0.0, np.sqrt(v), v ** 2 / (a[1] ** 4 / 3 + b[1] ** 4 / 5)),
              "the mean of 3 readings, plus a rectangular error twice as large":
                  held(x + known, 1.0, np.sqrt(u ** 2 + 4), (u ** 2 + 4) ** 2 / (u ** 4 / 2)),
              "the mean of 2 readings, plus a known normal error half as large": known_too(2, 0.5),
@@ -421,6 +429,11 @@ def test_the_table_of_the_page():
     for case, rate in rates.items():
         written = re.search(re.escape(f"| {case} | ") + r"(\d+) % \|", page)
         assert written and rate == pytest.approx(float(written.group(1)), abs=0.65), (case, rate)
+    for ratio in (0.25, 0.5, math.sqrt(4 / 6), 2.0, 4.0):
+        first = ratio * a[0], ratio * a[1]
+        v = first[1] ** 2 + b[1] ** 2
+        assert 93.8 < held(first[0] + b[0], 0.0, np.sqrt(v), v ** 2 / (first[1] ** 4 / 3 + b[1] ** 4 / 5)) < 96, ratio
+    assert "94 to 96 % when one scatter is up to four times the other" in " ".join(page.split())
     assert known_too(10, 0.5) == pytest.approx(95, abs=0.65) and "with 10 readings instead of 2, the rate is 95 %" in page
     shifted, su = readings(1.3, 0.1, 5)                                                           # a declared bias of 0.3, true value 1
     U3 = stdtrit(4, 0.975) * su
