@@ -29,6 +29,7 @@ def test_an_empty_sequence():
     for seq in ([], [[], []], np.array([])):
         with pytest.raises(ec.InputError, match="the sequence is empty"):
             ec.array(seq)
+    assert ec.Model(order=2).input_array(np.zeros((2, 0)), std=0.1).shape == (2, 0)          # the model is known: taken
 
 
 def test_an_array_in_the_sequence_keeps_its_errors():

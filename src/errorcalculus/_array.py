@@ -192,7 +192,7 @@ class QuantityArray:
             elif not (_is_number(q) or isinstance(q, np.bool_)):
                 raise InputError("an array of quantities may contain only quantities and numbers, got "
                                  + type(q).__name__ + " (rows of different lengths?)" * isinstance(q, (list, tuple)))
-        if not flat:
+        if model is None and not flat:
             raise InputError("the sequence is empty: an array of quantities belongs to a model, and no quantity gives it")
         if model is None:
             raise InputError("no quantity in the sequence, only numbers, which belong to no model: keep them in a NumPy array, "
