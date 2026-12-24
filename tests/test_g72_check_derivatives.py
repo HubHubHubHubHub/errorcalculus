@@ -256,6 +256,24 @@ def test_a_noisy_function_of_one_variable():
         assert r.verdict != "incompatible"
 
 
+# --- strict=True without converged=True -------------------------------------------------------------------------------
+def test_strict_alone_is_refused():
+    """It could raise nothing, whatever the derivatives: refused before any call, with the two ways out."""
+    calls = []
+    f, g = (lambda x: calls.append(x) or x * x), (lambda x: [-2 * x])
+    for flag in (True, np.True_):
+        with pytest.raises(ec.InputError, match=r'strict=True.*converged=True.*verdict == "agreement"'):
+            ec.check_derivatives(f, g, at=[0.3], strict=flag)
+    assert calls == []
+    # the two ways out see the wrong sign, and nothing else changes
+    with pytest.raises(ec.SuppliedDerivativeError):
+        ec.check_derivatives(f, g, at=[0.3], converged=True, strict=True)
+    assert silent(lambda: ec.check_derivatives(f, g, at=[0.3])).verdict != "agreement"
+    assert silent(lambda: ec.check_derivatives(f, g, at=[0.3], strict=False)).verdict == "undetermined"
+    right = lambda x: [2 * x]  # noqa: E731
+    assert silent(lambda: ec.check_derivatives(f, right, at=[0.3], converged=True, strict=True)).verdict == "agreement"
+
+
 # --- wrong derivatives --------------------------------------------------------------------------------------------------
 def test_the_silent_error_of_wrap_is_found():
     """Σx² with the gradient 5x: wrap gives a standard deviation 2.5 times too large without a word."""
@@ -265,10 +283,10 @@ def test_the_silent_error_of_wrap_is_found():
     assert r.verdict == r.first_order == r.second_order == "incompatible"
     with pytest.raises(ec.SuppliedDerivativeError, match="incompatible"):
         ec.check_derivatives(f, g, at=[0.1, 0.2, 0.3], converged=True, strict=True)
-    # without converged=True: the gap is given in a note, and nothing is declared, even with strict=True
-    r = silent(lambda: ec.check_derivatives(f, lambda *x: [-2 * t for t in x], at=[0.1, 0.2, 0.3], strict=True))
+    # without converged=True: the gap is given in a note, and nothing is declared
+    r = silent(lambda: ec.check_derivatives(f, lambda *x: [-2 * t for t in x], at=[0.1, 0.2, 0.3]))
     assert r.verdict == "undetermined" and "a gap of 2" in r.notes[0]                                      # a wrong sign
-    r = silent(lambda: ec.check_derivatives(f, g, at=[0.1, 0.2, 0.3], strict=True))
+    r = silent(lambda: ec.check_derivatives(f, g, at=[0.1, 0.2, 0.3]))
     assert r.verdict == r.first_order == r.second_order == "undetermined"
     assert "a gap of 0.6" in r.notes[0] and "converged=True" in r.notes[0]
     # at the origin the gradient 5x is right: only the second order shows the error
