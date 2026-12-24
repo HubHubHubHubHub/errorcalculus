@@ -228,8 +228,9 @@ print(h(u, t))                # 0.4432803099920093 ± 0.02058350645646124 [bias 
 ```
 
 The steps of these differences are 6e-6 · max(|x|, 1) for the first derivatives and 1.2e-4 · max(|x|, 1) for the second
-ones. They are too large for an argument much smaller than 1, such as a capacitance in farads. Then give `step=`, one
-step per argument, a small fraction of its value, or choose other units. For the gain of an RC filter at 200 Hz:
+ones. For an argument much smaller than 1, such as a capacitance in farads, steps on its own scale are tried as well, and
+nothing has to be given ({doc}`external-solver` says how the steps are chosen, and when a `step=` is useful). For the gain of an RC
+filter at 200 Hz:
 
 ```python
 def gain(R, C):
@@ -238,11 +239,11 @@ def gain(R, C):
 m = ec.Model(order=2)
 R = m.input(1e3, std=10.0, bias=0.0, name="R")          # ohms
 C = m.input(1e-6, std=2e-8, bias=0.0, name="C")         # farads
-print(f"{ec.wrap(gain, step=[1.0, 1e-9])(R, C):.5f}")   # 0.62268 ± 0.00852 [bias 0.00008]
+print(f"{ec.wrap(gain)(R, C):.5f}")   # 0.62268 ± 0.00852 [bias 0.00008]
 ```
 
-Without `step=`, the standard deviation is 0.00381, and a {class}`~errorcalculus.NumericalDerivativeWarning` is given. After
-this warning, do not use the result: change the steps, or give the derivatives.
+A {class}`~errorcalculus.NumericalDerivativeWarning` says that a derivative is in doubt. The result can be right or wrong: do
+not use it before you have followed the advice of the message (the tolerance of a solver, the step), or given the derivatives.
 
 With `array_input=True`, the function receives one array. This gives the NumPy functions that arrays of quantities do
 not support, for example the median of the powers above:

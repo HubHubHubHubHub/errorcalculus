@@ -42,9 +42,6 @@ AGREEMENT, INCOMPATIBLE, UNDETERMINED = "agreement", "incompatible", "undetermin
 _STEP = {1: 1e-3, 2: 1e-2}
 _FINER = {1: 10.0, 2: 4.0}
 _COARSER = {1: (1e-2, 1e-1), 2: (3e-2, 1e-1)}
-# The relative gap that a loose tolerance of the solver is not taken to explain. At the second order there is none (a
-# gap is at most 2): the curvature computed by an ODE solver at a relative tolerance of 1e-3 can be off by 100 %.
-_LOOSE = {1: 0.45, 2: 2.0}
 _RESOLVED = {1: (1e-4, 1e-5), 2: (2.5e-3, 1e-3)}       # steps at which the function must vary less than at h
 _FINEST = {1: (1e-4, 1e-5, 1e-6), 2: (1e-3, 1e-4, 1e-5, 1e-6)}     # steps that may reproduce the supplied derivative
 _ULPS = {1: 4.0, 2: 8.0}
@@ -85,7 +82,7 @@ class DerivativeCheck:
     def __str__(self) -> str:
         text = {AGREEMENT: "agreement: no incompatibility seen at this point, along these directions",
                 INCOMPATIBLE: "incompatible: the derivatives supplied are not those of the function as it is computed",
-                UNDETERMINED: "undetermined: the differences of the function do not decide"}[self.verdict]
+                UNDETERMINED: "undetermined: neither an agreement nor an incompatibility is established"}[self.verdict]
         lines = [text, f"  first order:  {self.first_order} (relative gap {self.gradient_gap:.2g})"]
         if self.second_order is not None:
             lines.append(f"  second order: {self.second_order} (relative gap {self.hessian_gap:.2g})")
@@ -205,10 +202,14 @@ class _Sampler:
 
     def resolution(self) -> np.ndarray:
         """The smallest non-zero gap between the values met, by output (0 if they are all equal)."""
+        return np.max(self.units(), axis=-1)
+
+    def units(self) -> np.ndarray:
+        """The same, by output and part."""
         v = np.sort(np.array([self.y0, *(self.memo[k] for k in sorted(self.met))]), axis=0)
         gaps = np.diff(v, axis=0)
         gaps = np.where(gaps > 0, gaps, np.inf).min(axis=0, initial=np.inf)            # a nan compares False
-        return np.max(np.where(np.isfinite(gaps), gaps, 0.0), axis=-1)
+        return np.where(np.isfinite(gaps), gaps, 0.0)
 
     def variation(self, t: float) -> np.ndarray:
         """max |F(x ± t d) − F(x)|, by output."""
@@ -276,10 +277,14 @@ def _confirmed(F: _Sampler, S, order: int, rtol: float, size, U, largest, D1) ->
     reach = np.array([D1, D3, *(np.where(np.isfinite(E), E, D1) for E in coarser)])
     # values that do not move at the finest step are rounded (a text file, single precision): the unit of their rounding
     # is an uncertainty of the differences
-    unit = F.resolution()
-    margin = margin + np.where(F.variation(1e-5) == 0, order * 2 * unit / h ** order, 0.0)
-    margin = np.where(unit == 0, np.inf, margin)             # values that do not move at all: constant, or rounded
-    out = np.max(np.maximum(reach.min(axis=0) - S, S - reach.max(axis=0)), axis=(0, 2)) > margin
+    # (each part of a complex output has its own; a part that never moves, and is not 0, may hide any rounding)
+    still = np.all([F(j, e) == F.y0 for j in range(len(F.D)) for e in (1e-5, -1e-5)], axis=0)
+    units, all_still = F.units(), np.all(still, axis=-1, keepdims=True)
+    unit = np.where(all_still, np.max(units, axis=-1, keepdims=True), units)
+    unit = np.where((units == 0) & (F.y0 != 0) | np.all(units == 0, axis=-1, keepdims=True), np.inf, unit)
+    margin = margin[:, None] + np.where(still, order * 2 * unit / h ** order, 0.0)
+    out = np.max(np.maximum(reach.min(axis=0) - S, S - reach.max(axis=0)), axis=0) > margin
+    out = np.any(out, axis=-1)
     return np.isfinite(gap) & np.isfinite(J3) & ~corner & resolved & ~reproduced & out, corner
 
 
@@ -290,9 +295,9 @@ def _judge(F: _Sampler, S: np.ndarray, order: int, rtol: float, converged: bool,
     directions: it covers the truncation error (a third of the gap between h and 2h) and a noise of the function, which
     the directions sample. The supplied derivatives are incompatible when a gap exceeds U + rtol·(largest derivative),
     and when :func:`_confirmed` keeps the accusation at other steps. Unless the function is declared ``converged``, a
-    confirmed gap below ``_LOOSE`` stays undetermined (at the second order, any gap): a solver of loose tolerance
-    computes a smooth function whose derivatives differ by that much from those of the exact solution, and nothing in
-    its values tells it."""
+    confirmed gap stays undetermined, whatever its size: the solution computed by an ODE solver at a relative tolerance
+    of 1e-3 can have slopes that differ by more than 100 % from those of the exact solution, and nothing in its values
+    tells it."""
     h = _STEP[order]
     F.start()
     F.sample(h, 2 * h)
@@ -313,16 +318,19 @@ def _judge(F: _Sampler, S: np.ndarray, order: int, rtol: float, converged: bool,
     notes = []
     if np.any(accused):
         confirmed, corner = _confirmed(F, S, order, rtol, size, U, largest, D1)
-        if np.any(accused & confirmed & (converged | (gap > _LOOSE[order] * size))):
+        if converged and np.any(accused & confirmed):
             return INCOMPATIBLE, relative, ()
         if np.any(accused & confirmed):
             return UNDETERMINED, relative, (
                 f"a gap of {relative:.2g}, larger than the uncertainty of the differences: an error in the "
                 f"{supplied}, or a function computed with a loose tolerance; "
-                "tighten the tolerance, and give converged=True",)
-        if np.any(accused & (F.resolution() == 0)):
-            notes.append("the values of the function do not move, up to displacements of a tenth of the scale: a function "
-                         "that does not depend on these arguments, or whose values are rounded")
+                "if the function is a formula or a solver of tight tolerance, give converged=True to decide",)
+        parts = np.max(np.abs(S - D1), axis=0)               # the part of a complex output that has the gap
+        fixed = np.any((F.units() == 0) & (F.y0 != 0) & (parts > U[:, None] + rtol * size[:, None]), axis=-1)
+        if np.any(accused & ((F.resolution() == 0) | fixed)):
+            notes.append("the values of the function, or one part of a complex value, do not move, up to displacements of "
+                         "a tenth of the scale: a function that does not depend on these arguments, or whose values are "
+                         "rounded")
         elif np.any(accused & corner):
             notes.append("the derivatives on the two sides of the point differ (a corner of the function, or a bend "
                          "sharper than the step)")
@@ -413,14 +421,15 @@ def check_derivatives(func, gradient, hessian=None, *, at, directional=None, ord
     a :class:`DerivativeCheck` with one of three verdicts:
 
     - ``"agreement"``: no incompatibility seen at this point, along these directions; this is not a proof;
-    - ``"incompatible"``: the gap exceeds what the differences leave uncertain, and other steps confirm it. A
-      :class:`SuppliedDerivativeWarning` is issued, or a :class:`SuppliedDerivativeError` raised (``strict=True``);
-    - ``"undetermined"``: a gap that a loose tolerance of a solver can explain (see ``converged``), or differences that do
-      not decide (noise, a scale that is not that of the function, a corner, a displaced point outside the domain);
+    - ``"incompatible"``, only with ``converged=True``: the gap exceeds what the differences leave uncertain, and other
+      steps confirm it. A :class:`SuppliedDerivativeWarning` is issued, or a :class:`SuppliedDerivativeError` raised
+      (``strict=True``);
+    - ``"undetermined"``: a gap, whatever its size, without ``converged=True``, or differences that do not
+      decide (noise, a scale that is not that of the function, a corner, a displaced point outside the domain);
       ``notes`` say why, and no warning is issued.
 
     Give ``converged=True`` whenever ``func`` is a formula, a direct linear solver, or a solver of tight tolerance:
-    without it, only gross errors of the gradient are declared incompatible.
+    without it, no error is declared, even that of a sign; a note gives the gap.
 
     ``func``, ``gradient`` and ``hessian`` are those given to :func:`wrap`: called with n floats, or with one array of
     n floats (``array_input=True``); one or several outputs, real or complex. ``at`` holds n numbers, or quantities,
@@ -462,11 +471,12 @@ def check_derivatives(func, gradient, hessian=None, *, at, directional=None, ord
     order. A pool of processes needs functions defined at the level of a module.
 
     The function compared is the one that ``func`` computes: check first that a solver has converged. The derivatives of
-    a solution computed with a loose tolerance (a relative tolerance of 1e-3 in an adaptive ODE solver, say) can differ
-    by 50 % from those of the exact solution, and its second derivatives by 100 %. By default, a gap below 45 % of the
-    largest derivative, and any gap at the second order, is therefore ``"undetermined"``, with a note that gives it.
-    With ``converged=True``, which declares that ``func`` is a formula or a solver of tight tolerance, a gap beyond
-    ``gradient_rtol`` or ``hessian_rtol`` is an incompatibility. A structure of the function on a scale of about 1e-4 of
+    a solution computed with a loose tolerance (a relative tolerance of 1e-3, the default of ``solve_ivp`` in SciPy) can
+    differ by more than 100 % from those of the exact solution. By default, a gap is therefore ``"undetermined"``, with a
+    note that gives it, and ``strict=True`` raises nothing.
+    ``converged=True`` declares that ``func`` is a formula or a solver of tight tolerance: as an order of magnitude, that
+    its values are accurate to 1e-6 of its variation over ``scale`` for the gradient, 1e-8 for the Hessian. A gap beyond
+    ``gradient_rtol`` or ``hessian_rtol`` is then an incompatibility. A structure of the function on a scale of about 1e-4 of
     ``scale`` and below, too small to be seen in its values, is not seen, and exact derivatives can then be declared
     incompatible. A table interpolated linearly is not the curve tabulated: do not declare it converged when the
     derivatives are those of the curve.
