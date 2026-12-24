@@ -34,6 +34,7 @@ mean 0, as here. With `order=1`, only the standard deviations are computed.
 | the magnitude of a noisy complex signal, as in MRI | {doc}`examples-mri` |
 | a bias, and a doubt about its sign | [What the bias means](getting-started.md#what-the-bias-means-and-how-to-correct-by-it) |
 | a result, to check by a simulation | {doc}`comparison` |
+| an error too large for the first order | {doc}`packets`, then {doc}`bouleau-papers` |
 | another package, to compare | [Other libraries](comparison.md#other-libraries) |
 
 ## The calculus
@@ -103,6 +104,7 @@ notebook-day5
 
 tutorial-limits
 packets
+bouleau-papers
 four-biases
 choosing-gamma-and-a
 three-biases

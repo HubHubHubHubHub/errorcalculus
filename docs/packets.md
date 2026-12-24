@@ -1,13 +1,42 @@
 # The packet method
 
 `errorcalculus.packets` (a provisional API) estimates the variance and the bias of F(x + W) for an error W of a given size.
-It needs no derivative and does not assume that the error is small. F is evaluated at pairs of points x + W and x − W, for
-independent draws of W. These points around x form the *packet*.
+It needs no derivative and does not assume that the error is small. F is evaluated at independent pairs of points x + W and x − W
+around x, which form the *packet*.
 
 {func}`~errorcalculus.compare_methods` already simulates the variance and the bias of one number, for any distribution of the error, symmetric or not.
 The packet method accepts several outputs, a code that is itself random, and values computed elsewhere.
-It also splits the variance into two parts. The first-order formula misses one of them. If the first order is enough, a
-{class}`~errorcalculus.Model` is faster.
+It also splits the variance into two parts, and the first-order formula misses one of them. If the first order is enough, a
+{class}`~errorcalculus.Model` is faster. {doc}`bouleau-papers` has other examples.
+
+## A first example: the bias of an angle
+
+Light enters a glass of index 1.5. The angle of incidence α is known to ± δ, with a uniform distribution. What is the bias of the angle of
+refraction, arcsin(sin α/1.5)? N. Bouleau asks this for a small δ ([Bouleau 2021](references.md), exercise 2.2, p. 22). Here α = 80°:
+
+```python
+import numpy as np
+from errorcalculus import packets
+from errorcalculus.limits import Law, RandomFunction
+
+def refraction(alpha):
+    return np.degrees(np.arcsin(np.sin(np.radians(alpha)) / 1.5))
+
+for delta in (10, 1):
+    r = packets.packet(refraction, at=80.0, std=delta / np.sqrt(3), noise=Law.uniform(), pairs=2000, seed=0, vectorized=True)
+    print(f"± {delta}°: bias {r.bias:.5f} ± {r.stderr['bias']:.5f}, standard deviation {r.std:.4f} ± {r.stderr['std']:.4f}")
+```
+
+```text
+± 10°: bias -0.25076 ± 0.00496, standard deviation 0.9131 ± 0.0088
+± 1°: bias -0.00252 ± 0.00005, standard deviation 0.0895 ± 0.0009
+```
+
+`std` is the size of the error, δ/√3 for a uniform distribution, and `noise` its distribution, of variance 1. Each estimate is given with its
+standard error. The exact biases are −0.2462° and −0.00247°. The formula of the exercise, −(δ²/6) ((n² − 1)/n²) tan β (1 + tan² β) in
+radians, for the index n and the angle of refraction β, gives −0.2472° and −0.00247°.
+
+For δ = 1°, 4000 independent draws would give the bias to ± 0.0014 only. In each pair, the linear parts of the two errors cancel.
 
 ## The odd and even parts
 
@@ -40,10 +69,6 @@ $$
 The odd part of the variance is 4|x|² = 2, which is also Γ. The even part is Var |W|² = 4, and the bias is E|W|² = 2. The variance is 6, or 3Γ.
 
 ```python
-import numpy as np
-from errorcalculus import packets
-from errorcalculus.limits import Law, RandomFunction
-
 def F(x):
     return x[0]**2 + x[1]**2
 
@@ -81,7 +106,7 @@ linear, the standard error of the variance, divided by the variance, is about �
 It can be much larger for a very curved function: a `PacketWarning` says when
 it exceeds 30 % of the variance. The standard errors do not count the error of a badly known covariance.
 
-The default distribution is normal. For another symmetric one, give `noise=`, of variance 1:
+The default distribution is normal. Another symmetric one, given by `noise=`, can change the result:
 
 ```python
 def G(x):
@@ -123,8 +148,8 @@ variance. For a smooth F, odd/s and variance/s tend to Γ, and even/s to 0. For 
 
 ## An even part of zero does not mean that F is linear
 
-The function x³ is odd about 0. Its even part, its bias and its gradient at 0 are 0. Its variance for a
-normal error of variance 1 is E[W⁶] = 15:
+The function x³ is odd about 0: its even part, its bias and its gradient there are 0. For a normal error of variance 1, its variance is
+E[W⁶] = 15:
 
 ```python
 c = packets.packet(lambda x: x**3, at=0.0, std=1.0, pairs=100_000, seed=0, vectorized=True, gradient=0.0)

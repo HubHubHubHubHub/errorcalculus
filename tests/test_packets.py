@@ -7,6 +7,7 @@ estimate without any sampling error), explicit leave-one-out loops, and repeated
 import itertools
 import math
 import pickle
+import re
 import warnings
 
 import numpy as np
@@ -840,8 +841,27 @@ def page():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         ns, checked = run(PAGE)
-    assert checked == 9
+    assert checked == 10
     return ns
+
+
+def test_the_refraction_of_light(page):
+    """The first example of the page, against a Gauss–Legendre quadrature, and Bouleau's formula for a small width."""
+    t, w = np.polynomial.legendre.leggauss(200)
+    said, F = text(PAGE), page["refraction"]
+    beta = math.asin(math.sin(math.radians(80)) / 1.5)
+    assert F(80.0) == pytest.approx(math.degrees(beta), rel=1e-14)
+    for delta in (10, 1):
+        y = F(80 + delta * t)
+        mean = np.sum(w * y) / 2
+        bias, std = mean - F(80.0), math.sqrt(np.sum(w * (y - mean) ** 2) / 2)
+        line = re.search(rf"± {delta}°: bias (\S+) ± (\S+), standard deviation (\S+) ± (\S+)", said).groups()
+        b, b_error, sd, sd_error = map(float, line)
+        assert abs(b - bias) < 4 * b_error and abs(sd - std) < 4 * sd_error
+        formula = math.degrees(-math.radians(delta) ** 2 / 6 * (1.5 ** 2 - 1) / 1.5 ** 2 * math.tan(beta) * (1 + math.tan(beta) ** 2))
+        digits = 4 if delta == 10 else 5
+        assert f"−{-bias:.{digits}f}" in said and f"−{-formula:.{digits}f}" in said
+    assert f"± {std / math.sqrt(4000):.4f} only" in said and b_error < std / math.sqrt(4000) / 25
 
 
 def test_the_page_agrees_with_the_exact_values(page):
