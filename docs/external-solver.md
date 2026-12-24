@@ -179,7 +179,8 @@ print(both.verdict, both.evaluations)            # agreement 21
 
 Every column given is checked. With many sources of error, some of them already show an error common to all, such as a
 factor 2: `directional=(D[:, :5], second[:5])`. An error in one column is seen if it exceeds 5 % of the largest second
-derivative of the output. `notes` then give the number of the column.
+derivative of the output. `notes` then give the number of the
+column, counted from 0.
 
 **From the gradient alone.** Without a tangent solution, the difference of two gradients along d gives dᵀH d:
 
@@ -199,8 +200,8 @@ parallel. The step follows the errors, which suits small parameters too. It is n
 ## Several outputs of one solution
 
 The temperatures at several points come from the same solution u. `from_derivatives` takes them together: m values, a
-gradient (m, n), and second derivatives (m, r). The solutions along the directions of the errors do not depend on the output, and are
-computed once:
+gradient (m, n), and second derivatives (m, r). The solutions along the directions of the errors
+do not depend on the output, and are computed once:
 
 ```python
 read = np.eye(M)[[19, 39, 59]]                   # reads the temperature at x = 1/4, 1/2 and 3/4
