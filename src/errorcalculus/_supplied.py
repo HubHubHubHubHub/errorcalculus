@@ -60,8 +60,9 @@ class DerivativeCheck:
     the outputs, relative to the size of the derivatives of the output. ``directions`` (k, n) are the directions, in
     units of ``scale``; ``evaluations`` counts the calls of ``func``; ``notes`` say why an order is undetermined.
 
-    The result has no truth value: ``assert check_derivatives(...)`` would always pass. Read ``verdict``, or call with
-    ``strict=True``.
+    The result has no truth value: ``assert check_derivatives(...)`` would always pass. Read ``verdict``;
+    to require an agreement, test ``result.verdict == "agreement"``. ``strict=True`` raises for ``"incompatible"`` only, never
+    for ``"undetermined"``, the verdict of a wrong sign without ``converged=True``.
     """
 
     verdict: str
@@ -401,7 +402,8 @@ def check_derivatives(func, gradient, hessian=None, *, at, order=2, array_input=
     note that gives it, and ``strict=True`` raises nothing.
     ``converged=True`` declares that ``func`` is a formula or a solver of tight tolerance: as an order of magnitude, that
     its values are accurate to 1e-6 of its variation over ``scale`` for the gradient, 1e-8 for the Hessian. A gap beyond
-    ``gradient_rtol`` or ``hessian_rtol`` is then an incompatibility. A structure of the function on a scale of about 1e-4 of
+    ``gradient_rtol`` or ``hessian_rtol`` by more than the uncertainty of the differences is then an incompatibility, if the
+    other steps confirm it, and otherwise ``"undetermined"``. A structure of the function on a scale of about 1e-4 of
     ``scale`` and below, too small to be seen in its values, is not seen, and exact derivatives can then be declared
     incompatible. A table interpolated linearly is not the curve tabulated: do not declare it converged when the
     derivatives are those of the curve.
