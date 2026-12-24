@@ -36,11 +36,14 @@ and J. Monahan, *SIAM J. Sci. Comput.* 19 (1998) 426–439, doi:10.1137/S1064827
 polynomial in one dimension: M. H. Hoyle, *Ann. Math. Statist.* 39 (1968) 1125–1143; unbiased estimates for a normal vector:
 S. G. Ghurye and I. Olkin, *Ann. Math. Statist.* 40 (1969) 1261–1271, doi:10.1214/aoms/1177697501. A control whose mean given
 the estimated parameters is known: J. E. Angus (1993); a quadratic control for a variance under a prescribed distribution:
-P. Chen, U. Villa and O. Ghattas, *J. Comput. Phys.* 385 (2019) 163–186, doi:10.1016/j.jcp.2019.01.047.
+P. Chen, U. Villa and O. Ghattas, *J. Comput. Phys.* 385 (2019) 163–186, doi:10.1016/j.jcp.2019.01.047. The check of ``shape``:
+D. J. Finney, *Biometrika* 30 (1938) 190–192, doi:10.1093/biomet/30.1-2.190; J. W. Mauchly, *Ann. Math. Statist.* 11 (1940) 204–209,
+doi:10.1214/aoms/1177731915.
 """
 
 from __future__ import annotations
 
+import math
 import numbers
 from dataclasses import dataclass
 
@@ -57,6 +60,7 @@ __all__ = ["Calibration", "VarianceEstimate", "Options", "MethodOption", "plan",
 
 _TWICE, _FROM = 5, 100                                   # F is evaluated again at 5 points, from 100 evaluations on; at 1 below
 _ROUNDING = 8 * np.finfo(float).eps                      # a relative gap between two values of F that is not a noise
+_CONTRADICTED = 1e-4                                     # the largest rate of false alarms of the check of the shape
 _PILOT = 4                                               # the default number of blocks of a pilot
 _KEY = 6513004                                           # the module's own draws (:func:`_draws`)
 _TARGET = "variance of F over one measurement (not of the mean of the {} measurements of {})"
@@ -240,10 +244,12 @@ def _reduced(X):
 
 def _axes(R, rank):
     """Orthonormal directions of the space spanned by the residuals, shape (..., d, rank), and the singular values: they
-    depend on R through RᵀR only (the largest coordinate of each direction is made positive)."""
+    depend on R through RᵀR only (the largest coordinate of each direction is made positive: the first one if several are
+    equal, up to the rounding errors)."""
     s, V = np.linalg.svd(R, full_matrices=False)[1:]
     V = V[..., :rank, :]
-    V = V * np.sign(np.take_along_axis(V, np.argmax(np.abs(V), -1)[..., None], -1))
+    size = np.abs(V)
+    V = V * np.sign(np.take_along_axis(V, np.argmax(size > (1 - 1e-6) * size.max(-1, keepdims=True), -1)[..., None], -1))
     return np.swapaxes(V, -1, -2), s[..., :rank]
 
 
@@ -266,21 +272,22 @@ def _weight(n, d):
 
 def _mean_direct(beta, D, n, known):
     """The mean of the direct variance over the draws, for a polynomial of slope β and second derivatives D in the
-    coordinates z: x = mean + s·L z for a known shape, x = mean + M z with M Mᵀ = RᵀR for a free covariance."""
+    coordinates z of :func:`_frame`."""
     b, t = np.sum(beta**2, -1), np.sum(D**2, (-2, -1))
     if known:
         return b + _weight(n, D.shape[-1]) * t / 2
     k = n - 1
-    return b / k + (k * t - np.trace(D, axis1=-2, axis2=-1)**2) / (2 * k * n * (n + 1))
+    return b + k * (k * t - np.trace(D, axis1=-2, axis2=-1)**2) / (2 * n * (n + 1))
 
 
 def _frame(X, L, rank):
-    """The mean c, the matrix M of these coordinates, and N that gives them: z = N ᵀ(x − c)."""
+    """Coordinates z whose unit is one standard deviation: the mean c, M with x = c + M z and M Mᵀ the estimated covariance, and
+    N that gives them, z = Nᵀ(x − c)."""
     if L is None:                                        # in reduced units: the result does not depend on the units of x
         c, R, t = _reduced(X)
         B, s = _axes(R, rank)
-        t = np.swapaxes(t, -1, -2)
-        return c, t * B * s[..., None, :], B / t / s[..., None, :]
+        t, s = np.swapaxes(t, -1, -2), s[..., None, :] / np.sqrt(X.shape[-2] - 1)
+        return c, t * B * s, B / t / s
     c, R = _centred(X)
     s = _scale(R, L)
     return c, s * L, np.linalg.inv(L).T / np.where(s > 0, s, 1.0)
@@ -333,10 +340,13 @@ def _corrected(f, q, mean, X, y, L, rng, m, pilot, coefficient):
     their mean and estimated covariance only, and never on y, so that γ creates no bias. For the ratio, each block of the
     pilot is judged with the mean and the coefficient of the others: fitted on it too, they would leave too little."""
     Y = [_draw(X, L, rng) for _ in range(pilot + m)]
-    F = np.stack([_s2(f(P)) for P in Y] + [_s2(y)], -1)
+    V = [f(P) for P in Y]
+    F = np.stack([_s2(v) for v in V + [y]], -1)
+    size = np.max(np.abs(np.stack(V[:pilot], -1)), (-2, -1))
     Q = np.stack([_s2(q(P)) for P in Y + [X]], -1)
     a, b = F[..., :pilot], Q[..., :pilot]
-    varies = np.sqrt(_s2(a)) > 1e-9 * a.mean(-1)         # otherwise there is nothing to remove, only rounding errors
+    v = a.mean(-1)                                       # below: nothing to remove, only the rounding errors of F
+    varies = np.sqrt(_s2(a)) > 1e-9 * v + _ROUNDING * size * np.sqrt(v)
     a, b = a - a.mean(-1, keepdims=True), b - b.mean(-1, keepdims=True)
     gamma, others = np.ones(a.shape[:-1]), 1.0
     if coefficient:
@@ -382,6 +392,34 @@ def _scatter(W):
     return np.sqrt(_s2(W) / W.shape[-1]) / np.where(v > 0, v, 1.0)
 
 
+def _misfit(C, S, k):
+    """For each pair of coordinates of normal vectors of covariance σ²C, S the sum of the products of their residuals and k its
+    degrees of freedom: two bounds of the probability of a gap as large between S and σ²C, σ unknown. No unknown parameter is left.
+
+    Sizes: the ratio of the two variances, over that of C. With T = (u − 1)/√((u + 1)² − 4ρ²u), u this ratio and ρ the
+    correlation in C, (1 − |T|)/2 is the lower of B and 1 − B, B of distribution Beta(k/2, k/2) (Finney 1938); the bound of its tail is the
+    first term of the series over 1 − 2x. Sizes and correlation together: the criterion W of sphericity (Mauchly 1940), for which P(W < w) = w^((k − 1)/2) in dimension 2."""
+    s = np.sqrt(np.diag(C))
+    r, S, h = C / np.outer(s, s), S / np.outer(s, s), k / 2
+    v = np.diagonal(S, axis1=-2, axis2=-1)
+    a, b, w = v[..., None], v[..., None, :], 1 - r**2
+    with np.errstate(all="ignore"):
+        T = np.abs(a - b) / np.sqrt((a + b)**2 - 4 * r**2 * a * b)
+        x = np.maximum(1 - T, 0) / 2
+        sizes = 2 * np.exp(h * np.log(x * (1 - x)) + math.lgamma(2 * h) - 2 * math.lgamma(h)) / (h * (1 - 2 * x))
+        both = np.clip(4 * w * (a * b - S**2) / (a + b - 2 * r * S)**2, 0, 1) ** (h - 0.5)
+    return tuple(np.where(np.isnan(p) | (np.eye(len(C)) > 0), 1.0, np.minimum(p, 1.0)) for p in (sizes, both))
+
+
+def _improbable(C, S, n):
+    """The lower of the two bounds of :func:`_misfit`, but for what rounded readings give by themselves with few measurements: three
+    points on one line (the criterion of sphericity tells nothing else for n = 3), a coordinate that does not vary."""
+    sizes, both = _misfit(C, S, n - 1)
+    v = np.diagonal(S, axis1=-2, axis2=-1)
+    still = np.minimum(v[..., None], v[..., None, :]) == 0
+    return np.where(still & (n < 6), 1.0, np.minimum(sizes, both) if n > 3 else sizes)
+
+
 def _unstable(W, n):
     """Whether this spread is above that of the sample variance of n normal outputs, which no draw removes; the threshold is
     raised for few blocks, whose spread is badly known (by measurement: |x|² then gives an alarm in less than 1 % of the cases)."""
@@ -417,7 +455,9 @@ class VarianceEstimate:
     what the polynomial leaves, over that of a block without control. The control is worth its cost when this ratio is below
     (m + 1)·n/evaluations (those that check F left out); a :class:`~errorcalculus.CalibrationWarning` says when it is not. It is estimated
     on a few blocks, each judged with the mean and the coefficient of the others, hence uncertain, and rather too large than too
-    small for ``"control"``: no warning is not a proof that the control helps. The comparison is with ``"blocks"`` for the same
+    small for ``"control"``. With the 4 blocks of the default pilot the warning is a rough judge: in simulations it came in about 1 case out
+    of 10 where the control did help (up to 4 near the limit), and in 8 out of 10 where it did not;
+    ``pilot=16`` gave 1 out of 30 and 9 out of 10. No warning is not a proof that the control helps. The comparison is with ``"blocks"`` for the same
     covariance: ``"gradient"`` does not use ``shape``, and if it is given, ``"blocks"``, which uses it, may be better without any
     warning. NaN if the variance does not change from a block to another. ``coefficient`` is the
     coefficient γ of ``"control"``.
@@ -448,7 +488,7 @@ class VarianceEstimate:
         def show(a):
             return f"{a:.6g}" if np.ndim(a) == 0 else "\n" + np.array2string(a, precision=6)
         return (f"{self.target}: {show(self.variance)}\nstandard deviation {show(self.std)}\nmethod {self.method!r}, "
-                f"{self.evaluations:g} evaluations of F\n{self.guarantee}")
+                f"{self.evaluations} evaluations of F\n{self.guarantee}")
 
 
 @dataclass(frozen=True)
@@ -472,7 +512,7 @@ class Options:
     def __str__(self) -> str:
         lines = [f"{'method':15s}{'evaluations':>12s}  settings, conditions"]
         for r in self.rows:
-            cost = "—" if not r.available else f"{r.evaluations:g}"
+            cost = "—" if not r.available else str(r.evaluations)
             settings = "".join(f"{k}={v}, " for k, v in r.settings.items()) if r.available else "not available: "
             lines.append(f"{r.method:15s}{cost:>12s}  {settings}{r.note}")
         return "\n".join(lines)
@@ -530,13 +570,17 @@ def _values(r, name) -> np.ndarray:
 
 class Calibration:
     """n measurements of the input of a function, one per row of ``X`` (n rows, d columns; a sequence of n numbers for a
-    single coordinate, and F then receives a number).
+    single coordinate, and F then receives a number). With one sequence per quantity, give ``np.column_stack([U, I])``, not
+    ``[U, I]``: a list of sequences with n ≤ d gives a :class:`~errorcalculus.CalibrationWarning`.
 
     They are taken as independent normal vectors with the same mean and the same covariance, both unknown. If the
     covariance is known up to a factor (equal and independent noises on every coordinate: ``shape=np.eye(d)``), give it as
     ``shape``, a symmetric positive definite matrix (a number in dimension 1): only its factor is then estimated, with
-    d(n − 1) degrees of freedom instead of n − 1. A wrong shape makes the estimates of the methods that use it wrong.
-    C must not be computed from these measurements: neither their covariance (a :class:`~errorcalculus.CalibrationWarning` says
+    d(n − 1) degrees of freedom instead of n − 1. A wrong shape makes the estimates of the methods that use it wrong, by any
+    factor: ``np.eye(d)`` with two different units, for instance. A :class:`~errorcalculus.CalibrationWarning` comes when the variances
+    or the correlation of two coordinates of X would be so far from C less than once in 10 000 for normal measurements. No warning proves
+    nothing: for d = 2 and n = 6, ``np.eye(2)`` is seen in 37 % of the cases when one error is 10 times the other, and nearly always when it is 100 times.
+    C must not be computed from these measurements: neither their covariance (a warning says
     it) nor the diagonal matrix of their variances (nothing says it). Without another source for C, give ``Calibration(X)``.
 
     ``mean`` is the mean of the measurements and ``cov`` the estimated covariance of *one measurement*. To propagate the
@@ -548,6 +592,11 @@ class Calibration:
 
     def __init__(self, X, *, shape=None):
         try:
+            rows = [len(r) for r in X if np.ndim(r) == 1] if isinstance(X, (list, tuple)) else []
+            if len(set(rows)) > 1:
+                raise InputError(f"the rows of X have different lengths ({', '.join(map(str, sorted(set(rows))))}): a row holds the d quantities "
+                                 "of one measurement. Quantities measured separately, each a number of times of its own, have no common "
+                                 "measurement: declare them in a Model (Model.readings)")
             X = real_array(X, "X").copy()
         except (TypeError, ValueError) as exc:
             raise exc if isinstance(exc, InputError) else InputError(
@@ -562,11 +611,17 @@ class Calibration:
             raise InputError("the measurements must be finite")
         X.setflags(write=False)
         self.X, (self.n, self.d) = X, X.shape
+        if rows and self.n <= self.d:                    # an array is left alone: n ≤ d is ordinary in high dimension
+            _scope.warn(f"X is a list of {self.n} sequences of {self.d} numbers: they are read as {self.n} measurements of {self.d} quantities, one "
+                        "per row. If each sequence holds the measurements of one quantity, as for np.cov, give np.column_stack(X); if not, "
+                        "np.array(X) gives this calibration without a warning", CalibrationWarning)
         self._L = None if shape is None else self._factor(shape)
         c, R = _centred(X)
+        R = np.where(np.ptp(X, axis=0) > 0, R, 0.0)
         if self._L is not None:
             self._check_shape(np.reshape(shape, (self.d, self.d)), R.T @ R)
         self.mean = c[0]
+        self._equal = not np.any(R)
         self._rank = min(self.n - 1, int(np.linalg.matrix_rank(_reduced(X)[1])))        # n − 1: the residuals have the sum 0
         self.cov = (R.T @ R / (self.n - 1) if shape is None else
                     _scale(R, self._L)[0]**2 * (self._L @ self._L.T))
@@ -585,17 +640,30 @@ class Calibration:
                 and np.linalg.eigvalsh(C / np.outer(s, s))[0] > 8 * d * np.finfo(float).eps):
             return np.linalg.cholesky(C)
         raise InputError("shape must be symmetric and positive definite: a coordinate without noise, or a combination of "
-                         "coordinates without noise, has to be removed from the input first")
+                         "coordinates without noise, has to be removed from the input first" + (
+                             f". The covariance computed from {self.n} measurements of {d} quantities is singular: if C comes from them, give "
+                             "Calibration(X), without shape" if self.n <= d else ""))
 
     def _check_shape(self, C, S):
-        """Warns if C is, to 1e-6, proportional to the covariance S of the measurements. A diagonal C is left out: with rounded
-        measurements, S can be proportional to it by chance."""
+        """Warns if C is, to 1e-6, proportional to the covariance of the measurements (a diagonal C is left out: with rounded
+        measurements, S can be proportional to it by chance), or if they contradict it. S: the sum of the products of the residuals."""
         s, t = np.sqrt(np.diag(C)), np.sqrt(np.diag(S))
         if np.any(C != np.diag(np.diag(C))) and np.all(t > 0) and np.ptp(s / t) < 1e-6 * np.max(s / t) and np.allclose(
                 C / np.outer(s, s), S / np.outer(t, t), rtol=0, atol=1e-6):
             _scope.warn("shape= is proportional to the covariance of the measurements in X. C must not be computed from these measurements: "
                         "it is then taken as known, and the estimates that use it are too large on average (12.3 instead of 8 for |x|², 6 "
                         "measurements in dimension 4). Give Calibration(X), without shape", CalibrationWarning)
+        elif self.d > 1:
+            p = _improbable(C, S, self.n)
+            if self.d * (self.d - 1) * np.min(p) < _CONTRADICTED:                   # two bounds for each of d(d − 1)/2 pairs
+                i, j = np.unravel_index(np.argmin(p), p.shape)
+                i, j = (i, j) if S[i, i] / C[i, i] <= S[j, j] / C[j, j] else (j, i)
+                q = S[i, j] / (t[i] * t[j]) if t[i] > 0 else 0.0
+                _scope.warn(f"shape= does not match the measurements: in X, the variance of x[{i}] is {S[i, i] / S[j, j]:.3g} times that of "
+                            f"x[{j}], and their correlation is {q:.3g}; with this C, {C[i, i] / C[j, j]:.3g} times and {C[i, j] / (s[i] * s[j]):.3g}. "
+                            "For independent normal measurements such a gap comes less than once in 10 000. The estimates that use C may be wrong by "
+                            "any factor. np.eye(d) says: the same unit and the same error for every quantity, and no correlation. Give the covariance "
+                            "of the errors up to a factor, from another source, or Calibration(X) without shape", CalibrationWarning)
 
     def __repr__(self) -> str:
         return (f"Calibration({self.n} measurements, dimension {self.d}, "
@@ -612,7 +680,8 @@ class Calibration:
         With a ``budget`` (a number of evaluations, those at the n measurements included), the settings are the largest
         that it allows, and the methods that exceed it are not available. ``gradient_cost`` is that of :meth:`variance`;
         without it, the line of ``"gradient"`` is not available. If the values at the measurements are already known (``outputs=`` of
-        :meth:`variance`), n evaluations fewer remain to be made, and none for ``"direct"``.
+        :meth:`variance`), n evaluations fewer remain to be made, but one fewer for ``"interpolation"``, and as many for ``"simplex"``
+        and ``"reflection"``, which do not evaluate F at the measurements and refuse ``outputs``.
 
         This table does not recommend a method: it cannot know whether F is quadratic or nearly so."""
         budget = None if budget is None else _count(budget, "budget")
@@ -622,15 +691,17 @@ class Calibration:
             note = _missing(method, self.n, self.d, self._L is not None)
             if note is None and method == "gradient" and gradient_cost is None:
                 note = "give gradient_cost= (and gradient= to variance)"
+            if note is None and method in _CONTROLS and self._equal:
+                note = "the measurements are all equal, there is nothing to control"
             if note is None:
                 pilot = {"pilot": _PILOT} if method in _CONTROLS else {}
                 room = _room(method, budget)
                 settings = _fitting(method, self.n, room, self._cost(method, cost_g, **pilot))
                 cost = self._cost(method, cost_g, **settings)
                 if room is None or cost <= room:
-                    rows.append(MethodOption(method, cost + _again(method, cost), True, settings, _CONDITIONS[method]))
+                    rows.append(MethodOption(method, _whole(cost + _again(method, cost)), True, settings, _CONDITIONS[method]))
                     continue
-                note = f"needs {cost + _again(method, cost):g} evaluations, more than the budget"
+                note = f"needs {_whole(cost + _again(method, cost))} evaluations, more than the budget"
             rows.append(MethodOption(method, None, False, {}, note))
         return Options(tuple(rows))
 
@@ -645,12 +716,16 @@ class Calibration:
         c, _, N = _frame(self.X, None, self._rank)
 
         def reason(p):
-            away = np.linalg.norm((p - c[0]) @ N) * np.sqrt(self.n - 1)
-            return (f"this is a point where the method takes the gradient, {away:.2g} standard deviations of the measurements away from their "
-                    "mean, and not one that the normal distribution of the measurements often gives. \"blocks\" does not need such points")
+            return (f"this is a point where the method takes the gradient, {np.linalg.norm((p - c[0]) @ N):.2g} standard deviations of the "
+                    "measurements away from their mean, and not one that the normal distribution of the measurements often gives. \"blocks\" does "
+                    "not need such points")
+
+        def slopes(P):
+            g.far = np.max(np.linalg.norm((P - c[0]) @ N, axis=-1))
+            return g(P)[..., None] if self._number else np.swapaxes(g(P), -1, -2)
         g.reason = reason
         g.shape = F.shape if self._number else (*F.shape, self.d)
-        return (lambda P: g(P)[..., None] if self._number else np.swapaxes(g(P), -1, -2)), g
+        return slopes, g
 
     def variance(self, F, method="direct", *, quadratic=False, blocks=None, pairs=None, pilot=None, gradient=None,
                  gradient_cost=None, outputs=None, vectorized=False, seed=None) -> VarianceEstimate:
@@ -671,8 +746,9 @@ class Calibration:
           the risk that such draws can remove is divided by m + 1. The variance of the measurements themselves counts for
           1/(m + 1) of the average: when it is λ times the others, it shifts the average by about λ/(m + 1), and for a
           function with a very spread output (an exponential, a power) thousands of blocks may be needed before the
-          average is stable. A :class:`~errorcalculus.CalibrationWarning` says when it is not, for m ≥ 2; the value is
-          unchanged.
+          average is stable. A :class:`~errorcalculus.CalibrationWarning` can say when it is not, for m ≥ 2; the value is
+          unchanged. With few measurements it hardly ever comes, and its absence proves nothing: compare two seeds, or look at
+          ``spread``/√m. F must be defined far from the measurements too, wherever their normal distribution puts a point.
 
         Three methods are for a function *known* to be a polynomial of degree at most 2 in x, from its formula. No number
         of values of F can establish it, so that it has to be declared with ``quadratic=True``; if it is false, the
@@ -681,6 +757,7 @@ class Calibration:
         - ``"interpolation"`` ((r + 1)(r + 2)/2 evaluations, r = d for a known shape, min(d, n − 1) otherwise, less if a
           coordinate does not vary): the mean of
           ``"direct"`` over all the draws, computed exactly from the coefficients of the polynomial. No draw.
+          F is read at most √2 standard deviations away from the mean, and at a measurement for the check.
         - ``"simplex"`` (``shape`` given; d + 2 evaluations): the values at the mean and at d + 1 points around it, turned at
           random. It equals ``"interpolation"`` when the second derivatives of F are proportional to C⁻¹.
         - ``"reflection"`` (2N evaluations, N = ``pairs`` ≥ 2, 2n by default): N random pairs symmetric about the mean. With few pairs, it
@@ -710,9 +787,10 @@ class Calibration:
           coordinates. ``gradient_cost`` is what a gradient costs in addition to a value of F, in evaluations of F:
           each gradient is counted 1 + ``gradient_cost``. A wrong gradient creates no bias, but makes the estimate less precise in general. The
           second derivatives come from differences on one side of the mean, with the same step for all the directions, √(n − 1)
-          standard deviations of the measurements (their root mean square over the directions): 2.2 for n = 6, 7 for n = 50. The
-          gradient must exist there. The method is for errors that are small compared with the scale over which the curvature of F
-          changes; for larger errors its risk can be several times that of ``"direct"``. The
+          standard deviations of the measurements (their root mean square over the directions): 2.2 for n = 6, 7 for n = 50. This is
+          true for errors of similar sizes only: with K and Pa, for instance, the step is that of the largest error, and it can be hundreds of
+          standard deviations along another direction. The gradient must exist there. The method is for errors that are small compared with the scale
+          over which the curvature of F changes; for larger errors its risk can be several times that of ``"direct"``. The
           risk (not the mean) also depends on the orientation and on the units of the axes: give coordinates whose errors are of
           similar sizes.
 
@@ -733,11 +811,13 @@ class Calibration:
         F receives one point, an array of d numbers (a number if X is a sequence of numbers), and returns a number or an
         array of a fixed shape, whose elements are treated one by one. With ``vectorized=True``, F receives several points
         at once, on the last axis (shape (d, k), or (k,)), and returns its values with the points on the last axis.
-        ``outputs`` gives the values of F at the measurements when they are already known, one per row of X (first axis);
-        they are not computed again, nor counted, except for the check, which sees only one row (or five, see above) and not the order of
-        the others (``"direct"`` then evaluates nothing, and accepts ``None`` for F). ``seed`` (None, an integer, a sequence of integers or a NumPy
+        ``outputs`` gives the values of F at the measurements when they are already known, one per row of X (first axis), with all
+        their digits; they are not computed again, nor counted, except for the check, which sees the last row (or five, see above) and not the
+        order of the others. ``"direct"`` accepts ``None`` for F, and then evaluates and checks nothing; ``"simplex"`` and ``"reflection"`` refuse
+        ``outputs``. ``seed`` (None, an integer, a sequence of integers or a NumPy
         ``SeedSequence``) fixes the draws; in a simulation over many calibrations, give a different one to each. After a warning, start
-        again with another seed: the same one gives the same draws, those that caused the warning."""
+        again with another seed: the same one gives the same draws, those that caused the warning. But an F that is not defined at a drawn
+        point needs ``"direct"``, not other seeds until no such point comes: this would create a bias."""
         if isinstance(F, RandomFunction):
             raise InputError("F is a RandomFunction: its own noise would be counted in the variance. Give a function without noise, for "
                              "example the average of enough runs")
@@ -751,8 +831,9 @@ class Calibration:
         for name, value in (("blocks", blocks), ("pairs", pairs), ("pilot", pilot), ("gradient", gradient),
                             ("gradient_cost", gradient_cost), ("outputs", outputs)):
             if value is not None and name not in _SETTINGS.get(method, ()):
-                raise InputError(f"{name}= is not used by method {method!r}")
-        if method in _QUADRATIC and quadratic is not True:
+                raise InputError(f"{name}= is not used by method {method!r}" + (
+                    ", which does not evaluate F at the measurements" if name == "outputs" else ""))
+        if method in _QUADRATIC and not (isinstance(quadratic, (bool, np.bool_)) and quadratic):
             raise InputError(f"method {method!r} is for a polynomial of degree at most 2. This cannot be established from "
                              "values of F: if the formula of F shows it, declare it with quadratic=True; otherwise use "
                              '"triplet" or "blocks"')
@@ -764,13 +845,13 @@ class Calibration:
             if not callable(gradient):
                 raise InputError('method "gradient" needs gradient=, a callable that returns the gradient of F at a point')
             cost_g = _gradient_cost(gradient_cost)
-        if method in _CONTROLS and not np.any(np.ptp(self.X, axis=0)):
+        if method in _CONTROLS and self._equal:
             raise InputError(f'method {method!r}: the measurements are all equal, there is nothing to control; use "direct"')
         if isinstance(seed, (np.random.Generator, np.random.RandomState)):
             raise InputError("seed must be an integer, a sequence of integers or a numpy SeedSequence, not a generator: "
                              "the same seed gives the same estimate")
         rng = _draws(seed)
-        f = _Function(F, "F", self._number, vectorized)
+        f = _Function(F, "F", self._number, vectorized, self.X)
         X, L, y, gain, spread, gamma, ratio, evaluations = self.X, self._L, None, None, None, None, None, 0
         if outputs is not None:
             y = self._given(outputs)
@@ -800,14 +881,14 @@ class Calibration:
             value, gain = _average(W)
             if m > 1:
                 spread = np.std(W[..., 1:], axis=-1, ddof=1)
-                if np.any(_unstable(W, self.n)):
-                    _scope.warn(f"the average over the {m + 1} blocks is not stable: their variances are so different that "
-                                f"other draws would change it by about {100 * np.max(_scatter(W)):.0f} % (.spread gives the "
+                if np.any(bad := _unstable(W, self.n)):
+                    _scope.warn(f"the average over the {m + 1} blocks is not stable{_some(bad)}: their variances are so different that "
+                                f"other draws would change it by about {100 * np.max(np.where(bad, _scatter(W), 0)):.0f} % (.spread gives the "
                                 "standard deviation of the variances of the fresh blocks). The value is returned as it "
                                 "is; for a stable average, start again with many more blocks and another seed", CalibrationWarning)
         if method in _QUADRATIC:
             self._check_degree(f, method, np.sqrt(np.maximum(value, 0)), y)
-        elif f.count:
+        elif F is not None:
             f.check(_again(method, self._cost(method, cost_g, blocks=m, pilot=k)), np.sqrt(_s2(y)))
         if np.any(same := (f.low == f.high) | (value == 0)):
             some = f" for {np.count_nonzero(same)} of the {same.size} outputs" if np.ndim(same) else ""
@@ -819,8 +900,11 @@ class Calibration:
             if np.any(ratio > limit):
                 _scope.warn(f"on the pilot, the polynomial leaves {100 * np.nanmax(ratio):.0f} % of the variance of the draws; "
                             f"for this cost it should leave less than {100 * limit:.0f} %: \"blocks\" with the same number of "
-                            "evaluations, and another seed, is probably more precise. The value is returned as it is (choose the "
-                            "method on the pilot, not on the values)", CalibrationWarning)
+                            f"evaluations, and another seed, may be more precise. A pilot of {k} blocks is a rough judge; a larger pilot= is a "
+                            "better one. " + (f"The gradient was taken up to {g.far:.2g} standard deviations from the mean: if this is far above "
+                                              f"√(n − 1) = {np.sqrt(self.n - 1):.2g}, give coordinates whose errors have similar sizes, as x/σ. "
+                                              if method == "gradient" else "")
+                            + "The value is returned as it is (choose the method on the pilot, not on the values)", CalibrationWarning)
             if np.any(value < 0):
                 _scope.warn("the estimate of the variance is negative: the correction of the polynomial is larger than its "
                             "own part. The value is returned as it is: replacing it by 0 would create a bias, and so would "
@@ -832,7 +916,7 @@ class Calibration:
                         "values, as often one as the other), and the jackknife, which compares these distances, sees no dispersion. The "
                         "variance is not exact for all that", CalibrationWarning)
         return VarianceEstimate(_number(value), _number(std), None if stderr is None else _FrozenMap(
-                                    {k: _number(v) for k, v in stderr.items()}), method, f.count + evaluations, _number(gain), self._guarantee(method),
+                                    {k: _number(v) for k, v in stderr.items()}), method, _whole(f.count + evaluations), _number(gain), self._guarantee(method),
                                 None if y is None else np.moveaxis(y, -1, 0), _number(spread), _number(gamma),
                                 _number(ratio), _TARGET.format(self.n, f"{self.d} quantit{'y' if self.d == 1 else 'ies'}"))
 
@@ -867,7 +951,7 @@ class Calibration:
             _scope.warn(f"F is not the polynomial of degree 2 that quadratic=True declares: at the point {X[w[-1]]}, the polynomial gives "
                         f"{expected[w]:.8g} and F {y[w]:.8g}, a gap of {gap}. The estimate may then be wrong by any factor: use \"triplet\" or "
                         "\"blocks\". If the formula of F is of degree 2, it has a noise of its own (a random code, the tolerance of a solver)"
-                        + (", or outputs= does not hold the values of F at the rows of X, in their order" if f.given else ""), CalibrationWarning)
+                        + (", or outputs= does not hold the values of F at the rows of X, in their order and with all their digits" if f.given else ""), CalibrationWarning)
 
     def _given(self, outputs):
         y = _values(outputs, "outputs")
@@ -890,6 +974,16 @@ def _largest_gap(first, again, std, rounding):
     return w, (f"{100 * gap[w] / std[w]:.3g} % of the standard deviation found" if std[w] > 0 else f"{gap[w]:.3g} for a standard deviation of 0")
 
 
+def _whole(v):
+    """A number of evaluations: an int, unless a gradient has a cost that is not one."""
+    return int(v) if v == int(v) else float(v)
+
+
+def _some(bad) -> str:
+    """The outputs that a warning is about."""
+    return f" for {np.count_nonzero(bad)} of the {bad.size} outputs (the first: [{', '.join(map(str, np.argwhere(bad)[0]))}])" if np.ndim(bad) else ""
+
+
 def _number(v):
     return float(v) if v is not None and np.ndim(v) == 0 else v
 
@@ -898,8 +992,8 @@ class _Function:
     """A function of the user at points (k, d), its values with the points on the last axis; the points are copies, and
     they are counted."""
 
-    def __init__(self, func, name, number, vectorized):
-        self.func, self.name, self.number, self.vectorized = func, name, number, vectorized
+    def __init__(self, func, name, number, vectorized, measured=()):
+        self.func, self.name, self.number, self.vectorized, self.measured = func, name, number, vectorized, measured
         self.count, self.shape, self.points, self.values, self.last, self.given = 0, None, [], [], None, False
 
     def __call__(self, P):
@@ -927,29 +1021,33 @@ class _Function:
         return y
 
     def reason(self, p) -> str:
-        return ("no point is left out, since this would change the target; F must be defined wherever the normal distribution of the "
-                "measurements puts them")
+        if any(np.array_equal(p, x) for x in self.measured):
+            return "this is one of the measurements, and none can be left out"
+        return ("this point was not measured. All the methods but \"direct\" evaluate F at other points, wherever the normal distribution of the "
+                "measurements puts them. If F is not defined there, use \"direct\"; to change the seed until no such point comes would create a bias")
 
     def note(self, P, y):
-        """Keeps the first points and their values, and the smallest and the largest value of each output."""
+        """Keeps the smallest and the largest value of each output, and a few points with their values: the last measurements, then,
+        if there are fewer than five, other points."""
         low, high = y.min(-1), y.max(-1)
         if not self.points:
             self.low, self.high = low, high
         k = min(_TWICE - len(self.points), len(P))
-        self.points += [P[i].copy() for i in range(k)]
-        self.values += [y[..., i].copy() for i in range(k)]
+        self.points += [P[-1 - i].copy() for i in range(k)]
+        self.values += [y[..., -1 - i].copy() for i in range(k)]
         self.low, self.high = np.minimum(self.low, low), np.maximum(self.high, high)
 
     def check(self, k, std):
-        """Evaluates F again at k of the first points, in another order, and warns if a value has changed by more than 1 % of ``std``."""
-        P, first = np.array(self.points[::-1][:k]), np.stack(self.values[::-1][:k], -1)
+        """Evaluates F again at the first k of these points, which begin with the last measurement, and warns if a value has changed by
+        more than 1 % of ``std``."""
+        P, first = np.array(self.points[:k]), np.stack(self.values[:k], -1)
         again = self(P)
         if found := _largest_gap(first, again, std, _ROUNDING * np.abs(first)):
             w, gap = found
             _scope.warn(f"F gave two different values at the same point {P[w[-1]]}: {first[w]:.8g}, then {again[w]:.8g}, a gap of {gap}. "
-                        "Its own noise is counted in the variance: it comes from a random code (average more runs), or from the tolerance of a "
-                        "solver (reduce it)" + ("; or outputs= does not hold the values of F at the rows of X, in their order" if self.given else ""),
-                        CalibrationWarning)
+                        + ("Either outputs= does not hold the values of F at the rows of X, in their order and with all their digits, or F has a noise "
+                           "of its own, which" if self.given else "Its own noise") + " is counted in the variance: it comes from a random code (average "
+                        "more runs), or from the tolerance of a solver (reduce it)", CalibrationWarning)
 
     def _check(self, shape):
         if self.shape is None:
@@ -1003,8 +1101,9 @@ def plan(n, d, *, ratio, budget=None) -> Plan:
     For such an F, the variance is G + V: G is that of the linear part of F at the true mean (the first-order variance),
     V that of its curvature. ``ratio`` is G/V: 0 at a stationary point, large when F is nearly affine. For ``F = |x|²`` and
     the covariance σ²I, ``G = 4σ²|q|²`` and ``V = 2dσ⁴``, q the mean. For your own F, declare a guess of its input and of its error
-    in a :class:`~errorcalculus.Model` of order 2 (without bias): G is the first-order variance ``f.std**2``, and V = 2A²/d with A
-    the bias ``f.bias``. This V is exact for a quadratic F with an isotropic curvature, and too small, or 0, for another quadratic F.
+    in a :class:`~errorcalculus.Model` (without bias): G is the first-order variance ``f.std**2``, and G + V that of
+    :func:`errorcalculus.compare.taylor2_variance`, for any F of degree 2. V is 0 if F is affine. The table itself supposes a curvature of
+    comparable size and of the same sign in all the directions.
 
     The risk is E(estimate − variance)²/variance²; its square root, printed in %, says how far the estimate typically is
     from the true variance: with few measurements it is large for every method, and no number of evaluations of F brings

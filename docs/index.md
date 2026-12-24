@@ -62,7 +62,7 @@ The two others say where Γ and A come from:
 
 ```{note}
 This is an alpha release. Names and signatures may still change in the 0.x series; every change is listed in the
-{doc}`changelog`. The interfaces of `limits`, `packets`, `structures`, `symbolic` and `applications` are provisional.
+{doc}`changelog`. The interfaces of `limits`, `packets`, `structures`, `calibration`, `symbolic` and `applications` are provisional.
 ```
 
 ```{toctree}

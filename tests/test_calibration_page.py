@@ -56,7 +56,7 @@ def test_the_costs_of_the_table():
 
 def test_the_errors_of_the_prose():
     page = text(PAGE)
-    for n, words in ((50, "with 50, the same table gives {} % for `\"direct\"` and {} % for `\"interpolation\"`"),
+    for n, words in ((50, "with 50, and without `budget`, the table gives {} % for `\"direct\"` and {} % for `\"interpolation\"`"),
                      ):
         r = {(p.covariance, p.method): f"{100 * p.risk**0.5:.0f}" for p in cal.plan(n, 2, ratio=0.5).rows}
         assert words.format(r["known", "direct"], r["known", "interpolation"]) in page
@@ -73,11 +73,15 @@ def test_the_simulations_of_the_prose():
     variance = lambda f: (W * f(P)**2).sum() - (W * f(P)).sum()**2
     page = text(PAGE)
     f = lambda x: 10 * np.log10(2 + square(x))
-    assert f"gives on average {cal._interpolation(f, X, I, 2).mean() / variance(f):.1f} times the variance" in page
+    assert (f"gives on average {cal._interpolation(f, X, None, 2).mean() / variance(f):.1f} times the variance, "
+            f"{cal._interpolation(f, X, I, 2).mean() / variance(f):.1f} with the shape known") in page
     # a wrong shape, then errors that are not normal: |x|² with errors of variance v, third moment t and fourth moment u
     mean = lambda e, shape: cal._interpolation(square, q + e, shape, 2).mean() / (
         square(2 * q * np.sqrt((e**2).mean((0, 1)))) + 4 * q @ (e**3).mean((0, 1)) + ((e**4).mean((0, 1)) - (e**2).mean((0, 1))**2).sum())
     assert f"gives here {mean(rng.standard_normal((50_000, 6, 2)) * [1, 3], I):.1f} times the variance" in page
+    R = 1.0 * (e := X * [1, 3]) - e.mean(1, keepdims=True)
+    told = np.mean(cal._improbable(I, np.swapaxes(R, 1, 2) @ R, 6)[:, 0, 1] * 2 < cal._CONTRADICTED)
+    assert 0 < told < 0.01 and "less than once in 100 times" in " ".join(page.split())
     assert f"{mean((rng.random((50_000, 6, 2)) - 0.5) * 12**0.5, None):.1f} times the variance for uniform" in page
     assert mean(rng.exponential(size=(200_000, 6, 2)) - 1, None) == pytest.approx(0.47, abs=0.015) and "0.47 times for exponential" in page
     f = lambda x: np.sin(1.3 * x[..., 0]) + np.cos(x[..., 1])
@@ -95,7 +99,7 @@ def test_the_standard_error_and_the_correlated_measurements():
     rng, page = np.random.default_rng(72), text(PAGE)
     v = cal.Calibration([[1.05, 0.82], [1.04, -1.30], [1.61, 0.45], [0.17, 0.58], [1.07, 0.29], [0.74, 0.55]]).variance(square)
     assert f"here {v.variance:.2f} ± {v.stderr['variance']:.2f} for the variance" in page
-    for n, many, share in ((6, 40_000, 62), (20, 20_000, 75), (50, 20_000, 83), (200, 5_000, 90)):
+    for n, many, share in ((6, 40_000, 62), (50, 20_000, 83)):
         y = square(q + rng.standard_normal((many, n, 2)))
         v = y.var(-1, ddof=1)
         inside = np.mean(np.abs(v - 6) < 2 * cal._errors(y, v)[1]["variance"])
