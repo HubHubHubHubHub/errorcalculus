@@ -221,11 +221,14 @@ def _report(what: str, D1: np.ndarray, D2: np.ndarray, floor: float, rtol: float
     other = ", or give gradient=, computed with a tight tolerance as well" if of == "func" else ""
     if what == "Hessian" and other:
         other += " (if this warning persists, the bias is far below the standard deviation, or needs the gradient)"
-    _alarm(f"numerical {what}: {seen} > {rtol:.3g} (beyond the rounding noise).\n"
+    _alarm(f"numerical {what}: {seen} > {rtol:.3g} (beyond the rounding noise). This gap is between two "
+           "estimates of the derivative; it is not the error of the result, often much smaller.\n"
            f"- If {of} is a solver, {_TIGHTEN}{other}; a step= can hide its error without removing it.\n"
            f"- If {of} rounds its result, {_UNROUND}.\n{plateau}"
-           f"- If {of} is a formula, give the {what} explicitly, or a step= small before the scale over which it "
-           "varies.", strict)
+           f"- If {of} is a formula, give the {what} explicitly, or a step= of about 1/1000 of the scale over which "
+           "it varies.\n"
+           f"- If {of} interpolates a table linearly, give a step= of about 1/1000 of the spacing of its points, or "
+           "interpolate with a cubic spline.", strict)
 
 
 def _corner(J1: np.ndarray, J2: np.ndarray, scale, strict: bool) -> None:
@@ -247,8 +250,8 @@ def _corner(J1: np.ndarray, J2: np.ndarray, scale, strict: bool) -> None:
            f"- If func rounds its result, {_UNROUND}.\n"
            "- If the function has a corner within the step (max at a tie, abs at 0), the error calculus does not "
            "apply: give the gradient of the branch that applies, or move away from the corner.\n"
-           "- If it bends on a scale smaller than the step, and only then, give a step= below this scale, or the "
-           "gradient.", strict)
+           "- If it bends on a scale smaller than the step, and only then, give a step= of about 1/1000 of this "
+           "scale, or the gradient.", strict)
 
 
 def _complex_values(r, what: str) -> np.ndarray:
@@ -280,7 +283,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
       deviation moves the result by at least 1000 units of its last digit (100 at order 1), take ``step=std``: a
       warning can then come back on a right result (``gradient_rtol=`` and ``hessian_rtol=`` set its threshold).
     - If ``func`` is expensive, give ``gradient=``. For n arguments, order 1 takes 4n + 1 calls of ``func`` and order 2
-      takes 8n² + 4n + 1, and small arguments take more, up to 4 times as many. With the gradient, order 2 takes 1 call
+      takes 8n² + 4n + 1, and small arguments up to 2.5 times as many. With the gradient, order 2 takes 1 call
       of ``func`` and 4n + 1 of ``gradient``. The plain numbers among the arguments count as well:
       ``wrap(lambda l: f(l, 1e-6, 1.5))`` avoids them.
 
@@ -395,7 +398,9 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
 
         For a smooth function halving h moves the difference by 3/4 of its error: a tenth is far below, and a gap that
         the halving does not see comes from the small steps (the tolerance of a solver, a rounding), not from h. For
-        x^p the slope over ±σ differs by (p-1)(p-2)/6·(σ/x)², less than 4(σ/x)² for -3 ≤ p ≤ 6."""
+        x^p the slope over ±σ differs by (p-1)(p-2)/6·(σ/x)², less than 4(σ/x)² for -3 ≤ p ≤ 6. On a scale shorter than
+        x_i, the curvature is read in the differences: where those of steps h, h/2 and K follow the law in h² (3/4 of
+        the gap, within a tenth), the slope over ±σ differs by about (σ/h)² times the gap; 1.5 times this is allowed."""
         former = [functools.partial(lenient if K[i] else along, F(i, 0), x, i) for i in range(len(x))]
         first = [f(h[i], y if jumps or K[i] else None) for i, f in enumerate(former)]
         half = [f(h[i] / 2.0, y if jumps or K[i] else None) if check or strict or K[i] else first[i]
@@ -403,13 +408,15 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         cols = []
         for i, ((d, j, _), (d2, j2, _)) in enumerate(zip(first, half)):
             with np.errstate(all="ignore"):
-                kept, gap, s, js = np.full(d.shape, h[i]), np.zeros(d.shape), d, j
+                kept, gap, bend, s, js = np.full(d.shape, h[i]), np.zeros(d.shape), np.zeros(d.shape), d, j
                 doubt = np.abs(d - d2) * (K[i] > 0 or not jumps)     # a first derivative of step h alone: see _report
                 if K[i]:
                     s, js, noise = along(F(i, 1.0 / _PAIR), x, i, K[i] / _PAIR, y)
                     if not np.all(np.abs(d - s) <= rtol * np.abs(s)):
                         S, jS, lost = along(F(i, 1.0), x, i, K[i], y)
                         gap = np.where(np.isfinite(d), np.abs(d - S), np.inf)
+                        smooth = np.abs((d - d2) - 0.75 * (d - S)) <= 0.1 * gap
+                        bend = np.where(smooth, 1.5 * (sds[i] / h[i]) ** 2 * gap, 0.0)
                         apart = ~(np.abs(d - s) <= rtol * np.abs(s)) & (gap > lost)
                         moved = np.fmax(doubt, np.abs(j - 2.0 * j2))
                         moves = ~(moved <= 0.1 * gap) | (np.abs(s) * h[i] > np.abs(y))      # or h beyond the scale of F
@@ -424,7 +431,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
                 if jumps and sds[i] > 0 and np.any(flat | small):
                     across, jump, _ = lenient(F(i, 0), x, i, sds[i], y)
                     off = np.abs(across - d) + flat * np.abs(jump)
-                    off = off * ~(off <= 0.1 * gap + 4.0 * (sds[i] / x[i]) ** 2 * np.abs(d))
+                    off = off * ~(off <= 0.1 * gap + bend + 4.0 * (sds[i] / x[i]) ** 2 * np.abs(d))
                     doubt = np.where((flat | small) & (off > 0), np.fmax(off, gap), doubt)
             cols.append((d, d2, j, j2, kept, doubt))
         return tuple(np.stack(c, axis=-1) for c in zip(*cols))

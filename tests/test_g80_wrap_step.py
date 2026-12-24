@@ -1069,3 +1069,136 @@ def test_a_small_effect_on_a_large_value():
             bias = -a * math.tanh(x / 1e-8) * sech2(x / 1e-8) * 0.0025
             assert any("Hessian" in t for t in texts) or q.bias == approx(bias, rel=1e-2) or texts and q.bias == 0, (a, x)
     assert quiet == 42                                                       # all, for an effect of the size of the value
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The advice with its figures, a scale shorter than the argument, and the other options of wrap
+
+
+@pytest.mark.parametrize("x, sd", [(2e-4, 6e-6), (1e-3, 3e-5), (5e-3, 1.5e-4)])
+def test_a_scale_a_few_times_shorter_than_the_argument(x, sd):
+    """The curvature over ±σ (3 % of x) is that of the steps h, h/2 and K: a right result, and no warning."""
+    q = silent(lambda: one(lambda t: math.tanh(t / (0.3 * x)), x, sd, 1))
+    assert q.std == approx(sech2(1 / 0.3) * sd / (0.3 * x), rel=1e-6)
+    q = silent(lambda: one(lambda t: math.exp(-t / (0.1 * x)), x, sd, 1))
+    assert q.std == approx(math.exp(-10) * sd / (0.1 * x), rel=1e-6)
+
+
+@pytest.mark.parametrize("Ka, c, rel, tol", [(9.105e-4, 4.996e-3, 1.687e-2, 1.533e-3), (3.006e-3, 6.015e-3, 2.994e-2, 1.124e-3)])
+def test_a_curvature_that_the_steps_do_not_follow_keeps_its_warning(Ka, c, rel, tol):
+    """The values of a loose bisection do not follow the law in h²: the same allowance would hide a wrong result."""
+    m = ec.Model(order=1)
+    q, texts = warned(lambda: ec.wrap(weak_acid(tol))(m.input(Ka, std=rel * Ka), m.input(c, std=rel * c)))
+    assert texts and abs(q.std / weak_acid_std(Ka, c, rel) - 1) > 1e-2
+
+
+def test_the_step_advised_for_a_formula():
+    """A line of half-width 5e-4 at 0.49975: warned without a step; 1/1000 of the width gives the result without a warning."""
+    f = lambda t: 1 / (1 + ((t - 0.49975) / 5e-4) ** 2)  # noqa: E731
+    _, texts = warned(lambda: one(f, 0.5, 5e-5, 1))
+    assert "about 1/1000 of the scale over which it varies" in texts[0] and "not the error of the result" in texts[0]
+    assert silent(lambda: one(f, 0.5, 5e-5, 1, step=5e-7)).std == approx(0.064, rel=1e-5)
+    assert warned(lambda: one(f, 0.5, 5e-5, 1, step=5e-6))[1]
+    for name in SHAPES:
+        F, F1, F2 = SHAPES[name]
+        for L in (1e-9, 1e-4, 0.1):                                           # a warning can remain: r^-12 varies over r/12
+            q, texts = warned(lambda: one(lambda t: F(t / L), 1.3 * L, 0.02 * L, step=1e-3 * L))
+            assert not texts or name in ("inverse cube", "Lennard-Jones")
+            assert q.std == approx(abs(F1(1.3)) * 0.02, rel=1e-3) and q.bias == approx(0.5 * F2(1.3) * 4e-4, rel=1e-2)
+
+
+def test_the_step_advised_for_a_table():
+    """An index tabulated every 10 nm, the wavelength in metres: right, except at a node, where the table has a corner. A
+    line tabulated every 0.001 nm near 632.8 nm: the step goes over several points, and the advice gives the slope."""
+    grid = np.arange(400, 701, 10) * 1e-9
+    index = 1.5 + 5e-15 / grid ** 2
+    f = lambda t: float(np.interp(t, grid, index))  # noqa: E731
+    slope = (index[19] - index[18]) / 1e-8                                    # between 580 and 590 nm
+    for kw in ({}, {"step": 1e-11}):
+        assert silent(lambda: one(f, 5.83e-7, 1e-9, 1, **kw)).std == approx(abs(slope) * 1e-9, rel=1e-6)
+        assert "one-sided derivatives differ" in warned(lambda: one(f, 5.8e-7, 1e-9, 1, **kw))[1][0]
+    fine = 632.8 + 1e-3 * np.arange(-30, 31)
+    line = 1 / (1 + ((fine - 632.8) / 5e-3) ** 2)
+    f, slope = (lambda t: float(np.interp(t, fine, line))), (line[34] - line[33]) / 1e-3  # noqa: E731
+    q, texts = warned(lambda: one(f, 632.8033, 1e-4, 1))
+    assert "interpolates a table" in texts[0] and "cubic spline" in texts[0] and abs(q.std / abs(slope) / 1e-4 - 1) > 0.05
+    assert silent(lambda: one(f, 632.8033, 1e-4, 1, step=1e-6)).std == approx(abs(slope) * 1e-4, rel=1e-6)
+
+
+L6 = 5e-8                                                                     # a length in metres
+
+
+@pytest.mark.parametrize("n", [5, 8])
+def test_more_than_four_arguments(n):
+    """The rule is applied to each argument: a small one, among ordinary ones or among others of its size."""
+    w = 1.0 + np.arange(n) / 7
+    for small in ([2], [0, n - 1], list(range(n))):
+        x = np.array([L6 if i in small else 1.0 + 0.1 * i for i in range(n)])
+        unit = np.where(np.isin(np.arange(n), small), L6, 1.0)
+        f = lambda *t: math.tanh(sum(a * b / u for a, b, u in zip(w, t, unit)) / 10)  # noqa: E731
+        m = ec.Model(order=2)
+        q = silent(lambda: ec.wrap(f)(*[m.input(v, std=0.02 * v, bias=0.0) for v in x]))
+        u, s = float(w @ (x / unit)) / 10, 0.02 * x / unit * w / 10
+        assert q.std == approx(sech2(u) * math.hypot(*s), rel=1e-6)
+        assert q.bias == approx(-math.tanh(u) * sech2(u) * float(s @ s), rel=1e-3)
+
+
+def test_one_array_with_a_small_element():
+    f = lambda v: v[0] * math.tanh(v[1] / L6)  # noqa: E731
+    m = ec.Model(order=2)
+    x = [m.input(2.0, std=0.02, bias=0.0), m.input(0.7 * L6, std=0.03 * L6, bias=0.0)]
+    a, b = silent(lambda: ec.wrap(f, array_input=True)(x)), silent(lambda: ec.wrap(lambda u, v: f([u, v]))(*x))
+    assert (a.value, a.std, a.bias) == (b.value, b.std, b.bias)               # the same steps as with two arguments
+    assert a.std == approx(math.hypot(0.02 * math.tanh(0.7), 2 * 0.03 * sech2(0.7)), rel=1e-6)
+
+
+def test_strict_raises_where_the_check_warns_and_nowhere_else():
+    noise = lambda t: math.tanh(t / L6) + 1e-3 * math.sin(1e12 * t / 3e-5)  # noqa: E731
+    clean = lambda t: math.tanh(t / L6)  # noqa: E731
+    for order in (1, 2):
+        assert warned(lambda: one(noise, L6, 0.05 * L6, order))[1]
+        with pytest.raises(ec.NumericalDerivativeError):
+            one(noise, L6, 0.05 * L6, order, strict=True)
+        a, b = one(clean, L6, 0.05 * L6, order, strict=True), one(clean, L6, 0.05 * L6, order)
+        assert a.std == b.std == approx(sech2(1) * 0.05, rel=1e-6)
+
+
+def test_without_check_a_wrong_result_gives_no_warning():
+    """``check=False`` keeps the comparison of the steps, and so the numbers, right or wrong; it removes the warnings."""
+    f = lambda t: round(math.tanh(t / L6), 4)  # noqa: E731
+    for g in (f, lambda t: math.tanh(t / L6)):
+        q, _ = warned(lambda: one(g, L6, 0.05 * L6))
+        r = silent(lambda: one(g, L6, 0.05 * L6, check=False))
+        assert (q.std, q.bias) == (r.std, r.bias)
+    assert warned(lambda: one(f, L6, 0.05 * L6))[1]
+
+
+def test_a_given_hessian_and_a_small_argument():
+    """With ``hessian=`` alone, the gradient takes the small steps; with both derivatives, func is called once."""
+    f, seen = (lambda t: math.tanh(t / L6)), []
+    df, d2f = (lambda t: [sech2(t / L6) / L6]), (lambda t: [[-2 * math.tanh(t / L6) * sech2(t / L6) / L6 ** 2]])
+    for kw, calls in (({"hessian": d2f}, None), ({"gradient": df, "hessian": d2f}, 1)):
+        seen.clear()
+        q = silent(lambda: one(recorded(f, seen), L6, 0.05 * L6, **kw))
+        assert q.std == approx(sech2(1) * 0.05, rel=1e-6)
+        assert q.bias == approx(-math.tanh(1) * sech2(1) * 0.05 ** 2, rel=1e-12)
+        assert calls is None or len(seen) == calls
+
+
+def test_the_certified_mode_takes_no_difference():
+    """A small argument changes nothing there: without its derivatives, func is refused, and never differentiated."""
+    m, seen = ec.Model(order=1, certified=True), []
+    x = m.input(L6, std=0.05 * L6)
+    with pytest.raises(ec.UncertifiedError, match="numerical derivatives are not certified"):
+        ec.wrap(recorded(lambda t: t * t, seen))(x)
+    q = ec.wrap(recorded(lambda t: t * t, seen), gradient=lambda t: [2 * t])(x)
+    assert {t for t, in seen} == {L6} and q.std == approx(2 * L6 * 0.05 * L6, rel=1e-12)
+
+
+@pytest.mark.parametrize("beta", [1e-10, -2e-9])
+def test_the_bias_of_a_small_input(beta):
+    """E[f(X)] − f(x) = f' β + f'' σ²/2: the bias β of the argument goes through the gradient, with no part in the steps."""
+    m, s = ec.Model(order=2), 0.05 * L6
+    q = silent(lambda: ec.wrap(lambda t: math.tanh(t / L6))(m.input(L6, std=s, bias=beta)))
+    assert q.std == approx(sech2(1) * 0.05, rel=1e-6)
+    assert q.bias == approx(sech2(1) * beta / L6 - math.tanh(1) * sech2(1) * 0.05 ** 2, rel=1e-3)

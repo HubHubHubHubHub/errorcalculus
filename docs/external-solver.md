@@ -134,7 +134,10 @@ Hessian, gives no warning when a parameter is small. The former step is always t
 the function raises there does not come out, but a solver that never returns needs `step=`. `check=False` does not avoid the
 comparison, on which the values depend; `step=`, one step per parameter, does.
 
-**The checks.** Each derivative is computed again with half the step, and a corner, or a bend sharper than the step, is
+**The checks.** The *relative gap* of a warning is the distance between two estimates of a derivative, at two steps, divided by the
+derivative. It says that the steps disagree. It is not the error of the result, which is often much smaller, and can be larger.
+
+Each derivative is computed again with half the step, and a corner, or a bend sharper than the step, is
 looked for in the same evaluations. If the solver gives exactly the same value at all the points displaced along a
 parameter, of any size, it is also called at x ± σ (not with `check=False`), and a warning is given if the value changes
 there: it is rounded, or comes from a loose tolerance, or the point is stationary or on a plateau. The values do not tell
@@ -173,7 +176,11 @@ function lost in the rounding of a larger one (exp(x) − 1: use `math.expm1`), 
   deviation moves the output by at least 1000 units of its last digit (100 are enough at order 1): below, the bias, then the standard
   deviation, can be wrong without a message. With this step, a warning often comes back on a right result, because the step is too large for the
   default thresholds: set `gradient_rtol=` and `hessian_rtol=` to the accuracy that you need.
-- *For a formula*, take a step small before the scale over which it varies, not only before σ.
+- *For a formula*, take a step of about 1/1000 of the scale over which it varies (the width of a line, the length of a decay), not only
+  a step below σ. At 1/100 of this scale the result is most often right already, but the warning comes back; at 1/1000 it seldom does.
+- *For a table* read by linear interpolation (`np.interp`), take a step of about 1/1000 of the spacing of its points: the derivative
+  is then the slope of the segment that contains the point. If the point is a node of the table, the two slopes differ, and the warning
+  on a corner is right. Between the nodes this function has no curvature: for the bias, interpolate with a cubic spline.
 - *If the function fails, returns nan, or never returns*, beyond 0 or another end of its domain (log(x − 5) at x = 5.00001),
   `step=0.01*std` keeps the points within the errors, for a formula or a tight tolerance. When σ is 10 % of x, this step can give a warning on a
   right result; when σ is 1e-6 of x, too, and the bias, then far below σ, can be lost in the rounding.
