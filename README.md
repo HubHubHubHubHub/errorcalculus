@@ -113,8 +113,8 @@ Layer 1, the calculus in finite dimension:
   `Quantity.interval` (Student's t) and `budget`, the table of an uncertainty budget;
 - results: `gamma`, `covariance_matrix`, `correlation_matrix`, `contributions` (of the error variance, and of the
   bias by source), `summary(scale=s)` with s = ε², where ε is Bouleau's gauge;
-- printing: `f"{q:.3f}"`, `f"{q:.3e}"`, `f"{q:.2u}"`, `f"{q:.2uS}"`, that is the codes `f`, `e`, `u` and `S` of
-  `uncertainties`, with the bias in brackets (`L`, `P`, `p`, `g` and `%` are refused);
+- printing: `f"{q:.3f}"`, `f"{q:.3e}"`, `f"{q:.2u}"`, `f"{q:.2uS}"`, `f"{q:.2uSL}"`, that is the codes `f`, `e`, `u`, `S` and
+  `L` (LaTeX) of `uncertainties`, with the bias in brackets (`P`, `p`, `g` and `%` are refused);
 - `BiasOperator`: the bias operator L as an operator on functions, the identity Γ(φ, ψ) = L(φψ) − φL(ψ) − ψL(φ), and
   its transport by a diffeomorphism;
 - `compare_methods`: the same model computed by several methods (error calculus, first order, sensitivities, sigma

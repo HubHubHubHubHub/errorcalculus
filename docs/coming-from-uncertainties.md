@@ -145,11 +145,11 @@ print(f"{f.value:12.3f} ± {f.std:8.3f} {f.bias:+10.3f}")   # 2.700 ± 0.145 +0.
   `2.9(1)e+02` there.
 
 - **LaTeX.** The code `L`, at the end, writes the same digits for LaTeX, as in `uncertainties`. The text goes in math mode, between two
-  `$`, and needs no package. The bias follows in brackets here too. An interval takes the code as well.
+  `$`: `f"$f = {f:SL}$"`. It needs no package. The bias follows in brackets here too. An interval takes the code as well.
 
 ```python
 print(f"{f:.3fL}")                       # 2.700 \pm 0.145\ [\mathrm{bias}\ 0.014]
-print(f"{f:SL}")                         # 2.70(15)\ [\mathrm{bias}\ 0.01]
+print(f"$f = {f:SL}$")                   # $f = 2.70(15)\ [\mathrm{bias}\ 0.01]$
 print(f"{1e-6 * f:.2uSL}")               # 2.70(15) \times 10^{-6}\ [\mathrm{bias}\ 0.01 \times 10^{-6}]
 print(f"{f.interval(0.95):.2uL}")        # 2.70 \pm 0.28\ [\mathrm{bias}\ 0.01]\ (95\,\%,\ k = 1.96,\ \mathrm{df} = \infty)
 ```

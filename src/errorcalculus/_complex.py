@@ -333,8 +333,8 @@ class ComplexQuantity:
     __divmod__ = __rdivmod__ = _refused("divmod()")
     def __format__(self, spec: str) -> str:
         if spec:
-            raise UnsupportedOperationError("format() with a format specification is not supported for complex "
-                                            "quantities: format .value, or .real and .imag")
+            raise UnsupportedOperationError(f'a format code applies to a real quantity, not to a complex one: for a complex '
+                                            f'quantity z, write f"{{z.real:{spec}}}" and f"{{z.imag:{spec}}}"')
         return str(self)
 
     __lshift__ = __rlshift__ = __rshift__ = __rrshift__ = _refused("a shift")

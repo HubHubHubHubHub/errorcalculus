@@ -121,12 +121,12 @@ rest.
 
 | Package (version run) | What it returns | Some of what it offers and errorcalculus does not |
 |---|---|---|
-| `uncertainties` 3.2.3 | first-order standard deviations and covariances | output in LaTeX |
-| GTC 1.5.2 | first-order uncertainties, complex quantities; a product with its second-order term (`mul2`) | degrees of freedom of complex quantities; straight-line fits; output in LaTeX |
+| `uncertainties` 3.2.3 | first-order standard deviations and covariances | the format codes `P`, `p` and `%`; the functions `gamma`, `lgamma` and `fmod` |
+| GTC 1.5.2 | first-order uncertainties, complex quantities; a product with its second-order term (`mul2`) | degrees of freedom of complex quantities; straight-line fits |
 | gvar 13.1.11 | first-order standard deviations and covariances | random samples of the inputs; a scalar loop about ten times faster in plain arithmetic; splines and an integrator of differential equations |
-| metrolopy 1.1.1 | first-order uncertainties and Monte Carlo on the same object, complex quantities | units; samples of the output; fits; output in LaTeX |
-| `auto_uncertainties` 1.3.0 | first-order errors of independent variables, with JAX | functions written in JAX; output in LaTeX |
-| scinum 2.2.2 | first-order uncertainties by named source | asymmetric uncertainties; a correlation set for each source; output in LaTeX |
+| metrolopy 1.1.1 | first-order uncertainties and Monte Carlo on the same object, complex quantities | units; samples of the output; fits |
+| `auto_uncertainties` 1.3.0 | first-order errors of independent variables, with JAX | functions written in JAX |
+| scinum 2.2.2 | first-order uncertainties by named source | asymmetric uncertainties; a correlation set for each source |
 | soerp 1.0.1 | mean, variance, skewness and kurtosis at second order | the third and fourth moments; the second-order variance for inputs that are not normal |
 | folx 0.2.31 | Jacobian and Laplacian of a JAX function, hence Γ and A | derivatives of whole functions compiled by JAX |
 | OpenTURNS 1.28 | Taylor moments (mean at second order), Monte Carlo | a library of distributions and copulas; quantiles of the output; Sobol indices, reliability methods (FORM, SORM), surrogate models |

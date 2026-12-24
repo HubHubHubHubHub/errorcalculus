@@ -98,5 +98,7 @@ def test_arrays_and_complex_quantities_refuse_it_as_the_other_codes():
     with pytest.raises(ec.UnsupportedOperationError) as e:
         f"{a:.2uSL}"
     assert eval(re.search(r"\[f.*? in a\]", str(e.value)).group(), {"a": a}) == ["1.00(10)", "2.00(10)"]
-    with pytest.raises(ec.UnsupportedOperationError, match=r"\.real"):
-        f"{z:L}"
+    with pytest.raises(ec.UnsupportedOperationError) as e:
+        f"{z:.2uSL}"
+    parts = re.findall(r'f"\{.*?\}"', str(e.value))
+    assert [eval(part, {"z": z}) for part in parts] == ["1.000(71)", "2.000(71)"]

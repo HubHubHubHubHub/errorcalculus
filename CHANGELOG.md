@@ -60,12 +60,13 @@ Not assigned to a version yet.
   otherwise `wrap` with `array_input=True`, with the zero Hessian to give at the second order for a piecewise linear
   function. The message says when it does not read the other arguments of the call. For complex arrays, only the refusals
   of `np.diff`, `np.trapezoid`, `np.polyval`, `keepdims=True` and a format code print an expression.
-- `format(q, spec)` and f-strings accept a format specification for a `Quantity`, with the codes `f`, `e`, `u` and `S` of
-  `uncertainties` (not `L`, `P`, `p`, `g`, `%`): `f"{q:.3f}"` and `f"{q:.3e}"` give the value, the standard deviation and,
+- `format(q, spec)` and f-strings accept a format specification for a `Quantity`, with the codes `f`, `e`, `u`, `S` and
+  `L` of `uncertainties` (not `P`, `p`, `g`, `%`): `f"{q:.3f}"` and `f"{q:.3e}"` give the value, the standard deviation and,
   at the second order, the bias with three decimals; `f"{q:S}"` gives the short form 2.70(15), its digits chosen from the
-  standard deviation by the rule of the Particle Data Group, and `f"{q:.2uS}"` keeps two of them. The bias follows in
-  brackets, as in `0.09(30) [bias 0.25]`, and a bias that is not zero is never shown as zero (next to a common exponent
-  it has its own: `4.0(8)e+02 [bias 4e+00]`). A width applies to the whole text. A code on a `QuantityArray` or a
+  standard deviation by the rule of the Particle Data Group, and `f"{q:.2uS}"` keeps two of them. `L` writes the same
+  digits for the math mode of LaTeX, without a package: `f"{q:SL}"` gives `1.23(4) \times 10^{3}`; an interval takes it
+  too (`f"{i:.2uL}"`). The bias follows in brackets, as in `0.09(30) [bias 0.25]`, and a bias that is not zero is never
+  shown as zero (next to a common exponent it has its own: `4.0(8)e+02 [bias 4e+00]`). A width applies to the whole text. A code on a `QuantityArray` or a
   `ComplexQuantityArray` is refused, with the loop to write. `str(q)`, `repr(q)` and `f"{q}"` are unchanged. A
   specification that is not supported raises `InputError` (a `ValueError`); before, every one raised `TypeError`.
 - Documentation:
