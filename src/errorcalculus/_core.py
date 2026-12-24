@@ -58,6 +58,7 @@ _isfinite = math.isfinite
 _SMALL, _DIV_BOUND, _ATAN2 = _rules.UNARY_BOUND, _rules.DIV_BOUND, _rules.ATAN2_BOUND
 _HYPOT_CS, _HYPOT_XY = _rules.HYPOT_BOUNDS
 _POW_F, _POW_LO, _POW_HI, _POW_Y = _rules.POW_BOUNDS
+_NO_BIAS = "a first-order model does not propagate biases: leave out bias= if it is 0, or declare the model with order=2"
 
 
 # ======================================================================================================================
@@ -484,8 +485,7 @@ class Model:
         """Returns (biases, declared). ``n`` is None for a scalar input."""
         if self._order == 1:
             if bias is not None:
-                raise FirstOrderError("a first-order model does not propagate biases; declare the model with order=2 "
-                                      "to give an input a bias")
+                raise FirstOrderError(_NO_BIAS)
             return (None if n is None else [None] * n), False
         if bias is None:
             if self._require_bias:
@@ -657,8 +657,7 @@ class Model:
         _once(shape, nu)
         if self._order == 1:
             if bias is not None:
-                raise FirstOrderError("a first-order model does not propagate biases; declare the model with "
-                                      "order=2 to give an input a bias")
+                raise FirstOrderError(_NO_BIAS)
             bs, declared = np.zeros(vals.shape), False
         elif bias is None:
             if self._require_bias:
@@ -2658,7 +2657,7 @@ class ErrorSummary:
             text += (" (no error at the first order: the errors cancel, as in x - x, or their effect starts beyond it, as in "
                      "x ** 2 at 0: see errorcalculus.compare_methods)")
         if self.bias is not None:
-            text += f" [bias {self.bias!r}, mean {self.mean_value!r}]"
+            text += f" [bias {self.bias!r}, value + bias = {self.mean_value!r}]"
         if self.assumed_zero_bias:
             text += f" (bias assumed zero for: {', '.join(self.assumed_zero_bias)})"
         return text
@@ -2878,7 +2877,7 @@ def _degenerate_first_order(q: Quantity, s: float, sd: float) -> None:
     p = _ext.xmul(_ext.xf(math.sqrt(2.0 / n)), ps, (abs(pa[0]), pa[1]))   # √(2/n)·|s·A_c|, for the text
     bound = _ext.xval(p)
     bound = repr(bound) if bound and _isfinite(bound) else f"about 2^{p[1] + math.log2(p[0]):.6g}"
-    shift = f"; the mean moves by s·A = {s * q._a!r}"
+    shift = f"; the bias is s·A = {s * q._a!r}"
     if q._v:
         shift += f", {abs(s * q._a / q._v):.3g} times |value|"
     _scope.warn(

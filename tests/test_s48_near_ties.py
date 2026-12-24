@@ -384,10 +384,10 @@ def test_the_other_summaries_are_unchanged():
     x, y = m1.input(2.0, std=0.5), m2.input(0.0, std=0.5, bias=0.0)
     for s, text in ((x.summary(), "2.0 ± 0.5"), ((0 * x).summary(), "0.0 ± 0.0"),
                     (m1.input(3.0, std=0.0).summary(), "3.0 ± 0.0"),
-                    ((y - y).summary(), "0.0 ± 0.0 [bias 0.0, mean 0.0]")):
+                    ((y - y).summary(), "0.0 ± 0.0 [bias 0.0, value + bias = 0.0]")):
         assert str(s) == text and s.first_order_zero is False
     with pytest.warns(ec.DegenerateFirstOrderWarning):
-        assert str((y * y).summary()) == "0.0 ± 0.0 [bias 0.25, mean 0.25]"
+        assert str((y * y).summary()) == "0.0 ± 0.0 [bias 0.25, value + bias = 0.25]"
     old = {k: v for k, v in x.summary().__dict__.items() if k != "first_order_zero"}         # a pickle of 0.7 or before
     s = object.__new__(ec.ErrorSummary)
     s.__setstate__(old)

@@ -21,7 +21,7 @@ diag(1e9, 1e-9), is accepted (κ_s = 1). Below the threshold nothing is refused:
 of each component of a result is typically of order ``n ε (|a⁻¹| |a| |x|)_i``, that is, about log₁₀ κ_s digits for
 a component of the size of the others, and more for a much smaller component; the componentwise bound of an LU
 factorisation with partial pivoting holds with ``|L| |U|`` in place of ``|a|``, which can be larger, so that a
-backward error up to 2^-30 is accepted as it is (the result of 0.1.3, bit for bit). Each solve is checked by its
+backward error up to 2^-30 is accepted as it is. Each solve is checked by its
 componentwise backward error against a as given: where it exceeds 2^-30 (a factorisation that lost a component,
 entries of S that underflowed, a right-hand side out of range), the solution is refined from an exact residual
 (``_Equilibrated._refine``). Up to order 8, and above while the exact elimination stays cheap (sparse integer

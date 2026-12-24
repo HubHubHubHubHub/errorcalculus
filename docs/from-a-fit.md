@@ -174,6 +174,49 @@ print(round(level.std, 3), round((a1 * ec.exp(-1.5 * k1)).std, 3))   # 0.262 0.3
 
 Nothing signals the mistake: the value is the same.
 
+## Data that already carry an error
+
+The data to fit can be quantities themselves: logarithms of readings, or abscissae that were measured. There are two ways, and
+each has its limit.
+
+**Independent errors on y, exact x.** Give the fitting tool the values and the standard deviations, then its result to `fitted`.
+A voltage decays as exp(−t/τ): its logarithm is a line in t, of slope −1/τ.
+
+```python
+lab = ec.Model(order=1)
+ln_U = ec.log(lab.input_array([6.02, 3.61, 2.25, 1.32, 0.83], std=0.02, name="U"))      # volts
+clock_times = np.arange(0.0, 50.0, 10.0)                                                # seconds
+slope, start = lab.fitted(*np.polyfit(clock_times, ln_U.values, 1, w=1 / ln_U.std, cov="unscaled"), names=["slope", "start"])
+independent = -1 / slope
+print(round(independent.value, 2), round(independent.std, 2))     # 20.02 0.12
+```
+
+With `curve_fit`, write `sigma=ln_U.std, absolute_sigma=True`. The tool takes these errors as independent. An error common to all
+the points must not be in them: with a gain known to 5 % left in `ln_U`, the standard deviation of the slope comes out more than
+five times too large, that of the intercept 22 % too small. And the parameters are new inputs: what they share with the other
+quantities of the model is lost.
+
+**Errors on x, or errors common to several points.** Compute the fit on the quantities. For a line, least squares are a linear
+system. Here each time has an error of 0.3 s, and the clock itself is known to 1 %:
+
+```python
+times = lab.input_array(clock_times, std=0.3, name="t") * lab.input(1.0, std=0.01, name="clock")
+s = ln_U.std                                                      # numbers: they only set the weights
+A = ec.array([[q, 1.0] for q in times]) / s[:, None]
+slope, start = ec.linalg.solve(A.T @ A, A.T @ (ln_U / s))
+tau = -1 / slope
+print(round(tau.value, 2), round(tau.std, 2))                     # 20.02 0.39
+```
+
+The value is the same, and the standard deviation more than three times that of the first way, which ignores the errors of the times.
+All the errors are followed, and so are their links with the rest of the model. The value remains that of least squares: the
+errors of x do not change the weights, and they flatten the line on average, by a small amount if they are small against the range of
+x. A model of order 2 counts it in the bias of the slope.
+
+If the model is not linear in its parameters, write a function `fit` that takes x and y joined in one array and returns the k
+parameters, then `ec.wrap(fit, array_input=True, n_outputs=k)(np.concatenate([x, y]))`. The derivatives are numerical: a
+fit whose iterations stop early makes them less accurate, with a {class}`~errorcalculus.NumericalDerivativeWarning`.
+
 ## The bias of the result
 
 **The bias of the estimates.** When the model is not linear in its parameters, the least-squares estimates are biased,
@@ -293,4 +336,4 @@ These pass without a message: look at the standard deviations.
   calibration, does not show in the residuals, nor in the matrix. For a scale known to 1 %, multiply the
   results that it affects by another input, `m.input(1.0, std=0.01)` (here the amplitude; the half-life does not
   depend on the scale). Errors that are correlated in another way go into the fit itself: `sigma=` of `curve_fit` accepts a
-  covariance matrix.
+  covariance matrix. If the data are quantities, see [Data that already carry an error](#data-that-already-carry-an-error).

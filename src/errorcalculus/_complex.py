@@ -26,6 +26,7 @@ import numpy as np
 from . import _ext, _real, _wide_complex
 from ._core import (
     _EMPTY,
+    _NO_BIAS,
     ErrorSummary,
     Model,
     Quantity,
@@ -1173,7 +1174,7 @@ class ComplexErrorSummary:
         if self.scale != 1.0:
             text += f" (scale {self.scale!r})"
         if self.bias is not None:
-            text += f" [bias {self.bias!r}, mean {self.mean_value!r}]"
+            text += f" [bias {self.bias!r}, value + bias = {self.mean_value!r}]"
         if self.assumed_zero_bias:
             text += f" (bias assumed zero for: {', '.join(self.assumed_zero_bias)})"
         return text
@@ -1395,8 +1396,7 @@ def complex_input(m: Model, value, *, std=None, variance=None, pseudo_variance, 
     p = _complex_number(pseudo_variance, "pseudo_variance")
     if m._order == 1:
         if bias is not None:
-            raise FirstOrderError("a first-order model does not propagate biases; declare the model with order=2 to "
-                                  "give an input a bias")
+            raise FirstOrderError(_NO_BIAS)
         bz, declared = None, False
     elif bias is None:
         if m._require_bias:
