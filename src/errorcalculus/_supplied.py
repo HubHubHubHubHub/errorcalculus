@@ -62,8 +62,9 @@ class DerivativeCheck:
     ``directions`` (k, n) are the random directions, or those of ``directions=``, in units of ``scale``; ``evaluations``
     counts the calls of ``func``; ``notes`` say why an order is undetermined.
 
-    The result has no truth value: ``assert check_derivatives(...)`` would always pass. Read ``verdict``, or call with
-    ``strict=True``.
+    The result has no truth value: ``assert check_derivatives(...)`` would always pass. Read ``verdict``;
+    to require an agreement, test ``result.verdict == "agreement"``. ``strict=True`` raises for ``"incompatible"`` only, never
+    for ``"undetermined"``; it is refused without ``converged=True``.
     """
 
     verdict: str
@@ -473,10 +474,11 @@ def check_derivatives(func, gradient, hessian=None, *, at, directional=None, ord
     The function compared is the one that ``func`` computes: check first that a solver has converged. The derivatives of
     a solution computed with a loose tolerance (a relative tolerance of 1e-3, the default of ``solve_ivp`` in SciPy) can
     differ by more than 100 % from those of the exact solution. By default, a gap is therefore ``"undetermined"``, with a
-    note that gives it, and ``strict=True`` raises nothing.
+    note that gives it, and ``strict=True`` is refused.
     ``converged=True`` declares that ``func`` is a formula or a solver of tight tolerance: as an order of magnitude, that
     its values are accurate to 1e-6 of its variation over ``scale`` for the gradient, 1e-8 for the Hessian. A gap beyond
-    ``gradient_rtol`` or ``hessian_rtol`` is then an incompatibility. A structure of the function on a scale of about 1e-4 of
+    ``gradient_rtol`` or ``hessian_rtol`` by more than the uncertainty of the differences is then an incompatibility, if the
+    other steps confirm it, and otherwise ``"undetermined"``. A structure of the function on a scale of about 1e-4 of
     ``scale`` and below, too small to be seen in its values, is not seen, and exact derivatives can then be declared
     incompatible. A table interpolated linearly is not the curve tabulated: do not declare it converged when the
     derivatives are those of the curve.
@@ -493,6 +495,10 @@ def check_derivatives(func, gradient, hessian=None, *, at, directional=None, ord
     for flag, what in ((converged, "converged"), (strict, "strict"), (array_input, "array_input")):
         if not isinstance(flag, (bool, np.bool_)):
             raise InputError(f"{what} must be True or False")
+    if strict and not converged:
+        raise InputError("strict=True raises an error for an incompatibility, which is declared only with converged=True: add "
+                         "converged=True if func is a formula or a solver of tight tolerance; otherwise, leave strict out and "
+                         "test result.verdict == \"agreement\"")
     if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)) or seed < 0:
         raise InputError("seed must be a non-negative integer")
     grtol, hrtol = _tolerance(gradient_rtol, "gradient_rtol"), _tolerance(hessian_rtol, "hessian_rtol")

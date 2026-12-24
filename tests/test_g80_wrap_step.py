@@ -3,7 +3,9 @@ bias are those of the closed form (1 %), or a warning is given; the results and 
 modulus 1 and above and with ``step=``. The rule is in the docstring of ``two_scales``."""
 
 import math
+import re
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -485,14 +487,17 @@ def test_a_value_that_does_not_change_over_the_steps(name):
 
 
 def test_the_calls_at_one_standard_deviation():
-    """Two calls more, for the arguments of which nothing is seen only; none for a number or without an error."""
+    """Two calls more, for the arguments of which nothing is seen only; none for a number or without an error. Where the
+    value moves (b), three more at most show that it is not on a plateau."""
     f = lambda a, b, c: math.exp(a) + round(b, 2)  # noqa: E731                  # c is not used
     m = ec.Model(order=1)
     for std_c, more in ((0.5, 2), (0.0, 0)):
         seen = []
         x = m.input(1.5, std=0.1), m.input(3.0, std=0.25), m.input(7.0, std=std_c)
         _, texts = warned(lambda: ec.wrap(recorded(f, seen))(*x))
-        assert seen[13:] == [(1.5, 3.25, 7.0), (1.5, 2.75, 7.0), (1.5, 3.0, 7.5), (1.5, 3.0, 6.5)][:2 + more]
+        assert seen[13:16] == [(1.5, 3.25, 7.0), (1.5, 2.75, 7.0), (1.5, 3.25, 7.0)] and len(seen) == 18 + more
+        assert all(a == 1.5 and c == 7.0 and abs(b - 3.0) < 1.24 * 0.25 for a, b, c in seen[13:18])
+        assert seen[18:] == [(1.5, 3.0, 7.5), (1.5, 3.0, 6.5)][:more]
         assert len(texts) == 1 and "number 2," in texts[0]                       # the argument ignored is not accused
     seen = []
     silent(lambda: ec.wrap(recorded(f, seen))(m.input(1.5, std=0.1), 3.0, 7.0))
@@ -638,8 +643,9 @@ def test_sensitivities_have_no_standard_deviation(x):
             seen = []
             g = silent(lambda: ec.sensitivities(ec.wrap(recorded(f, seen)), at=[x], hessian=hessian))
             assert np.all(np.array(g[0] if hessian else g) == 0) and max(abs(t - x) for t, in seen) < 1e-3 * max(x, 1)
-    _, texts = warned(lambda: one(lambda t: max(t, 5.5), 5.0, 1.0, order=1))      # an error of 1 of the user is one
+    _, texts = warned(lambda: one(lambda t: round(t), 5.0, 1.0, order=1))         # an error of 1 of the user is one
     assert len(texts) == 1
+    assert silent(lambda: one(lambda t: max(t, 5.5), 5.0, 1.0, order=1)).std == 0  # a plateau, up to 5.5
 
 
 def test_the_message_allows_for_a_stationary_point():
@@ -1202,3 +1208,275 @@ def test_the_bias_of_a_small_input(beta):
     q = silent(lambda: ec.wrap(lambda t: math.tanh(t / L6))(m.input(L6, std=s, bias=beta)))
     assert q.std == approx(sech2(1) * 0.05, rel=1e-6)
     assert q.bias == approx(sech2(1) * beta / L6 - math.tanh(1) * sech2(1) * 0.05 ** 2, rel=1e-3)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# A constant around the point: an exact plateau, or values that are rounded or not converged
+# ---------------------------------------------------------------------------------------------------------------------
+def dead_zone(t):
+    return 3 * (max(t - 1.03, 0.0) + min(t - 0.98, 0.0))
+
+
+# a plateau of a piecewise linear function with a corner within one standard deviation, 0.1: f(u), u, derivatives
+PLATEAUS = {
+    "clip": (lambda u: float(np.clip(u, 1.05, 3.0)), [1.0], [0]),
+    "min": (lambda u: 2.0 * min(u, 0.93), [1.0], [0]),
+    "max of two": (lambda u, v: max(u, v), [1.0, 1.04], [0, 1]),
+    "abs": (lambda u: max(abs(u - 1.0), 0.07), [1.0], [0]),
+    "dead zone": (dead_zone, [1.0], [0]),
+    "median": (lambda *u: float(np.median(u)), [1.0, 1.07, 0.91], [1, 0, 0]),
+    "percentile": (lambda *u: float(np.percentile(u, 25)), [1.0, 1.06, 0.7, 1.4, 1.8], [1, 0, 0, 0, 0]),
+    "table": (lambda u: float(np.interp(u, [0.0, 0.98, 1.04, 2.0], [0.0, 5.0, 5.0, 7.0])), [1.0], [0]),
+}
+
+
+@pytest.mark.parametrize("name", PLATEAUS)
+@pytest.mark.parametrize("unit", [2e-3, 0.4, 1.0, 293.16])
+def test_an_exact_plateau_gives_no_warning(name, unit):
+    f, u, d = PLATEAUS[name]
+    m = ec.Model(order=1)
+    g = lambda *t: unit * f(*[v / unit for v in t])  # noqa: E731
+    q = silent(lambda: ec.wrap(g)(*[m.input(v * unit, std=0.1 * unit) for v in u]))
+    assert q.std == approx(0.1 * unit * math.hypot(*d), rel=1e-7)
+
+
+def test_the_median_of_closer_values_keeps_a_warning():
+    """A known limit: 1.03 - σ goes beyond 0.96 as well, the second corner, and the values there are not on a line that
+    meets the constant. The result is right."""
+    m = ec.Model(order=1)
+    q, texts = warned(lambda: ec.wrap(lambda *u: float(np.median(u)))(*[m.input(v, std=0.1) for v in (1.0, 1.03, 0.96)]))
+    assert q.std == approx(0.1, rel=1e-9) and len(texts) == 1
+
+
+def frozen(f, stop):
+    """An iteration that starts from the solution at u = 1, 1e-3 off, and returns it when ``stop`` accepts its residual."""
+    start = f(1.0) + 1e-3
+    return lambda u: start if stop(f(u) - start) else f(u)
+
+
+# the derivative at u = 1 is not 0, but the values are constant around it
+WRONG = {
+    "2 decimals": lambda u: round(math.exp(u), 2),
+    "1 decimal": lambda u: round(3 * u, 1),
+    "floor": lambda u: math.floor(70 * u + 0.5) / 70,
+    "single unit": lambda u: round(4.4 * u, 0),
+    "started from the solution": frozen(math.exp, lambda r: abs(r) < 1e-2),
+    "started, linear": frozen(lambda u: 2 * u, lambda r: abs(r) < 5e-3),
+    "started, tight": frozen(lambda u: 2 * u, lambda r: abs(r) < 1.1e-3),
+    "started, odd": frozen(lambda u: math.sinh(20 * (u - 1)), lambda r: abs(r) < 2e-2),
+    "stops on one side": frozen(lambda u: 2 * u, lambda r: r < 5e-3),
+    "stops on one side, tight": frozen(lambda u: 2 * u, lambda r: r < 1.1e-3),
+    "stops on the other side": frozen(lambda u: -math.exp(u), lambda r: r < 1.5e-3),
+}
+
+
+@pytest.mark.parametrize("name", WRONG)
+@pytest.mark.parametrize("unit", [0.4, 1.0, 293.16])
+def test_a_constant_that_is_not_a_plateau_keeps_its_warning(name, unit):
+    f = WRONG[name]
+    q, texts = warned(lambda: one(lambda t: f(t / unit), unit, 0.1 * unit, 1))
+    assert q.std == 0 and len(texts) == 1 and "lost in the rounding" in texts[0]
+
+
+def test_the_corner_is_read_at_half_a_step():
+    """A constant up to 1.85 steps from x, then, after a jump, a line that meets it at 1.1 steps. Half a step beyond this
+    point the value is still the constant: no plateau. One step beyond, it would be on the line."""
+    h = float(np.finfo(float).eps ** (1 / 3))
+    q, texts = warned(lambda: one(lambda t: 1.0 if t - 1.0 < 1.85 * h else t - 1.1 * h, 1.0, 0.1, 1))
+    assert q.std == 0 and len(texts) == 1
+
+
+def test_a_plateau_does_not_hide_the_doubt_on_a_small_step():
+    """The first output takes the small steps, which the range of the errors contradicts; the second is on a plateau."""
+    Ka, c, rel = 9.105e-4, 4.996e-3, 1.687e-2
+    edge = 1 + rel / 2
+    flat = lambda a, b: max(a / Ka, edge) + max(b / c, edge)  # noqa: E731
+    x = lambda: [m.input(v, std=rel * v) for m in [ec.Model(order=1)] for v in (Ka, c)]  # noqa: E731
+    silent(lambda: ec.wrap(flat)(*x()))
+    (q, _), texts = warned(lambda: ec.wrap(lambda a, b: (weak_acid(1.533e-3)(a, b), flat(a, b)), n_outputs=2)(*x()))
+    assert len(texts) == 1 and abs(q.std / weak_acid_std(Ka, c, rel) - 1) > 1e-2
+
+
+def test_a_plateau_does_not_hide_a_rounded_output():
+    f = lambda t: (float(np.clip(t, 1.05, 3.0)), round(math.exp(t), 2))  # noqa: E731
+    _, texts = warned(lambda: ec.wrap(f, n_outputs=2)(ec.Model(order=1).input(1.0, std=0.1)))
+    assert len(texts) == 1
+    silent(lambda: ec.wrap(lambda t: (f(t)[0], 2 * f(t)[0]), n_outputs=2)(ec.Model(order=1).input(1.0, std=0.1)))
+
+
+def test_an_error_beyond_one_standard_deviation_is_no_confirmation():
+    def f(t):
+        if t > 1.2:
+            raise ValueError("outside")
+        return max(t, 1.05)
+    assert len(warned(lambda: one(f, 1.0, 0.19, 1))[1]) == 1
+    silent(lambda: one(f, 1.0, 0.1, 1))
+
+
+def dip(t):
+    return 1.0 if abs(t - 1.0) < 0.05 else 0.9 + 0.01 * t
+
+
+def bump(t):
+    return 1.0 if abs(t - 1.0) < 0.05 else 1.1 + 0.01 * t
+
+
+@pytest.mark.parametrize("f, calls", [(lambda t: max(t, 1.05), 11), (dead_zone, 13), (lambda t: round(t, 1), 9), (dip, 9),
+                                      (bump, 9), (lambda t: round(4 * t, 1), 10), (lambda t: 7.0, 7)])
+def test_the_calls_when_the_value_does_not_change(f, calls):
+    """5 without this check; 2 at x ± σ; then at most 3 on each side, 1 if the value does not change there. A line that
+    does not meet the constant between h and σ stops the search: no point is far from x."""
+    for kw, n in (({}, calls), ({"check": False}, 3)):
+        seen = []
+        warned(lambda: one(recorded(f, seen), 1.0, 0.1, 1, **kw))
+        assert len(seen) == n and max(abs(t - 1.0) for t, in seen) < 0.125
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# What the checks do not see, with the remedies that the documentation gives
+# ---------------------------------------------------------------------------------------------------------------------
+def page(name):
+    return " ".join((Path(__file__).resolve().parents[1] / "docs" / name).read_text(encoding="utf-8").split())
+
+
+def relaxed(tol, alpha=0.03):
+    """y = 3 t by an under-relaxed iteration that starts from the solution at t = 2."""
+    def f(t):
+        y = 6.0
+        while abs(3 * t - y) >= tol * 6.0:
+            y += alpha * (3 * t - y)
+        return y
+    return f
+
+
+def test_a_slow_iteration_started_from_the_solution_looks_like_a_plateau():
+    """It stops as soon as it enters its tolerance: a constant, then the line shifted by the tolerance."""
+    assert silent(lambda: one(relaxed(1e-5), 2.0, 0.05, 1)).std == 0                             # wrong: 0.15
+    assert silent(lambda: one(relaxed(1e-5), 2.0, 0.05, 2)).std == 0
+    assert silent(lambda: one(relaxed(1e-12), 2.0, 0.05, 1)).std == approx(0.15, rel=1e-6)
+    assert silent(lambda: one(relaxed(1e-5), 2.0, 0.05, 1, gradient=lambda t: [3.0])).std == approx(0.15, rel=1e-12)
+    q, texts = warned(lambda: one(relaxed(1e-5, 0.5), 2.0, 0.05, 1))                             # a faster one is warned
+    assert q.std == 0 and len(texts) == 1
+    text = page("external-solver.md")                                        # the loop of the page, run as it is written
+    loop = re.search(r"computed from y = 6 by `(while [^`]*)`, the standard deviation at t = 2 ± 0.05 is 0 instead of 0.15", text)[1]
+    other = re.search(r"With the relative tolerance `([^`]*)` it is 0 as well, but with a warning", text)[1]
+
+    def written(loop):
+        def f(t):
+            names = {"t": t, "y": 6.0}
+            exec(loop, names)
+            return names["y"]
+        return f
+    assert silent(lambda: one(written(loop), 2.0, 0.05, 1)).std == 0
+    assert silent(lambda: one(written(loop.replace("6e-5", "1e-12")), 2.0, 0.05, 1)).std == approx(0.15, rel=1e-6)
+    q, texts = warned(lambda: one(written(loop.replace("6e-5", other)), 2.0, 0.05, 1))
+    assert q.std == 0 and len(texts) == 1
+
+
+def test_a_small_term_on_a_large_one():
+    """The second differences read the rounding of the sum: the bias, 0, comes out larger than the standard deviation."""
+    f, T, sd = (lambda T: 1e7 * (1 + 1e-10 * T)), 0.4, 0.09
+    q = silent(lambda: one(f, T, sd, 2))
+    assert q.bias > 20 * q.std and 1.05 < q.std / 9e-5 < 1.1
+    assert silent(lambda: one(f, T, sd, 1)).std == q.std                                         # wrong at order 1 as well
+    assert f"{q.std:.1e} and a bias of {q.bias:.1e}, instead of 9.0e-05 and 0" in page("external-solver.md")
+    q = silent(lambda: one(f, T, sd, 2, gradient=lambda T: [1e-3]))
+    assert q.std == approx(9e-5, rel=1e-12) and q.bias == 0
+    q = 1e7 + silent(lambda: one(lambda T: 1e-3 * T, T, sd, 2))                                  # the two terms apart
+    assert q.std == approx(9e-5, rel=1e-9) and abs(q.bias) < 1e-8 * q.std
+
+
+@pytest.mark.parametrize("f, slope", [(math.cos, math.sin), (lambda t: t * t + 1, lambda t: 2 * t)])
+def test_a_standard_deviation_far_below_the_rounding_of_the_value(f, slope):
+    """The limit of the guarantee: cos x and x² + 1 below 1e-9, where the error moves the value by less than 1e-18."""
+    for order in (1, 2):
+        assert silent(lambda: one(f, 1e-12, 1e-13, order)).std == 0
+        for x in (1e-9, 1e-8, 1e-6):
+            assert silent(lambda: one(f, x, 0.1 * x, order)).std == approx(0.1 * x * slope(x), rel=1e-2)
+    assert "for x below 10⁻⁹" in page("GUARANTEES.md")
+    assert "at x = 1e-12 ± 1e-13, it is 0 instead of 1e-25 or 2e-25" in page("external-solver.md")
+    assert 1e-13 * slope(1e-12) == approx(2e-25 if f(2.0) == 5 else 1e-25, rel=1e-9)
+
+
+@pytest.mark.parametrize("x", [1.0, 0.4, 1e-3])
+def test_the_points_where_a_constant_is_read(x):
+    """x ± the former step, and x ± the smallest one where small steps are tried; not x ± half of the former step."""
+    seen, sd = [], 0.1 * x
+    f = lambda t: 7.0 + (abs(abs(t - x) - 0.5 * P1) < 1e-3 * P1) + (abs(t - x) > 0.9 * sd)  # noqa: E731
+    warned(lambda: one(recorded(f, seen), x, sd, 1))
+    assert (x + sd,) in seen and (x - sd,) in seen
+
+
+def rounded(f, unit):
+    return lambda t: round(f(t) / unit) * unit
+
+
+def test_a_rounded_output_that_one_standard_deviation_moves_too_little():
+    """The advice of the message: a step larger than σ, which moves the result by 100 units (1000 at order 2), and stays
+    below 1/10 of the scale of the function. Beyond this scale it is wrong."""
+    f = lambda t: round(2.633 + 1.172e-4 * t, 10)  # noqa: E731
+    x, sd, true = 4.103e-5, 1.07e-5, 1.172e-4 * 1.07e-5
+    q, texts = warned(lambda: one(f, x, sd, 1))
+    assert q.std == 0 and len(texts) == 1 and abs(f(x + sd) - f(x)) < 100e-10 < abs(f(x + 1e-4) - f(x))
+    assert "If one standard deviation moves it less" in texts[0] and "below 1/10 of the scale" in texts[0]
+    q = silent(lambda: one(f, x, sd, 1, step=1e-4))
+    assert q.std == approx(true, rel=1e-2) and "`step=1e-4` gives the right 1.25e-9, instead of 0" in page("external-solver.md")
+    assert f"{q.std:.2e}" == f"{true:.2e}" == "1.25e-09"
+    for x in (2e-6, 0.03, 5.0):                                              # exp(u) at u = 0.8: the scale is L = x / 0.8
+        L, sd, e = x / 0.8, 1e-3 * x, math.exp(0.8)
+        s1, b2 = 0.8e-3 * e, 0.5 * e * 0.8e-3 ** 2
+        for order, units in ((1, 100), (2, 1000)):
+            f = rounded(lambda t: math.exp(t / L), 0.09 * e / units / 1.1)
+            assert abs(f(x + sd) - f(x)) < 0.02 * abs(f(x + 0.09 * L) - f(x))
+            q, _ = warned(lambda: one(f, x, sd, order, step=0.09 * L))
+            assert q.std == approx(s1, rel=1e-2) and (order == 1 or abs(q.bias - b2) < 0.01 * s1)
+            if order == 2:                                                   # a rounded gradient: its own units
+                g = rounded(lambda t: math.exp(t / L) / L, 0.09 * e / L / 1100)
+                q, _ = warned(lambda: one(f, x, sd, 2, gradient=lambda t: [g(t)], step=0.09 * L))
+                assert abs(q.bias - b2) < 0.01 * b2
+            q, _ = warned(lambda: one(f, x, sd, order, step=0.75 * L))
+            assert abs(q.std / s1 - 1) > 0.05
+
+
+def test_the_two_numbers_of_a_warning_are_written_differently():
+    """1e-06 > 1e-06 said nothing: as many digits as it takes."""
+    x = 5.00001
+    seen = []
+    for sd in (4e-7 * x, 2e-6, 2.1e-6, 3e-6, 1e-5):
+        q, texts = warned(lambda: one(lambda t: math.log(t - 5), x, sd, 1, step=0.01 * sd))
+        assert q.std == approx(sd / 1e-5, rel=1e-4) and len(texts) == 1
+        gap, rtol = re.search(r"relative gap (\S+) > (\S+) ", texts[0]).groups()
+        assert gap != rtol and float(gap) > float(rtol) == 1e-6
+        seen.append(len(gap))
+    assert min(seen) <= len("2.25e-06") < max(seen)                          # 3 digits where they are enough
+
+
+@pytest.mark.parametrize("f", [math.sin, math.exp, math.log, lambda t: 1 / t, lambda t: 1e3 + t * t], ids=["sin", "exp", "log", "1/t", "1000 + t²"])
+@pytest.mark.parametrize("x", [(1.7,), (5.485,), (19.5,), (2.4, 74.0), (0.3, 12.0), (0.3, 1e-3)])
+def test_a_smooth_function_gives_no_warning_at_order_two(f, x):
+    """Large arguments, small ones, and both: the gap between two steps is not a doubt for a large argument."""
+    m = ec.Model(order=2)
+    x = [v / 10 if f is math.exp and v > 10 else v for v in x]
+    q = silent(lambda: ec.wrap(lambda *t: sum(map(f, t)))(*[m.input(v, std=0.02 * v, bias=0.0) for v in x]))
+    assert q.std > 0
+
+
+def test_two_outputs_keep_their_own_steps_in_the_mixed_derivatives():
+    """The first output needs the small steps, the second keeps the former one: each has its own row."""
+    u, sd, rho = 5e-8, 2.5e-9, 0.6
+    m = ec.Model(order=2)
+    a, b = m.correlated([u, u], std=[sd, sd], corr=[[1, rho], [rho, 1]], bias=0.0)
+    p, q = ec.wrap(lambda a, b: [math.tanh(a / u) * math.tanh(b / u), 1 + a + 2 * b], n_outputs=2)(a, b)
+    t1, d1 = math.tanh(1), 1 - math.tanh(1) ** 2
+    assert p.bias == approx((sd / u) ** 2 * (-2 * t1 * d1 * t1 + rho * d1 * d1), rel=1e-4)
+    assert abs(q.bias) < 1e-6 * q.std and q.std == approx(sd * math.sqrt(5 + 4 * rho), rel=1e-6)
+
+
+def test_the_shortcuts_of_the_usual_case_refuse_what_was_refused():
+    """A float where a sequence is expected, and a list of gradients with a complex number in it."""
+    a = ec.Model(order=1).input(2.0, std=0.1)
+    with pytest.raises(ec.InputError):
+        ec.wrap(lambda t: 2.0 * t, n_outputs=1)(a)
+    for bad in ([1j], [2.0 + 0j]):
+        with pytest.raises(ec.InputError, match="complex"):
+            ec.wrap(lambda t: 2.0 * t, gradient=lambda t: bad)(a)

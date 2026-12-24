@@ -76,11 +76,13 @@ print(wrong.verdict, len(caught))                # incompatible 1
 An incompatibility is confirmed at other steps before it is declared: up to 20 more evaluations per direction (85 in all
 here). `order=1` checks the gradient only, at half the cost.
 
-A gap that exceeds 1 % (5 % at the second order) by more than the uncertainty of the differences is `"incompatible"`. Without `converged=True`, a gap is `"undetermined"`
+A gap that exceeds 1 % (5 % at the second order) by more than the uncertainty of the differences is `"incompatible"`,
+if the other steps confirm it, and otherwise `"undetermined"`. Without `converged=True`, a gap is `"undetermined"`
 whatever its size, even for a wrong sign: no warning is issued, and a note gives the gap. The reason is that a loose
 tolerance can explain it: with `solve_ivp` of SciPy at its default relative tolerance, 1e-3, the slopes of the computed
 solution can differ by more than 100 % from those of the exact solution. Tighten the tolerance for the check, give
-`converged=True`, and read the verdict.
+`converged=True`, and read the verdict. In a test, write `assert check.verdict == "agreement"`: `strict=True` raises a
+{class}`~errorcalculus.SuppliedDerivativeError` for `"incompatible"` only, and is refused without `converged=True`.
 
 **An agreement has an accuracy**: 1 % of the largest derivative for the gradient, 5 % for the second derivatives, and up to
 twice as much when the differences are uncertain by nearly that limit. An error of 3 % in the second derivatives therefore
@@ -144,7 +146,8 @@ chosen, and what the checks can miss.
 (145); with `check=False`, 2n + 1 and 4n² + 2n + 1. With `gradient=`, order 1 takes one call of the solver and one of
 `gradient`, and order 2 one and 4n + 1. For a parameter below 1, a derivative along it can take 6, 8 or 10
 evaluations instead of 4 (6 or 8 instead of 2 with `check=False`), for the reason below; order 2 without the gradient takes
-more when several outputs keep different steps.
+more when several outputs keep different steps. A parameter that does not change the value over the steps takes 2 to 8 more
+(and 6 at most for each further output on a plateau; none with `check=False`).
 
 **The steps.** They are about 6e-6 · max(|x|, 1) for the gradient and 1.2e-4 · max(|x|, 1) for the Hessian. For a parameter
 much smaller than 1 (a capacitance, a length in metres), such a step can exceed the scale of the function. Where it is above
@@ -168,11 +171,18 @@ comparison, on which the values depend; `step=`, one step per parameter, does.
 derivative. It says that the steps disagree. It is not the error of the result, which is often much smaller, and can be larger.
 
 Each derivative is computed again with half the step, and a corner, or a bend sharper than the step, is
-looked for in the same evaluations. If the solver gives exactly the same value at all the points displaced along a
-parameter, of any size, it is also called at x ± σ (not with `check=False`), and a warning is given if the value changes
-there: it is rounded, or comes from a loose tolerance, or the point is stationary or on a plateau. The values do not tell
-which: for 1 + x⁴ at 0, the derivative 0 is right, and the warning is given as well. On a plateau, keep this 0: a step of one
-standard deviation would read the slope beyond the edge.
+looked for in the same evaluations. For a parameter of any size, if the solver gives exactly the same value at x and at x ± h,
+h being the step kept, and at x ± the smallest step where small ones are tried (the points at h/2 are not looked at), it is
+also called at x ± σ (not with `check=False`). If the value changes there, it is rounded, or
+comes from a loose tolerance, or the point is stationary or on a plateau, and a warning is given, with one exception: the
+plateau of a piecewise linear function (`max`, `np.clip`, `np.median`), whose derivative 0 is right. It is recognised with at
+most three more calls on each side, up to 1.24 σ from x: the line read beyond x ± σ must meet the constant at a corner, and
+the value just after this corner must be on the line. Some slow iterations pass this test as well: see the list below.
+
+In the other cases the values do not tell which: for 1 + x⁴ at 0, the derivative 0 is right, and the warning is given as well.
+The same holds for a plateau followed by a curve, or by a second corner before 1.24 σ: **the median, or a percentile, of
+values much closer to each other than their errors still gives this warning often**, on a right result. On a plateau, keep the
+derivative 0: a step of one standard deviation would read the slope beyond the edge.
 
 For a small parameter, a warning can come on a right result: for a curvature that one standard deviation makes sensible, a
 function lost in the rounding of a larger one (exp(x) − 1: use `math.expm1`), or a line much narrower than the former step.
@@ -185,10 +195,22 @@ function lost in the rounding of a larger one (exp(x) − 1: use `math.expm1`), 
   gives a wrong standard deviation as well, and at 1e-9 a wrong bias.
 - *An output rounded more coarsely than its own error*: a thermometer read in whole degrees, with an error of 0.1 °C, gives
   25.0 ± 0.0.
+- *A table of rounded values*, interpolated linearly, with two equal neighbours around the point: the derivative of the table
+  is 0 there, that of the quantity tabulated is not.
+- *A slow iteration that starts from the solution at the nominal point* and stops as soon as it enters its tolerance: its values
+  are constant, then follow a line shifted by the tolerance, as beyond a plateau. For y = 3t computed from y = 6 by
+  `while abs(3 * t - y) >= 6e-5: y += 0.03 * (3 * t - y)`, the standard deviation at t = 2 ± 0.05 is 0 instead of 0.15. With a
+  tolerance of 1e-12, or with `gradient=`, it is 0.15. (With the relative tolerance `1e-5 * abs(3 * t)` it is 0 as well, but
+  with a warning.)
 - *A structure much narrower than |x| and σ* (than |x| alone if it is 1 or more), or a period that divides the steps exactly.
 - *A parameter equal to 0 without error*, or with an error of 1 or more: it has no small scale. The bias is lost, for instance,
   when the error is far larger than max(|x|, 1).
-- *The bias of a small term added to a much larger one*: its second differences can be 0 in the rounding of the sum.
+- *A small term added to a much larger one*: the second differences can be 0 in the rounding of the sum, and the bias is lost, or
+  be nothing but this rounding, and the bias can exceed the standard deviation, which can be wrong too, at order 1 as well. For
+  1e7 · (1 + 1e-10 · T) at T = 0.4 ± 0.09, `wrap` gives a standard deviation of 9.7e-05 and a bias of 2.6e-03, instead of 9.0e-05
+  and 0.
+- *A standard deviation far below the rounding of the value*: for cos x or x² + 1 at x = 1e-12 ± 1e-13, it is 0 instead of
+  1e-25 or 2e-25.
 - *One output among several, or one term, far below the others*, for a parameter of 1 or more: the check is relative to the
   largest.
 
@@ -200,12 +222,16 @@ function lost in the rounding of a larger one (exp(x) − 1: use `math.expm1`), 
   only, it gives wrong biases without a message. Do not reduce the step: with the default tolerances of an ODE solver, a step of
   0.001 σ can give a wrong bias, without a message either. If the warning on the Hessian persists at 1e-12, the bias is far
   below the standard deviation, or it needs the gradient.
-- *For a sum of a large and a small term*, a warning can come on a right result: the small one is lost in the rounding of the
-  sum. Propagate the two terms apart, and add the results.
+- *For a sum of a large and a small term*, a warning can come on a right result, and a wrong one can come without a warning: the
+  small term is lost in the rounding of the sum. Propagate the two terms apart, and add the results, or give the gradient.
 - *For a rounded output*, return the value before the rounding. If you cannot, take a larger step, `step=std`, but only if one standard
   deviation moves the output by at least 1000 units of its last digit (100 are enough at order 1): below, the bias, then the standard
   deviation, can be wrong without a message. With this step, a warning often comes back on a right result, because the step is too large for the
-  default thresholds: set `gradient_rtol=` and `hessian_rtol=` to the accuracy that you need.
+  default thresholds: set `gradient_rtol=` and `hessian_rtol=` to the accuracy that you need. If one standard deviation moves the
+  output less, a step larger than σ that moves it by that much, on both sides, is right as well, but only below 1/10 of the scale
+  over which the function varies: in 25,881 trials, the standard deviation was then within 0.7 %; it was wrong by up to 5 % with
+  steps between 1/10 and 3/10 of this scale, and by up to 75 % beyond. For `round(2.633 + 1.172e-4 * t, 10)` at
+  t = 4.103e-5 ± 1.07e-5, `step=1e-4` gives the right 1.25e-9, instead of 0 with a warning.
 - *For a formula*, take a step of about 1/1000 of the scale over which it varies (the width of a line, the length of a decay), not only
   a step below σ. At 1/100 of this scale the result is most often right already, but the warning comes back; at 1/1000 it seldom does.
 - *For a table* read by linear interpolation (`np.interp`), take a step of about 1/1000 of the spacing of its points: the derivative
