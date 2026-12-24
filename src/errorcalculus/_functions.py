@@ -274,7 +274,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
             c = c[None]
         if c.shape != (mo_in, *shape):
             raise InputError(f"{what} must return " + (f"{mo_in} number(s)" if not shape else
-                                                       f"an array of shape {shape} or {(mo_in, *shape)}"))
+                                                       f"an array of shape {shape if mo_in == 1 else (mo_in, *shape)}"))
         return np.concatenate([c.real, c.imag])
 
     def values(x: np.ndarray) -> np.ndarray:
@@ -321,7 +321,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         if g.shape == (len(x),) and mo_in == 1:
             g = g[None, :]
         if g.shape != (mo_in, len(x)):
-            raise InputError(f"gradient must return an array of shape ({len(x)},) or ({mo_in}, {len(x)})")
+            raise InputError(f"gradient must return an array of shape {(len(x),) if mo_in == 1 else (mo_in, len(x))}")
         return g
 
     def elements(args):
@@ -401,7 +401,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
                 if H.shape == (n, n) and mo == 1:
                     H = H[None]
                 if H.shape != (mo, n, n):
-                    raise InputError(f"hessian must return an array of shape ({n}, {n}) or ({mo_in}, {n}, {n})")
+                    raise InputError(f"hessian must return an array of shape {(n, n) if mo_in == 1 else (mo_in, n, n)}")
                 if _relative_gap(H, np.swapaxes(H, 1, 2)) > hessian_rtol:
                     raise InputError("the Hessian given is not symmetric")
                 H = 0.5 * (H + np.swapaxes(H, 1, 2))

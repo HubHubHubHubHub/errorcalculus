@@ -586,6 +586,7 @@ def _sparse_sum(P: np.ndarray, axes: tuple, count: int) -> np.ndarray:
     keep = tuple(a for a in range(P.ndim) if a not in axes)
     shape = tuple(P.shape[a] for a in keep)
     out = np.zeros(int(np.prod(shape)))
+    P = np.atleast_1d(P)                                     # an array of dimension 0: its only element
     idx = np.nonzero(P)
     if idx[0].size:
         key = np.ravel_multi_index(tuple(idx[a] for a in keep), shape) if keep else np.zeros(idx[0].size, dtype=np.intp)

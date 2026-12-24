@@ -642,13 +642,18 @@ def _instead(name: str, others: bool) -> str:
 
 _WRAP = ("for a differentiable function f of the values, write ec.wrap(f, array_input=True)(a.ravel()): f receives a "
          "one-dimensional array and returns a number, or k numbers with n_outputs=k; at order 2, for a function that "
-         "is piecewise linear (np.median, np.percentile), give hessian=lambda v: np.zeros((v.size, v.size)); in a "
-         "certified model, give gradient= (and hessian= at order 2)")
+         "is piecewise linear (np.median, np.percentile), give hessian=lambda v: np.zeros((v.size, v.size)), or "
+         "np.zeros((k, v.size, v.size)) for k numbers; in a certified model, give gradient= (and hessian= at order 2)")
 _ELEMENTS = "ec.array([ec.wrap(f)(q) for q in a.ravel()]).reshape(a.shape)"
 _EACH = "; for a differentiable function f of numbers, write ec.wrap(f)(q), or, for the elements of an array, " + _ELEMENTS
-_STEPS = {np.floor, np.ceil, np.rint, np.trunc, np.sign, np.signbit, np.heaviside, np.floor_divide, np.isnan, np.isinf, np.isfinite}
+_STEPS = {np.floor, np.ceil, np.rint, np.trunc, np.sign, np.signbit, np.heaviside, np.floor_divide, np.isnan, np.isinf, np.isfinite,
+          np.spacing}
 _STEP = ("; it is not differentiable, and its derivative between the jumps is 0: its result would have no error. Apply it to the "
          "numbers without their errors, a.values, or q.value for one quantity")
+_PAIRS = {np.modf: "; for the fractional part, write a - np.trunc(a.values), with q and q.value for one quantity; the integer part, "
+                   "np.trunc(a.values), has no error",
+          np.frexp: "; for the mantissa, write a / 2.0 ** np.frexp(a.values)[1], with q and q.value for one quantity; the exponent, "
+                    "np.frexp(a.values)[1], has no error"}
 _VALUES = ". a.values are the numbers without their errors, for a plot or a display"
 _MOVE = ("it only moves the elements: use a.ravel(), a.reshape, a.transpose or an index; for any such function f, with "
          "its other arguments, a.ravel()[f(np.arange(a.size).reshape(a.shape))]")
@@ -1845,7 +1850,7 @@ def _unsupported_ufunc(ufunc) -> UnsupportedOperationError:
     name = {np.maximum: "max", np.fmax: "max", np.minimum: "min", np.fmin: "min"}.get(ufunc)
     hint = (f"; use {name}(x, y) for two quantities, np.stack([a, b]).{name}(axis=0) for two arrays of the same shape, "
             f"np.stack([a, np.full(a.shape, c)]).{name}(axis=0) for an array and a number or a quantity c") if name else (
-        _STEP if ufunc in _STEPS else _EACH)
+        _STEP if ufunc in _STEPS else _PAIRS.get(ufunc, _EACH))
     return UnsupportedOperationError(f"the NumPy function {ufunc.__name__} is not supported on quantities with "
                                      f"errors{hint}")
 

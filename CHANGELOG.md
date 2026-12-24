@@ -28,8 +28,9 @@ signatures, and says so below.
   `np.argmax`, `np.sort`, `np.diff`, `np.trapezoid`, `np.polyval`, `np.std` and their neighbours, for `np.add.reduce`,
   `np.add.accumulate`, `np.maximum.reduce` and `np.minimum.reduce` (`np.max` of a single quantity is one of them), for
   the functions that move elements (`np.flip`, `np.roll`, `np.take`, …) or join arrays, and for `keepdims=True`;
-  otherwise `wrap` with `array_input=True`. The message says when it does not read the other arguments of the call. For
-  complex arrays, only the refusals of `np.diff`, `np.trapezoid` and `np.polyval` print an expression.
+  otherwise `wrap` with `array_input=True`, with the zero Hessian to give at the second order for a piecewise linear
+  function. The message says when it does not read the other arguments of the call. For complex arrays, only the refusals
+  of `np.diff`, `np.trapezoid`, `np.polyval`, `keepdims=True` and a format code print an expression.
 - `format(q, spec)` and f-strings accept a format specification for a `Quantity`, with the codes `f`, `e`, `u` and `S` of
   `uncertainties` (not `L`, `P`, `p`, `g`, `%`): `f"{q:.3f}"` and `f"{q:.3e}"` give the value, the standard deviation and,
   at the second order, the bias with three decimals; `f"{q:S}"` gives the short form 2.70(15), its digits chosen from the
@@ -66,9 +67,17 @@ signatures, and says so below.
 
 - A `TieWarning` met inside NumPy (`np.max` of a list of quantities, `np.less`), and the `DegenerateFirstOrderWarning` of
   the `summary` of an array or of a complex quantity, are attributed to the line of the user.
-- The refusals of `math.exp(q)`, `float(q)`, of the functions of SciPy and of the NumPy ufuncs without a rule name
-  `ec.exp` and `ec.wrap` first; they advised `.value`, which loses the error. For a step function (`np.floor`,
-  `np.sign`, …), they say that the result would have no error.
+- The refusals of `float(q)` and of the functions that convert their argument to a float, such as `math.exp(q)`, name
+  `ec.exp` and `ec.wrap` first; they advised `.value`, which loses the error. Those of the NumPy ufuncs without a rule
+  (`np.cbrt`), of the functions of `scipy.special` and of the conversion of an array to numbers name `ec.wrap`. For a step
+  function (`np.floor`, `np.sign`, …), they say that the result would have no error; for `np.modf` and `np.frexp`, they
+  print an expression. Unchanged: `np.exp` of a list of quantities (write `np.exp(ec.array(p))`), `np.round(q)`,
+  `np.sinc(q)` and `scipy.stats.norm.cdf(q)` of a single quantity end with an error of NumPy or SciPy.
+- `wrap`: the error raised for a gradient or a Hessian of a wrong shape names the one shape to return, (n, n) for the
+  Hessian of one output, (k, n, n) for k outputs.
+- `compare_methods`: the note of `"sigma_points"` (`MethodResult.notes`) says that Γ and A are estimated with an error
+  O(s), exact for a quadratic function only if b = 0, and that the variance of the second-order term is not in them. The
+  errors on a vector output and on `"taylor2"` with a distribution that is not normal no longer name version 0.1.
 - `compare_methods`: a function that fails on the arrays of samples (`ValueError`, `TypeError`, `IndexError`) gives a
   `ComparisonError` with the original message, which names `vectorized=False`; the help explains the option.
   `ComparisonError` is a `ValueError`: code that caught `TypeError` or `IndexError` there must be changed.
@@ -81,6 +90,11 @@ signatures, and says so below.
   corrected_value=...)` and `dataclasses.replace(s, corrected_value=...)` (`TypeError`); a program that parses `str(s)`,
   which says "mean" in place of "corrected value", or `repr(s)`. The order of the fields is unchanged. Summaries pickled
   by an earlier version are read; those pickled by this one are not usable in an earlier version.
+
+### Fixed
+
+- `sum` and `mean` of an array of dimension 0 (`ec.array(q)`) in a certified model give its element; they raised a
+  `ValueError` of NumPy.
 
 ### Deprecated
 

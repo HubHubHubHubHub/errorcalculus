@@ -476,6 +476,20 @@ def test_a_zero_hessian_gives_the_bias_of_a_piecewise_linear_function_of_close_v
         assert q.value == v[k] and q.std == pytest.approx(0.02, rel=1e-7) and q.bias == pytest.approx(a.bias[k], rel=1e-7)
 
 
+def test_a_zero_hessian_for_several_percentiles():
+    """np.percentile interpolates: 0.25 v₀ + 0.75 v₁ and 0.75 v₂ + 0.25 v₃; the message gives the two shapes of the Hessian."""
+    a = ec.Model(order=2).input_array([0.5, 1.5, 2.5, 3.5], std=[0.1, 0.2, 0.05, 0.3], bias=[0.0, 0.004, 0.002, 0.0])
+    expression = "np.zeros((k, v.size, v.size))"
+    with pytest.raises(ec.UnsupportedOperationError) as e:
+        np.percentile(a, [25, 75])
+    assert f"hessian=lambda v: np.zeros((v.size, v.size)), or {expression} for k numbers" in str(e.value)
+    q = silent(lambda: ec.wrap(lambda v: np.percentile(v, [25, 75]), array_input=True, n_outputs=2,
+                               hessian=eval("lambda v: " + expression, {"np": np, "k": 2}))(a.ravel()))
+    assert [p.value for p in q] == pytest.approx([1.25, 2.75], rel=1e-15)
+    assert [p.std for p in q] == pytest.approx([np.hypot(0.025, 0.15), np.hypot(0.0375, 0.075)], rel=1e-8)
+    assert [p.bias for p in q] == pytest.approx([0.003, 0.0015], rel=1e-8)
+
+
 @pytest.mark.parametrize("shape", ["scalar", "array", "complex array", "complex"])
 def test_the_warning_of_a_summary_is_at_the_line_of_the_user(shape):
     m = ec.Model(order=2)
@@ -601,6 +615,11 @@ def test_the_cumulative_sum_of_a_list_goes_through_an_array():
     for text in (ec.Model.fitted.__doc__, ec.QuantityArray.cumsum.__doc__, page):
         assert "np.cumsum(ec.array(p))" in text and "as_array=True" in text
     a = ec.Model(order=2).fitted(popt, pcov, as_array=True)
+    with pytest.raises(TypeError, match="no callable exp method"):                       # the message of NumPy
+        np.exp(p)
+    assert "`np.exp(ec.array(p))`" in page and [parts(q) for q in np.exp(ec.array(p))] == [parts(q) for q in np.exp(a)]
+    for q, x in zip(np.exp(ec.array(p)), p):
+        assert parts(q) == parts(ec.exp(x))
     for c in (np.cumsum(ec.array(p)), np.cumsum(a)):
         assert isinstance(c, ec.QuantityArray) and [parts(q) for q in c] == want
 

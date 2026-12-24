@@ -150,8 +150,9 @@ print(g.bias)                          # 0.010000000000000002 = Γ[a, b]
 ```
 
 The parameters of a fit are correlated inputs: `m.fitted(*curve_fit(...))` declares them, see {doc}`from-a-fit`.
-`correlated` and `fitted` return a list, of which `np.cumsum` makes a plain NumPy array of objects: declare the inputs
-with `as_array=True`, or write `np.cumsum(ec.array(p))` for a list `p`.
+`correlated` and `fitted` return a list. To apply NumPy functions to it, declare the inputs with `as_array=True`, or write
+`np.exp(ec.array(p))`, `np.cumsum(ec.array(p))` for a list `p`: on the list itself, `np.exp` raises a `TypeError`, and
+`np.cumsum` gives a plain NumPy array of objects.
 
 ## Arrays and linear algebra
 
