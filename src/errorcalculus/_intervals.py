@@ -13,6 +13,7 @@ the empirical variance of the n numbers cᵀx, whatever c.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from statistics import NormalDist
 
@@ -84,7 +85,7 @@ class CoverageInterval:
                                f" ({100 * self.level:g} %, k = {self.k:.2f}, df = {round(self.df, 1):g})")
 
 
-NEGLIGIBLE = 1.01               # a factor k larger by less than 1 % is less than 0.3 point of coverage at 95 %
+NEGLIGIBLE = 1.01               # a factor k larger by less than 1 % is less than 0.3 point of coverage at 95 % for a linear F
 
 
 def widening(level: float, inverse_df: float, counted: float = 0.0) -> float:
@@ -128,7 +129,7 @@ def warn_of_student(q, level: float) -> None:
     if wider > NEGLIGIBLE:
         found = [(m._src_names[k], d) for (k, d), p in zip(found, terms) if p >= 0.1 * max(terms)]
         name, (s, nu) = found[0][0], found[0][1].args
-        array = f" (in input_array, one std for each element: std=np.full(n, {s!r}))" if name.endswith("]") else ""
+        array = f" (in input_array, one std for each element: std=np.full(np.shape(values), {s!r}))" if re.search(r"\[[0-9, ]+\]$", name) else ""
         _scope.warn(f"the degrees of freedom of {first_three([f'{n} {d!r}' for n, d in found])} are not counted here: "
                     f"std=student(s, df) is for the simulations. Student's interval at {100 * level:g} % is {100 * (wider - 1):.1f} % wider: "
                     f"for it, declare std=s, df=df, that is, for {name}, std={s!r}, df={nu:g}{array}", IntervalWarning)

@@ -65,6 +65,21 @@ def test_the_advices_of_the_warning_are_the_right_ones():
     assert none == [] and abs(s.low - i.low) < 5 * s.low_stderr and abs(s.high - i.high) < 5 * s.high_stderr
 
 
+def test_the_advice_at_another_scale_and_with_a_distribution_in_the_call():
+    """q.interval is at scale 1: the message gives the factor √scale; and the distribution of the call would replace student(s, df)."""
+    t = pytest.importorskip("scipy.stats").t.ppf(0.975, 4)
+    m = ec.Model(order=1)
+    x, drawn = m.input(0.0, std=1.0, df=4), m.input(0.0, std=ec.student(1.0, 4))
+    for scale, factor in ((4.0, "2"), (0.25, "0.5"), (3.0, "1.732")):
+        _, (text,) = said(simulate(lambda v: v, [x], scale=scale).interval)
+        assert f"(at scale 1: multiply its half-width by √scale = {factor})" in text
+        right = simulate(lambda v: v, [drawn], scale=scale, n_samples=400_000).interval()
+        assert right.high == pytest.approx(math.sqrt(scale) * t, rel=0.02)
+    for kw in ({}, {"distribution": "normal"}):
+        _, (text,) = said(simulate(lambda v: v, [x], **kw).interval)
+        assert "scale" not in text and "in the place of std=s, df=df, and no distribution= in the call" in text
+
+
 def test_which_inputs_are_named():
     """Those whose finite df counts in the interval, one name per group; the first three beyond four."""
     m = ec.Model(order=1)
@@ -323,12 +338,18 @@ def test_the_advice_for_an_array():
         m, n = ec.Model(order=1), 3
         v = m.input_array(np.ones(n), std=ec.student(0.1, nu), name="v")
         i, (text,) = said(lambda: (5 * v[0] + v[1]).interval(level))
-        assert "in input_array, one std for each element: std=np.full(n, 0.1)" in text
+        assert "in input_array, one std for each element: std=np.full(np.shape(values), 0.1)" in text
         w = m.input_array(np.ones(n), std=np.full(n, 0.1), df=nu)
         wider = 100 * ((5 * w[0] + w[1]).interval(level).half_width / i.half_width - 1)
         assert f" is {wider:.1f} % wider" in text
-    s = ec.Model(order=1).input(1.0, std=ec.student(0.1, 5))
-    assert "input_array" not in said(lambda: s.interval(0.99))[1][0]
+    m, values = ec.Model(order=1), np.ones((2, 3))
+    table = m.input_array(values, std=ec.student(0.1, 5))
+    advised = m.input_array(values, std=np.full(np.shape(values), 0.1), df=5)
+    (text,) = said(lambda: (5 * table[1, 2] + table[0, 0]).interval(0.99))[1]
+    assert "np.full(np.shape(values), 0.1)" in text and (5 * advised[1, 2] + advised[0, 0]).interval(0.99).df < 6
+    for name in ("s", "T[K]", "p [bar]"):                                                           # one input, whatever its name
+        s = ec.Model(order=1).input(1.0, std=ec.student(0.1, 5), name=name)
+        assert "input_array" not in said(lambda: s.interval(0.99))[1][0]
 
 
 def test_the_rule_of_one_per_cent():

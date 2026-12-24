@@ -128,13 +128,14 @@ class MethodResult:
         interval of the level has the same length. Try other seeds to see them move, or take the symmetric interval. At
         least 200 values must lie outside the interval, 100 on each side of the symmetric one: 4000 samples at 95 %, 20 000 at 99 %.
         The result keeps the simulated values for it: 8 MB for a million samples, also in a pickle, and 2 MB for each input declared with
-        ``df=``.
+        ``df=`` (4 MB if ``distribution`` is a function). In a loop, keep the numbers, not the results.
 
         A standard deviation declared with ``df=`` (or by ``readings``) is simulated as if it were known. The interval is then too
         narrow, 88 % instead of 95 % for the mean of 5 readings, and an :class:`~errorcalculus.IntervalWarning` says so, unless
         the input has little effect or ``df`` is large: a factor k of Student larger by less than 1 %, that is less than 0.3 point of coverage
-        at 95 %, or by less than the simulation can tell. Read
-        :meth:`Quantity.interval`, or, for the mean of normal readings, declare ``std=student(s, df)`` and simulate again."""
+        at 95 % for a nearly linear function, or by less than the simulation can tell. Read
+        :meth:`Quantity.interval`, which is at scale 1, or, for the mean of normal readings, declare ``std=student(s, df)`` and simulate
+        again, without ``distribution=``."""
         if self._values is None and self.method == "monte_carlo" and self.variance:
             raise ComparisonError("this result does not hold its simulated values: it was made by dataclasses.replace, or by a version "
                                   "before 0.8. Run the simulation again")
@@ -152,10 +153,11 @@ class MethodResult:
         ends = parts.sum(axis=0) - np.sqrt((noise / nu ** 2).sum(axis=0))
         if widening(min(found.level, 0.999999), float(ends.max())) > NEGLIGIBLE:
             names = [n for (_, ns, _), part in zip(self._estimated, parts) if part.max() >= 0.1 * parts.max() for n in ns]
+            at = "" if self.scale == 1 else f" (at scale 1: multiply its half-width by √scale = {math.sqrt(self.scale):.4g})"
             _scope.warn(f"the standard deviation of {first_three(names)} is an estimate, which the simulation takes as known: this "
-                        f"interval is too narrow. For Student's interval at first order, write q.interval({found.level:g}), q being the "
+                        f"interval is too narrow. For Student's interval at first order, write q.interval({found.level:g}){at}, q being the "
                         "result computed on the inputs; to simulate the mean of normal readings, declare it as one input, with "
-                        "std=student(s, df) in the place of std=s, df=df (four readings at least); any other input keeps its "
+                        "std=student(s, df) in the place of std=s, df=df, and no distribution= in the call (four readings at least); any other input keeps its "
                         "distribution, and the simulation does not count its df", IntervalWarning)
         return found
 
@@ -230,7 +232,8 @@ class ComplexMethodResult:
 
 
 class Comparison:
-    """Results of :func:`compare_methods`, by method name (in the order requested)."""
+    """Results of :func:`compare_methods`, by method name (in the order requested): ``results["monte_carlo"]``. It is read as a dictionary,
+    ``results`` being one that cannot be changed."""
 
     def __init__(self, results: dict):
         self._results = dict(results)
@@ -248,6 +251,13 @@ class Comparison:
 
     def __iter__(self):
         return iter(self._results)
+
+    def __len__(self) -> int:
+        return len(self._results)
+
+    def keys(self):
+        """The names of the methods."""
+        return self._results.keys()
 
     def __repr__(self) -> str:
         return f"Comparison({', '.join(self._results)})"

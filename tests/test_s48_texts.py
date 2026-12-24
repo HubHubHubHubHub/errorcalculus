@@ -199,6 +199,7 @@ def test_a_comparison_is_read_by_the_name_of_the_method():
     results = ec.compare_methods(lambda x: x * x, [x], methods=("monte_carlo", "calculus"), n_samples=4000, seed=1)
     assert results["monte_carlo"] is results.results["monte_carlo"] and results["monte_carlo"].interval(0.95).level == 0.95
     assert list(results) == ["monte_carlo", "calculus"] and "calculus" in results and "taylor2" not in results
+    assert len(results) == 2 and dict(results) == dict(results.results) and list(results.keys()) == list(results)
     for name in ("taylor2", 0):
         with pytest.raises(KeyError, match="has the methods monte_carlo, calculus"):
             results[name]

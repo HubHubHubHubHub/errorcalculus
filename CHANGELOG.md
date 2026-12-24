@@ -48,7 +48,7 @@ Not assigned to a version yet.
   7.7), a `compare.SimulatedInterval`, symmetric in probability, with the standard errors of its ends, or the shortest with
   `shortest=True`. It takes at least 4000 samples at 95 %, 20 000 at 99 %. For real outputs only.
 - The result of `compare_methods` is read by the name of a method: `results["monte_carlo"]`, for `results.results["monte_carlo"]`, which
-  still works.
+  still works. A loop over it gives the names.
 - `from_derivatives` accepts several outputs: m values, a gradient (m, n) and second derivatives (m, n, n), or (m, r) along r
   directions, give an array of quantities.
 - `check_derivatives(..., directional=(D, c))` compares second derivatives given along directions, as `from_derivatives` takes
@@ -94,8 +94,9 @@ Not assigned to a version yet.
   for a quotient whose denominator comes near 0. A program that turns warnings into errors stops there.
 - The `repr` of an `ErrorSummary` ends with `first_order_zero=False`, or `True` with a sentence in its `str` when the standard deviation
   is 0 at the first order (see *Added*): a program that compares these texts sees the difference.
-- The pickle of a result of `"monte_carlo"` holds the simulated values, for `interval`: 0.8 MB for 100 000 samples. The fields of
-  `MethodResult`, and `dataclasses.asdict`, are unchanged.
+- **Memory.** A result of `"monte_carlo"` keeps the simulated values, for `interval`, in memory and in its pickle: 8 MB with the default
+  million samples, and 2 MB more for each input declared with `df=`. In a loop, keep the numbers (`r.variance`, `r.interval()`), not the
+  results. The fields of `MethodResult`, and `dataclasses.asdict`, are unchanged.
 - More refusals say what to write: `ec.array` of numbers alone, of arrays or of texts, a covariance matrix rounded to a few
   digits, a name taken by a default name such as `c0`, texts given to `input_array`.
 - `check_derivatives` displaces a quantity whose value is 0, or below a tenth of its standard deviation, on the scale of 10 standard
