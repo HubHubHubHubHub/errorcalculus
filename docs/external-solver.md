@@ -124,7 +124,13 @@ Hessian), or σ if it is smaller:
 
 - if they agree, the former is kept;
 - if not, the small steps are used when they confirm each other, and the former when they see only the noise of the values;
-- when nothing decides, a warning is given.
+- when nothing decides, a warning is given. It is given as well when the values do not change at all over the small steps but
+  do over the former (a rounded output, or a plateau: the 0 found is then right), and when the derivative kept is of the size
+  of its rounding error: a parameter 1e4 to 1e8 times smaller than the scale of the function, with σ < |x|. For
+  cos(1e6·t) at t = 10 ps ± 3 ps, the bias is −4.5e-12, and 0 is found, with a warning.
+
+A doubt that cannot move the result, by 1e-6 standard deviation through the gradient or 6e-10 through the Hessian, gives no
+warning when a parameter is small.
 
 A step that would take the parameter beyond 0, while σ < |x|, is tried only if the small steps do not agree closely, or give
 a derivative 0: at order 2, a function linear in this parameter is still called beyond 0. `check=False` does not avoid the
@@ -145,9 +151,7 @@ standard deviation would read the slope beyond the edge.
   gives a wrong standard deviation as well, and at 1e-9 a wrong bias.
 - *An output rounded more coarsely than its own error*: a thermometer read in whole degrees, with an error of 0.1 °C, gives
   25.0 ± 0.0.
-- *A parameter 1e4 to 1e8 times smaller than the scale of the function*, with σ < |x|: the small steps see only the rounding.
-  cos(1e6·t) at t = 10 ps ± 3 ps has the bias −4.5e-12, and 0 is found.
-- *A structure much narrower than |x| and σ* (than |x| alone if it is 1 or more).
+- *A structure much narrower than |x| and σ* (than |x| alone if it is 1 or more), or a period that divides the steps exactly.
 - *A parameter equal to 0 without error*, or with an error of 1 or more: it has no small scale.
 
 **What to do.**
@@ -156,7 +160,10 @@ standard deviation would read the slope beyond the edge.
   bisection, whose error jumps from one point to the next. The error of an ODE solver varies more smoothly, and
   `rtol=1e-10` was enough in our trials. Or give the gradient, computed with a tight tolerance as well: from a solution converged to 1e-3
   only, it gives wrong biases without a message. Do not reduce the step: with the default tolerances of an ODE solver, a step of
-  0.001 σ can give a bias of the wrong sign, without a message either.
+  0.001 σ can give a wrong bias, without a message either. If the warning on the Hessian persists at 1e-12, the bias is far
+  below the standard deviation, or it needs the gradient.
+- *For a sum of a large and a small term*, a warning can come on a right result: the small one is lost in the rounding of the
+  sum. Propagate the two terms apart, and add the results.
 - *For a rounded output*, return the value before the rounding. If you cannot, take a larger step, `step=std`, but only if one standard
   deviation moves the output by at least 100 units of its last digit (about 300 for the bias): below, the standard deviation can be wrong by
   30 % without a message. With this step, a warning often comes back on a right result, because the step is too large for the

@@ -537,11 +537,14 @@ def test_no_accusation_at_a_stationary_point(name, f):
 
 @pytest.mark.parametrize("sd", [3e-10, 3e-8, 1.5e-7])
 def test_a_plateau(sd):
-    """A photodiode clipped at 2 µA, a saturated tanh: far on the plateau the derivatives are 0, without a warning; the
-    former steps, larger than the distance to the bend, gave a slope."""
-    for f in (lambda t: min(t, 2e-6) * 1e5, lambda t: math.tanh(t / 1e-7), lambda t: max(t - 1e-3, 0.0) * 50.0):
-        q = silent(lambda: one(f, 3e-6, sd, strict=True))
+    """A photodiode clipped at 2 µA, a saturated tanh: far on the plateau the derivatives are 0; the former steps, larger
+    than the distance to the bend, gave a slope. The values are those of a rounded output: a warning says so, except if
+    the plateau is wider than the former steps."""
+    for f, wide in ((lambda t: min(t, 2e-6) * 1e5, 0), (lambda t: math.tanh(t / 1e-7), 0),
+                    (lambda t: max(t - 1e-3, 0.0) * 50.0, 1)):
+        q, texts = warned(lambda: one(f, 3e-6, sd))
         assert q.std == 0 and q.bias == 0
+        assert not texts if wide else "a derivative 0 is right" in texts[0]
 
 
 @pytest.mark.parametrize("steps", [1e3, 1e4, 1e6])
@@ -616,7 +619,7 @@ def test_the_corner_message_names_the_rounding_and_a_larger_step():
 @pytest.mark.parametrize("x", [1e-6, 5.0])
 def test_sensitivities_have_no_standard_deviation(x):
     """The errors of ``sensitivities`` are 1 by convention: no call at x ± 1, and no message about them."""
-    for f in (lambda t: round(1e3 * t, 2) if t < 1 else 7.0, lambda t: max(t, 5.5)):
+    for f in (lambda t: round(1e3 * t, 1) if t < 1 else 7.0, lambda t: max(t, 5.5)):
         for hessian in (False, True):
             seen = []
             g = silent(lambda: ec.sensitivities(ec.wrap(recorded(f, seen)), at=[x], hessian=hessian))
@@ -815,3 +818,159 @@ def test_sensitivities_of_a_wrapped_function():
     m = ec.Model(order=2)
     both = silent(lambda: ec.compare_methods(f, [m.input(L, std=0.05 * L, bias=0.0)], methods=("calculus", "taylor2")))
     assert both.results["taylor2"].bias == approx(both.results["calculus"].bias, rel=1e-6)
+
+
+EVEN = {"cos": (math.cos, -1.0), "1 - cos": (lambda u: 1 - math.cos(u), 1.0), "gauss": (lambda u: math.exp(-u * u / 2), -1.0),
+        "Lorentz": (lambda u: 1 / (1 + u * u), -2.0), "hypot": (lambda u: math.hypot(1.0, u), 1.0)}
+
+
+@pytest.mark.parametrize("name", EVEN)
+@pytest.mark.parametrize("w", [1e-10, 1e-8, 3e-8, 1e-6, 1e-5, 3e-5, 1e-4, 1e-3])
+def test_an_even_function_at_zero(name, w):
+    """Fringes at a path difference 0, a centred beam: the central difference is 0 at any step, and says nothing of the
+    step that the second derivative needs."""
+    g, c = EVEN[name]
+    for r in (0.2, 0.01, 1e-3):
+        q, texts = warned(lambda: one(lambda t: g(t / w), 0.0, r * w))
+        assert q.std == 0 and (texts or q.bias == approx(c * r * r / 2, rel=1e-2))
+        assert not texts or r == 1e-3 or (name, r) == ("1 - cos", 0.01)                # near the limit of the rounding
+        assert r == 1e-3 or q.bias == approx(c * r * r / 2, rel=1e-2)
+
+
+@pytest.mark.parametrize("period", range(1, 41))
+def test_fringes_of_value_zero(period):
+    """2 sin², 0 at the centre, of period P1/n: the former step can see nothing, and the small ones see the curvature."""
+    a = P1 / period / (2 * math.pi)
+    for r in (0.02, 0.1):
+        assert silent(lambda: one(lambda t: 2 * math.sin(t / a / 2) ** 2, 0.0, r * a)).bias == approx(r * r / 2, rel=1e-2)
+
+
+def test_an_even_function_at_zero_beside_others():
+    lam, sd = 5e-7, 2e-8
+    want = -0.5 * (2 * math.pi * sd / lam) ** 2
+    m = ec.Model(order=2)
+    d, wave = m.input(0.0, std=sd, bias=0.0), m.input(lam, std=1e-9, bias=0.0)
+    assert silent(lambda: ec.wrap(lambda d, v: math.cos(2 * math.pi * d / v))(d, wave)).bias == approx(want, rel=1e-3)
+    a, b = silent(lambda: ec.wrap(lambda d: (math.cos(2 * math.pi * d / lam), math.sin(2 * math.pi * d / lam)), n_outputs=2)(d))
+    assert a.bias == approx(want, rel=1e-3) and a.std == 0
+    assert b.std == approx(2 * math.pi * sd / lam, rel=1e-6) and abs(b.bias) < 1e-6 * b.std
+    x, y = m.input(0.0, std=1e-6, bias=0.0), m.input(0.0, std=1e-6, bias=0.0)
+    q = silent(lambda: ec.wrap(lambda x, y: math.exp(-2 * (x * x + y * y) / 2e-5 ** 2))(x, y))
+    assert q.bias == approx(-0.01, rel=1e-3)
+
+
+@pytest.mark.parametrize("name", ["cos", "gauss", "Lorentz"])
+@pytest.mark.parametrize("r", [1e-6, 1e-5, 1e-4])
+def test_the_exact_top_of_a_narrow_resonance(name, r):
+    """The same at x ≠ 0: a width near the small step 6e-6 |x| itself; the curvatures of the two small steps are compared."""
+    g, c = EVEN[name]
+    for x in (0.1, 5e-7):
+        w = x * r
+        for q in (1e-3, 0.01):
+            for base in (0.0, 100.0):
+                z, texts = warned(lambda: one(lambda t: base + g((t - x) / w), x, q * w))
+                assert texts or z.bias == approx(c * q * q / 2, rel=1e-2)
+                assert not texts or name == "cos" or r == 1e-6 or q > 1e-3 or base
+
+
+@pytest.mark.parametrize("q", [1e-4, 1e-2])
+def test_a_rounded_value_does_not_choose_a_smaller_step(q):
+    """A curvature that the rounding blurs is a reason to warn, not to take a step where the rounding weighs more."""
+    c = 1 - math.tanh(1) ** 2
+    for g, x, s, b in ((lambda u: math.exp(-u * u), 1e-4, 2 / math.e, 1 / math.e), (math.tanh, 3.7e-5, c, -c * math.tanh(1)),
+                       (lambda u: 1 / u, 1e-4, 1.0, 1.0)):
+        z, texts = warned(lambda: one(lambda t: round(g(t / x), 7), x, q * x))
+        assert texts and z.std == approx(s * q, rel=1e-2) and z.bias == approx(b * q * q, rel=2e-2)
+
+
+@pytest.mark.parametrize("period", [1, 2, 3, 7])
+def test_fringes_whose_period_divides_the_step(period):
+    """The former step sees a constant function: the small steps see its curvature."""
+    lam = P1 / period
+    for f, sign in ((lambda t: math.cos(2 * math.pi * t / lam), -1), (lambda t: 1 - math.cos(2 * math.pi * t / lam), 1)):
+        q, texts = warned(lambda: one(f, 0.0, 0.02 * lam))
+        assert texts or q.bias == approx(sign * 0.5 * (0.04 * math.pi) ** 2, rel=1e-2)
+
+
+@pytest.mark.parametrize("order", [1, 2])
+@pytest.mark.parametrize("x0", [1e-9, 1e-6, 5e-6, 2e-5])
+def test_a_corner_at_a_small_argument(x0, order):
+    """G56 for σ < |x| ≤ 6e-6, where the former step is not tried: the jump was compared with a rounding error."""
+    for f in (lambda t: min(t, x0), lambda t: max(t - x0, 0.0), lambda t: abs(t - x0),
+              lambda t: x0 + (t - x0) * (3 if t > x0 else 1)):
+        for r in (1e-3, 0.01, 0.1):
+            _, texts = warned(lambda: one(f, x0, r * x0, order))
+            assert any("one-sided" in s for s in texts)
+    m = ec.Model(order=order)
+    _, texts = warned(lambda: ec.wrap(max)(m.input(x0, std=0.01 * x0), m.input(x0, std=0.01 * x0)))
+    assert any("one-sided" in s for s in texts)
+
+
+@pytest.mark.parametrize("r", [1e-6, 1e-5, 1e-4])
+def test_a_curvature_lost_in_the_rounding(r):
+    """An argument far below the scale of the function: the bias is right, or a warning is given."""
+    for f, c in ((lambda u: (1 + u) ** 3, 3.0), (lambda u: math.sqrt(1 + u * u), 0.5), (math.cos, -0.5),
+                 (lambda u: 1 / (1 + u), 1.0)):
+        for a in (1e-8, 1e-6):
+            q, texts = warned(lambda: one(lambda t: f(t / a), r * a, 0.3 * r * a))
+            assert texts or abs(q.bias - c * (0.3 * r) ** 2) <= 1e-2 * abs(c) * (0.3 * r) ** 2 + 1e-9 * q.std
+
+
+def test_a_rounded_output_seen_by_the_former_step_only():
+    """The pH with 3 decimals: the small steps see a constant, and the former step leaves the domain of the logarithm."""
+    q, texts = warned(lambda: one(lambda c: round(-math.log10(c), 3), 3e-6, 3e-9, order=1))
+    assert texts or q.std == approx(1e-3 / math.log(10), rel=1e-2)
+    q, texts = warned(lambda: one(lambda t: round(1e3 * t, 2), 1e-6, 1e-8, order=1))
+    assert q.std == 0 and "rounds its result" in texts[0]
+
+
+def test_the_messages_of_a_single_cause():
+    """One message for one cause; and silence where only the comparison of the two small steps differs a little."""
+    _, texts = warned(lambda: one(lambda t: math.cos(t / 1e-6), 0.0, 1e-12, order=1))
+    assert len(texts) == 1
+    _, texts = warned(lambda: one(lambda t: max(abs(t - 1e-5) - 1e-8, 0.0), 1e-5, 1e-9, order=1))      # a narrow plateau
+    assert len(texts) == 1 and "a derivative 0 is right" in texts[0]
+    q = silent(lambda: one(lambda t: 1 / (1 + ((t - 5e-7) / 5e-9 + 1) ** 2), 5e-7, 5e-12, order=1))
+    assert q.std == approx(5e-4, rel=1e-6)
+
+
+def test_a_step_of_a_rounded_output_centred_on_the_point():
+    """The Kelvin equation to 3 digits: for the volume, the former step crosses two steps of the output, one on each side,
+    and the small ones none. The standard deviation is wrong by 4 %."""
+    m = ec.Model(order=1)
+    x = [m.input(v, std=s) for v, s in ((0.04852993193276051, 0.001691624519777031), (1.8548222561135627e-05, 1.1183e-06),
+                                        (1.5211712694673046e-08, 2.2927e-10))]
+    _, texts = warned(lambda: ec.wrap(lambda g, V, r: float(f"{math.exp(2 * g * V / (r * 8.314 * 298.0)):.3g}"))(*x))
+    assert texts
+
+
+def test_no_doubt_about_a_negligible_term():
+    """The doubt on a term that cannot move the result is not told; it is for the same term alone."""
+    m = ec.Model(order=2)
+    x = [m.input(v, std=s, bias=0.0) for v, s in ((5.6e-9, 1e-11), (-2.9e8, 3e5), (460.0, 1.0))]
+    q = silent(lambda: ec.wrap(lambda a, b, c: a * b * c)(*x))
+    assert q.std == approx(5.6e-9 * 2.9e8 * 460 * math.hypot(1e-11 / 5.6e-9, 3e5 / 2.9e8, 1 / 460), rel=1e-6)
+    m = ec.Model(order=1)
+    a, b, c = m.input(8.3e-8, std=3e-10), m.input(460.0, std=1.0), m.input(3.8e7, std=4e4)
+    assert silent(lambda: ec.wrap(lambda a, b, c: a * b + c)(a, b, c)).std == approx(4e4, rel=1e-9)
+    m2 = ec.Model(order=1)                                          # the large terms cancel: the doubt matters again
+    u, v, w = m2.correlated([3.8e7, 3.8e7, 460.0], cov=[[1e8, 1e8, 0], [1e8, 1e8, 0], [0, 0, 1.0]])
+    _, texts = warned(lambda: ec.wrap(lambda a, b, c: (a + 8.3e-8 * c) - b)(u, v, w))
+    assert any("a small term added to a large one" in s for s in texts)
+    u, v = m2.correlated([3.8e7, 3.8e7], cov=[[1e8, -1e8], [-1e8, 1e8]])
+    _, texts = warned(lambda: ec.wrap(lambda a, b, c: (a + 8.3e-8 * c) + b)(u, v, w))
+    assert any("a small term added to a large one" in s for s in texts)
+    assert silent(lambda: one(lambda t: math.exp(-t / 1e-4), 1e-10, 1e-13)).std == approx(1e-9, rel=1e-4)
+    m = ec.Model(order=2)                                           # the halving of a tiny second derivative
+    silent(lambda: ec.wrap(lambda p, q, T: 0.34 + 8.314 * T / (2 * 96485.0) * math.log(p / q))(
+        *[m.input(v, std=0.1 * v, bias=0.0) for v in (1e-3, 5e-2, 298.0)]))
+    _, texts = warned(lambda: ec.sensitivities(ec.wrap(lambda t, b: min(t, 2e-6) * 1e5 + 1e13 * b), at=[3e-6, 0.0]))
+    assert any("a derivative 0 is right" in s for s in texts)
+    m = ec.Model(order=1)
+    _, texts = warned(lambda: ec.wrap(lambda b: 8.3e-8 * b + 3.8e7)(m.input(460.0, std=1.0)))
+    assert len(texts) == 1 and "a small term added to a large one" in texts[0]
+
+
+def test_the_advice_on_the_hessian_ends():
+    _, texts = warned(lambda: one(lambda t: round(math.sin(t), 8), 0.7, 0.01))
+    assert any("Hessian" in s and "if this warning persists" in s for s in texts)
