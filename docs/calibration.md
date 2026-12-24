@@ -42,7 +42,7 @@ polynomial of degree 2, a better estimate exists:
 
 ```python
 v = c.variance(F, "interpolation", quadratic=True)
-print(round(v.value, 3), v.evaluations)           # 1.924 7
+print(round(v.variance, 3), v.evaluations)           # 1.924 7
 ```
 
 It is far from 6 too: these six measurements are close to each other by chance. No method repairs that. What a method
@@ -59,7 +59,9 @@ print(round(v.std, 2), round(v.stderr["variance"], 2), round(v.stderr["std"], 2)
 
 With few measurements, they are most often too small. For this F, we drew many series of n measurements: the interval value ± 2 standard
 errors held the true variance in 62 % of the series for n = 6, 75 % for n = 20, 83 % for n = 50 and 90 % for n = 200, instead of
-95 %. Here it is 1.01 ± 0.41, and the truth is 6. For a small n, rely on [`plan`](#choose-before-measuring), and not on `stderr`. The standard
+95 %. Here it is 1.01 ± 0.41, and the truth is 6. For a small n, rely on [`plan`](#choose-before-measuring), and not on `stderr`.
+The other methods give no standard error: the dispersion of their draws does not contain the error that comes from the measurements
+themselves, and we have no estimate of it that is proved right. The standard
 deviation `std` is the square root of an unbiased variance, and is itself too small on average.
 
 ## Why not simulate with the estimated parameters?
@@ -127,10 +129,11 @@ drawn: the average of sample variances over such draws has the same mean as the 
 
 d is the number of coordinates; r = d if `shape` is given, min(d, n − 1) otherwise, and always min(d, n − 1) for
 `"gradient"`; k is the number of blocks of the pilot, c the cost of a gradient. All the methods but `"direct"` need n ≥ 3.
-One more evaluation, counted in the results, checks that F gives the same value twice at the same point.
+F is also evaluated again at one of these points, at five from 100 evaluations on, to check that it gives the same value; the results count it.
 
 **A function without noise.** If F is random inside (a Monte Carlo code, a stochastic simulator), its own noise would be counted in the
-variance. It is refused when the check sees it; a noise below 1 % of the standard deviation of F can pass. Average runs of F until its noise is negligible.
+variance. The tolerance of an iterative solver has the same effect. A {class}`~errorcalculus.CalibrationWarning` gives the gap found when it is above 1 % of the
+standard deviation of F; a smaller noise, or one that seldom acts, can pass, and one point misses a large noise about 1 time in 100. Average runs of the code, or reduce the tolerance, until this noise is negligible.
 
 **The shape.** `shape=C` says that the covariance of the measurements is σ²C, with C known and σ unknown. It leaves one number
 to estimate instead of d(d + 1)/2, and reduces the risk. If C is wrong, so are the estimates that use it, and nothing detects it: without a
@@ -213,7 +216,7 @@ The values of F at the measurements, if you already have them, are given by `out
 
 ```python
 v = c.variance(F, "blocks", blocks=200, seed=1)
-print(round(v.value, 2), round(v.spread, 2), v.evaluations)      # 1.93 1.03 1207
+print(round(v.variance, 2), round(v.spread, 2), v.evaluations)      # 1.93 1.03 1211
 ```
 
 The result approaches that of `"interpolation"`, 1.92, without knowing that F is quadratic. `spread` is the standard deviation of the
@@ -239,7 +242,7 @@ def slope(x):
     return np.array([-0.2 * e * x[1], e])
 
 v = c.variance(decay, "gradient", gradient=slope, gradient_cost=1, seed=1)
-print(round(v.value, 3), round(v.residual_ratio, 4), v.evaluations)      # 0.413 0.0006 43.0
+print(round(v.variance, 3), round(v.residual_ratio, 4), v.evaluations)      # 0.413 0.0006 43.0
 ```
 
 The ratio is to be compared with (m + 1)·n/evaluations, the check left out: here 12/42; above it, `"blocks"` for the same cost is probably
@@ -269,7 +272,7 @@ s/√n. What is computed from it carries the error of F at this mean:
 m = ec.Model(order=1)
 x, y = (m.readings(column, name=name) for column, name in zip(X.T, "xy"))
 print(round((x**2 + y**2).std, 2))                # 0.39
-print(round(c.variance(F, "interpolation", quadratic=True).value**0.5, 2))      # 1.39
+print(round(c.variance(F, "interpolation", quadratic=True).variance**0.5, 2))      # 1.39
 ```
 
 Take `readings` when the quantity is fixed and the measurements are averaged: the result is F(mean), and 0.39 its
