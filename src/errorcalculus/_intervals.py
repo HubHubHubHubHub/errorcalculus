@@ -122,7 +122,7 @@ class _NotForThisClass(UnsupportedOperationError, AttributeError):
 def refused(what: str, advice: str) -> tuple:
     """``df`` and ``interval`` of a class that does not have them."""
     def refuse(self, *args, **kwargs):
-        """Refused: for one real quantity only."""
+        """Refused, as it exists for one real quantity only."""
         raise _NotForThisClass(f"df and interval exist for one real quantity, not for {what}: {advice}")
 
     return property(refuse), refuse
