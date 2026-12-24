@@ -76,11 +76,13 @@ print(wrong.verdict, len(caught))                # incompatible 1
 An incompatibility is confirmed at other steps before it is declared: up to 20 more evaluations per direction (85 in all
 here). `order=1` checks the gradient only, at half the cost.
 
-A gap that exceeds 1 % (5 % at the second order) by more than the uncertainty of the differences is `"incompatible"`. Without `converged=True`, a gap is `"undetermined"`
+A gap that exceeds 1 % (5 % at the second order) by more than the uncertainty of the differences is `"incompatible"`,
+if the other steps confirm it, and otherwise `"undetermined"`. Without `converged=True`, a gap is `"undetermined"`
 whatever its size, even for a wrong sign: no warning is issued, and a note gives the gap. The reason is that a loose
 tolerance can explain it: with `solve_ivp` of SciPy at its default relative tolerance, 1e-3, the slopes of the computed
 solution can differ by more than 100 % from those of the exact solution. Tighten the tolerance for the check, give
-`converged=True`, and read the verdict.
+`converged=True`, and read the verdict. In a test, write `assert check.verdict == "agreement"`: `strict=True` raises a
+{class}`~errorcalculus.SuppliedDerivativeError` for `"incompatible"` only, and never without `converged=True`.
 
 A random direction sees a wrong component only in proportion to its size. `directions=np.eye(n)` looks along the axes, one
 by one, at 8 evaluations each; the gaps are still relative to the largest component, so that a component that is small

@@ -266,6 +266,8 @@ def test_the_silent_error_of_wrap_is_found():
     with pytest.raises(ec.SuppliedDerivativeError, match="incompatible"):
         ec.check_derivatives(f, g, at=[0.1, 0.2, 0.3], converged=True, strict=True)
     # without converged=True: the gap is given in a note, and nothing is declared, even with strict=True
+    r = silent(lambda: ec.check_derivatives(f, lambda *x: [-2 * t for t in x], at=[0.1, 0.2, 0.3], strict=True))
+    assert r.verdict == "undetermined" and "a gap of 2" in r.notes[0]                                      # a wrong sign
     r = silent(lambda: ec.check_derivatives(f, g, at=[0.1, 0.2, 0.3], strict=True))
     assert r.verdict == r.first_order == r.second_order == "undetermined"
     assert "a gap of 0.6" in r.notes[0] and "converged=True" in r.notes[0]
