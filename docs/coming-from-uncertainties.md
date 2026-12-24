@@ -36,6 +36,7 @@ print(f.value, f.std)                 # 2.6997176151520064 0.1453842429031768
 |---|---|
 | `ufloat(2.0, 0.1)` | `m.input(2.0, std=0.1)`, with `m = ec.Model(order=1)` |
 | `ufloat(2.0, 0.1, "x")` (a tag) | `m.input(2.0, std=0.1, name="x")` (a name, unique in the model) |
+| `ufloat_fromstr("2.00(10)")` | `m.input("2.00(10)")` (see *What differs*) |
 | `f.n`, `f.s` | `f.value`, `f.std` |
 | `f"{f:.3f}"`, `f"{f:.1uS}"` | the same codes, with the bias at the second order (see *What differs*) |
 | `umath.sin(x)` | `ec.sin(x)`, or `np.sin(x)` |
@@ -132,9 +133,41 @@ print(f"{f.value:12.3f} ± {f.std:8.3f} {f.bias:+10.3f}")   # 2.700 ± 0.145 +0.
   the number itself is rounded, not its quotient by a power of ten: 285 ± 9.8 with `.1uS` gives `2.8(1)e+02` here, and
   `2.9(1)e+02` there.
 
+- **Reading.** `m.input` reads the forms that it writes: `1.23(4)`, `1.23 ± 0.04`, `1.23+/-0.04`, and `1.23(4)e-5` or
+  `(1.23 ± 0.04)e-5` for a power of ten common to both. The digits may be in groups of three, as in the tables of CODATA.
+  The number in parentheses, or after ±, is taken as one standard deviation: divide it first if the source gives two
+  standard deviations, or a tolerance. A bias in brackets is read too, by a model of order 2. These texts are refused:
+  - `1.23` alone (`uncertainties` takes one unit of the last digit, 0.01);
+  - an exponent on one of the two numbers only: `1.23 ± 0.04e-5`, or `1.23 ± 4e-05` as `print` can write it;
+  - a standard deviation written `0.00` or `0`, which may have been rounded to zero: for an exact constant, write
+    `m.input(1234.0, std=0)`;
+  - `1.23(4.5)`, where 4.5 may be the number itself or a number of units of the last digit;
+  - a comma, of the decimals or of the thousands;
+  - and what is not one value and one standard deviation in the same unit: a unit, a percentage, `×10⁻⁵`, LaTeX, two
+    uncertainties, an asymmetric one.
+
+```python
+m = ec.Model(order=2)
+g = m.input("9.81(2)", bias=0.0, name="g")
+t = m.input("1.50(1)e-1 [bias 0.02e-1]", name="t")
+print(g.value, g.std, t.value, t.std, t.bias)   # 9.81 0.02 0.15 0.001 0.002
+depth = g * t ** 2 / 2
+print(f"{depth:.2uS}")                          # 0.1104(15) [bias 0.0029]
+print(m.input(f"{depth:.2uS}").std)             # 0.0015
+print(m.input("6.674 30(15)e-11"))              # 6.6743e-11 ± 1.5e-15 [bias 0.0]
+m.input("1.23 ± 0.04e-5")                       # InputError: cannot read '1.23 ± 0.04e-5': is the power of ten that ...
+m.input("1234 ± 0")                             # InputError: cannot read '1234 ± 0': the standard deviation is zero, or ...
+readings = ec.array([m.input(s) for s in ["1.23(4)", "1.31(5)", "1.27(4)"]])
+print(readings.std)                             # [0.04 0.05 0.04]
+```
+
+  What is written has lost digits, and its link with the inputs: `m.input(f"{depth:.2uS}")` is a new, independent input. A
+  bias that was only assumed to be zero is written `[bias 0]` too, and is then read as declared. To store a result as text, use
+  `f"{q:S}"`.
+
 ## What is missing
 
-errorcalculus does not read the short notation (`ufloat_fromstr("1.23(4)")`). The format codes `L` (LaTeX), `P`, `p`, `g`,
+The format codes `L` (LaTeX), `P`, `p`, `g`,
 `%`, `+`, `,` and the padding with zeros are refused ({class}`~errorcalculus.InputError`), and a code applies to one quantity,
 not to an array: write `[f"{q:S}" for q in a]`.
 

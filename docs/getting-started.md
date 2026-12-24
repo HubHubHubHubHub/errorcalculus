@@ -34,7 +34,7 @@ the result, not an interval that contains it: to the first order,
 √((∂f/∂x · 0.1)² + (∂f/∂y · 0.2)²) = 0.145. The contributions are variances: their sum is Γ[f] = `f.std ** 2`. The names are
 optional labels, without effect on the numbers: for independent inputs, they are the keys of `contributions` and of
 `sharp`, and an input without a name is called `x0`, `x1`, … (correlated inputs form one group, whose contribution is given
-as a whole, under the name of the group: `c0`, or the argument `group=`).
+as a whole, under the name of the group: `c0`, or the argument `group=`; `m.members` gives its inputs).
 
 Asking for a bias at order 1 raises {class}`~errorcalculus.FirstOrderError`:
 
@@ -168,6 +168,14 @@ print(w.values, w.std, w.bias)
 A = m.input_array([[2.0, 1.0], [1.0, 3.0]], std=0.01, bias=0.0, name="A")
 x = ec.linalg.solve(A, np.array([1.0, 2.0]))
 print(x.values, x.std, x.bias)         # [0.2 0.6] [0.004 0.00282843] [-4.e-06  8.e-06]
+```
+
+`ec.array` makes an array of quantities already declared. A number among them is exact, without error; numbers alone are
+refused, because no quantity gives the model: keep them in a NumPy array, or declare them with `m.input_array`.
+
+```python
+c = ec.array([v[0], 2.0, v[1] * v[2]])
+print(c.std)                           # [0.1 0. 0.36055513]
 ```
 
 Arrays also have `sum`, `mean`, `cumsum`, `max` and `min`, along an axis or over all the elements (for `max` and `min`

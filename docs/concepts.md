@@ -47,6 +47,41 @@ probabilistic; [Bouleau 2003](references.md), preface and chap. V § 1.2) corres
   rows of a factor L of the covariance, C = L Lᵀ (Cholesky, or a spectral factorisation of the correlation matrix when
   C is singular or nearly so; the rank is then determined by the eigenvalues, never by the Cholesky pivots).
 
+A singular covariance matrix is accepted: the inputs are then linked, and one of their combinations has no error. The
+number of sources of the group is the rank of the matrix. Here three fractions have the sum 1:
+
+```python
+import numpy as np
+import errorcalculus as ec
+
+m = ec.Model(order=1)
+cov = np.array([[2, -1, -1], [-1, 2, -1], [-1, -1, 2]]) * 1e-4
+a, b, c = m.correlated([0.2, 0.3, 0.5], cov=cov, names=["a", "b", "c"])
+print(len(m.groups["c0"]))                                 # 2
+print(round((a + b + c).std, 12))                          # 0.0
+```
+
+A covariance matrix can also become singular by accident, when the variance of a combination is smaller than what the
+rounding of the floats leaves of the entries, as for the intercept and the slope of a line fitted far from the origin. The matrix alone does not
+tell the two cases apart, and no warning is given: if your inputs are not linked and the rank is below their number, a
+variance has been lost. {meth}`Model.fitted <errorcalculus.Model.fitted>`, for the parameters of a fit, refuses such a
+matrix. An eigenvalue that is negative beyond the rounding is always refused; the usual cause is a singular matrix copied
+with a few digits.
+
+Give then all its digits. If a table gives no more, declare the independent quantities, and compute the others by the
+equation that links them. Let the table give for a, b and c = 1 − a − b the standard deviations 0.02, 0.03, 0.031, and the
+correlations −0.3 (a, b), −0.359 (a, c), −0.783 (b, c); this matrix is refused, and two of the three are enough:
+
+```python
+m = ec.Model(order=1)
+a, b = m.correlated([0.2, 0.3], std=[0.02, 0.03], corr=[[1, -0.3], [-0.3, 1]], names=["a", "b"])
+c = 1 - a - b
+print(round(c.std, 4), (a + b + c).std)                    # 0.0307 0.0
+```
+
+Do so even when the rounded matrix is accepted: with −0.782 in place of −0.783 it is taken without a message, and
+a + b + c, which is 1 exactly, gets a small error.
+
 The split of Γ by group (`contributions(q, by="group")`) does not depend on the factorisation; the split by source
 does when a group has several sources.
 

@@ -1,4 +1,4 @@
-"""``format(q, spec)`` for a quantity (internal).
+"""``format(q, spec)`` for a quantity, and the reading of the text it writes (internal).
 
 The codes are a part of those of ``uncertainties``: ``[[fill]align][width][.precision][u][f|e][S]``. The value and
 the standard deviation are rounded at the same decimal place 10**last, which is given by ``.3f`` (decimals), by ``.3e``
@@ -91,3 +91,62 @@ def _text(v, s, b, n, u, kind, short) -> str:
     r = rounded(b, e)
     small = f"{b:.0e}" if common else f"{b:.1g}"
     return f"{text} [bias {f'{r:f}{exponent}' if r else small if b else '0'}]"
+
+
+_GAP = "[ \u00a0\u2009\u202f]"                                # between groups of three digits, counted from the point: 6.674 30
+_DEC = rf"(?:(?:[0-9]{{3}}{_GAP})+[0-9]{{1,4}}|[0-9]*)"         # CODATA leaves a last group of four digits
+_NUM = rf"(?:(?:[1-9][0-9]{{0,2}}(?:{_GAP}[0-9]{{3}})+|[0-9]+)(?:\.{_DEC})?|\.(?=[0-9]){_DEC})"
+_EXP = r"([eE][+-]?[0-9]{1,3})?"
+_SHORT = re.compile(rf"([+-]?{_NUM})\(({_NUM})\){_EXP}")
+_PLUS_MINUS = re.compile(rf"([+-]?{_NUM}){_EXP}\s*±\s*({_NUM}){_EXP}")
+_COMMON = re.compile(rf"\(([+-]?{_NUM})\s*±\s*({_NUM})\){_EXP}")
+_BIAS = re.compile(rf"(.*\S)\s+\[bias ([+-]?{_NUM}){_EXP}\]", re.S)
+
+
+def _match(text: str):
+    return _SHORT.fullmatch(text) or _COMMON.fullmatch(text) or _PLUS_MINUS.fullmatch(text)
+
+
+def read_quantity(text: str) -> tuple[float, float, float | None]:
+    """The value, the standard deviation and the bias (None if none is written) of a text such as "1.23(4)", "1.23 ± 0.04",
+    "(1.23+/-0.04)e-5", then "[bias 0.01]": what ``format`` writes. Each number is the float nearest to the decimal number
+    written. A text with two possible readings is refused, and so is a standard deviation of zero, or rounded to zero."""
+    def refuse(why):
+        raise InputError(f"cannot read {str(text) if len(text) <= 60 else text[:57] + '...'!r}: {why}")
+
+    main, b = text.strip().replace("\u2212", "-").replace("+/-", "±"), None
+    if m := _BIAS.fullmatch(main):
+        main, b, eb = m.groups("")
+        b = re.sub(_GAP, "", b)
+    if not (m := _match(main)):                             # a cause is given only when the text alone settles it
+        why = ""
+        if re.fullmatch(rf"[+-]?{_NUM}{_EXP}", main):
+            why = "no standard deviation is written (for an exact constant, give input(value, std=0)); "
+        elif _match(re.sub("(?<=[0-9]),(?=[0-9])", "", main)) and not re.search(r"\.[0-9]*,", main):       # 1.234,5 is 1234.5
+            why = "a comma is not read, for 1,234 write 1.234 or 1234; "
+        refuse(why + "write one value and one standard deviation, in the same unit, as '1.23(4)', '1.23 ± 0.04' or '1.23(4)e-5', "
+               "or give numbers, input(value, std=...)")
+    *numbers, last = (re.sub(_GAP, "", g) for g in m.groups(""))
+    if m.re is _PLUS_MINUS:
+        (v, ev, s), es, e = numbers, last, ""
+    else:
+        (v, s), ev, es, e = numbers, last, last, last
+    decimals = len(v.partition(".")[2])
+    if m.re is _SHORT and "." not in s:                     # in units of the last digit of the value
+        es = f"e{int(e[1:] or 0) - decimals}"
+    value, std = float(v + ev), float(s + es)
+    if max(abs(value), std) == float("inf"):
+        refuse("a number lies beyond the range of the floats (about 1.8e308)")
+    if not std:
+        refuse("the standard deviation is zero, or was rounded to zero; write more digits or, for an exact constant, give numbers, "
+               "input(value, std=0)")
+    if m.re is _SHORT and "." in s and len(s.partition(".")[2]) != decimals:
+        refuse(f"({s}) and {v} do not have the same number of decimals; write the standard deviation in full, after ±")
+    if bool(ev) != bool(es) and m.re is _PLUS_MINUS and int((ev or es)[1:]):
+        bias = "" if b is None else f" [bias {b}{eb}]"
+        refuse(f"is the power of ten that of both numbers? Write '({v} ± {s}){ev or es}{bias}' if it is, and "
+               f"'{v}{ev or 'e0'} ± {s}{es or 'e0'}{bias}' if it is not")
+    if b is not None and int(e[1:] or 0) and not eb and float(b):
+        refuse(f"is the exponent {e} also that of the bias? Write '{main} [bias {b}{e}]' if it is, and "
+               f"'{main} [bias {b}e0]' if it is not")
+    return value, std, None if b is None else float(b + eb)

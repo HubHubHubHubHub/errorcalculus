@@ -31,7 +31,7 @@ from typing import Literal, Mapping
 import numpy as np
 
 from . import _ext, _rules, _scope
-from ._format import format_quantity
+from ._format import format_quantity, read_quantity
 from ._real import COMPLEX_INPUT_ADVICE, complex_message as _complex_message, refuse_complex as _no_complex
 from ._real import unmasked as _unmasked
 from .errors import (
@@ -213,6 +213,8 @@ def _float_array(o, what: str, error: type = InputError) -> np.ndarray:
         return np.asarray(o, dtype=float)
     except OverflowError:
         raise error(f"{what}: {_beyond_floats()}") from None
+    except ValueError as exc:                               # a text, rows of different lengths
+        raise error(f"{what.split(' must')[0]} must be an array of real numbers: {exc}") from None
 
 
 def _finite_real(x, what: str, *, complex_input=False) -> float:
@@ -404,6 +406,14 @@ class Model:
         return MappingProxyType({g: tuple(self._src_names[s] for s in srcs)
                                  for g, srcs in zip(self._grp_names, self._grp_sources)})
 
+    @property
+    def members(self) -> Mapping[str, tuple]:
+        """Group -> names of its inputs, in the order of their declaration, as ``{'c0': ('a', 'b')}``. The keys are those of
+        :attr:`groups` and of :func:`contributions`. ``()`` stands for the names that are not known: a model saved by a version
+        without this attribute."""
+        names = vars(self).get("_members", {})
+        return MappingProxyType({g: names.get(g, ()) for g in self._grp_names})
+
     def factor(self, group: str) -> np.ndarray:
         """The factor L (n × r) of a group: the covariance of its inputs is L Lᵀ."""
         try:
@@ -430,11 +440,20 @@ class Model:
         seen = set()
         for n in names:
             if n in self._names or n in seen:
-                raise DuplicateNameError(f"the name {n!r} is already used in this model")
+                raise DuplicateNameError(self._taken(n))
             seen.add(n)
 
-    def _add_group(self, gname: str, factor: np.ndarray, src_names: list[str], assumed: bool) -> tuple[int, list[int]]:
+    def _taken(self, name: str) -> str:
+        text, of = f"the name {name!r} is already used in this model", self.members.get(name, ())
+        if of and of[0] not in (name, f"{name}.re"):        # c0, a default name that the user did not write
+            text += (f": it names the group of the inputs {', '.join(of[:3])}{', ...' * (len(of) > 3)}; group=..., where they "
+                     "are declared, gives this group another name")
+        return text
+
+    def _add_group(self, gname: str, factor: np.ndarray, src_names: list[str], assumed: bool,
+                   members=None) -> tuple[int, list[int]]:
         gid = len(self._grp_names)
+        vars(self).setdefault("_members", {})[gname] = (gname,) if members is None else tuple(members)   # absent before 0.7
         first = len(self._src_names)
         ids = list(range(first, first + len(src_names)))
         self._src_names.extend(src_names)
@@ -481,11 +500,25 @@ class Model:
         (or a zero) bias, the input is an exact constant; with ``std == 0`` and a non-zero bias, a group without
         source (a purely systematic error), which is not a constant at a singular point (G17).
 
+        ``value`` may also be a text that gives the standard deviation, which is then not given again: ``"1.23(4)"``,
+        ``"1.23 ± 0.04"``, ``"1.23+/-0.04"``, ``"1.23(4)e-5"``, ``"(1.23 ± 0.04)e-5"``, ``"6.674 30(15)e-11"``. It is read as **one**
+        standard deviation. A bias in brackets, ``"1.23(4) [bias 0.01]"``, as ``format(q, "S")`` writes it, declares ``bias``;
+        without it, the bias is not declared. A text with two possible readings, such as ``"1.23 ± 0.04e-5"``, or with a
+        standard deviation of zero, is refused, and the message says what to write. ``format(q, "S")`` writes a text that is
+        read again, unless the standard deviation of ``q`` is zero.
+
         ``df``: the degrees of freedom of ``std``, a number ≥ 1, when it is itself an estimate: n − 1 for the mean of n
         readings and ``std`` = s/√n (:meth:`readings` computes the three). By default ``std`` is known. Only :attr:`Quantity.df` and
         :meth:`Quantity.interval` read it. One call is one estimate: if the same s is given to several calls, nothing shows it and
         the result has too many degrees of freedom. Use :meth:`input_array` with one number ``std``, or :meth:`correlated`.
         """
+        if isinstance(value, str):
+            if std is not None or variance is not None:
+                raise InputError(_text_and_spread(str(value), std, variance))
+            value, std, read = read_quantity(value)
+            if read is not None and bias is not None:
+                raise InputError("the bias is given twice, in the text and by bias=")
+            bias = bias if read is None else read
         v = _finite_real(value, "value", complex_input=True)
         sigma = _std_arg(std, variance)
         nu = _df_arg(df)
@@ -666,9 +699,15 @@ class Model:
         Give either ``cov`` (n × n), or ``std`` (n) and ``corr`` (n × n). The matrix must be symmetric (to 1e-12
         relative) and positive semidefinite; it is symmetrised, then factorised on its correlation matrix: by
         Cholesky (the sparsest sharps) when every pivot² exceeds 1e-8, otherwise by the spectral decomposition, which
-        decides the rank r ≤ n (the eigenvalues greater than m·1e-15 are kept, m inputs of non-zero variance). The
+        decides the rank r ≤ n (the eigenvalues greater than m·1e-15 are kept, m inputs of non-zero variance; one below
+        -m·1e-15 is refused with :class:`CovarianceError`). An eigenvalue between the two is taken as 0: a combination of the
+        inputs has no error. This is right for inputs linked by an equation (fractions of sum 1, ``np.cov`` of n readings
+        or fewer), and wrong when the variance of that combination was lost in the rounding of the floats; the matrix does
+        not tell which. If the inputs are not linked, ``len(m.groups[group])``, which is r, must be n; for the parameters
+        of a fit, :meth:`fitted` refuses such a matrix. The
         sources are named ``group[0]``, ..., ``group[r-1]``. ``names`` are labels, in the order of ``values``; the
-        contributions and the summaries name the group (``c0`` by default): give ``group`` a name that recalls the inputs.
+        contributions and the summaries name the group (by default ``c0``, or ``c1``, ... if this name is taken), whose inputs
+        :attr:`members` gives; or give ``group`` a name that recalls them.
 
         ``df``: the degrees of freedom of the matrix, one number, when it is estimated as a whole (see :meth:`input`): n − 1
         for the means of n simultaneous readings of all the inputs.
@@ -716,7 +755,6 @@ class Model:
         C = _symmetrise(C)
         L = _factorize(C)
         bs, declared = self._bias_arg(bias, n)
-        gname = self._new_name("c") if group is None else _check_name(group)
         if names is None:
             inames = []
             for _ in range(n):
@@ -729,10 +767,18 @@ class Model:
             if len(inames) != n:
                 raise InputError(f"names must have {n} elements")
         r = L.shape[1]
+        if group is None:                                   # c0, or the first that is free, of the names given here too
+            given, i = set(inames), vars(self).get("_next_c", 0)
+            while f"c{i}" in self._names:                   # a name is never freed: the search starts from the last one
+                i += 1
+            self._next_c = i
+            while any(nm in self._names or nm in given for nm in (f"c{i}", *(f"c{i}[{j}]" for j in range(r)))):
+                i += 1
+        gname = f"c{i}" if group is None else _check_name(group)
         snames = [f"{gname}[{j}]" for j in range(r)]
         self._reserve([gname, *snames, *inames])
         assumed = self._order == 2 and not declared and r > 0
-        gid, ids = self._add_group(gname, L, snames, assumed=assumed)
+        gid, ids = self._add_group(gname, L, snames, assumed=assumed, members=inames)
         out = []
         for i in range(n):
             s = {ids[j]: float(L[i, j]) for j in range(r) if L[i, j] != 0.0}
@@ -767,7 +813,8 @@ class Model:
         ``as_array=True`` returns a :class:`QuantityArray` instead of a list; ``np.cumsum`` needs it, or
         ``np.cumsum(ec.array(p))`` for a list p (NumPy makes of the list itself a plain array of objects).
         ``df`` (see :meth:`input`) is ν, the number of points minus the number of parameters, when the matrix was
-        multiplied by χ²/ν, or n(r − 1) when the σᵢ come from the scatter of r readings at each of the n points, in one estimate common to them. Leave it out when the σᵢ are known.
+        multiplied by χ²/ν, or n(r − 1) when the σᵢ come from the scatter of r readings at each of the n points, in one
+        estimate common to them. Leave it out when the σᵢ are known.
 
         The matrix is taken as it is, never rescaled: whether it was multiplied by χ²/ν depends on the tool and on its
         options (see the page *From a fit to a result*, which also lists the wrong matrices that pass unseen). A variance of
@@ -843,8 +890,8 @@ class Model:
             names = [_check_name(name) for name in names]
             for name in names:
                 if name in self._names:
-                    raise DuplicateNameError(f"the name {name!r} is already used in this model: give other names to the "
-                                             "parameters of this fit, names=[...]")
+                    raise DuplicateNameError(f"{self._taken(name)}; give other names to the parameters of this fit, "
+                                             "names=[...]")
         if group is None:
             group = self._new_name("fit") if names is None else f"fit({', '.join(names)})"
         return self.correlated(popt, cov=_symmetrise(C), df=df, names=names, bias=bias, group=group, as_array=as_array)
@@ -858,7 +905,7 @@ class Model:
         n, r = L.shape
         gname = self._new_name("_g")
         snames = [f"{gname}[{j}]" for j in range(r)]
-        gid, ids = self._add_group(gname, L, snames, assumed=False)
+        gid, ids = self._add_group(gname, L, snames, assumed=False, members=())
         out = []
         for i in range(n):
             s = {ids[j]: float(L[i, j]) for j in range(r) if L[i, j] != 0.0}
@@ -868,6 +915,19 @@ class Model:
             self._inputs.append(q)
             out.append(q)
         return out
+
+
+def _text_and_spread(text: str, std, variance) -> str:
+    """The message for a text given with std= or variance=: a quantity, or a number that was not converted."""
+    try:
+        read_quantity(text)
+        return f"the text gives the standard deviation: input({text!r}) without std= or variance="
+    except InputError:
+        why, key = f"value must be a real number, got the text {text!r}", "variance" if std is None else "std"
+    try:
+        return f"{why}: write input({_finite_real(float(text), 'value')}, {key}={float(variance if std is None else std)})"
+    except (TypeError, ValueError, OverflowError):
+        return why
 
 
 def _std_arg(std, variance) -> float:
@@ -900,6 +960,7 @@ def _df_arg(df, shape=None) -> np.ndarray:
 def _real_array(o, what: str, shape=None) -> np.ndarray:
     """Real array (optionally broadcast to ``shape``); InputError otherwise (never a bare ValueError)."""
     _unmasked(o)
+    raw = np.empty(0)
     try:
         raw = np.asarray(o)
         if raw.dtype.kind not in "biuf":
@@ -908,6 +969,15 @@ def _real_array(o, what: str, shape=None) -> np.ndarray:
         return a if shape is None else np.broadcast_to(a, shape)
     except (TypeError, ValueError) as exc:
         target = "" if shape is None else f" of a shape compatible with {shape}"
+        if what == "values" and any(isinstance(e, str) for e in raw.flat):
+            try:
+                raw.astype(float)
+                target = "; for numbers written as texts, give np.array(texts, dtype=float)"
+            except (TypeError, ValueError) as bad:
+                bad = str(bad).replace("np.str_(", "").rstrip(")")
+                target = f": {bad}" if not any(c in str(e) for e in raw.flat for c in ("(", "±", "+/-")) else (
+                    "; for texts such as '1.23(4)', write ec.array([m.input(t) for t in " + (
+                        "texts])" if raw.ndim == 1 else "np.ravel(texts)]).reshape(np.shape(texts))"))
         raise InputError(f"{what} must be an array of real numbers{target}") from exc
 
 
@@ -953,7 +1023,10 @@ def _factorize(C: np.ndarray) -> np.ndarray:
         w, V = np.linalg.eigh(R)
         if np.any(w < -tol):
             raise CovarianceError("the covariance matrix is not positive semidefinite (eigenvalue "
-                                  f"{w.min():.3g} of the correlation matrix)")
+                                  f"{w.min():.3g} of the correlation matrix): a combination of these errors would have a "
+                                  "negative variance. Either a covariance is wrong, or the errors are linked by an equation "
+                                  "and the matrix was rounded to a few digits: give all its digits, or declare the "
+                                  "independent ones and compute the others by that equation, as in c = 1 - a - b")
         keep = w > tol
         LR = V[:, keep] * np.sqrt(w[keep])
     L = np.zeros((n, LR.shape[1]))
@@ -2619,7 +2692,8 @@ def contributions(q, *, by: Literal["group", "source"] = "group",
     """Breakdown of Γ[q] (``kind="variance"``) or of A[q] (``kind="bias"``) by group or by source.
 
     Variance: by source s, (q♯_s)²; by group g, Σ_{s∈g} (q♯_s)² = ∇Fᵀ C_g ∇F. The sum is Γ[q]. The split by group
-    does not depend on the factorisation of a correlated group; the split by source does.
+    does not depend on the factorisation of a correlated group; the split by source does. The inputs of a group, such as
+    ``c0``, are given by ``q.model.members``.
 
     Bias (second order, ``bias_breakdown=True``): the keys ``"<group>:bias"`` carry the input-bias terms β_g, the
     other keys (``"<group>"`` by group, the source names by source) the curvature terms κ. The sum is A[q].

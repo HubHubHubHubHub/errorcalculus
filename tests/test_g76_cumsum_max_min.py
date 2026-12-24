@@ -673,7 +673,7 @@ def test_a_near_tie_is_silent_and_a_simulation_shows_the_bias():
 def test_the_example_of_the_concepts_page():
     """Ten readings 0.01 apart, std 0.1: E max by one integral, ∫ (1 − Π F_i) − ∫ Π F_i, against the page."""
     ns, checked = silent(lambda: run("concepts.md"))
-    assert checked >= 3
+    assert checked >= 5
     x = 20.0 + 0.01 * np.arange(10)
     t = np.linspace(18.0, 22.0, 40001)
     F = np.prod([[0.5 * math.erfc(-(u - v) / 0.1 / math.sqrt(2)) for u in t[::10]] for v in x], axis=0)

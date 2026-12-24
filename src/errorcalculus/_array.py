@@ -191,9 +191,15 @@ class QuantityArray:
                 elif q._m is not model:
                     raise ModelMismatchError("these quantities belong to two different models")
             elif not (_is_number(q) or isinstance(q, np.bool_)):
-                raise InputError("an array of quantities may contain only quantities and numbers")
+                raise InputError("an array of quantities may contain only quantities and numbers, got "
+                                 + type(q).__name__ + " (rows of different lengths?)" * isinstance(q, (list, tuple))
+                                 + " (m.input reads a text such as '1.23(4)')" * isinstance(q, str))
+        if model is None and not flat:
+            raise InputError("the sequence is empty: an array of quantities belongs to a model, and no quantity gives it")
         if model is None:
-            raise InputError("no quantity in the sequence: use a NumPy array")
+            raise InputError("no quantity in the sequence, only numbers, which belong to no model: keep them in a NumPy array, "
+                             "np.array([...]), which combines with quantities as exact constants, or declare their errors, "
+                             "m.input_array(values, std=...)")
         qs = [q for q in flat if isinstance(q, Quantity)]
         sup = np.array(sorted(set().union(*[q._s.keys() for q in qs],
                                           *[(q._kappa or {}).keys() for q in qs])), dtype=np.intp)
@@ -1989,8 +1995,15 @@ def array(seq) -> QuantityArray:
     if isinstance(seq, QuantityArray):
         return seq
     _unmasked(seq)
-    objs = np.empty(np.shape(np.array(seq, dtype=object)), dtype=object)
-    src = np.array(seq, dtype=object)
+    try:
+        src = np.array(seq, dtype=object)
+    except UnsupportedOperationError:                       # an array of quantities does not convert: .values is not the way
+        shapes = {e.shape if isinstance(e, QuantityArray) else None for e in seq}
+        use = "unpack a one-dimensional array, ec.array([x, *a])" if None in shapes else (
+            "use np.concatenate" if len(shapes) > 1 else "use np.stack or np.concatenate")
+        raise UnsupportedOperationError("errorcalculus.array expects quantities and numbers, not arrays of quantities "
+                                        f"({use})") from None
+    objs = np.empty(src.shape, dtype=object)
     for ix in np.ndindex(src.shape):
         e = src[ix]
         if isinstance(e, QuantityArray):
