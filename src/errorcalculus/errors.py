@@ -40,6 +40,7 @@ __all__ = [
     "IntervalWarning",
     "LimitWarning",
     "StructureWarning",
+    "CalibrationWarning",
 ]
 
 
@@ -211,6 +212,11 @@ class SymbolicTraceError(ErrorCalculusError, TypeError):
 class StructureWarning(UserWarning):
     """A doubtful structure (:mod:`errorcalculus.structures`): Γ ≡ 0 on a diffuse law (admitted: the null form), a
     hypothesis that is not established at construction, a quadrature that is not checked."""
+
+
+class CalibrationWarning(UserWarning):
+    """An estimate of a variance from a few measurements to be read with care (:mod:`errorcalculus.calibration`): an
+    average over fresh draws that is not stable. The value is returned as it is."""
 
 
 # The public name of every exception is at the root of the package (``errorcalculus.DomainError``): tracebacks, the
