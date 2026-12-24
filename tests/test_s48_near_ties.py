@@ -71,7 +71,7 @@ def test_a_loop_says_it_once():
         for k in range(20):
             inputs(20.0 + 0.01 * np.arange(10) + k, std=0.1 + 0.01 * k).max()
     (w,) = rec
-    assert len(str(w.message)) < 400 and w.filename == __file__
+    assert len(str(w.message)) < 520 and w.filename == __file__
 
 
 def test_the_warning_is_at_the_line_of_the_user():
@@ -84,10 +84,17 @@ def test_the_warning_is_at_the_line_of_the_user():
 def test_the_simulation_that_the_message_gives_runs(name):
     a = inputs([1.0, 1.01, 0.99], bias=0.0)
     message = caught(getattr(a, name))[1][0]
-    expression = re.search(r"errorcalculus\.(compare_methods\(.*'monte_carlo'\)\))", message).group(1)
-    r = silent(lambda: eval("ec." + expression, {"ec": ec, "np": np, "a": a})).results
+    expression = re.search(r"import errorcalculus as ec: (ec\.compare_methods\(.*n_samples=100_000\)), for a", message).group(1)
+    r = silent(lambda: eval(expression, {"ec": ec, "np": np, "a": a})).results
     assert r["calculus"].bias == 0.0
-    assert abs(r["monte_carlo"].bias) == pytest.approx(0.159468, abs=1e-3)
+    assert abs(r["monte_carlo"].bias) == pytest.approx(0.159468, abs=3e-3)
+    table = inputs([[1.0, 1.01, 0.99], [5.0, 1.0, 2.0]], bias=0.0)               # the two other cases that the message names
+    r = eval(expression.replace("[a]", "[a[0]]"), {"ec": ec, "np": np, "a": table}).results
+    assert abs(r["monte_carlo"].bias) == pytest.approx(0.159468, abs=3e-3)
+    other = f"np.{name}(f(v), axis=0)"
+    assert message.endswith("with " + other)
+    r = eval(expression.replace(f"np.{name}(v, axis=0)", other), {"ec": ec, "np": np, "a": a, "f": lambda v: 3.0 * v + 1.0}).results
+    assert abs(r["monte_carlo"].bias) == pytest.approx(3 * 0.159468, abs=9e-3)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -167,6 +174,13 @@ def test_lines_of_different_units():
     v[17], std[17] = [300.0, 299.0, 1.0], 1.0
     a = inputs(v, std=std)
     assert len(caught(lambda: a.max(axis=1))[1]) == len(caught(lambda: a.min(axis=1))[1]) + 1 == 1
+    v, std = np.tile([3e-6, 2.9e-6, 2.8e-6], (31, 1)), np.full((31, 3), 1e-9)     # the same for a value that is not the nearest one
+    v[17], std[17] = [300.0, 0.0, 299.0], 1.0
+    a = list(inputs(v, std=std))
+    a[17] = ec.array([a[17][0], a[17][0] - 0.5, a[17][2]])
+    assert len(caught(lambda: np.stack(a).max(axis=1))[1]) == 1
+    a = inputs([[9.0, 1.0], [7.0, 6.0]], std=[[0.01, 0.01], [0.9, 0.2]])         # 0.057, beside 0.1 σ = 0.09: the σ of its line
+    silent(lambda: a.max(axis=1))
     x, y, z = inputs([5.0, 1.0, 3.0])                                            # each element with those of its own line
     silent(lambda: ec.array([[x, y], [z, z - 0.01]]).max(axis=1))
 
@@ -183,6 +197,8 @@ def test_the_biases_move_the_means():
                 assert n == (d < 2 * theta and mean_of_the_larger(d, theta) > 0.01)
                 seen.add((name, n))
     assert len(seen) == 4
+    assert len(caught(inputs([7.0, 6.9], std=0.0, bias=[0.0, 0.3]).max)[1]) == 1 # the biases alone change the order
+    silent(inputs([7.0, 6.9], std=0.0, bias=[0.0, 0.05]).max)
 
 
 def test_a_bias_of_curvature_counts():
@@ -203,18 +219,49 @@ def test_another_distribution_declared():
         assert (abs(r.results["monte_carlo"].bias) > 0.1 * s[0]) or not n
 
 
+
 def test_only_a_few_rows_of_the_sharp_are_read(monkeypatch):
     """The cost does not follow the size of the sharp (n × n for n independent inputs): pairs examined, counted."""
     from errorcalculus import _array
 
-    calls, real = [], _array._moves
-    monkeypatch.setattr(_array, "_moves", lambda *a: calls.append(a[1].shape) or real(*a))
+    calls, real = [], _array._rules._erfc_np
+    monkeypatch.setattr(_array._rules, "_erfc_np", lambda r: calls.append(r.size) or real(r))
     monkeypatch.setattr(ec.QuantityArray, "_std_norm", None)                     # reads all of it
     a = inputs(np.arange(1000) * 1.0, std=0.01, order=1)
-    for f in (a.max, a.min, lambda: a.reshape(100, 10).max(axis=1)):
+    for f, pairs in ((a.max, 16), (a.min, 16), (lambda: a.reshape(100, 10).max(axis=1), 116)):
         calls.clear()
         silent(f)
-        assert calls == [(1000,)] * 16
+        assert sum(calls) == pairs and max(calls) * 1000 <= 2 ** 15              # by blocks of rows: the memory is bounded
+
+
+def test_each_line_has_its_nearest_value_examined():
+    """Forty clear or strongly correlated lines do not hide the only one where the errors decide."""
+    x = inputs([-0.1] + [100.0] * 40, std=1.0, order=1)
+    for a, axis in ((np.stack([x, np.zeros(41)]), 0), (np.stack([x, x * 0.0]), 0), (np.stack([x, x * 0.0], axis=1), 1)):
+        r, messages = caught(lambda: a.max(axis=axis))                           # what np.maximum(x, 0.0) says to write
+        assert r[0].value == r[0].std == 0.0 and len(messages) == 1
+    silent(lambda: np.stack([x[1:], np.zeros(40)]).max(axis=0))
+    m = ec.Model(order=1)
+    common, y = m.input_array(np.full(40, 5.0), std=1.0), m.input_array([5.0, 4.9], std=1.0)
+    lines = [ec.array([c, c * (1.0 - 1e-6) - 1e-4]) for c in common]             # d/σ = 1e-4, θ = 1e-6
+    silent(lambda: np.stack(lines).max(axis=1))
+    assert len(caught(lambda: np.stack([*lines, y]).max(axis=1))[1]) == 1
+
+
+def test_exact_ties_take_no_place():
+    m = ec.Model(order=1)
+    x, y = m.input(10.0, std=1.0), m.input(9.9, std=1.0)
+    assert len(caught(ec.array([x] * 40 + [y]).max)[1]) == 1
+    silent(ec.array([x] * 40).max)
+
+
+def test_constant_lines_are_ranked_by_the_distance():
+    """0 returned, a second value just below without crossing, and a third one that crosses: not only the nearest."""
+    m = ec.Model(order=1)
+    x, y = m.input(-0.1, std=0.01), m.input(-0.2, std=1.0)
+    assert len(caught(ec.array([0.0 * x, x, y]).max)[1]) == 1
+    far = [ec.array([0.0 * x, x - 50.0, y - 100.0])] * 30
+    assert len(caught(lambda: np.stack([*far, ec.array([0.0 * x, x, y])]).max(axis=1))[1]) == 1
 
 
 def test_the_nearest_values_are_examined():

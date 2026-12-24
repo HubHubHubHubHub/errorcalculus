@@ -174,8 +174,9 @@ The result is unchanged. The warning does not say:
 
 - that several values are too large together, when each one alone is below this limit;
 - what the size of the error is: with standard deviations declared without ε ([The scale](#the-scale)), it can appear for nothing;
-- that a value beyond the 16 nearest ones (for all the lines together, with an `axis`), with a much larger error, can also
-  be the largest.
+- that a value which is not among those examined, with a much larger error, can also be the largest, sometimes by many
+  standard deviations. Examined are the 16 values nearest to the one returned; with an `axis`, the nearest one of each line,
+  and 16 others for the whole array.
 
 An error common to all the values, such as that of a calibration, is not in θ, but it is in the standard deviation of the
 result. In a model where a distribution other than the normal one is declared, the limit is d < θ. The function `max` of

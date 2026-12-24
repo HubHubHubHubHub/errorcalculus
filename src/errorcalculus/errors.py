@@ -160,9 +160,9 @@ class TieWarning(UserWarning):
 
     Also ``max`` and ``min`` of an array, for close values: the mean of the larger of the element returned and of one other
     is above that of the element returned by more than a tenth of its standard deviation, for errors of the size declared
-    (*Concepts*, "The largest of several close values"). The result is unchanged. The message starts with "max of close
-    values" or "min of close values": ``warnings.filterwarnings("ignore", "(max|min) of close values")`` silences it
-    alone."""
+    (*Concepts*, "The largest of several close values", gives the rule and its limits). The result is unchanged. The
+    message starts with "max of close values" or "min of close values":
+    ``warnings.filterwarnings("ignore", "(max|min) of close values")`` silences it alone."""
 
 
 class DegenerateFirstOrderWarning(UserWarning):
