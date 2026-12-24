@@ -308,10 +308,11 @@ class QuantityArray:
         return [q.summary(scale=scale) for q in self._tolist_flat()]
 
     def __repr__(self) -> str:
-        if self._A is None:
-            return f"QuantityArray(values={self._v.tolist()!r}, std={self._std_norm().tolist()!r})"
-        return (f"QuantityArray(values={self._v.tolist()!r}, std={self._std_norm().tolist()!r}, "
-                f"bias={self._A.tolist()!r})")
+        bias = "" if self._A is None else f", bias={self._A.tolist()!r}"
+        shapes = [] if self._objs is None else [q._declared() for q in self._objs.ravel()]           # of inputs declared with one
+        said = "" if not any(shapes) else f", distribution={shapes[0]!r}" if len(set(shapes)) == 1 else (
+            f", distribution={np.array(shapes, dtype=object).reshape(self.shape).tolist()!r}")
+        return f"QuantityArray(values={self._v.tolist()!r}, std={self._std_norm().tolist()!r}{bias}{said})"
 
     def __format__(self, spec: str) -> str:
         if spec:

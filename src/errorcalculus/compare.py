@@ -107,7 +107,7 @@ class MethodResult:
         does, an end is one of them, and its standard error counts the chance that another seed gives the next one. The ends of the
         shortest interval have none: where the density is flat they are badly determined, and for a rectangular output every
         interval of the level has the same length. Try other seeds to see them move, or take the symmetric interval. At
-        least 100 values must lie beyond each end on average: 4000 samples at 95 %, 20 000 at 99 %."""
+        least 200 values must lie outside the interval, 100 on each side of the symmetric one: 4000 samples at 95 %, 20 000 at 99 %."""
         if self._values is None:
             raise ComparisonError(f"no interval in this result ({self.method}): only 'monte_carlo' simulates the values, and only "
                                   "when an input has an error")
@@ -248,7 +248,7 @@ def _interval(Fp: np.ndarray, Fm: np.ndarray, level, shortest: bool) -> Simulate
     p, M = float(level), 2 * Fp.size
     if (1.0 - p) * M < 200.0 * (1.0 - 1e-9):
         raise InputError(f"too few samples for an interval of level {p!r}: it needs n_samples of at least "
-                         f"{math.ceil(200.0 / (1.0 - p) * (1.0 - 1e-9))}, that is 100 values beyond each end")
+                         f"{math.ceil(200.0 / (1.0 - p) * (1.0 - 1e-9))}, that is 200 values outside it")
     y = np.sort(np.concatenate([Fp, Fm]))
     q = int(p * M + 0.5)
     if shortest:
@@ -268,7 +268,7 @@ def _interval(Fp: np.ndarray, Fm: np.ndarray, level, shortest: bool) -> Simulate
     for e in (i, i + q):
         below = np.less if e - np.searchsorted(y, y[e]) < np.searchsorted(y, y[e], "right") - e else np.less_equal
         h = M * float(np.std(0.5 * below(Fp, y[e]) + 0.5 * below(Fm, y[e]))) / math.sqrt(Fp.size)
-        se.append(float(np.std(y[np.clip(np.rint(e + h * z).astype(int), 0, M - 1)])))
+        se.append(float(np.std(y[np.clip(np.rint(e + h * z).astype(int), 0, M - 1)] - y[e])))      # - y[e]: exactly 0 if they are all equal
     return SimulatedInterval(float(y[i]), float(y[i + q]), *se)
 
 

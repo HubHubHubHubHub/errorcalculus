@@ -2010,9 +2010,13 @@ class Quantity:
         return ErrorSummary(self._v, s, 2, var, sd, b, self._v + b,
                             tuple(names[g] for g in sorted(self._z)))
 
+    def _declared(self):
+        """The distribution of an input declared with one, else None."""
+        return self._m._distributions.get(next(iter(self._s), None)) if self._inp else None
+
     def __repr__(self) -> str:
         bias = "" if self._a is None else f", bias={self._a!r}"
-        shape = self._m._distributions.get(next(iter(self._s), None)) if self._inp else None        # of an input declared with one
+        shape = self._declared()
         return f"Quantity(value={self._v!r}, std={self._std_norm()!r}{bias}{'' if shape is None else f', distribution={shape!r}'})"
 
     def __str__(self) -> str:

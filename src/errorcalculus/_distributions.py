@@ -84,8 +84,9 @@ def student(scale, df):
     ``df`` = n − 1.
 
     Its standard deviation is ``scale``·√(``df``/(``df`` − 2)), larger than the s/√n of the GUM, which counts the degrees of
-    freedom apart. It exists only for ``df`` > 2, that is from four readings on. For ``df`` ≤ 4, the variance of a simulation
-    converges slowly and its standard error is not reliable; the ends of :meth:`MethodResult.interval` are not concerned."""
+    freedom apart. It exists only for ``df`` > 2, that is from four readings on. The standard error of a simulated variance has a
+    meaning only for ``df`` > 4 if the function is linear. If it contains the square of the input, its variance exists only for
+    ``df`` > 4, and the standard error for ``df`` > 8. The ends of :meth:`MethodResult.interval` are not concerned."""
     s, nu = _positive(scale, "scale"), _positive(df, "df")
     if nu <= 2.0:
         raise InputError(f"df must be greater than 2, got {nu:g}: with fewer degrees of freedom, Student's t has no standard "

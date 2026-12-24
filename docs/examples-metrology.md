@@ -274,7 +274,9 @@ print(round(coverage.low_stderr, 3), round(coverage.high_stderr, 3))         # 0
 
 `ec.rectangular(a)`, `ec.triangular(a)` and `ec.u_shaped(a)` take the limit a of the table of the second section, and compute the
 standard deviation. `ec.student(s / math.sqrt(n), n - 1)` is the distribution that the Supplement gives to the mean of n readings
-(6.4.9); its standard deviation is larger than s/√n, and exists from four readings on. An input declared with a number is
+(6.4.9); its standard deviation is larger than s/√n, and exists from four readings on. If the function contains the square of this
+input, its variance exists from six readings on, and the simulated variance has a standard error from ten on; the interval below
+needs neither. An input declared with a number is
 simulated as normal, and correlated inputs as jointly normal. `repr` of an input shows its distribution, and `result.notes` those that were
 simulated.
 

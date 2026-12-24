@@ -414,6 +414,12 @@ def test_the_distributions_of_the_page():
     with pytest.raises(ec.InputError):
         ec.student(1.0, 3 - 1)
     ec.student(1.0, 4 - 1)
+    # the moment of order k of Student's t exists for ν = n − 1 > k: 4 for the variance of a square, 8 for the standard error of this variance
+    assert "its variance exists from six readings on, and the simulated variance has a standard error from ten on" in t
+    sp = pytest.importorskip("sympy")
+    u = sp.symbols("u", positive=True)
+    for k, first in ((4, 6), (8, 10)):
+        assert [sp.integrate(u ** (k - nu - 1), (u, 1, sp.oo)).is_finite for nu in (first - 2, first - 1)] == [False, True]       # density ~ u^(-ν - 1)
     assert "`ec.student(25, 18)` for l_s has that of its Table 10" in t
 
 

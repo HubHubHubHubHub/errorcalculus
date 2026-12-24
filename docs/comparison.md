@@ -43,7 +43,7 @@ pair are correlated, and the estimate accounts for it (the usual Σ(v − v̄)²
 overestimate the variance of a linear F by the factor 2P/(2P − 1)). Standard errors are computed by batches;
 `n_samples` is at least 400.
 
-Some variances do not exist. For a·b/c with c = 1 ± 0.3 and normal, the denominator comes near 0, and the simulated standard
+Some variances do not exist. For a·b/c with a = 32 ± 0.5, b = 0.9 ± 0.025 and c = 1 ± 0.3, all normal, the denominator comes near 0, and the simulated standard
 deviation is 812, 1737 or 421 for the seeds 1, 2 and 3. A `RuntimeWarning` is given when the standard error of the variance exceeds 30 %
 of it. It does not see everything: with c = 1 ± 0.2, a million samples seldom come near enough to 0, and most seeds agree on 7.2. A
 denominator that cannot vanish needs a distribution that says so, such as `ec.triangular(a)`. The coverage interval exists in every case.
@@ -56,7 +56,8 @@ says that another seed may give the next value.
 
 The shortest interval has no standard errors, because its ends are badly determined where the density is flat. For a rectangular output on
 [−1, 1], every interval of the level 95 % has the same length, and the ends move by 0.03 from one seed to another, with 4000 samples as with
-200 000. For a skewed output, the end on the steep side is slightly inside the exact interval. Try other seeds, or take the symmetric interval.
+200 000. For a normal output, they move twice as much as those of the symmetric interval with 10 000 samples, 3.5 times as much with 1 000 000. For
+a skewed output, the end on the steep side is slightly inside the exact interval. Try other seeds, or take the symmetric interval.
 
 ## Second-order Taylor moments
 
@@ -144,7 +145,7 @@ samples, with a sampling error. A comparison `x < y` between two equal values wh
 {func}`~errorcalculus.compare_methods` sets up to six methods in one table.
 
 **What errorcalculus 0.7 does not do.** It has no degrees of freedom and does not return the distribution of the output of a `Model`:
-`"monte_carlo"` gives a mean, a variance and a coverage interval, with their standard errors, not the simulated values. It writes `1.23(4)` but does not read it. It has no
+`"monte_carlo"` gives a mean, a variance and a coverage interval, not the simulated values. It writes `1.23(4)` but does not read it. It has no
 units of its own, but its quantities can be the magnitudes of `pint` quantities. It does not compute skewness or kurtosis,
 `"taylor2"` accepts normal inputs only, and the adaptive Monte Carlo procedure of JCGM 101 is not implemented.
 

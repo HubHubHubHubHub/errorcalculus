@@ -99,6 +99,21 @@ def test_an_input_shows_its_distribution():
     assert "distribution" not in str(x)
 
 
+def test_an_array_shows_the_distributions_of_its_elements():
+    """One if it is common to them all, else a list with the shape of the values; nothing for the other arrays, whose repr is unchanged."""
+    m1, m = ec.Model(order=1), ec.Model(order=2)
+    v = m.input_array([1.0, 2.0], std=ec.triangular(0.1), bias=0.0)
+    assert repr(v) == f"QuantityArray(values=[1.0, 2.0], std=[{v[0].std!r}, {v[1].std!r}], bias=[0.0, 0.0], distribution=triangular(0.1))"
+    assert repr(m1.input_array([1.0], std=ec.triangular(0.1))) == f"QuantityArray(values=[1.0], std=[{v[0].std!r}], distribution=triangular(0.1))"
+    x, y = m.input(1.0, std=ec.rectangular(0.3)), m.input(1.0, std=0.1)
+    assert repr(ec.array([x, y])).endswith("distribution=[rectangular(0.3), None])")
+    assert repr(ec.array([[x, y], [v[0], 2 * x]])).endswith("distribution=[[rectangular(0.3), None], [triangular(0.1), None]])")
+    plain = m.input_array([1.0, 2.0], std=0.5, bias=0.0)
+    assert repr(plain) == "QuantityArray(values=[1.0, 2.0], std=[0.5, 0.5], bias=[0.0, 0.0])"
+    for a in (2 * v, plain, ec.array([2 * x, y]), m.correlated([1.0, 2.0], cov=np.eye(2), as_array=True)):
+        assert "distribution" not in repr(a)
+
+
 def test_the_note_names_the_inputs():
     m = ec.Model(order=2)
     a, b = m.input(1.0, std=ec.rectangular(0.3), name="a"), m.input(1.0, std=0.1, name="b")
@@ -282,6 +297,11 @@ def test_the_ends_of_a_discrete_output():
     # far from the next value, the end does not change
     i = simulate(lambda x: 1.0 * (x > 0.5), x, n_samples=10_000).interval()
     assert (i.low, i.high, i.low_stderr, i.high_stderr) == (0.0, 1.0, 0.0, 0.0)
+    # exactly 0, also when the mean of equal values is rounded: np.std(np.full(1000, 20.2)) is 7e-15
+    reading = [ec.Model(order=2).input(20.003, std=0.1, bias=0.0)]
+    for seed in range(5):
+        i = simulate(lambda x: 0.2 * np.round(x / 0.2), reading, n_samples=20_000, seed=seed).interval()
+        assert (round(i.low, 9), round(i.high, 9), i.low_stderr, i.high_stderr) == (19.8, 20.2, 0.0, 0.0)
 
 
 def test_the_shortest_interval_favours_no_side():
