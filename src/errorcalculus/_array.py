@@ -57,6 +57,7 @@ from .errors import (
 )
 
 _EMPTY_IDX = np.zeros(0, dtype=np.intp)
+_NEAREST = 16                # the pairs of values that max and min examine at most (_errors_decide)
 
 
 def _ro(a):
@@ -64,6 +65,16 @@ def _ro(a):
     if a.flags.writeable:
         a.setflags(write=False)
     return a
+
+
+def _moves(d: float, own, other, limit: float) -> bool:
+    """The rule of QuantityArray._errors_decide for one pair: the sharps of the element chosen and of the difference."""
+    theta = math.sqrt(other @ other)
+    if not (0.0 < theta < math.inf and d < limit * theta):
+        return False
+    r = d / theta
+    return (theta * math.exp(-0.5 * r * r) / math.sqrt(2.0 * math.pi) - 0.5 * d * math.erfc(r / math.sqrt(2.0))
+            > 0.1 * math.sqrt(own @ own))
 
 
 def _expand(M: np.ndarray, sup_from: np.ndarray, sup_to: np.ndarray, dtype=float) -> np.ndarray:
@@ -500,9 +511,9 @@ class QuantityArray:
         """The element of largest value over the given axes (all by default), with all its errors. Among elements of
         equal value, the first one (C order), with a :class:`~errorcalculus.TieWarning` when their errors differ. The
         bias is that of the element: where several values lie within their errors, the largest of them is too large on
-        average, by an amount that no local calculus gives (see *Concepts*). The same warning then gives a lower bound of
-        it, when it exceeds a tenth of the standard deviation. The function ``max`` of Python, on a list of quantities,
-        warns of equal values only."""
+        average, by an amount that no local calculus gives (see *Concepts*). The same warning says so, once for all the lines
+        along ``axis``, when one other value is enough to move the average by more than a tenth of the standard deviation.
+        The function ``max`` of Python, on a list of quantities, warns of equal values only."""
         return self._extremum("max", axis, keepdims)
 
     def min(self, axis=None, keepdims=False):
@@ -522,6 +533,7 @@ class QuantityArray:
         first = np.asarray(getattr(np, "arg" + name)(v, axis=-1))[..., None]
         pick = np.take_along_axis(pos, first, axis=-1)
         tied = (v == flat[pick]) & (pos != pick)
+        told = np.zeros(pos.shape[:-1], dtype=bool)      # the lines whose tie is reported
         if tied.any():                                   # equal values: the errors compared as by a scalar < (G55)
             i, j = pos[tied], np.broadcast_to(pick, pos.shape)[tied]
             S = self._S.reshape(self.size, -1)
@@ -530,39 +542,43 @@ class QuantityArray:
                 differ |= self._A.ravel()[i] != self._A.ravel()[j]
             if differ.any():
                 _tie(self._m, float(flat[j[differ][0]]))
-                return self._gather(pick[..., 0])
-        if self.size and self._m._declared_errors and not _scope.is_quiet():
-            self._near_tie(name, pos, pick)
-        return self._gather(pick[..., 0])
+                told[tuple(ix[differ] for ix in np.nonzero(tied)[:-1])] = True
+        result = self._gather(pick[..., 0])
+        if self._m._declared_errors and not _scope.is_quiet() and self._errors_decide(name, pos, pick, told, result):
+            what, side = ("largest", "above") if name == "max" else ("smallest", "below")
+            _scope.warn(
+                f"{name} of close values: the errors can change which one is the {what}. On average, the {what} is then {side} the "
+                "one returned, which the result does not show. See Concepts, 'The largest of several close values'. To simulate, for "
+                f"a one-dimensional array a of inputs: errorcalculus.compare_methods(lambda v: np.{name}(v, axis=0), [a], "
+                "methods=('calculus', 'monte_carlo'))", TieWarning)
+        return result
 
-    def _near_tie(self, name: str, pos, pick) -> None:
-        """TieWarning where the errors decide which element is the largest (or the smallest), so that its mean moves: a
-        lower bound of the move, for Gaussian errors. Let σ be the standard deviation of the element chosen and θ that of the
-        error of its difference d with another one. The largest of all is at least the larger of these two, whose mean is
-        θ φ(d/θ) − d Φ(−d/θ) above the element chosen. Given when this exceeds σ/10 and d < 2 θ (without this second
-        condition, a value almost without error would count a move that is nothing beside the other errors).
-        Unlike a tie, this depends on the size of the errors: only the errors declared by the user are judged."""
-        v, sd, S = self._v.ravel(), self._std_norm().ravel(), self._S.reshape(self.size, -1)
+    def _errors_decide(self, name: str, pos, pick, told, result) -> bool:
+        """Whether the errors move the mean of the largest (or smallest) of a line by more than a tenth of its standard
+        deviation, judged on pairs. Let σ be the standard deviation of the element chosen, d the difference between its mean
+        (value + bias) and that of another one, and θ the standard deviation of the error of this difference. The largest
+        of all is at least the larger of the two, whose mean is θ φ(d/θ) − d Φ(−d/θ) above that of the element chosen, for
+        Gaussian errors: this must exceed σ/10, with d < 2 θ (a value almost without error would otherwise count a move
+        that is nothing beside the other errors), or d < θ in a model where another distribution is declared (its tail
+        beyond is not that of a Gaussian error, and may be empty).
+        Only the _NEAREST pairs of smallest d (of smallest d/σ for several lines, which may have different units) are
+        examined, one after the other: the cost is that of a few rows of the sharp, besides those of the result. At
+        equal θ, the nearest value gives the largest move."""
+        mean = (self._v if self._A is None else self._v + self._A).ravel()
+        gap = mean[pick] - mean[pos] if name == "max" else mean[pos] - mean[pick]
+        gap[(pos == pick) | told[..., None]] = math.inf
+        S, count, limit = self._S.reshape(self.size, self._S.shape[-1]), pos.shape[-1], 1.0 if self._m._distributions else 2.0
         with np.errstate(all="ignore"):
-            pick = np.broadcast_to(pick, pos.shape)
-            near = np.abs(v[pos] - v[pick]) < 2.0 * (sd[pos] + sd[pick])         # θ ≤ the sum of the two
-            i, j = pick[near], pos[near]
-            d, theta = np.abs(v[i] - v[j]), np.linalg.norm(S[i] - S[j], axis=-1)
-            r = d / theta
-            least = theta * np.exp(-0.5 * r * r) / math.sqrt(2.0 * math.pi) - 0.5 * d * _rules._erfc_np(r / math.sqrt(2.0))
-            given = np.flatnonzero((d < 2.0 * theta) & (least > 0.1 * sd[i]))
-        if not given.size:
-            return
-        k = given[np.argmax(least[given])]
-        what, side = ("largest", "above") if name == "max" else ("smallest", "below")
-        top = float(v[i[k]])
-        _scope.warn(
-            f"{name} of close values: the {what}, {top!r}, is at {d[k]:.3g} from another one, and the error of their difference "
-            f"has the standard deviation {theta[k]:.3g}. For Gaussian errors of the size declared, the {what} of the values with "
-            f"their errors is {side} {top!r} by at least {least[k]:.3g} on average, and its standard deviation is not "
-            f"{sd[i[k]]:.3g}: the result does not contain this. A simulation shows it, here for a one-dimensional array a of "
-            f"inputs: errorcalculus.compare_methods(lambda v: np.{name}(v, axis=0), [a], methods=('calculus', 'monte_carlo')). "
-            "For measured values, see Concepts, 'The largest of several close values'", TieWarning)
+            rank = gap.ravel()
+            if pick.size > 1:
+                rank = (gap / np.sqrt(np.einsum("...i,...i->...", result._S, result._S))[..., None]).ravel()
+            gap = gap.ravel()
+            near = np.argpartition(rank, _NEAREST)[:_NEAREST] if gap.size > _NEAREST else np.arange(gap.size)
+            for k in near[np.argsort(rank[near])]:
+                own = S[pick.ravel()[k // count]]
+                if gap[k] < math.inf and _moves(float(gap[k]), own, own - S[pos.ravel()[k]], limit):
+                    return True
+        return False
 
     # --- operators ----------------------------------------------------------------------------------------------
     def __add__(self, o):

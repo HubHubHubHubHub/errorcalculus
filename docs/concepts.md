@@ -168,13 +168,18 @@ whose true difference d ≥ 0 is read with a Gaussian error of standard deviatio
 0.4 θ at d = 0, 0.08 θ at d = θ, less than 0.01 θ from d = 2 θ (θ is the standard deviation of the error of the
 difference: σ√2 for two independent readings of standard deviation σ).
 
-This formula, for the largest value and each of the others, gives a lower bound of what the largest of all is too large by, for
-Gaussian errors. `max` and `min` of an array give a {class}`~errorcalculus.TieWarning` with this bound when it exceeds a tenth
-of the standard deviation and d < 2 θ: here 0.05 for a simulated value of 0.12, because the other eight values count
-too. Errors common to all the values, such as that of a calibration, are not in θ and give no warning. The result is unchanged.
-The warning takes the errors at the size declared (gauge 1): with standard deviations declared without ε
-([The scale](#the-scale)), it can appear for nothing. The function `max` of Python, for two quantities or a list, and the test `x < y` warn
-at equal values only: write `ec.array([x, y]).max()`.
+`max` and `min` of an array give a {class}`~errorcalculus.TieWarning` when this number, for the value returned and one of the
+others, exceeds a tenth of the standard deviation, with d < 2 θ. At order 2, d is the difference of the means, value + bias.
+The result is unchanged. The warning does not say:
+
+- that several values are too large together, when each one alone is below this limit;
+- what the size of the error is: with standard deviations declared without ε ([The scale](#the-scale)), it can appear for nothing;
+- that a value beyond the 16 nearest ones (for all the lines together, with an `axis`), with a much larger error, can also
+  be the largest.
+
+An error common to all the values, such as that of a calibration, is not in θ, but it is in the standard deviation of the
+result. In a model where a distribution other than the normal one is declared, the limit is d < θ. The function `max` of
+Python, for two quantities or a list, and the test `x < y` warn at equal values only: write `ec.array([x, y]).max()`.
 
 For a function that contains `max`, `min` or a
 branch, a gap between the lines of the table of {func}`~errorcalculus.compare_methods`, `result.table()`, shows that the

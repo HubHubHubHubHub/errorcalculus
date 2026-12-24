@@ -31,11 +31,6 @@ def silent(fn):
     return r
 
 
-def least(message):
-    """The lower bound that the message gives."""
-    return float(re.search(r"by at least (\S+) on average", message).group(1))
-
-
 def inputs(values, order=2, **kw):
     return ec.Model(order=order).input_array(values, **({"std": 0.2} | kw))
 
@@ -49,27 +44,34 @@ def test_three_close_values(order):
     a = inputs([1.0, 1.01, 0.99], order)
     z = 0.2 * np.random.default_rng(1).standard_normal((400_000, 3))
     bias = np.mean((a.values + z).max(axis=1)) - 1.01
+    assert mean_of_the_larger(0.01, 0.2 * math.sqrt(2)) < bias == pytest.approx(0.159468, abs=1e-3)
     for f in (a.max, lambda: np.max(a), lambda: np.amax(a)):
         q, (message,) = caught(f)
         assert q is a[1]                                                         # the element, unchanged
-        assert least(message) == pytest.approx(mean_of_the_larger(0.01, 0.2 * math.sqrt(2)), rel=5e-3)
-        assert 0.6 * bias < least(message) < bias == pytest.approx(0.159468, abs=1e-3)
-        assert "the largest, 1.01, is at 0.01 from" in message and "deviation 0.283." in message
-        assert "above 1.01" in message and "is not 0.2:" in message
+        assert message.startswith("max of close values: ") and "the largest is then above the one returned" in message
 
 
 def test_the_minimum_is_the_mirror():
-    a, b = inputs([1.0, 1.01, 0.99]), inputs([-1.0, -1.01, -0.99])
-    (p, (m,)), (q, (n,)) = caught(a.max), caught(b.min)
-    assert q is b[1] and least(m) == least(n) and "the smallest, -1.01, is at 0.01" in n and "below -1.01" in n and "np.min(v" in n
-    assert "np.max(v" in m
+    q, (message,) = caught(inputs([-1.0, -1.01, -0.99]).min)
+    assert q.value == -1.01 and message.startswith("min of close values: ") and "np.min(v" in message
+    assert "the smallest is then below the one returned" in message
 
 
-def test_the_bound_counts_the_correlations():
-    m = ec.Model(order=2)
-    x, y = m.correlated([5.0, 4.9], cov=[[0.04, -0.03], [-0.03, 0.09]])
-    q, (message,) = caught(ec.array([x, y]).max)
-    assert q.value == 5.0 and least(message) == pytest.approx(mean_of_the_larger(0.1, math.sqrt(0.04 + 0.09 + 0.06)), rel=5e-3)
+def test_the_correlations_count():
+    for c, n in ((-0.03, 1), (0.035, 0)):                                        # θ = 0.436 and 0.245, for d = 0.4
+        m = ec.Model(order=2)
+        x, y = m.correlated([5.0, 4.6], cov=[[0.04, c], [c, 0.09]])
+        assert len(caught(ec.array([x, y]).max)[1]) == n
+
+
+def test_a_loop_says_it_once():
+    """The text holds no number: the default filter of Python shows it once for a line of the program."""
+    with warnings.catch_warnings(record=True) as rec:
+        warnings.simplefilter("default")
+        for k in range(20):
+            inputs(20.0 + 0.01 * np.arange(10) + k, std=0.1 + 0.01 * k).max()
+    (w,) = rec
+    assert len(str(w.message)) < 400 and w.filename == __file__
 
 
 def test_the_warning_is_at_the_line_of_the_user():
@@ -85,7 +87,7 @@ def test_the_simulation_that_the_message_gives_runs(name):
     expression = re.search(r"errorcalculus\.(compare_methods\(.*'monte_carlo'\)\))", message).group(1)
     r = silent(lambda: eval("ec." + expression, {"ec": ec, "np": np, "a": a})).results
     assert r["calculus"].bias == 0.0
-    assert abs(r["monte_carlo"].bias) == pytest.approx(0.159468, abs=1e-3) and abs(r["monte_carlo"].bias) > least(message)
+    assert abs(r["monte_carlo"].bias) == pytest.approx(0.159468, abs=1e-3)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -147,15 +149,81 @@ def test_silent_for_equal_errors_and_for_constants():
     silent(ec.array([1.0, 1.01, x - 3]).max)
 
 
-def test_one_warning_for_each_call_about_the_largest_bound():
+def test_one_warning_for_all_the_lines():
     a = inputs([[1.0, 1.1, 0.0], [5.0, 3.0, 4.99], [9.0, 0.0, 1.0]])
-    r, (message,) = caught(lambda: a.max(axis=1))
-    assert "the largest, 5.0, is at 0.01 " in message and [q.value for q in r] == [1.1, 5.0, 9.0]
-    assert "the largest, 1.1, is at 0.1 " in caught(a[:1].max)[1][0]
+    r, messages = caught(lambda: a.max(axis=1))
+    assert len(messages) == 1 and [q.value for q in r] == [1.1, 5.0, 9.0]
     silent(lambda: a.max(axis=0))
-    tie = inputs([1.0, 1.0, 0.99])                                               # an exact tie: its own message, alone
-    (message,) = caught(tie.max)[1]
+    (message,) = caught(inputs([1.0, 1.0, 0.99]).max)[1]                         # an exact tie: its own message, alone
     assert "comparison at a tie" in message
+    b = inputs([[1.0, 1.0, 0.0], [5.0, 3.0, 4.99]])                              # and it does not hide the other line
+    assert ["comparison at a tie" in s for s in caught(lambda: b.max(axis=1))[1]] == [True, False]
+    assert len(caught(lambda: b[:1].max(axis=1))[1]) == 1
+
+
+def test_lines_of_different_units():
+    """Thirty clear lines of tiny values, whose gaps are the smallest of the table, do not hide the close values."""
+    v, std = np.tile([3e-6, 1e-6, 2e-6], (31, 1)), np.full((31, 3), 1e-9)
+    v[17], std[17] = [300.0, 299.0, 1.0], 1.0
+    a = inputs(v, std=std)
+    assert len(caught(lambda: a.max(axis=1))[1]) == len(caught(lambda: a.min(axis=1))[1]) + 1 == 1
+    x, y, z = inputs([5.0, 1.0, 3.0])                                            # each element with those of its own line
+    silent(lambda: ec.array([[x, y], [z, z - 0.01]]).max(axis=1))
+
+
+def test_the_biases_move_the_means():
+    """At order 2, the means are value + bias: two Gaussian errors, where the mean of the larger is known exactly."""
+    seen = set()
+    for name, sign in (("max", 1.0), ("min", -1.0)):
+        for first in (-0.3, -0.05, 0.0, 0.05, 0.3):
+            for second in (-0.3, 0.0, 0.3):
+                a = inputs([7.0 + sign * 0.1, 7.0], std=0.1, bias=[first, second])
+                d, theta = 0.1 + sign * (first - second), 0.1 * math.sqrt(2)
+                n = len(caught(getattr(a, name))[1])
+                assert n == (d < 2 * theta and mean_of_the_larger(d, theta) > 0.01)
+                seen.add((name, n))
+    assert len(seen) == 4
+
+
+def test_a_bias_of_curvature_counts():
+    x, y = inputs([1.0, 1.0], std=0.1, bias=0.0)
+    silent(ec.array([x, 0.99 - 30 * (y - 1.0) ** 2]).max)                        # the second one is 0.69 on average
+    assert len(caught(ec.array([x, 0.65 + 30 * (y - 1.0) ** 2]).max)[1]) == 1    # and here 0.95
+
+
+def test_another_distribution_declared():
+    """Rectangular errors, d = 1.9 θ: the larger one is always the same, and the simulation gives no error to show."""
+    s = (0.05, 1.0)
+    for k, n in ((1.9, 0), (1.01, 0), (0.99, 1)):
+        m = ec.Model(order=1)
+        d = k * math.hypot(*s)
+        a = ec.array([m.input(10.0 + d, std=ec.rectangular(s[0] * math.sqrt(3))), m.input(10.0, std=ec.rectangular(math.sqrt(3)))])
+        assert len(caught(a.max)[1]) == n
+        r = ec.compare_methods(lambda v: np.max(v, axis=0), [a], methods=("monte_carlo",), n_samples=20_000, seed=1)
+        assert (abs(r.results["monte_carlo"].bias) > 0.1 * s[0]) or not n
+
+
+def test_only_a_few_rows_of_the_sharp_are_read(monkeypatch):
+    """The cost does not follow the size of the sharp (n × n for n independent inputs): pairs examined, counted."""
+    from errorcalculus import _array
+
+    calls, real = [], _array._moves
+    monkeypatch.setattr(_array, "_moves", lambda *a: calls.append(a[1].shape) or real(*a))
+    monkeypatch.setattr(ec.QuantityArray, "_std_norm", None)                     # reads all of it
+    a = inputs(np.arange(1000) * 1.0, std=0.01, order=1)
+    for f in (a.max, a.min, lambda: a.reshape(100, 10).max(axis=1)):
+        calls.clear()
+        silent(f)
+        assert calls == [(1000,)] * 16
+
+
+def test_the_nearest_values_are_examined():
+    """The limit that the page gives: a value beyond the 16 nearest ones is not seen."""
+    for n, seen in ((15, 1), (16, 0)):
+        m = ec.Model(order=1)
+        x, y = m.input(1.0, std=0.05), m.input(1.0, std=0.05)                    # two calibrations, n + 1 values with the first
+        v = 10.0 - 0.001 * np.arange(n + 3)
+        assert len(caught(ec.array([float(c) * (x if i <= n else y) for i, c in enumerate(v)]).max)[1]) == seen
 
 
 def test_the_result_is_the_element_bit_for_bit():
@@ -170,7 +238,7 @@ def test_the_result_is_the_element_bit_for_bit():
 
 
 def test_never_without_a_real_bias():
-    """Random arrays, correlated or not: where the warning is given, the simulated mean confirms the bound."""
+    """Random arrays, correlated or not: where the warning is given, the simulated mean moves by a tenth of σ or more."""
     rng, given = np.random.default_rng(4), 0
     for n in (2, 3, 6, 20):
         for _ in range(15):
@@ -182,7 +250,7 @@ def test_never_without_a_real_bias():
                 given += 1
                 e = rng.standard_normal((20_000, 3)) @ S.T
                 gap = (a.values + e).max(axis=1) - q.value - e[:, a.values.argmax()]
-                assert gap.mean() + 5 * gap.std() / math.sqrt(20_000) > least(messages[0]) > 0.0995 * q.std
+                assert gap.mean() + 5 * gap.std() / math.sqrt(20_000) > 0.1 * q.std
     assert 20 < given < 60
 
 
@@ -212,14 +280,13 @@ def test_an_exact_tie_is_still_said_in_a_comparison_of_methods():
     assert caught(lambda: ec.compare_methods(lambda v: np.max(v, axis=0), [a], methods=("calculus",)))[1]
 
 
-def test_the_numbers_of_the_concepts_page():
+def test_the_example_of_the_concepts_page():
     page = (Path(__file__).resolve().parents[1] / "docs" / "concepts.md").read_text(encoding="utf-8")
-    t = 20.0 + 0.01 * np.arange(10)
-    q, (message,) = caught(inputs(t, std=0.1, bias=0.0).max)
-    assert f"here {least(message):.2f} for a simulated value of 0.12" in page
+    assert len(caught(inputs(20.0 + 0.01 * np.arange(10), std=0.1, bias=0.0).max)[1]) == 1
     x, y = inputs([1.0, 1.01])
     silent(lambda: (max(x, y), max([x, y]), x < y))                              # the limit that the page gives
     assert "write `ec.array([x, y]).max()`" in page and len(caught(ec.array([x, y]).max)[1]) == 1
+    assert "# The largest of several close values\n" in page                     # the title that the message names
 
 
 # ---------------------------------------------------------------------------------------------------------------------

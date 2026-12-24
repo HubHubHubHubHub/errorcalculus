@@ -158,9 +158,11 @@ class TieWarning(UserWarning):
     which need not be the error of the result at a tie. The comparison itself is unchanged (it compares the nominal
     values).
 
-    Also ``max`` and ``min`` of an array where the largest value, or the smallest, is so close to another one that the errors
-    move its mean by more than a tenth of its standard deviation: the message gives a lower bound of this move, for
-    Gaussian errors of the size declared. The value returned is unchanged."""
+    Also ``max`` and ``min`` of an array, for close values: the mean of the larger of the element returned and of one other
+    is above that of the element returned by more than a tenth of its standard deviation, for errors of the size declared
+    (*Concepts*, "The largest of several close values"). The result is unchanged. The message starts with "max of close
+    values" or "min of close values": ``warnings.filterwarnings("ignore", "(max|min) of close values")`` silences it
+    alone."""
 
 
 class DegenerateFirstOrderWarning(UserWarning):
