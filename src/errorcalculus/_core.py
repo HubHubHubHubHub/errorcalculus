@@ -494,14 +494,22 @@ class Model:
         self._estimated([q], nu)
         return q
 
-    def readings(self, values, *, bias=None, name=None) -> Quantity:
+    def readings(self, values, *, resolution=None, bias=None, name=None) -> Quantity:
         """Declare the mean of n ≥ 2 repeated readings of one quantity: :meth:`input` with the mean, its standard deviation s/√n and
         ``df`` = n − 1, s² = Σ (vᵢ − v̄)²/(n − 1).
 
         The errors of the readings are supposed independent: a drift, or readings too close in time, make s/√n too small, and
-        nothing detects it. An error common to all the readings (calibration, resolution of the display) is not in s: add it as
-        another input. ``bias`` and ``name`` are those of :meth:`input`.
+        nothing detects it. An error common to all the readings (calibration) is not in s: add it as another input.
+
+        ``resolution``: the step d of the display, to give when the readings take only a few different values. The variance
+        d²/12 of a rounding, which is known, is added to s²/n, and ``df`` is that of the sum. At the worst place of the true
+        value between two steps, the interval at 95 % then holds it in at least 92 % of cases from three readings on, but 83 %
+        for two; it is too wide for many readings on a coarse display. Without ``resolution``, a step of 5 standard deviations leaves 52 % for 20 readings.
+
+        ``bias`` and ``name`` are those of :meth:`input`.
         """
+        if np.ma.is_masked(values):
+            raise InputError("some readings are masked, and a model does not read masks: give values.compressed()")
         v = _real_array(_no_complex(values, "values"), "values")
         n = v.size
         if v.ndim > 1:
@@ -513,10 +521,19 @@ class Model:
                              "input(value, std=...), with the standard deviation of a certificate or of earlier readings")
         if not np.all(np.isfinite(v)):
             raise InputError("the readings must be finite: remove the missing ones")
-        if np.all(v == v[0]):
-            raise InputError(f"the readings are all equal to {float(v[0])!r}: their scatter is hidden by the resolution of the display, "
-                             "not zero. For a display of step d, write input(value, std=d / 12 ** 0.5)")
-        return self.input(v.mean(), std=v.std(ddof=1) / math.sqrt(n), df=n - 1, bias=bias, name=name)
+        d = 0.0 if resolution is None else _finite_real(resolution, "resolution")
+        if resolution is not None and d <= 0:
+            raise InputError(f"resolution must be positive, got {d!r}: the step of the display")
+        equal = np.all(v == v[0])
+        if equal and not d:
+            raise InputError(f"the {n} readings are all equal to {float(v[0])!r}, but their scatter is not zero. Take more readings: a few "
+                             "can be equal by chance. If the scatter is surely below the step d of the display, give resolution=d. If "
+                             "the standard deviation s of one reading is known, write "
+                             f"`m.input({float(v[0])!r}, std=math.hypot(s / {n} ** 0.5, d / 12 ** 0.5))`")
+        a = 0.0 if equal else v.std(ddof=1) / math.sqrt(n)
+        u = math.hypot(a, d / math.sqrt(12))
+        share = (a / u) ** 4 if a else 0.0                  # Welch–Satterthwaite, d²/12 being known
+        return self.input(v[0] if equal else v.mean(), std=u, df=(n - 1) / share if share else math.inf, bias=bias, name=name)
 
     def _make_input(self, v: float, sigma: float, b, declared: bool, name: str) -> Quantity:
         bb = {} if self._bb else None
