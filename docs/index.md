@@ -55,6 +55,7 @@ boundary part ({doc}`three-biases`).
 :maxdepth: 2
 
 getting-started
+lab-work
 coming-from-uncertainties
 from-a-fit
 external-solver
