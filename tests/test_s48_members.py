@@ -138,3 +138,15 @@ def test_the_default_name_is_found_without_a_search_from_zero():
     other = pickle.loads(pickle.dumps(m))
     other.correlated([1.0, 2.0], cov=np.eye(2))
     assert list(other.members)[-1] == "c61" and "c61" not in m.members
+
+
+def test_a_subclass_that_has_its_own_members():
+    class Bench(ec.Model):
+        members = "Ada and Grace"
+
+    m = Bench(order=1)
+    x = m.input(1.0, std=0.1, name="x")
+    m.correlated([1.0, 2.0], cov=[[1.0, 0.0], [0.0, 1.0]], names=["a", "b"])
+    assert ec.budget(x).lines[0].group == "x"
+    with pytest.raises(ec.DuplicateNameError, match="'c0' is already used"):
+        m.input(1.0, std=0.1, name="c0")

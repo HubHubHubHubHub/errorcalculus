@@ -20,7 +20,7 @@ Not assigned to a version yet.
   a simulation takes a standard deviation given with `df=` as known (88 % instead of 95 % for the mean of 5 readings): read
   `q.interval(0.95)`, or declare `std=ec.student(s, df)`. `q.interval` and `ec.budget` do not count the degrees of freedom of
   `ec.student`: declare `std=s, df=df`. The numbers are unchanged; the notes of the simulation name the inputs. There is no warning when
-  these degrees of freedom would change the factor k by less than 1 %: an input of little effect, or a large `df`.
+  the interval is too narrow by less than 1 %: an input of little effect, or a large `df`.
 - The two kinds of interval are read in the same way: `low, high = i`, `print(i)`, `f"{i:.3f}"`, `f"{i:.2uL}"`. A simulated interval
   prints as `[9.84, 10.56] (95 %)` and has a field `level`. Its two ends have the same number of decimals and one power of ten,
   `[-0.2, 2.5]e+04 (95 %)`: a small end can be written 0.00, as the value of a quantity can.

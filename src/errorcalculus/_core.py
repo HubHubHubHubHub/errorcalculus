@@ -496,7 +496,7 @@ class Model:
             seen.add(n)
 
     def _taken(self, name: str) -> str:
-        text, of = f"the name {name!r} is already used in this model", self.members.get(name, ())
+        text, of = f"the name {name!r} is already used in this model", Model.members.fget(self).get(name, ())
         if of and of[0] not in (name, f"{name}.re"):        # c0, a default name that the user did not write
             text += (f": it names the group of the inputs {', '.join(of[:3])}{', ...' * (len(of) > 3)}; group=..., where they "
                      "are declared, gives this group another name")
@@ -574,6 +574,9 @@ class Model:
             value, std, read = read_quantity(value)
             if read is not None and bias is not None:
                 raise InputError("the bias is given twice, in the text and by bias=")
+            if read and self._order == 1:
+                raise FirstOrderError("a first-order model does not propagate biases: write the text without its [bias …], or declare the "
+                                      "model with order=2")
             bias = read if read or self._order == 2 and read is not None else bias      # [bias 0] at order 1: nothing is lost
         v = _finite_real(value, "value", complex_input=True)
         std, shape = _split(std)
@@ -2258,7 +2261,8 @@ class Quantity:
         When the function is curved at the scale of the error, the interval is wrong: simulate. Near a point where the
         derivative is 0 (x² near 0), a model of ``order=2`` gives the warning of :meth:`summary`; at order 1, nothing shows it.
         At the point itself, the interval is refused as in :attr:`df`. For an input declared with ``std=student(s, df)``, whose degrees
-        of freedom only the simulations read, an :class:`~errorcalculus.IntervalWarning` says what to declare.
+        of freedom only the simulations read, an :class:`~errorcalculus.IntervalWarning` says what to declare when the interval is too
+        narrow by more than 1 %.
 
         Returns a :class:`CoverageInterval`, which prints as ``10.2 ± 1.1 (95 %, k = 2.78, df = 4)``. ``k`` is not an
         argument (it is refused): the expanded uncertainty at k = 2 is ``2 * q.std``."""

@@ -440,7 +440,7 @@ its own way to declare a standard deviation u = s/√n that comes from n reading
 | Limits ±a | `std=ec.rectangular(a)`, or `std=a / math.sqrt(3)` | `std=ec.rectangular(a)` |
 
 **Never read one interval on the declaration of the other.** A simulation takes for known a standard deviation given with `df`, and
-`y.interval` does not count the degrees of freedom of `ec.student`: both then give an `IntervalWarning`, which says what to declare. For five
+`y.interval` does not count the degrees of freedom of `ec.student`: an `IntervalWarning` says what to declare when the interval is too narrow by more than 1 %. For five
 readings, the first mistake gives an interval at 95 % that holds the true value in 88 % of cases, the second one at 99 % that holds it in 98 %. The
 readings above, declared for a simulation, give the interval of `x.interval(0.95)`:
 

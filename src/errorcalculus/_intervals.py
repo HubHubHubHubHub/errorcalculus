@@ -84,11 +84,13 @@ class CoverageInterval:
                                f" ({100 * self.level:g} %, k = {self.k:.2f}, df = {round(self.df, 1):g})")
 
 
-def matters(level: float, inverse_df: float, counted: float = 0.0) -> bool:
-    """Whether the factor k grows by more than 1 % when 1/ν goes from ``counted`` to ``counted + inverse_df``: below, the coverage
-    of a 95 % interval changes by less than 0.3 point."""
-    k = [student_factor(level, 1.0 / min(t, 1.0) if t else math.inf) for t in (counted, counted + inverse_df)]
-    return k[1] > 1.01 * k[0]
+NEGLIGIBLE = 1.01               # an interval at 95 % that is too narrow by less than 1 % loses less than 0.3 point of coverage
+
+
+def widening(level: float, inverse_df: float, counted: float = 0.0) -> float:
+    """The factor by which k grows when 1/ν goes from ``counted`` to ``inverse_df``."""
+    k, k0 = (student_factor(level, 1.0 / min(t, 1.0) if t > 0.0 else math.inf) for t in (inverse_df, counted))
+    return k / k0
 
 
 def effective_df(q) -> float:
@@ -112,21 +114,23 @@ def effective_df(q) -> float:
 
 
 def warn_of_student(q, level: float) -> None:
-    """The warning for the inputs of q declared with ``std=student(s, df)``, when their degrees of freedom, which are not in
-    ``q._m._df``, would change the interval."""
+    """The warning for the inputs of q declared with ``std=student(s, df)``, when Student's interval, on the declaration ``std=s, df=df``,
+    is wider by more than 1 %. Its standard deviation is smaller, s for s·√(ν/(ν − 2)), and its factor k larger."""
     m = q._m
     found = [(k, m._distributions[k]) for k in sorted(q._s) if k in m._distributions and m._distributions[k].name == "student"]
     if not found:
         return
     u = q._std_norm()
-    parts = [(q._s[k] / u) ** 4 / d.args[1] for k, d in found]
-    total = math.fsum(parts)
-    if matters(level, total, 1.0 / effective_df(q)):
-        found = [(m._src_names[k], d) for (k, d), p in zip(found, parts) if p >= 0.1 * max(parts)]
+    parts = [((q._s[k] / u) ** 2 * (1.0 - 2.0 / d.args[1]), d.args[1]) for k, d in found]
+    left = 1.0 - math.fsum(2.0 * p / (nu - 2.0) for p, nu in parts)              # the variance, in units of u²
+    terms, counted = [p ** 2 / nu for p, nu in parts], 1.0 / effective_df(q)
+    wider = math.sqrt(left) * widening(level, (math.fsum(terms) + counted) / left ** 2, counted)
+    if wider > NEGLIGIBLE:
+        found = [(m._src_names[k], d) for (k, d), p in zip(found, terms) if p >= 0.1 * max(terms)]
         name, (s, nu) = found[0][0], found[0][1].args
         _scope.warn(f"the degrees of freedom of {first_three([f'{n} {d!r}' for n, d in found])} are not counted here: "
-                    "std=student(s, df) is for the simulations. For Student's interval, declare std=s, df=df: for "
-                    f"{name}, std={s!r}, df={nu:g}", IntervalWarning)
+                    f"std=student(s, df) is for the simulations. Student's interval at {100 * level:g} % is {100 * (wider - 1):.1f} % wider: "
+                    f"for it, declare std=s, df=df, that is, for {name}, std={s!r}, df={nu:g}", IntervalWarning)
 
 
 def interval(q, level, k) -> CoverageInterval:

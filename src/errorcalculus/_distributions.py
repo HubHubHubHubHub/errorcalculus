@@ -95,7 +95,7 @@ def student(scale, df):
     linear. If it contains the square of the input, its variance exists only for ``df`` > 4, and the standard error for ``df`` > 8.
 
     This declaration is for a simulation. :meth:`Quantity.interval` does not count ``df`` here, and gives an
-    :class:`~errorcalculus.IntervalWarning`: for it, declare ``std=scale, df=df``."""
+    :class:`~errorcalculus.IntervalWarning` when it is too narrow: for it, declare ``std=scale, df=df``."""
     s, nu = _positive(scale, "scale"), _positive(df, "df")
     if nu <= 2.0:
         raise InputError(f"df must be greater than 2, got {nu:g}: with fewer degrees of freedom, Student's t has no standard "

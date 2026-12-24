@@ -173,7 +173,7 @@ class DegenerateFirstOrderWarning(UserWarning):
 
 
 class IntervalWarning(UserWarning):
-    """An interval that does not count declared degrees of freedom, and is not at its level: that of a simulation, for an input declared
+    """An interval that does not count declared degrees of freedom, and is too narrow by more than 1 %: that of a simulation, for an input declared
     with ``std=s, df=df``, whose standard deviation is taken as known; or :meth:`Quantity.interval`, for ``std=student(s, df)``.
     Each interval has its own declaration, which the message gives. The numbers are unchanged."""
 

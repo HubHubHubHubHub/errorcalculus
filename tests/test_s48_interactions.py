@@ -3,6 +3,7 @@
 
 Oracles: SciPy (distribution of Student's t), closed forms, simulated series of readings."""
 
+import dataclasses
 import math
 import pathlib
 import pickle
@@ -158,6 +159,41 @@ def test_an_input_that_has_no_effect_does_not_warn():
     assert said(lambda: r.interval(0.95))[1] == [] and len(said(lambda: r.interval(0.999))[1]) == 1
 
 
+@pytest.mark.parametrize("n, nu, size", [(100, 9, 4000), (200, 9, 10_000), (60, 9, 4000), (150, 2, 4000), (300, 1, 20_000)])
+def test_many_estimates_in_few_samples_do_not_warn(n, nu, size):
+    """The noise of the parts read in the simulation does not add up to a warning: with 1/ν = 1/(n nu), the factor k grows by less than 1 %."""
+    k = pytest.importorskip("scipy.stats").t.ppf(0.975, n * nu)
+    assert k < 1.96 * 1.01
+    m = ec.Model(order=1)
+    x = m.input_array(np.zeros(n), std=np.full(n, 0.1), df=nu)
+    warned = [said(simulate(lambda v: v.sum(axis=0), [x], n_samples=size, seed=s).interval)[1] != [] for s in range(10)]
+    assert sum(warned) == 0
+
+
+@pytest.mark.parametrize("nu", [1, 3, 9])
+def test_few_samples_still_warn(nu):
+    """One estimate, or ten of them, that count: the warning is there with the smallest number of samples too."""
+    m = ec.Model(order=1)
+    one, ten = m.input(0.0, std=1.0, df=nu), m.input_array(np.zeros(10), std=np.ones(10), df=1)
+    for seed in range(10):
+        assert len(said(simulate(lambda x: x, [one], n_samples=4000, seed=seed).interval)[1]) == 1
+        assert len(said(simulate(lambda v: v.sum(axis=0), [ten], n_samples=4000, seed=seed).interval)[1]) == 1
+
+
+def test_the_noise_of_the_parts():
+    """The parts of 1/ν against 400 seeds: an input that makes all the variance (part 1/4), half of it (1/16), none (0). The variance announced is
+    not below the scatter, nor above 4 times it, but for an input that makes all (its part is then 1/4 for every seed); it is never 0."""
+    m = ec.Model(order=1)
+    x, y, z = (m.input(0.0, std=1.0, df=4) for _ in range(3))
+    for f, exact in ((lambda x, y, z: x + 0 * y + 0 * z, (1 / 4, 0, 0)), (lambda x, y, z: x + y + 0 * z, (1 / 16, 1 / 16, 0))):
+        runs = [simulate(f, [x, y, z], n_samples=4000, seed=s)._estimated for s in range(400)]
+        parts, noise = (np.array([[e[k] for e in r] for r in runs]) for k in (1, 2))                       # seeds, inputs, ends
+        assert np.all(np.abs(parts.mean(axis=0) - np.array(exact)[:, None]) < 0.05 * max(exact))
+        ratio = noise.mean(axis=0) / parts.var(axis=0)
+        assert np.all(ratio > 1) and np.all(ratio[np.array(exact) < 0.2] < 4)
+        assert noise.min() > (0.5 * 3.8 / 4000 / 4) ** 2                                                   # 3.8/N: the variance of a share that is 0
+
+
 def test_an_effect_that_the_first_order_does_not_see_warns():
     """x·y at (0, 0), x² + y, |x|, and an input that acts at one end of the interval only; a user law; a rectangular distribution."""
     m = ec.Model(order=1)
@@ -185,8 +221,8 @@ def test_the_interval_of_a_quantity_warns_of_student():
         assert re.search(r"s student\(0\.1, 5\.0\).*not counted.*simulations.*for s, std=0\.1, df=5\b", text)
     other = m.input(1.0, std=ec.rectangular(1.0))
     assert said(lambda: (x + other + (s - s) + 0 * s).interval())[1] == []                          # s does not contribute
-    many = sum(m.input(1.0, std=ec.student(0.1, 5 + k), name=f"y{k}") for k in range(5))
-    assert "y0 student(0.1, 5.0), y1 student(0.1, 6.0), y2 student(0.1, 7.0) and 2 more" in said(many.interval)[1][0]
+    many = sum(m.input(1.0, std=ec.student(0.1, 6 + k), name=f"y{k}") for k in range(5))
+    assert "y0 student(0.1, 6.0), y1 student(0.1, 7.0), y2 student(0.1, 8.0) and 2 more" in said(lambda: many.interval(0.999999))[1][0]
     with pytest.raises(ec.InputError):
         s.interval(2)
 
@@ -198,26 +234,64 @@ def test_a_student_input_that_does_not_count_does_not_warn():
         assert said(lambda: q.interval(0.95))[1] == []
     assert said(lambda: ec.budget(x + tiny + m.input(1.0, std=0.1, df=4)))[1] == []
     s = m.input(1.0, std=ec.student(0.1, 5), name="s")
-    (text,) = said(lambda: (x + tiny + s).interval(0.95))[1]
+    (text,) = said(lambda: (x + tiny + 3 * s).interval(0.99))[1]
     assert "s student(0.1, 5.0) are not counted" in text and "for s, std=0.1, df=5" in text
 
 
+def test_the_width_that_the_message_gives():
+    """The interval on the declaration advised is wider by the percentage printed."""
+    m = ec.Model(order=1)
+    known = m.input(0.0, std=0.05)
+    for nu, level in ((5, 0.95), (10, 0.95), (4, 0.99), (3, 0.9999)):
+        s, x = m.input(0.0, std=ec.student(0.1, nu)), m.input(0.0, std=0.1, df=nu)
+        for add in (0.0, known) if level > 0.95 else (0.0,):
+            i, (text,) = said(lambda: (s + add).interval(level))
+            wider = 100 * ((x + add).interval(level).half_width / i.half_width - 1)
+            assert wider > 1 and f"Student's interval at {100 * level:g} % is {wider:.1f} % wider" in text
+
+
 def test_the_rule_of_one_per_cent():
-    """A warning if and only if the degrees of freedom of the student inputs raise the factor k by more than 1 %."""
+    """A warning if and only if the interval on the declaration advised is wider by more than 1 %: a standard deviation smaller by
+    √(1 - 2/ν), and the factor of Student."""
     t, rng, loud = pytest.importorskip("scipy.stats").t, np.random.default_rng(4), np.zeros(2)
-    for _ in range(300):
+    for _ in range(400):
         m, u = ec.Model(order=1), 10 ** rng.uniform(-1, 0.3, 3)
         nu, own = rng.choice([1, 2, 4, 10, 40]), rng.choice([3, 5, 20, 100])
         known, x, s = m.input(0.0, std=u[0]), m.input(0.0, std=u[1], df=nu), m.input(0.0, std=ec.student(u[2], own))
-        v = np.array([u[0] ** 2, u[1] ** 2, u[2] ** 2 * own / (own - 2)])
-        v /= v.sum()
+        v, w = np.array([u[0] ** 2, u[1] ** 2, u[2] ** 2 * own / (own - 2)]), u ** 2
         for k, (level, read) in enumerate(((0.99, lambda: (known + x + s).interval(0.99)), (0.95, lambda: ec.budget(known + x + s)))):
-            before, after = v[1] ** 2 / nu, v[1] ** 2 / nu + v[2] ** 2 / own
-            ratio = t.ppf(0.5 + level / 2, 1 / after) / t.ppf(0.5 + level / 2, 1 / before)
-            if abs(ratio - 1.01) > 1e-6:
-                assert (said(read)[1] != []) == (ratio > 1.01), (u, nu, own, level, ratio)
-                loud[k] += ratio > 1.01
-    assert all(loud > 50) and all(loud < 250)
+            before = math.sqrt(v.sum()) * t.ppf(0.5 + level / 2, nu * (v.sum() / v[1]) ** 2)
+            after = math.sqrt(w.sum()) * t.ppf(0.5 + level / 2, w.sum() ** 2 / (w[1] ** 2 / nu + w[2] ** 2 / own))
+            if abs(after / before - 1.01) > 1e-6:
+                assert (said(read)[1] != []) == (after > 1.01 * before), (u, nu, own, level, after / before)
+                loud[k] += after > 1.01 * before
+    assert all(loud > 25) and all(loud < 375)
+
+
+def test_where_the_interval_is_at_its_level_nothing_is_said():
+    """The rate of 1.96 u, u² = share·s² ν/(ν - 2) + known, s² being χ²(ν)/ν: a silence never hides a loss of half a point at 95 %, and a
+    warning is never given to an interval that holds 95 %."""
+    stats, loud = pytest.importorskip("scipy.stats"), 0
+    for share in (1.0, 0.8, 0.5, 0.3, 0.1):
+        for nu in (3, 4, 5, 6, 8, 10, 15, 20, 30, 50, 100, 150):
+            m = ec.Model(order=1)
+            q = m.input(0.0, std=ec.student(math.sqrt(share), nu)) + m.input(0.0, std=math.sqrt(1 - share))
+            v = stats.chi2.ppf((np.arange(4000) + 0.5) / 4000, nu) / nu
+            rate = np.mean(2 * stats.norm.cdf(stats.norm.ppf(0.975) * np.sqrt(share * v * nu / (nu - 2) + 1 - share)) - 1)
+            warned = said(q.interval)[1] != []
+            assert warned or rate > 0.945, (share, nu, rate)
+            assert not warned or rate < 0.9495, (share, nu, rate)
+            loud += warned
+    assert 3 <= loud < 15
+
+
+def test_a_result_that_lost_its_values_says_so():
+    x = ec.Model(order=1).input(1.0, std=0.1)
+    r = simulate(lambda x: x, [x])
+    with pytest.raises(ec.compare.ComparisonError, match=r"does not hold its simulated values.*dataclasses\.replace.*0\.8.*again"):
+        dataclasses.replace(r, notes=()).interval()
+    with pytest.raises(ec.compare.ComparisonError, match="only when an input has an error"):
+        simulate(lambda x: x, [ec.Model(order=1).input(1.0, std=0.0)]).interval()
 
 
 def test_what_the_mirror_costs():
@@ -232,8 +306,10 @@ def test_what_the_mirror_costs():
 def test_the_budget_warns_where_it_has_a_column_df():
     m = ec.Model(order=1)
     s, x = m.input(1.0, std=ec.student(0.1, 5), name="s"), m.input(1.0, std=0.1, df=4, name="x")
-    table, (text,) = said(lambda: ec.budget(s + x))
-    assert "s student(0.1, 5.0)" in text and " df " in str(table)
+    table, texts = said(lambda: ec.budget(s + x))
+    assert texts == [] and " df " in str(table)                                                 # as wide as Student's interval, or wider
+    table, (text,) = said(lambda: ec.budget(5 * s + 0.5 * x))
+    assert "s student(0.1, 5.0)" in text and "at 95 %" in text and " df " in str(table)
     for q in (s, x, s + m.input(1.0, std=0.1)):                                                 # no column df, or no student
         table, texts = said(lambda: ec.budget(q))
         assert texts == [] and (" df " in str(table)) == (q is x)

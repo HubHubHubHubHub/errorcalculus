@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from ._core import Quantity, contributions
+from ._core import Model, Quantity, contributions
 from ._intervals import warn_of_student
 from .errors import InputError, UnsupportedOperationError
 
@@ -79,7 +79,7 @@ def budget(q) -> Budget:
     is known), and the total has the effective number, :attr:`Quantity.df`. Inputs that share one estimate (``input_array`` with one
     ``std``) show the same ``df``, counted once. For an interval, print ``q.interval()``.
     The degrees of freedom of ``std=student(s, df)`` are not counted: ``inf`` in this column, with an
-    :class:`~errorcalculus.IntervalWarning`.
+    :class:`~errorcalculus.IntervalWarning` if an interval at 95 % is then too narrow by more than 1 %.
 
     In a model built with ``bias_breakdown=True``, the last column is the bias, line by line; the value of the result is not
     corrected for it.
@@ -95,7 +95,7 @@ def budget(q) -> Budget:
     variances = contributions(q)
     biases = contributions(q, kind="bias") if m._bb else {}
     lines = []
-    for g, (name, names) in enumerate(m.members.items()):
+    for g, (name, names) in enumerate(Model.members.fget(m).items()):          # a subclass can have its own
         if name not in variances and name not in biases and f"{name}:bias" not in biases:
             continue
         L, part = m._grp_factor[g], variances.get(name, 0.0) ** 0.5

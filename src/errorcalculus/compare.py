@@ -41,7 +41,7 @@ from ._core import Model, Quantity, _is_number
 from ._distributions import first_three
 from ._format import format_quantity
 from ._functions import _paired_form
-from ._intervals import matters
+from ._intervals import NEGLIGIBLE, widening
 from ._real import refuse_complex as _no_complex, unmasked as _unmasked
 from .errors import (
     ComparisonError,
@@ -131,15 +131,22 @@ class MethodResult:
 
         A standard deviation declared with ``df=`` (or by ``readings``) is simulated as if it were known. The interval is then too
         narrow, 88 % instead of 95 % for the mean of 5 readings, and an :class:`~errorcalculus.IntervalWarning` says so, unless
-        the input has little effect or ``df`` is large (a change of the factor k below 1 %). Read
+        the input has little effect or ``df`` is large (an interval too narrow by less than 1 %, or by less than the simulation can tell). Read
         :meth:`Quantity.interval`, or, for the mean of normal readings, declare ``std=student(s, df)`` and simulate again."""
+        if self._values is None and self.method == "monte_carlo" and self.variance:
+            raise ComparisonError("this result does not hold its simulated values: it was made by dataclasses.replace, or by a version "
+                                  "before 0.8. Run the simulation again")
         if self._values is None:
             raise ComparisonError(f"no interval in this result ({self.method}): only 'monte_carlo' simulates the values, and only "
                                   "when an input has an error")
         found = _interval(*self._values, level, shortest)
-        parts = [part for *_, part in self._estimated]
-        if parts and matters(min(found.level, 0.999999), max(map(math.fsum, zip(*parts)))):
-            names = [n for ns, part in self._estimated if max(part) >= 0.1 * max(map(max, parts)) for n in ns]
+        parts = [part for _, part, _ in self._estimated]
+        # 1/ν at each end, less one standard error: the noise of the simulation gives no warning. With 4000 samples, the warning can
+        # then be missed where the interval is too narrow by 1 to 2 %, hardly beyond 4 %
+        ends = [math.fsum(part) - math.sqrt(math.fsum(noise)) for part, noise in
+                zip(zip(*parts), zip(*(noise for *_, noise in self._estimated)))]
+        if parts and widening(min(found.level, 0.999999), max(ends)) > NEGLIGIBLE:
+            names = [n for ns, part, _ in self._estimated if max(part) >= 0.1 * max(map(max, parts)) for n in ns]
             _scope.warn(f"the standard deviation of {first_three(names)} is an estimate, which the simulation takes as known: this "
                         f"interval is too narrow. For Student's interval at first order, write q.interval({found.level:g}), q being the "
                         "result computed on the inputs; to simulate the mean of normal readings, declare it as one input, with "
@@ -678,12 +685,14 @@ def _taken_as_known(inp: _Inputs) -> tuple:
 
 
 def _estimates(inp: _Inputs, z: np.ndarray, Fp: np.ndarray, Fm: np.ndarray) -> tuple:
-    """For each estimate of a standard deviation, (the names of its inputs, its part of 1/ν at each end of the interval).
+    """For each estimate of a standard deviation, (the names of its inputs, its part of 1/ν at each end of the interval, the variances
+    of these two parts from one seed to another).
 
     In the Welch-Satterthwaite formula, 1/ν = Σ c²/ν_e, c being the share of the variance that comes from the estimate e. Here c is
     read at the ends q of the interval at 95 %, so that an effect that the first order does not see counts: the derivative of
     P(F > q) with respect to the logarithm of the standard deviation of z_j, E[(z_j² - 1); F > q] for a normal z_j, is proportional
-    to the share of z_j if F is linear. It is divided by its value for F = z_j."""
+    to the share of z_j if F is linear. It is divided by its value for F = z_j. c is a mean over the samples, of variance v: c² - v is
+    then without bias (the parts of many inputs add up, and so would their v), with the variance 4c²v + 2v²."""
     N = 2 * Fp.size
     F, m = np.concatenate([Fp, Fm]), max(N // 40, 1)
     low, high = np.partition(F, (m - 1, N - m))[[m - 1, N - m]]
@@ -692,13 +701,22 @@ def _estimates(inp: _Inputs, z: np.ndarray, Fp: np.ndarray, Fm: np.ndarray) -> t
         out = [v[:N // 2] + v[N // 2:] for v in out]
     found = []
     for nu, names, columns in inp.estimates.values():
-        share = np.zeros(2)
+        share, terms = np.zeros(2), 0.0
         for j in columns:
             w = z[j] ** 2 - 1.0
             t = max(w.size // 20, 1)
             own = 0.5 * float(np.sum(np.partition(w, -t)[-t:])) / w.size
-            share += [float(v @ w) / (N * own) if own > 1e-3 else 1.0 for v in out]             # signs ± 1: nothing to read, 1
-        found.append((names, tuple(share ** 2 / nu)))
+            if own > 1e-3:
+                terms = terms + w / own
+            else:                                                       # signs ± 1: nothing to read, 1
+                share += 1.0
+        noise = np.zeros(2)
+        if columns and np.ndim(terms):
+            values = [v * terms for v in out]
+            share += [v.sum() / N for v in values]
+            noise += [v.var() * v.size / N ** 2 for v in values]
+        square = share ** 2 - noise
+        found.append((names, tuple((square / nu).tolist()), tuple(((4 * np.maximum(square, 0) * noise + 2 * noise ** 2) / nu ** 2).tolist())))
     return tuple(found)
 
 

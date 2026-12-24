@@ -106,3 +106,11 @@ def test_the_signatures_are_those_of_the_functions():
     page = pydoc.plaintext.document(ec.Model)
     assert "input(self, value, *, std=None, variance=None, df=inf, bias=None, name=None)" in page and "Model(*, order:" in page
     assert ec.Model.input.__qualname__ == "Model.input"
+
+
+def test_a_text_with_a_bias_at_the_first_order():
+    m = ec.Model(order=1)
+    with pytest.raises(ec.FirstOrderError, match=r"without its \[bias …\].*order=2") as e:
+        m.input("1.23(4) [bias 0.01]")
+    assert "bias=" not in str(e.value) and m.input("1.23(4) [bias 0]").std == 0.04
+    assert ec.Model(order=2).input("1.23(4) [bias 0.01]").bias == 0.01
