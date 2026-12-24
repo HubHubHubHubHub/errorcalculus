@@ -182,6 +182,9 @@ def unmasked(o):
     """``o`` unchanged, or InputError when it is a masked array with a masked element (``np.ma.masked`` is one), or
     holds one in lists, tuples or object arrays, nested ones too (each read once, by its type and its storage: no
     attribute of an object of the user is read)."""
+    t = type(o)
+    if not issubclass(t, (np.ndarray, list, tuple)) or (t is np.ndarray and o.dtype.kind != "O"):
+        return o                                     # the usual operands: no mask, nothing to go through
     todo, seen = [o], set()
     while todo:
         e = todo.pop()
