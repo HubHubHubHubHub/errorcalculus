@@ -72,7 +72,8 @@ class SimulatedInterval:
     the standard errors of its ends, the scatter that another seed would show; ``None`` for the shortest interval.
 
     It prints as ``[2498.37, 2500.40] (95 %)``, with two digits of half its length; the codes of a quantity apply, as ``f"{i:.3f}"`` or
-    ``f"{i:.2uL}"`` for LaTeX, except the short form ``S``."""
+    ``f"{i:.2uL}"`` for LaTeX, except the short form ``S``. Both ends have the same number of decimals, and the same power of ten if there
+    is one, written after them: ``[-0.2, 2.5]e+04 (95 %)``. An end written ``0.00`` may be a small number, which ``low`` or ``high`` gives."""
 
     low: float
     high: float

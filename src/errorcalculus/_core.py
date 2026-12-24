@@ -20,13 +20,14 @@ from __future__ import annotations
 import array as _pyarray
 import collections
 import decimal
+import functools
 import inspect
 import math
 import numbers
 import struct
 from dataclasses import MISSING, dataclass, fields
 from types import MappingProxyType
-from typing import Literal, Mapping
+from typing import Callable, Literal, Mapping, TypeVar
 
 import numpy as np
 
@@ -292,6 +293,42 @@ def _is_arraylike(o) -> bool:
 # ======================================================================================================================
 # Model
 # ======================================================================================================================
+_F = TypeVar("_F", bound=Callable)
+
+
+def _by_name(advice, most: int = 1, needs: str | None = None) -> Callable[[_F], _F]:
+    """Decorator of a method that takes ``most`` arguments by position: beyond, or without the argument ``needs``, the TypeError is the
+    text ``advice(*args)``, which says what to write. ``help`` and ``inspect.signature`` show the method itself."""
+    def decorate(method):
+        @functools.wraps(method)
+        def call(self, *args, **kwargs):
+            if len(args) > most or needs and needs not in kwargs:
+                raise TypeError(advice(*args))
+            return method(self, *args, **kwargs)
+
+        return call
+
+    return decorate
+
+
+def _shown(x, name: str) -> str:
+    """An argument in a message: the number, or a name that stands for it."""
+    return repr(x.item() if hasattr(x, "item") else x) if _is_number(x) else name
+
+
+def _input_advice(method: str, first: str, value, std, *_) -> str:
+    return (f"by position, give only the {first}: write m.{method}({_shown(value, first)}, std={_shown(std, 'std')}), one standard deviation "
+            "(or variance=); df=, bias= and name= are given by name too")
+
+
+def _readings_advice(*args) -> str:
+    if _is_number(args[0]):
+        given = ", ".join(_shown(x, "...") for x in args[:3]) + ", ..." * (len(args) > 3)
+        return f"the readings are given in one list: write m.readings([{given}])"
+    return (f"by position, give only the readings: write m.readings(values, resolution={_shown(args[1], 'resolution')}) if this is the step "
+            "of the display; bias= and name= are given by name too")
+
+
 class Model:
     """A registry of error sources, and the order of the calculus.
 
@@ -352,6 +389,8 @@ class Model:
     # source -> the distribution declared with it, if any, for the simulations of compare
     _distributions: Mapping = MappingProxyType({})
 
+    @_by_name(lambda *_: "the order of the calculus is given by name: write ec.Model(order=1) for the standard deviations alone, or "
+              "ec.Model(order=2) for the biases too, that is the mean error that a curved function adds", most=0, needs="order")
     def __init__(self, *, order: Literal[1, 2], require_bias: bool = False, bias_breakdown: bool = False,
                  name: str | None = None, certified: bool = False) -> None:
         if isinstance(order, bool) or not isinstance(order, numbers.Integral) or order not in (1, 2):
@@ -503,6 +542,7 @@ class Model:
         return [float(v) for v in b], True
 
     # --- inputs -------------------------------------------------------------------------------------------------
+    @_by_name(functools.partial(_input_advice, "input", "value"))
     def input(self, value, *, std=None, variance=None, df=math.inf, bias=None, name=None) -> Quantity:
         """Declare an independent input: its own group, with one source of coefficient ``std``.
 
@@ -547,6 +587,7 @@ class Model:
         self._estimated([q], nu)
         return q
 
+    @_by_name(_readings_advice)
     def readings(self, values, *, resolution=None, bias=None, name=None) -> Quantity:
         """Declare the mean of n ≥ 2 repeated readings of one quantity: :meth:`input` with the mean, its standard deviation s/√n and
         ``df`` = n − 1, s² = Σ (vᵢ − v̄)²/(n − 1).
@@ -619,6 +660,7 @@ class Model:
         if groups:
             self.__dict__.setdefault("_df", {}).update(dict.fromkeys(groups, (min(groups), float(df))))
 
+    @_by_name(functools.partial(_input_advice, "input_array", "values"))
     def input_array(self, values, *, std=None, variance=None, df=math.inf, bias=None, name=None):
         """Declare an array of independent inputs (n groups of one source each, named ``name[i]``).
 
@@ -718,6 +760,8 @@ class Model:
         return complex_input_array(self, values, std=std, variance=variance, pseudo_variance=pseudo_variance,
                                    bias=bias, name=name)
 
+    @_by_name(lambda *_: "by position, give only the values: write m.correlated(values, cov=cov), cov being their covariance matrix, or "
+              "m.correlated(values, std=std, corr=corr); the other arguments are given by name too")
     def correlated(self, values, *, cov=None, std=None, corr=None, df=math.inf, bias=None, names=None, group=None,
                    as_array=False):
         """Declare correlated inputs: one group, whose sources are the columns of a factor L, cov = L Lᵀ.

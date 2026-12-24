@@ -46,7 +46,9 @@ overestimate the variance of a linear F by the factor 2P/(2P − 1)). Standard e
 Some variances do not exist. For a·b/c with a = 32 ± 0.5, b = 0.9 ± 0.025 and c = 1 ± 0.3, all normal, the denominator comes near 0, and the simulated standard
 deviation is 812, 1737 or 421 for the seeds 1, 2 and 3. A `RuntimeWarning` is given when the standard error of the variance exceeds 30 %
 of it. It does not see everything: with c = 1 ± 0.2, a million samples seldom come near enough to 0, and most seeds agree on 7.2. A
-denominator that cannot vanish needs a distribution that says so, such as `ec.triangular(a)`. The coverage interval exists in every case.
+denominator that cannot vanish needs a distribution that says so, such as `ec.triangular(a)`. An input
+declared by `ec.student` has a variance that becomes infinite when its number of degrees of freedom decreases to 2: at 2.1, a million
+samples give about half of the variance for most seeds, seldom with a warning. The coverage interval exists in every case.
 
 `results["monte_carlo"].interval(0.95)` is the coverage interval of the simulated values (JCGM 101, 7.7): the probabilistically
 symmetric one, or the shortest with `shortest=True`. It needs 4000 samples at 95 % and 20 000 at 99 %. The ends of the symmetric interval

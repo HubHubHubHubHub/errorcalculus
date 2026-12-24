@@ -89,9 +89,10 @@ def student(scale, df):
     ``df`` = n − 1.
 
     Its standard deviation is ``scale``·√(``df``/(``df`` − 2)), larger than the s/√n of the GUM, which counts the degrees of
-    freedom apart. It exists only for ``df`` > 2, that is from four readings on. The standard error of a simulated variance has a
-    meaning only for ``df`` > 4 if the function is linear. If it contains the square of the input, its variance exists only for
-    ``df`` > 4, and the standard error for ``df`` > 8. The ends of :meth:`MethodResult.interval` are not concerned.
+    freedom apart. It exists only for ``df`` > 2, that is from four readings on. Below ``df`` = 5 the simulated variance
+    converges slowly, and near 2, where the exact one becomes infinite, it has no meaning; the ends of :meth:`MethodResult.interval`
+    are right for every ``df``. The standard error of a simulated variance has a meaning only for ``df`` > 4 if the function is
+    linear. If it contains the square of the input, its variance exists only for ``df`` > 4, and the standard error for ``df`` > 8.
 
     This declaration is for a simulation. :meth:`Quantity.interval` does not count ``df`` here, and gives an
     :class:`~errorcalculus.IntervalWarning`: for it, declare ``std=scale, df=df``."""

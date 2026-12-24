@@ -6,6 +6,7 @@ Oracles: SciPy (standard deviations, quantiles, distribution functions), closed 
 import copy
 import inspect
 import math
+import pathlib
 import pickle
 import warnings
 
@@ -410,6 +411,27 @@ def test_no_such_warning_for_ordinary_functions():
                 simulate(f, z, seed=seed, n_samples=10_000)
         simulate(lambda z: z, [m.input(0.0, std=ec.student(1.0, 3), bias=0.0)])
         simulate(lambda z: z, [m.input(1.0, std=0.0, bias=0.1)])
+
+
+def test_the_variance_of_a_student_input_near_two_degrees_of_freedom():
+    """At 2.1 degrees of freedom, a million samples give about half of the variance for most seeds; the ends of the interval are right. The help and
+    the pages say it, and nothing warns."""
+    st = pytest.importorskip("scipy.stats")
+    ratios = []
+    for seed in range(9):
+        x = ec.Model(order=1).input(0.0, std=ec.student(1.0, 2.1))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)                    # now and then a very large value
+            r = ec.compare_methods(lambda x: x, [x], methods=("monte_carlo",), seed=seed).results["monte_carlo"]
+        i, end = r.interval(0.95), st.t.ppf(0.975, 2.1)
+        assert abs(i.high - end) < 6 * i.high_stderr and abs(i.low + end) < 6 * i.low_stderr and i.high_stderr < 0.01 * end
+        ratios.append(r.variance / x.std ** 2)
+    assert 0.4 < np.median(ratios) < 0.6 and sum(0.35 < q < 0.65 for q in ratios) > 4
+    said = " ".join(ec.student.__doc__.split())
+    assert "Below ``df`` = 5 the simulated variance converges slowly, and near 2, where the exact one becomes infinite, it has no meaning" in said
+    pages = {p: " ".join((pathlib.Path(__file__).parent.parent / "docs" / p).read_text(encoding="utf-8").split()) for p in ("comparison.md", "examples-metrology.md")}
+    assert "at 2.1, a million samples give about half of the variance for most seeds" in pages["comparison.md"]
+    assert "Below five degrees of freedom, the simulated variance converges slowly, and near two it has no meaning" in pages["examples-metrology.md"]
 
 
 # --- the examples of JCGM 101 -------------------------------------------------------------------------------------------

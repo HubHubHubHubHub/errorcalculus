@@ -12,6 +12,9 @@ At the second order the bias follows in brackets, at the same decimal place. One
 being zero is written with one significant digit of its own, so that only a zero bias is shown as 0; next to a common
 exponent it has an exponent too.
 
+The two ends of a simulated interval are written as the value of a quantity is: at one decimal place, with one power of ten for
+the two, so that an end may be rounded to 0.00. Half the length has the part of the standard deviation.
+
 Every number is rounded once, from the exact value of its float, to nearest, ties to even. The digits are those of
 ``uncertainties`` 3.2.3 except where that package divides by the power of ten before it rounds (ties, as 862.8 ± 45 with
 ``.1u``: 0.4 here, 0.5 there) or reads the three digits of a deviation such as 0.355, whose float is below it; where
@@ -47,12 +50,9 @@ def format_quantity(q, spec: str, numbers=None, end: str = "") -> str:
                          "first, as in '>12.2uS'")
     if not (u or kind or form):
         text = str(q)
-    elif isinstance(numbers, list):                         # half the length gives the digits; the end nearer to 0 is written as a bias
-        near, far = sorted(numbers, key=abs)
-        ends = re.fullmatch(r"\(?(\S+) ± [^)]*\)?(e\S+)? \[bias (\S+)\]",
-                            _text(far, 0.5 * numbers[1] - 0.5 * numbers[0], near, n, u, kind, False))
-        ends = [ends[3], ends[1] + (ends[2] or "")]
-        text = f"[{', '.join(ends if far == numbers[1] else ends[::-1])}]{end}"
+    elif isinstance(numbers, list):
+        rounded, exponent = _rounding(max(numbers, key=abs), 0.5 * numbers[1] - 0.5 * numbers[0], n, u, kind)
+        text = f"[{', '.join(f'{rounded(x):f}' for x in numbers)}]{exponent}{end}"
     else:
         text = _text(*(numbers or (q._v, q.std, q._a)), n, u, kind, "S" in form) + end
     return format(_latex(text) if "L" in form else text, f"{fill}{align or '>'}{width}")
@@ -81,8 +81,9 @@ def _last_digit(s: float, digits: int | None) -> int:
     return _leading(s, digits) - digits + 1
 
 
-def _text(v, s, b, n, u, kind, short) -> str:
-    err = s or abs(b or 0.0)                                # without a standard deviation, the bias gives the digits
+def _rounding(v, err, n, u, kind):
+    """The function that rounds a number at the decimal place chosen for the value v and its error err, in units of their common power
+    of ten, and the text of this power ("" if there is none)."""
     ref = max(abs(v), err)
     if n is not None and not u:
         last = -n if kind == "f" else _leading(ref, n + 1) - n
@@ -94,25 +95,30 @@ def _text(v, s, b, n, u, kind, short) -> str:
         last = min(last, 0)
     unit = decimal.Decimal((0, (1,), last))
 
-    def rounded(x, e=0):
-        return _EXACT.scaleb(_EXACT.quantize(decimal.Decimal.from_float(x), unit), -e)
+    def rounded(x):
+        return _EXACT.quantize(decimal.Decimal.from_float(x), unit)
 
     e = rounded(ref).adjusted() if ref else 0
-    common = kind == "e" or (not kind and (last > 0 or e < -4))
-    e, exponent = (e, f"e{e:+03d}") if common else (0, "")
-    r = rounded(s, e)
+    if kind == "e" or (not kind and (last > 0 or e < -4)):
+        return lambda x: _EXACT.scaleb(rounded(x), -e), f"e{e:+03d}"
+    return rounded, ""
+
+
+def _text(v, s, b, n, u, kind, short) -> str:
+    rounded, exponent = _rounding(v, s or abs(b or 0.0), n, u, kind)     # without a standard deviation, the bias gives the digits
+    r = rounded(s)
     std = f"{r:f}" if s else "0"
     if short and r:
         std = std.lstrip("0.")
     elif s and std == "0":
         std = "0."                                          # rounded to zero, not zero
-    text = f"{rounded(v, e):f}({std}){exponent}" if short else f"{rounded(v, e):f} ± {std}"
-    if common and not short:
+    text = f"{rounded(v):f}({std}){exponent}" if short else f"{rounded(v):f} ± {std}"
+    if exponent and not short:
         text = f"({text}){exponent}"
     if b is None:
         return text
-    r = rounded(b, e)
-    small = f"{b:.0e}" if common else f"{b:.1g}"
+    r = rounded(b)
+    small = f"{b:.0e}" if exponent else f"{b:.1g}"
     return f"{text} [bias {f'{r:f}{exponent}' if r else small if b else '0'}]"
 
 
