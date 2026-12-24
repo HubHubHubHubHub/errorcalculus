@@ -338,6 +338,8 @@ class Model:
     # such a model only records that a tie was met (_tie_met), and layer 3 compares the two sides where it has not.
     _quiet_ties = False
     _tie_met = False
+    # The names of the inputs of each group declared by correlated or fitted (a model pickled by 0.6 has none).
+    _members: Mapping[str, tuple] = MappingProxyType({})
 
     def __init__(self, *, order: Literal[1, 2], require_bias: bool = False, bias_breakdown: bool = False,
                  name: str | None = None, certified: bool = False) -> None:
@@ -652,6 +654,7 @@ class Model:
         self._reserve([gname, *snames, *inames])
         assumed = self._order == 2 and not declared and r > 0
         gid, ids = self._add_group(gname, L, snames, assumed=assumed)
+        self._members = {**self._members, gname: tuple(inames)}
         out = []
         for i in range(n):
             s = {ids[j]: float(L[i, j]) for j in range(r) if L[i, j] != 0.0}
