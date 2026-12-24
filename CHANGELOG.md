@@ -93,6 +93,23 @@ signatures, and says so below.
 
 ### Fixed
 
+- A masked array of NumPy (`np.ma`) with a masked element lost its mask without a message: the number under the mask
+  entered the calculus, as in `m.input_array(np.ma.array([10.3, 9.8, 1000.0], mask=[0, 0, 1]), std=0.1)`, which declared
+  three inputs. It is now refused by `InputError` (a `ValueError`), which says what to write: with `a` the masked array
+  and `keep = ~np.ma.getmaskarray(a)`, give `values[keep]`, `std[keep]`, `cov[keep][:, keep]`. This holds for the
+  values, standard deviations, variances, biases and matrices of `input`, `input_array`, `complex_input_array`,
+  `correlated` and `fitted`, for `ec.array`, `np.stack` and `np.concatenate`, for an operand of an operation with a
+  quantity or an array of quantities, for `linalg`, for `covariance_matrix`, `correlation_matrix`,
+  `hermitian_covariance` and `pseudo_covariance`, for what the functions given to `wrap` return, for the derivatives
+  given to `from_derivatives` and `check_derivatives`, for the point of `sensitivities` and for `compare_methods`; also
+  inside a list, a tuple or an array of objects. A masked array without a masked element gives the same result as
+  before.
+- What this refusal changes: `a == v` and `a != v`, with `v` a masked array of numbers that has a masked element, raise
+  `InputError` instead of giving an array of Booleans; a single masked element (`np.ma.masked`) in `ec.array`, or as an
+  operand beside a quantity, raises `InputError` instead of `NonFiniteError`. Not detected: a masked index (`a[v > 0.5]`
+  takes the masked elements too, as NumPy does), `==` and `!=` of a quantity with `np.ma.masked` or with a masked array
+  of objects, and `np.ma.masked` alone in `gamma` or `contributions`, or returned to `sensitivities`, read as an exact
+  number.
 - `sum` and `mean` of an array of dimension 0 (`ec.array(q)`) in a certified model give its element; they raised a
   `ValueError` of NumPy.
 

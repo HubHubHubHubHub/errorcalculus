@@ -6,6 +6,9 @@ with the ``ComplexWarning`` of NumPy as the only signal (an array, a NumPy scala
 (a Python ``complex``). Both are refused here by a named error, before the conversion, by the type alone: a complex
 number whose imaginary part is zero is refused too (``1 + 0j``; take ``.real``). Nothing is converted here: the
 conversions of the callers are unchanged.
+
+``unmasked`` refuses a masked array of NumPy with a masked element, on every path: the conversions drop the mask, and
+the number under it would enter the calculus.
 """
 
 from __future__ import annotations
@@ -18,9 +21,10 @@ import numpy as np
 
 from .errors import InputError
 
-__all__ = ["has_complex", "refuse_complex", "real_array", "real_float", "complex_message"]
+__all__ = ["has_complex", "refuse_complex", "real_array", "real_float", "complex_message", "unmasked"]
 
 _FLOAT64 = np.float64
+_PLAIN = frozenset((float, int, np.float64, np.int64))        # nothing to read in them
 _ATOMS = (float, int, np.floating, np.integer, str, bytes, bytearray, range, collections.UserString)
 _DEPTH = 64                                        # NumPy converts no sequence nested deeper
 COMPLEX_CLASSES: tuple = ()                        # the complex quantities (set by _complex): complex, wherever met
@@ -174,22 +178,46 @@ def complex_message(what: str, *, advice: str = "") -> str:
     return message + (" " + advice if advice else "")
 
 
+def unmasked(o):
+    """``o`` unchanged, or InputError when it is a masked array with a masked element (``np.ma.masked`` is one), or
+    holds one in lists, tuples or object arrays, nested ones too (each read once, by its type and its storage: no
+    attribute of an object of the user is read)."""
+    t = type(o)
+    if not issubclass(t, (np.ndarray, list, tuple)) or (t is np.ndarray and o.dtype.kind != "O"):
+        return o                                     # the usual operands: no mask, nothing to go through
+    todo, seen = [o], set()
+    while todo:
+        e = todo.pop()
+        t = type(e)
+        if issubclass(t, np.ndarray):
+            if t is not np.ndarray and issubclass(t, np.ma.MaskedArray) and 1 in e.mask.tobytes():    # fields too
+                raise InputError("a masked array (np.ma) with a masked element: the number under the mask would be "
+                                 "used. Remove the masked elements from every array of the declaration: with a the "
+                                 "masked array, keep = ~np.ma.getmaskarray(a), then values[keep], std[keep], "
+                                 "bias[keep], cov[keep][:, keep]; for a masked matrix, a is the array of the values")
+            items = np.asarray(e).reshape(-1).tolist() if e.dtype.kind == "O" else ()
+        elif issubclass(t, (list, tuple)):
+            items = list.__iter__(e) if issubclass(t, list) else tuple.__iter__(e)
+        else:
+            continue
+        if id(e) not in seen:
+            seen.add(id(e))
+            todo.extend(x for x in items if issubclass(type(x), (np.ndarray, list, tuple)))
+    return o
+
+
 def refuse_complex(o, what: str, error: type = InputError, *, advice: str = ""):
-    """``o`` unchanged, or ``error`` when it is complex or holds a complex number."""
+    """``o`` unchanged, or ``error`` when it is complex or holds a complex number (InputError for a masked element)."""
     if has_complex(o):
         raise error(complex_message(what, advice=advice))
-    return o
+    return o if type(o) in _PLAIN else unmasked(o)
 
 
 def real_array(o, what: str, error: type = InputError) -> np.ndarray:
     """``np.asarray(o, dtype=float)``, a complex refused first."""
-    if has_complex(o):
-        raise error(complex_message(what))
-    return np.asarray(o, dtype=float)
+    return np.asarray(refuse_complex(o, what, error), dtype=float)
 
 
 def real_float(o, what: str, error: type = InputError) -> float:
     """``float(o)``, a complex refused first."""
-    if has_complex(o):
-        raise error(complex_message(what))
-    return float(o)
+    return float(refuse_complex(o, what, error))

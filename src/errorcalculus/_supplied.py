@@ -22,7 +22,7 @@ from ._core import (
     covariance_matrix,
 )
 from ._functions import _complex_values, _relative_gap, _rule_n
-from ._real import has_complex, refuse_complex as _no_complex
+from ._real import has_complex, refuse_complex as _no_complex, unmasked as _unmasked
 from .errors import (
     InputError,
     ModelMismatchError,
@@ -94,6 +94,7 @@ class DerivativeCheck:
 
 def _numbers(o, what: str) -> np.ndarray:
     """The point: numbers, or quantities, whose values are taken."""
+    _unmasked(o)
     if isinstance(o, QuantityArray):
         o = o.values
     elif isinstance(o, (list, tuple)) or (isinstance(o, np.ndarray) and o.dtype == object and o.ndim == 1):

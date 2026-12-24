@@ -400,12 +400,15 @@ def _operand(o):
         return o, None, o._m
     if _is_number(o):
         try:
-            return float(o), None, None
+            f = float(o)
         except OverflowError:                              # an integer beyond the floats: refused by name
             raise UnsupportedOperationError(_beyond_floats(o)) from None
+        if f != f:                                         # the float of a masked element is nan
+            _real.unmasked(o)
+        return f, None, None
     if isinstance(o, (complex, np.complexfloating)) or (isinstance(o, np.ndarray) and o.ndim == 0
                                                        and o.dtype.kind == "c"):
-        c = complex(o[()] if isinstance(o, np.ndarray) else o)
+        c = complex(_real.unmasked(o)[()] if isinstance(o, np.ndarray) else o)
         return c.real, c.imag, None
     return None
 
@@ -1541,7 +1544,7 @@ def _pairs_of(seq) -> list:
     if isinstance(seq, (Quantity, ComplexQuantity)) or _is_number(seq):
         raise InputError("expected a sequence of quantities, complex quantities or numbers")
     try:
-        items = list(seq)
+        items = list(_real.unmasked(seq))
     except TypeError as exc:
         raise InputError("expected a sequence of quantities, complex quantities or numbers") from exc
     return [_parts(o, box)[:2] for o in items]

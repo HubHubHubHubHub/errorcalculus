@@ -33,6 +33,7 @@ import numpy as np
 from . import _ext, _rules, _scope
 from ._format import format_quantity
 from ._real import COMPLEX_INPUT_ADVICE, complex_message as _complex_message, refuse_complex as _no_complex
+from ._real import unmasked as _unmasked
 from .errors import (
     CovarianceError,
     DegenerateFirstOrderWarning,
@@ -803,6 +804,7 @@ def _std_arg(std, variance) -> float:
 
 def _real_array(o, what: str, shape=None) -> np.ndarray:
     """Real array (optionally broadcast to ``shape``); InputError otherwise (never a bare ValueError)."""
+    _unmasked(o)
     try:
         raw = np.asarray(o)
         if raw.dtype.kind not in "biuf":
@@ -884,6 +886,8 @@ def _num(m: Model, o) -> float:
         f = float(o)
     except OverflowError:
         raise UnsupportedOperationError(_beyond_floats(o)) from None
+    if f != f:                                             # the float of a masked element is nan
+        _unmasked(o)
     if m._cert:
         if not _isfinite(f):
             raise NonFiniteError(f"certified mode: the operand {o!r} is not finite")
@@ -2246,6 +2250,8 @@ class Quantity:
                 c = float(o)
             except OverflowError:
                 raise UnsupportedOperationError(_beyond_floats(o)) from None
+            if c != c:
+                _unmasked(o)
             if self._v == c and not _is_exact(self):
                 _tie(self._m, self._v)
             return op(self._v, c)
@@ -2429,7 +2435,7 @@ def _collect(seq) -> tuple[Model | None, list]:
 
     if isinstance(seq, QuantityArray):
         seq = seq._tolist_flat()
-    items = list(seq)
+    items = list(_unmasked(seq))
     model = None
     sharps = []
     for q in items:

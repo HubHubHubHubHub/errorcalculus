@@ -527,9 +527,11 @@ def _to_float(e, exc=UnsupportedOperationError) -> float:
 
 def _check_range(o, exc=UnsupportedOperationError, depth: int = 0) -> None:
     """Raise ``exc`` for an integer (or another real number) beyond the range of the floats in a number or a sequence
-    of numbers (read without conversion); anything else is left to the caller."""
+    of numbers (read without conversion), InputError for a masked element; anything else is left to the caller."""
     if isinstance(o, (bool, np.bool_)) or depth > 64:
         return
+    if isinstance(o, np.ndarray):
+        _real.unmasked(o)
     if isinstance(o, numbers.Real) and not isinstance(o, (float, np.floating, Quantity)):
         _to_float(o, exc)
     elif isinstance(o, (list, tuple)) or (isinstance(o, np.ndarray) and o.dtype == object):
@@ -866,7 +868,7 @@ def _split(o, m):
                 absent[ix] = not cx
             return (_as_qa(re, m), None if absent.all() else _as_qa(im, m),
                     absent if absent.any() and not absent.all() else None)
-    raw = np.asarray(o)
+    raw = np.asarray(_real.unmasked(o))
     if raw.dtype.kind not in "biufc":
         raise UnsupportedOperationError(f"unsupported operand of dtype {raw.dtype} (numbers only)")
     if raw.ndim == 0:
@@ -1113,11 +1115,8 @@ def _walk(seq, depth: int = 0):
                          "or np.concatenate)")
     if isinstance(seq, np.ndarray) and type(seq) is not np.ndarray:
         # a subclass (np.matrix, a masked array...): read as NumPy reads it in a sequence, as the real ``array`` does,
-        # without its subclass (a row of a matrix is a matrix again) and with the data under a mask; a 0-d masked array
-        # whose element is masked stays the masked constant, not finite (refused, as there)
-        if seq.ndim == 0 and np.ma.is_masked(seq):
-            return (), [seq[()]]
-        seq = np.asarray(seq)
+        # without its subclass (a row of a matrix is a matrix again); a masked element is refused
+        seq = np.asarray(_real.unmasked(seq))
     if isinstance(seq, np.ndarray) and seq.dtype.kind == "b":
         # the booleans of a boolean array: Python booleans, the numbers 1 and 0, as the real ``array`` reads them (a
         # NumPy boolean alone in a sequence stays refused, as there)
@@ -1525,7 +1524,7 @@ def _fast_parts(o, m):
             raise _Fallback
         return np.array(x), None
     if isinstance(o, np.ndarray) and o.dtype.kind in "iufc":
-        if not np.all(np.isfinite(o)):
+        if not np.all(np.isfinite(_real.unmasked(o))):
             raise _Fallback
         if o.dtype.kind == "c":                        # np.array, not ascontiguousarray: a 0-d part stays 0-d
             return np.array(o.real, dtype=float), np.array(o.imag, dtype=float)

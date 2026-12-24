@@ -36,7 +36,7 @@ import numpy as np
 from ._array import QuantityArray
 from ._core import Model, Quantity, _is_number
 from ._functions import _paired_form
-from ._real import refuse_complex as _no_complex
+from ._real import refuse_complex as _no_complex, unmasked as _unmasked
 from .errors import (
     ComparisonError,
     ErrorCalculusError,
@@ -683,6 +683,7 @@ def _complex_values(r, method: str):
     """The output of a vectorised call under the flag, read by the rule of the loop: an array of dtype object is read
     element by element (_complex_point: a bool, a Decimal, a str... refused, as at a single point); an array of any
     other dtype than numbers (iufc) is refused; anything else is returned as is, for the conversion that follows."""
+    _unmasked(r)
     try:
         a = np.asarray(r)
     except (TypeError, ValueError):
