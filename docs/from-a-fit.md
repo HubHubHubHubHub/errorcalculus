@@ -100,6 +100,14 @@ between them, they held it in 92 to 94 % of the cases with 8 readings, but in as
 readings, whose weights favour those that are too low by chance. With few points the plot may show nothing: what you know
 of the instrument decides.
 
+**Are the errors independent?** Plot the residuals in the order of the readings. Long runs of the same sign, or an
+autocorrelation ρ = Σ rᵢ rᵢ₊₁ / Σ rᵢ² well above 2/√n for n readings at regular intervals, say that the curve is wrong, or
+that neighbouring errors are alike. In the second case the standard deviations are too small, and χ²/ν does not repair them:
+give the fit the covariance s² ρ^|i−j|, where s² is the variance of the residuals. They are then better, but still too small:
+{doc}`examples-carbon-dioxide` measures it on real data. A small autocorrelation does not show that the errors are
+independent: with 15 points, a noise with ρ = 0.9 leaves on average 0.35 after the fit of a line, and 0.18 after that of a
+parabola, below 2/√n = 0.52. With a short series, ρ must come from what you know of the measurement.
+
 **Repeated readings.** A standard deviation sᵢ computed at each point from its own few readings is not a known σᵢ: the
 points whose readings agree by chance take nearly all the weight. With three readings per point, the standard deviation
 of the slope of a line through 12 points comes out more than twice too small, and χ²/ν does not repair it. Fit the means
