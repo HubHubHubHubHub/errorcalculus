@@ -18,47 +18,27 @@ import numpy as np
 import errorcalculus as ec
 from errorcalculus.applications import mri
 
-def magnitude(signal, sigma):
-    m = ec.Model(order=2)
-    real = m.input(signal, std=sigma, bias=0.0, name="real")
-    imaginary = m.input(0.0, std=sigma, bias=0.0, name="imaginary")
-    return ec.hypot(real, imaginary)
-
-r = magnitude(3.0, 1.0)
+m = ec.Model(order=2)
+real = m.input(3.0, std=1.0, bias=0.0, name="real")
+imaginary = m.input(0.0, std=1.0, bias=0.0, name="imaginary")
+r = ec.hypot(real, imaginary)
 print(f"{r:.4f}")                                              # 3.0000 ± 1.0000 [bias 0.1667]
 print(round(r.value + r.bias, 4), round(mri.rice_mean(3.0, 1.0), 4))      # 3.1667 3.1726
 print(r.std, round(mri.rice_variance(3.0, 1.0) ** 0.5, 4))      # 1.0 0.9668
 ```
 
-The bias σ²/(2 signal) explains nearly all the excess of the mean; the standard deviation is 3 % too large. For other signals:
-
-```python
-for signal in (1.0, 2.0, 3.0, 5.0, 10.0):
-    r = magnitude(signal, 1.0)
-    print(f"{signal:4.0f} | {r.value + r.bias:7.4f} {mri.rice_mean(signal, 1.0):7.4f} | {r.std:.4f} {mri.rice_variance(signal, 1.0) ** 0.5:.4f}")
-```
-
-```text
-   1 |  1.5000  1.5486 | 1.0000 0.7758
-   2 |  2.2500  2.2724 | 1.0000 0.9145
-   3 |  3.1667  3.1726 | 1.0000 0.9668
-   5 |  5.1000  5.1011 | 1.0000 0.9895
-  10 | 10.0500 10.0501 | 1.0000 0.9975
-```
-
-Columns: signal/σ; mean with the bias, and exact mean; first-order standard deviation, and exact one. In units of σ:
+The bias σ²/(2 signal) explains nearly all the excess of the mean; the standard deviation is 3 % too large. For other signals, in units of σ:
 
 | To | the mean with its bias, from | the standard deviation, from | the mean without its bias, from |
 |---|---|---|---|
 | 5 % | signal = 1.3 σ | 2.6 σ | 10 σ |
 | 1 % | 2.6 σ | 5.2 σ | 50 σ |
 
-(% of σ for the mean, of the exact value for the standard deviation.) Without its bias, a mean is still wrong by 1 % of σ for a signal of 50 σ,
-and averaging many pixels does not remove this error. The first-order standard deviation is always too large.
+(% of σ for the mean, of the exact value for the standard deviation.) Averaging many pixels does not remove the bias of a mean.
+The first-order standard deviation is always too large.
 
 The usual second-order term of the variance does not help: it gives 1.056 for a signal of 3, and the exact variance is 0.935. It leaves out the
-third derivatives, whose contribution is of the same order and has the opposite sign here (see
-[Second-order Taylor moments](comparison.md#second-order-taylor-moments)).
+third derivatives, whose contribution is of the same order (see [Second-order Taylor moments](comparison.md#second-order-taylor-moments)).
 
 ## The signal of a region, corrected
 
@@ -89,20 +69,42 @@ print({k: round(v, 2) for k, v in ec.contributions(signal).items()})
 
 The average of the region is 16 above the signal, 9 times its standard error. `signal_from_mean` finds the signal whose exact mean is this
 average, and propagates the errors of the average and of σ: 61.1 ± 2.4, for a true value of 60. The second line gives the parts of the variance
-of the result: here σ is known well enough. The error bar is larger than that of the average, because the mean of a magnitude depends less and
-less on the signal when this one vanishes. Over 4000 simulated images, the signals found have a mean of 60.0 and a standard deviation of 2.4.
+of the result: here σ is known well enough. The error bar is larger than that of the average, because at a weak signal the mean magnitude
+changes little when the signal changes. Over 4000 simulated images, the signals found have a mean of 60.0 and a standard deviation of 2.4.
+A whole image can take the place of `mean`: with the same `sigma`, the errors of its pixels have a common part, and it is propagated.
 
-**The 400 pixels are independent here; those of a real image often are not**, after an interpolation or a filter. `readings` then announces too
-small an error. For 400 pixels of an image interpolated by zero filling, by 2 in each direction, with the same signal and the same σ, the error
-found is 2.3, and the true one 4.5: they count for about 100 independent pixels (see the limits below).
+You can also estimate σ from another statistic of a background without signal (one channel). Divide it by:
 
-If σ is known in another way, for one channel and a background without signal, divide:
-
-| You have, for the background | divide by |
+| Statistic of the background | Divide by |
 |---|---|
 | its standard deviation | √(2 − π/2) = 0.655 |
 | its mean | √(π/2) = 1.253 |
 | the standard deviation of the complex noise, √(mean of its squared modulus) | √2 = 1.414 |
+
+**The 400 pixels are independent here; those of a real image often are not**, after an interpolation or a filter: the error announced is then
+too small. If you have repeated scans, use them. Leave out one group of scans at a time, with all its pixels, and do the whole computation again
+(a jackknife):
+
+```python
+def corrected(groups):                              # one result, from all the scans and all the pixels of the region and the background
+    return mri.signal_from_mean(groups[..., :400].mean(), np.sqrt(np.mean(groups[..., 400:]**2) / 2))
+
+# ten groups of two scans; each value of the noise fills four pixels
+groups = np.array([[np.repeat([*image(60.0, 40.0, 100), *image(0.0, 40.0, 100)], 4) for _ in range(2)] for _ in range(10)])
+left_out = [corrected(np.delete(groups, i, axis=0)) for i in range(10)]
+error = 9 / 10**0.5 * np.std(left_out, ddof=1)                 # for g groups, (g − 1)/√g times the standard deviation
+print(f"{corrected(groups):.1f} ± {error:.1f}")                 # 61.1 ± 1.7
+```
+
+The pixels need not be independent, nor the region and the background. The groups must be independent of each other: no drift, and groups long
+enough if successive scans are correlated. Over 4000 such series, the results have a standard deviation of 1.16, and this error is 1.15 (root
+mean square). It scatters by 24 % from one series to the other, with 10 groups: the one above is large. With all the pixels taken as independent,
+it would be 0.6. For a plain mean, this error is that of `readings` for the averages of the groups, if they have the same size. The jackknife
+serves when the result is not a mean: a corrected signal, a ratio, a fit.
+
+With a single image, multiply each standard error by √(pixels/independent pixels). This number can differ between the region and the background.
+For 400 pixels interpolated by zero filling, by 2 in each direction, the error found is 2.3, and the true one 4.5: they count for about 100
+independent pixels.
 
 Two other corrections are common. The mean of the squares is signal² + 2σ², exactly:
 
@@ -111,22 +113,19 @@ square = m.readings(region**2, bias=0.0, name="squares")
 print(f"{ec.sqrt(square - 2 * sigma**2):.1f}")                  # 61.1 ± 2.5 [bias -0.1]
 ```
 
-(Here `square` and `mean` come from the same pixels: do not combine them as independent quantities.) And if the complex images
-are available, average n scans before taking the magnitude: σ is then divided by √n, and the bias σ²/(2 signal) by n. This needs a phase that is
-the same in all scans: a normal phase drift of standard deviation d, in radians, multiplies the signal by exp(−d²/2).
+(Here `square` and `mean` come from the same pixels: do not combine them as independent quantities.) And if the complex images are available,
+average n scans before taking the magnitude: σ is then divided by √n, and the bias σ²/(2 signal) by n. This needs the same phase in all scans:
+normal phases of standard deviation d, in radians, independent from one scan to the next, multiply the signal by exp(−d²/2).
 
 Limits of this correction:
 
 - The error bar is that of the first order: it means little when it is not small against the signal.
-- Correlated pixels: multiply the standard error by √(pixels/independent pixels), in the background too. Or repeat the scan, and give to
-  `readings` the averages of the region, one for each scan.
 - The signal must be the same in the whole region. For a region half without signal and half at 2 σ, the result is 1.34 σ, and the
   mean of the signals is σ.
 - σ must be the same in the region and in the background. With parallel imaging it can vary over the image, and with several channels the
   magnitude need not have the distribution of Rice ([St-Jean et al. 2020](references.md)).
-- An average below 1.25 σ, which happens by chance when the signal is weak, has no solution: `signal_from_mean` raises a `DomainError`, which
-  says how many values are concerned. For an array, `below="nan"` gives NaN for them instead, and a mean that ignores these NaN is biased,
-  upwards if they are many.
+- An average below 1.25 σ, which happens by chance when the signal is weak, has no solution: `signal_from_mean` raises a `DomainError`. For an
+  array of numbers, `below="nan"` gives NaN there instead, and a mean that ignores these NaN is biased, upwards if they are many.
 
 ## A noise model fitted to a few scans
 
@@ -152,9 +151,9 @@ for signal in (1.0, 2.0, 3.0, 5.0):
 5 1.000 1.000 1.000 1.005 1.001 1.000
 ```
 
-Columns: signal/σ; ratio fitted/actual for 1 channel and 5, 20, 80 scans; the same for 8 channels. With one channel the effect is small, and it
-changes sign near a signal of 1.6 σ. With 8 channels, a signal of σ and 5 scans, the variance is too large by 69 %. More draws in the simulation
-do not change this. More scans do: for many scans, the excess is proportional to 1/n.
+Columns: signal/σ; ratio fitted/actual for 1 channel and 5, 20, 80 scans; the same for 8 channels. With one channel the ratio is within 5 % of 1
+for these signals, but it is 1.17 without signal for 5 scans. It falls below 1 near a signal of 1.6 σ. With 8 channels, a signal of σ and 5 scans,
+the variance is too large by 69 %. More draws in the simulation do not change this. More scans do: for many scans, the excess is proportional to 1/n.
 
 The signal is that of the combined image, the norm of the vector of the channels. If each of the 8 channels has a signal of σ, it is √8 σ, and
 the ratios are 1.060, 1.015 and 1.004.
@@ -163,10 +162,11 @@ What these numbers are worth:
 
 - The means and variances of a magnitude are exact formulas. `fitted` and `actual` are integrals computed numerically, under the hypotheses of
   {func}`~errorcalculus.applications.mri.fitted_variance`: normal noise, independent channels of the same σ, σ known, the same signal in all scans.
-- They suppose that σ is known. If it is estimated from the same scans, the mean and the scatter of the variance found both change: for one
-  channel, a signal of σ and 5 scans, the ratio is 1.03 instead of 1.05, with a scatter of 44 % from one series to the other.
+- If σ is estimated from the same scans, the mean and the scatter of the variance found both change: for one channel, a signal of σ and 5 scans,
+  the ratio is 1.03 instead of 1.05, with a scatter of 44 % from one series to the other.
+- They are means over the series of scans: for a signal of σ and 5 scans, 41 % of the series give a variance below the true one with one channel,
+  and fewer than one in 1000 with 8.
 - They are checked against simulations of the channels, not against measurements on a scanner.
-- They are means over the series of scans. One series can fall on the other side.
 
 With one channel, the sample variance of the magnitudes of n independent scans (divisor n − 1) is unbiased, whatever the signal, and needs no
 model.

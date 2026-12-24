@@ -18,7 +18,8 @@ PAGE = "examples-mri.md"
 def page():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        return run(PAGE, stated=["signal = σ, 20 scans, 8 channels", "without signal, the mean of the square is 2σ²"])
+        return run(PAGE, stated=["signal = σ, 20 scans, 8 channels", "without signal, the mean of the square is 2σ²",
+                                 "for g groups, (g − 1)/√g times the standard deviation"])
 
 
 def test_every_printed_value_is_the_one_written(page):
@@ -79,6 +80,41 @@ def test_the_pixels_of_an_interpolated_image():
     assert slope * np.mean(said) == pytest.approx(2.3, abs=0.05) and slope * np.std(found) == pytest.approx(4.5, abs=0.2)
     t = text(PAGE)
     assert "the error found is 2.3, and the true one 4.5" in t and "they count for about 100 independent pixels" in t
+    assert "multiply each standard error by √(pixels/independent pixels)" in t
+
+
+def test_the_jackknife_of_repeated_scans(page):
+    """The same series, 4000 times: 20 scans, 100 independent values of the noise, each in 4 pixels, for the region and for the background."""
+    ns, t = page[0], text(PAGE)
+    assert ns["groups"].shape == (10, 2, 800) and ns["left_out"][3] == ns["corrected"](np.delete(ns["groups"], 3, axis=0))
+    rng = np.random.default_rng(9)
+    first, square = np.empty((4000, 10)), np.empty((4000, 10))               # of each group: 200 independent values
+    for g in range(10):
+        noise = 40 * rng.standard_normal((4, 4000, 200))
+        first[:, g] = np.hypot(60 + noise[0], noise[1]).mean(axis=1)
+        square[:, g] = (noise[2] ** 2 + noise[3] ** 2).mean(axis=1)
+
+    def result(a, b):
+        return mri.signal_from_mean(a, np.sqrt(b / 2))
+    found = result(first.mean(axis=1), square.mean(axis=1))
+    rest = result(*((v.sum(axis=1, keepdims=True) - v) / 9 for v in (first, square)))
+    error = 9 / 10 ** 0.5 * rest.std(axis=1, ddof=1)
+    scatter, announced = found.std(), np.mean(error ** 2) ** 0.5
+    assert announced == pytest.approx(scatter, rel=0.04) and ns["error"] < scatter * (1 + 3 * 0.24)
+    m = ec.Model(order=1)                                                    # the pixels taken as independent
+    pixels = ns["groups"].reshape(-1, 800)
+    wrong = mri.signal_from_mean(m.readings(pixels[:, :400].ravel()), ec.sqrt(m.readings(pixels[:, 400:].ravel() ** 2) / 2)).std
+    assert wrong == pytest.approx(scatter / 2, rel=0.05)
+    assert f"the results have a standard deviation of {scatter:.2f}, and this error is {announced:.2f} (root mean square)" in t
+    assert f"It scatters by {100 * error.std() / error.mean():.0f} % from one series to the other, with 10 groups" in t
+    assert f"With all the pixels taken as independent, it would be {wrong:.1f}." in t and ns["error"] > 1.3 * scatter
+
+
+def test_the_jackknife_of_a_mean_is_that_of_readings(page):
+    groups = page[0]["groups"][..., :400]
+    left_out = [np.delete(groups, i, axis=0).mean() for i in range(10)]
+    assert 9 / 10 ** 0.5 * np.std(left_out, ddof=1) == pytest.approx(ec.Model(order=1).readings(groups.mean(axis=(1, 2))).std, rel=1e-12)
+    assert "For a plain mean, this error is that of `readings` for the averages of the groups, if they have the same size." in text(PAGE)
 
 
 def test_the_other_ways_to_get_sigma():
@@ -115,17 +151,46 @@ def test_sigma_estimated_from_the_same_scans():
         assert "1.03 instead of 1.05" in said and "44 %" in said and "adds to" not in said
 
 
+def test_the_mean_of_complex_scans():
+    """n complex scans averaged before the magnitude: σ/√n, and the bias σ²/(2 signal) divided by n."""
+    rng = np.random.default_rng(10)
+    for n in (4, 16):
+        z = 6 + (rng.standard_normal((200_000, n, 2)) @ np.array([1, 1j])).mean(axis=1)
+        assert z.real.std() == pytest.approx(n ** -0.5, rel=0.01)
+        r = abs(z)
+        assert r.mean() == pytest.approx(mri.rice_mean(6.0, n ** -0.5), abs=4 * r.std() / 200_000 ** 0.5)
+        assert n * (mri.rice_mean(6.0, n ** -0.5) - 6) == pytest.approx(1 / 12, rel=0.01)
+    assert "σ is then divided by √n, and the bias σ²/(2 signal) by n" in text(PAGE)
+
+
 def test_a_phase_that_drifts():
     d = np.random.default_rng(6).normal(0, 0.5, 400_000)
     assert abs(np.exp(1j * d).mean()) == pytest.approx(np.exp(-0.5 ** 2 / 2), abs=0.003) and "exp(−d²/2)" in text(PAGE)
+    assert "normal phases of standard deviation d, in radians, independent from one scan to the next" in text(PAGE)
 
 
 def test_the_fitted_model():
     t = text(PAGE)
     assert mri.fitted_variance(1.0, 1.0, 5, coils=8).ratio == pytest.approx(1.69, abs=0.005) and "too large by 69 %" in t
     assert mri.fitted_variance(1.5, 1.0, 20).ratio > 1 > mri.fitted_variance(1.7, 1.0, 20).ratio and "near a signal of 1.6 σ" in t
+    shown = [mri.fitted_variance(s, 1.0, n).ratio for s in (1.0, 2.0, 3.0, 5.0) for n in (5, 20, 80)]
+    assert max(abs(r - 1) for r in shown) < 0.05 and f"{mri.fitted_variance(0.0, 1.0, 5).ratio:.2f}" == "1.17"
+    assert "With one channel the ratio is within 5 % of 1 for these signals, but it is 1.17 without signal for 5 scans." in t
     excess = [n * (mri.fitted_variance(1.0, 1.0, n, coils=8).ratio - 1) for n in (1000, 4000)]
     assert excess[0] == pytest.approx(excess[1], rel=0.01)
+
+
+def test_one_series_can_fall_on_the_other_side():
+    """A signal of σ, 5 scans: the share of the series whose variance is below the true one."""
+    rng, share = np.random.default_rng(13), []
+    for coils in (1, 8):
+        c = rng.standard_normal((200_000, coils, 2)) @ np.array([1, 1j]) / 5 ** 0.5
+        c[:, 0] += 1
+        norm = np.linalg.norm(c, axis=1)
+        actual = mri.rice_variance(abs(c[:, 0]) / norm, 1.0) if coils > 1 else mri.rice_variance(1.0, 1.0)
+        share.append(np.mean(mri.rice_variance(norm, 1.0) < actual))
+    assert f"{share[0]:.2f}" == "0.41" and share[1] < 1e-3
+    assert "for a signal of σ and 5 scans, 41 % of the series give a variance below the true one with one channel, and fewer than one in 1000 with 8" in text(PAGE)
 
 
 def test_the_sample_variance_with_one_channel():

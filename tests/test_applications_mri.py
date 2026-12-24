@@ -205,14 +205,72 @@ def test_one_argument_with_an_error():
     assert mri.signal_from_mean(mri.rice_mean(m.input(2.0, std=0.1, bias=0.0), 1.0), 1.0).std == pytest.approx(0.1, rel=1e-13)
 
 
-def test_an_array_of_quantities_is_refused_with_what_to_write():
+def one_by_one(f, x, s):
+    """f on the broadcast arguments, element by element: the values, std, biases and covariances of the results."""
+    a = np.empty(np.broadcast_shapes(np.shape(x), np.shape(s)), dtype=object)
+    for v, i in ((x, 0), (s, 1)):
+        o = np.empty(np.shape(v), dtype=object)
+        for k in np.ndindex(o.shape):
+            o[k] = v[k] if o.shape else v
+        o = np.broadcast_to(o, a.shape)
+        for k in np.ndindex(a.shape):
+            a[k] = (a[k] or ()) + (o[k],)
+    return ec.array([f(*pair) for pair in a.ravel()]).reshape(a.shape)
+
+
+@pytest.mark.parametrize("f", [mri.rice_mean, mri.rice_second_moment, mri.signal_from_mean])
+@pytest.mark.parametrize("order", [1, 2])
+def test_arrays_with_quantities_against_the_same_one_by_one(f, order):
+    m = ec.Model(order=order)
+    b = {} if order == 1 else {"bias": 0.003}
+    q = m.input_array(np.array([[2.0, 3.0, 30.0], [1.7, 9.0, 4.0]]), std=0.1, **b)
+    s, t = m.input(1.0, std=0.05, **b), m.input_array([1.0, 0.8, 1.1], std=0.02, **b)
+    numbers = np.array([[2.0, 3.0, 30.0], [1.7, 9.0, 4.0]])
+    for x, sigma in ((numbers, s), (q, 1.0), (q, s), (q, t), (numbers, t), (3.0, t), (q[0, 1], np.array([1.0, 1.2])), (q[:, :1], t)):
+        got, want = f(x, sigma), one_by_one(f, x, sigma)
+        assert isinstance(got, ec.QuantityArray) and got.shape == want.shape
+        assert np.allclose(got.values, want.values, rtol=1e-13, atol=0) and np.allclose(got.cov(), want.cov(), rtol=1e-12, atol=1e-16)
+        if order == 2:
+            assert np.allclose(got.bias, want.bias, rtol=1e-11, atol=1e-15)
+    for same in (f(list(q[0]), s), f(q[0].tolist(), s), f(np.array(q[0].tolist(), dtype=object), s)):
+        assert np.array_equal(same.values, f(q[0], s).values) and np.array_equal(same.std, f(q[0], s).std)
+    assert np.array_equal(f(numbers.tolist(), s).std, f(numbers, s).std) and np.array_equal(f([3, 4], s).std, f([3.0, 4.0], s).std)
+    with pytest.raises(ec.ModelMismatchError):
+        f(q, ec.Model(order=order).input(1.0, std=0.05, **b))
+
+
+def test_a_certified_model():
+    s = ec.Model(order=2, certified=True).input(1.0, std=0.05, bias=0.0)
+    assert mri.rice_mean(2.0, s).std == pytest.approx(mri.rice_mean(2.0, ec.Model(order=1).input(1.0, std=0.05)).std, rel=1e-15)
+    assert mri.rice_second_moment([2.0, 3.0], s).shape == (2,)
+    for f in (mri.rice_mean, mri.signal_from_mean):
+        with pytest.raises(ec.UncertifiedError):
+            f([2.0, 3.0], s)
+
+
+def test_an_image_with_one_uncertain_sigma():
+    """The error of σ is common to all the pixels: it does not decrease in their mean."""
+    s = ec.Model(order=2).input(1.0, std=0.05, bias=0.0, name="sigma")
+    mean = mri.signal_from_mean(np.full((30, 40), mri.rice_mean(2.0, 1.0)), s).mean()
+    one = mri.signal_from_mean(mri.rice_mean(2.0, 1.0), s)
+    assert (mean.value, mean.std, mean.bias) == pytest.approx((2.0, one.std, one.bias), rel=1e-12) and one.std > 0.02
+
+
+def test_an_array_of_quantities_with_values_below_the_noise():
+    m = ec.Model(order=1)
+    s = m.input(1.0, std=0.05)
+    for mean in (np.array([2.0, 1.1, 3.0, 0.2]), m.input_array([2.0, 1.1, 3.0, 0.2], std=0.1)):
+        for below in ("raise", "nan"):
+            with pytest.raises(ec.DomainError, match="2 of 4 .*a quantity cannot be NaN.*mask"):
+                mri.signal_from_mean(mean, s, below=below)
+        assert mri.signal_from_mean(mean[np.array([True, False, True, False])], s).shape == (2,)
+    with pytest.raises(ec.NonDifferentiableError):
+        mri.signal_from_mean([mri.rice_mean(0.0, 1.0), 3.0], s)
+
+
+def test_the_variance_takes_numbers_only():
     x = ec.Model(order=1).input_array([1.0, 2.0], std=0.1)
-    for f in (mri.rice_mean, mri.signal_from_mean, mri.rice_second_moment):
-        with pytest.raises(ec.UnsupportedOperationError, match="one by one"):
-            f(x, 1.0)
-        with pytest.raises(ec.UnsupportedOperationError, match="one by one"):
-            f(2.0, list(x))
-    for q in (x, x[0]):
+    for q in (x, x[0], list(x)):
         with pytest.raises(ec.UnsupportedOperationError, match="numbers"):
             mri.rice_variance(q, 1.0)
 
@@ -277,6 +335,28 @@ def test_invalid_arguments(f):
         with pytest.raises(ValueError) as e:
             f(a, s)
         assert isinstance(e.value, ec.ErrorCalculusError)
+
+
+def test_the_message_names_the_argument_and_counts_the_values():
+    image, sigma = np.full((4, 4), 3.0), np.where(np.eye(4) > 0, 0.0, 1.0)            # σ is 0 outside the object
+    for f in (mri.rice_mean, mri.rice_second_moment, mri.rice_variance, mri.signal_from_mean):
+        what = "mean" if f is mri.signal_from_mean else "signal"
+        with pytest.raises(ec.InputError, match=r"^sigma must be finite and positive: 4 of 16 values are not.* mask, ok = sigma > 0"):
+            f(image, sigma)
+        with pytest.raises(ec.InputError, match=rf"^{what} must be finite and non-negative: 1 of 3 values are not.* mask, ok = {what} >= 0"):
+            f([1.5, math.nan, 2.0], 1.0)
+        with pytest.raises(ec.InputError, match=r"^sigma must be finite and positive, got 0.0$"):
+            f(3.0, 0.0)
+        with pytest.raises(ec.InputError, match="^sigma must be finite and positive: 1 of 1 values"):
+            f(3.0, [0.0])
+        ok = sigma > 0
+        assert f(image[ok], sigma[ok]).shape == (12,)
+
+
+def test_the_help_says_when_the_mean_of_the_others_is_biased():
+    help_ = " ".join(mri.signal_from_mean.__doc__.split())
+    assert "In both cases" not in help_
+    assert 'With ``below="nan"`` the result is NaN for these values, the others are unchanged, and their mean is biased' in help_
 
 
 def test_shapes_that_do_not_broadcast():

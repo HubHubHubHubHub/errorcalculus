@@ -24,7 +24,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .._array import _contains_quantity
+from .._array import QuantityArray, _as_qa, _contains_quantity, _engine, _model_of, array
 from .._core import Quantity
 from .._functions import wrap
 from .._real import real_array
@@ -76,19 +76,16 @@ def _signal(r) -> tuple:
         return t, 1 / f1, -f2 / f1 ** 3
 
 
-def _with_quantities(x, sigma) -> bool:
-    for v in (x, sigma):
-        if not isinstance(v, Quantity) and _contains_quantity(v):
-            raise UnsupportedOperationError("an array of quantities: take them one by one, [f(q, sigma) for q in x]")
-    return isinstance(x, Quantity) or isinstance(sigma, Quantity)
-
-
 def _numbers(x, sigma, what="signal") -> tuple:
+    """The two arguments as arrays of real numbers, checked."""
     if _contains_quantity(x) or _contains_quantity(sigma):
         raise UnsupportedOperationError("numbers are expected here, not quantities (take .value)")
     x, sigma = real_array(x, what), real_array(sigma, "sigma")
-    if not (np.all(np.isfinite(x)) and np.all(np.isfinite(sigma)) and np.all(x >= 0) and np.all(sigma > 0)):
-        raise InputError(f"{what} must be finite and non-negative, sigma finite and positive")
+    for v, name, valid, rule, sign in ((x, what, x >= 0, "non-negative", ">="), (sigma, "sigma", sigma > 0, "positive", ">")):
+        wrong = np.count_nonzero(~(np.isfinite(v) & valid))
+        if wrong:
+            raise InputError(f"{name} must be finite and {rule}" + (f", got {float(v)!r}" if v.ndim == 0 else
+                             f": {wrong} of {v.size} values are not. Leave them out with a mask, ok = {name} {sign} 0"))
     try:
         np.broadcast_shapes(x.shape, sigma.shape)
     except ValueError:
@@ -96,43 +93,53 @@ def _numbers(x, sigma, what="signal") -> tuple:
     return x, sigma
 
 
+def _arguments(x, sigma, what="signal") -> tuple:
+    """The two arguments, a sequence of quantities being made an array of quantities; their values, checked; is one a quantity?"""
+    def ready(v):
+        o = v.tolist() if isinstance(v, np.ndarray) and v.dtype == object else v
+        return array(o) if isinstance(o, (list, tuple)) and _contains_quantity(o) else v
+    pair = [ready(v) for v in (x, sigma)]
+    values = _numbers(*(v.value if isinstance(v, Quantity) else v.values if isinstance(v, QuantityArray) else v for v in pair), what)
+    pair = [w if isinstance(v, (list, tuple)) else v for v, w in zip(pair, values)]
+    return *pair, values, any(isinstance(v, (Quantity, QuantityArray)) for v in pair)
+
+
 def _plain(x):
     return float(x) if np.ndim(x) == 0 else x
 
 
-def _propagated(function, F, x, sigma):
-    """function(x, σ) = σ F(x/σ) for quantities, by its exact first and second derivatives."""
-    def gradient(x, s):
-        value, first, _ = F(np.float64(x / s))[:3]
-        return [first, value - x / s * first]
-
-    def hessian(x, s):
-        c, r = F(np.float64(x / s))[2] / s, x / s
-        return [[c, -r * c], [-r * c, r * r * c]]
-    return wrap(function, gradient=gradient, hessian=hessian)(x, sigma)
+def _propagated(function, F, x, sigma, values):
+    """function(x, σ) = σ F(x/σ) by its exact first and second derivatives, where an argument is a quantity or an array of them."""
+    def derivatives(x, s):
+        r = x / s
+        value, first, second = F(r)[:3]
+        c = second / s
+        return s * value, first, value - r * first, c, -r * c, r * r * c
+    if np.ndim(values[0]) or np.ndim(values[1]):
+        m = _model_of((x, sigma))
+        return _engine(_as_qa(x, m), _as_qa(sigma, m), *derivatives(*values))
+    _, a, b, c, d, e = derivatives(*values)
+    return wrap(function, gradient=lambda *_: [a, b], hessian=lambda *_: [[c, d], [d, e]])(x, sigma)
 
 
 def rice_mean(signal, sigma):
     """The mean of the magnitude of a signal of magnitude ``signal``, σ being the standard deviation of the noise of each part.
 
-    Two numbers, arrays that broadcast, or quantities (one at a time): the errors of the signal and of σ are propagated,
-    with their correlation."""
-    if _with_quantities(signal, sigma):
-        return _propagated(rice_mean, _mean, signal, sigma)
-    x, s = _numbers(signal, sigma)
+    Numbers, quantities, or arrays of them that broadcast. The errors of the signal and of σ are propagated, with their
+    correlations: an image with one uncertain σ gives an array of quantities whose errors have a common part."""
+    signal, sigma, (x, s), quantities = _arguments(signal, sigma)
+    if quantities:
+        return _propagated(rice_mean, _mean, signal, sigma, (x, s))
     return _plain(s * _mean(x / s)[0])
 
 
 def rice_second_moment(signal, sigma):
-    """The mean of the square of the magnitude, signal² + 2σ² (numbers, arrays, or quantities one at a time).
+    """The mean of the square of the magnitude, signal² + 2σ², for the arguments of :func:`rice_mean`.
 
     Hence, for n independent magnitudes, (mean of the squares) − 2σ² is an unbiased estimate of signal² (σ known). Its
     square root is not one of the signal."""
-    if _with_quantities(signal, sigma):
-        _numbers(*(v.value if isinstance(v, Quantity) else v for v in (signal, sigma)))
-        return signal * signal + 2 * sigma * sigma
-    x, s = _numbers(signal, sigma)
-    return _plain(x * x + 2 * s * s)
+    signal, sigma, (x, s), quantities = _arguments(signal, sigma)
+    return signal * signal + 2 * sigma * sigma if quantities else _plain(x * x + 2 * s * s)
 
 
 def rice_variance(signal, sigma):
@@ -150,27 +157,27 @@ def signal_from_mean(mean, sigma, *, below="raise"):
 
     No signal gives a mean below σ√(π/2), that of the noise alone. An average with little or no signal falls there by chance.
     By default it is a :class:`~errorcalculus.DomainError`, which says how many values are concerned. With ``below="nan"``
-    the result is NaN for these values, and the others are unchanged. In both cases, the
-    mean of the others alone is biased, upwards if many are missing. An argument that is not valid (not finite, a negative mean, σ ≤ 0) is an error whatever ``below``.
+    the result is NaN for these values, the others are unchanged, and their mean is biased, upwards if many are missing. An
+    argument that is not valid (not finite, a negative mean, σ ≤ 0) is an error whatever ``below``.
 
-    A quantity cannot be NaN: below σ√(π/2) it is an error, even with ``below="nan"``. At this value, where the derivative
-    is infinite, it is a :class:`~errorcalculus.NonDifferentiableError`."""
+    A quantity cannot be NaN: if the mean or σ is one, a value below σ√(π/2) is an error, even with ``below="nan"``. At
+    σ√(π/2), where the derivative is infinite, it is a :class:`~errorcalculus.NonDifferentiableError`."""
     if not isinstance(below, str) or below not in ("raise", "nan"):
         raise InputError(f'below must be "raise" or "nan", got {below!r}')
-    quantities = _with_quantities(mean, sigma)
-    x, s = _numbers(*(v.value if isinstance(v, Quantity) else v for v in (mean, sigma)), "mean")
+    mean, sigma, (x, s), quantities = _arguments(mean, sigma, "mean")
     low = x / s < _ROOT * (1 - 1e-15)
     if np.any(low) and (quantities or below == "raise"):
         raise DomainError(f"{np.count_nonzero(low)} of {np.size(low)} value(s) of the mean below that of the noise without signal, "
                           "σ√(π/2) = 1.2533 σ: no signal gives them. The signal is too small to be seen, or σ is too large"
-                          + (" (a quantity cannot be NaN)" if quantities else '. With below="nan", the result is NaN for them'))
+                          + (" (a quantity cannot be NaN: leave these values out, with a mask for an array)" if quantities
+                             else '. With below="nan", the result is NaN for them'))
     if quantities:
         def inverse(r):
             t, first, second = _signal(r)
-            if not np.isfinite(second):
+            if not np.all(np.isfinite(second)):
                 raise NonDifferentiableError("the signal is not a differentiable function of the mean where it vanishes")
             return t, first, second
-        return _propagated(signal_from_mean, inverse, mean, sigma)
+        return _propagated(signal_from_mean, inverse, mean, sigma, (x, s))
     return _plain(np.where(low, np.nan, s * _signal(x / s)[0]))
 
 
