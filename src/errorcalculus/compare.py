@@ -28,7 +28,7 @@ from __future__ import annotations
 import math
 import numbers
 import warnings
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from statistics import NormalDist
 from types import MappingProxyType
 from typing import Mapping
@@ -106,10 +106,11 @@ class MethodResult:
     gradient: np.ndarray | None         # "sensitivity" only: ∂F/∂x_i, in the order of the flattened inputs
     n_evaluations: int
     notes: tuple = ()
+    # No annotation: these two are not fields, so that asdict, fields and replace see the numbers above only.
     # Monte Carlo only: the values of F, in two halves (the members of the antithetic pairs), for interval
-    _values: tuple | None = field(default=None, repr=False, compare=False)
+    _values = None
     # the inputs whose standard deviation is an estimate (df=), which the simulation takes as known
-    _estimated: str = field(default="", repr=False, compare=False)
+    _estimated = ""
 
     def interval(self, level: float = 0.95, *, shortest: bool = False) -> SimulatedInterval:
         """The coverage interval of the simulated values F(x̃) (``"monte_carlo"`` only), at the scale of the result: the
@@ -136,8 +137,8 @@ class MethodResult:
         if self._estimated:
             _scope.warn(f"the standard deviation of {self._estimated} is an estimate, which the simulation takes as known: this "
                         f"interval is too narrow. For Student's interval at first order, write q.interval({found.level:g}), q being the "
-                        "result computed on the inputs; to simulate the mean of normal readings, declare std=student(s, df) in the "
-                        "place of std=s, df=df (independent inputs, four readings at least); any other input keeps its "
+                        "result computed on the inputs; to simulate the mean of normal readings, declare it as one input, with "
+                        "std=student(s, df) in the place of std=s, df=df (four readings at least); any other input keeps its "
                         "distribution, and the simulation does not count its df", IntervalWarning)
         return found
 
@@ -541,8 +542,10 @@ def _checked(method, s, *, notes=(), n_eval=1, gradient=None, values=None, estim
         out[name] = v
     if gradient is not None and not np.all(np.isfinite(gradient)):
         raise NonFiniteError(f"{method}: the gradient is not finite (overflow)")
-    return MethodResult(method=method, scale=s, gradient=gradient, n_evaluations=int(n_eval), notes=tuple(notes),
-                        _values=values, _estimated=estimated, **out)
+    r = MethodResult(method=method, scale=s, gradient=gradient, n_evaluations=int(n_eval), notes=tuple(notes), **out)
+    if values is not None:
+        r.__dict__.update(_values=values, _estimated=estimated)                  # frozen: written once, here
+    return r
 
 
 def _result(method, s, value, gamma=None, a=None, *, var_se=None, bias_se=None, gradient=None, n_eval=1, notes=()):

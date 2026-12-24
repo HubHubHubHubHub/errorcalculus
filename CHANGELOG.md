@@ -62,6 +62,10 @@ Not assigned to a version yet.
   takes every input as normal.
 - **New warning.** `"monte_carlo"` gives a `RuntimeWarning` when the standard error of the simulated variance exceeds 30 % of it, as
   for a quotient whose denominator comes near 0. A program that turns warnings into errors stops there.
+- The `repr` of an `ErrorSummary` ends with `first_order_zero=False`, or `True` with a sentence in its `str` when the standard deviation
+  is 0 at the first order (see *Added*): a program that compares these texts sees the difference.
+- The pickle of a result of `"monte_carlo"` holds the simulated values, for `interval`: 0.8 MB for 100 000 samples. The fields of
+  `MethodResult`, and `dataclasses.asdict`, are unchanged.
 - More refusals say what to write: `ec.array` of numbers alone, of arrays or of texts, a covariance matrix rounded to a few
   digits, a name taken by a default name such as `c0`, texts given to `input_array`.
 - `check_derivatives` displaces a quantity whose value is 0, or below a tenth of its standard deviation, on the scale of 10 standard

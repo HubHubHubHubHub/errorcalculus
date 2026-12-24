@@ -179,7 +179,7 @@ The result is unchanged. The warning does not say:
   and 16 others for the whole array.
 
 An error common to all the values, such as that of a calibration, is not in θ, but it is in the standard deviation of the
-result. In a model where a distribution other than the normal one is declared, the limit is d < θ. The function `max` of
+result. Where errors declared rectangular, triangular or U-shaped make more than a quarter of θ², the limit is d < θ. The function `max` of
 Python, for two quantities or a list, and the test `x < y` warn at equal values only: write `ec.array([x, y]).max()`.
 
 For a function that contains `max`, `min` or a

@@ -219,6 +219,32 @@ def test_another_distribution_declared():
         assert (abs(r.results["monte_carlo"].bias) > 0.1 * s[0]) or not n
 
 
+def test_only_the_distributions_of_the_two_values_count():
+    """An input that is in neither value, or that has a small part of the variance of their difference, changes nothing."""
+    m = ec.Model(order=1)
+    ruler = m.input(5.0, std=ec.rectangular(0.1))
+    x, y = m.input(1.0, std=0.01), m.input(0.0, std=0.8)                         # d = 1.25 θ, 4 σ of x
+    assert len(caught(ec.array([x, y]).max)[1]) == 1
+    assert len(caught(ec.array([x + ruler, y + ruler]).max)[1]) == 1             # in both: not in the difference
+    for part, n in ((0.24, 1), (0.26, 0)):                                       # a quarter of the variance of the difference
+        r = m.input(0.0, std=ec.rectangular(math.sqrt(3 * part)))
+        g = m.input(0.0, std=math.sqrt(1 - part))
+        assert len(caught(ec.array([0.0 * g + 1.25, g + r]).max)[1]) == n
+    table = ec.array([[x, y], [ruler, ruler - 5.0]])                             # and each line has its own rule
+    assert len(caught(lambda: table.max(axis=1))[1]) == 1
+
+
+def test_a_heavy_tail_keeps_the_limit_of_a_normal_error():
+    """Student's t: beyond θ, the mean of the larger still moves by about as much as for a normal error, or more."""
+    for df in (3, 5, 10):
+        for k, n in ((1.15, 1), (1.99, 1), (2.01, 0)):
+            m = ec.Model(order=1)
+            y = m.input(0.0, std=ec.student(0.5, df))
+            a = ec.array([m.input(k * math.hypot(y.std, 1e-3), std=1e-3), y])
+            assert len(caught(a.max)[1]) == n
+            r = ec.compare_methods(lambda v: np.max(v, axis=0), [a], methods=("monte_carlo",), n_samples=100_000, seed=1)
+            assert r.results["monte_carlo"].bias > 0.1 * 1e-3
+
 
 def test_only_a_few_rows_of_the_sharp_are_read(monkeypatch):
     """The cost does not follow the size of the sharp (n × n for n independent inputs): pairs examined, counted."""

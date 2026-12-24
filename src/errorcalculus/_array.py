@@ -551,8 +551,8 @@ class QuantityArray:
         (value + bias) and that of another one, and θ the standard deviation of the error of this difference. The largest
         of all is at least the larger of the two, whose mean is θ φ(d/θ) − d Φ(−d/θ) above that of the element chosen, for
         Gaussian errors: this must exceed σ/10, with d < 2 θ (a value almost without error would otherwise count a move
-        that is nothing beside the other errors), or d < θ in a model where another distribution is declared (its tail
-        beyond is not that of a Gaussian error, and may be empty).
+        that is nothing beside the other errors), or d < θ when errors declared rectangular, triangular or U-shaped make
+        more than a quarter of θ² (their distribution has no tail: the formula would count a move that is not there).
         Examined: the pair of smallest d of each line, and the _NEAREST pairs of smallest d/σ of the array (of smallest d
         where σ = 0). At equal θ, the nearest value gives the largest move. The rows of the sharp are read by blocks: the
         cost is of the order of that of the result, whatever the size of the array."""
@@ -562,7 +562,8 @@ class QuantityArray:
         gap[skip] = math.inf
         gap, pos, S = gap.reshape(lines, count), pos.ravel(), self._S.reshape(self.size, k)
         own = S[pick.ravel()] if lines == 1 else result._S.reshape(lines, k)
-        limit = 1.0 if self._m._distributions else 2.0
+        shapes = self._m._distributions
+        flat = [j for j, s in enumerate(self._sup.tolist()) if s in shapes and shapes[s].name != "student"] if shapes else []
         with np.errstate(all="ignore"):
             sd = np.sqrt(np.einsum("ij,ij->i", own, own))
             rank = (gap / np.where(sd > 0.0, sd, 1.0)[:, None]).ravel()
@@ -579,6 +580,7 @@ class QuantityArray:
                 theta = np.sqrt(np.einsum("ij,ij->i", diff, diff))
                 r = d / theta
                 move = theta * np.exp(-0.5 * r * r) / math.sqrt(2.0 * math.pi) - 0.5 * d * _rules._erfc_np(r / math.sqrt(2.0))
+                limit = 2.0 if not flat else np.where(np.einsum("ij,ij->i", diff[:, flat], diff[:, flat]) > 0.25 * theta ** 2, 1.0, 2.0)
                 if np.any((d < limit * theta) & (move > 0.1 * sd[line])):
                     return True
         return False
