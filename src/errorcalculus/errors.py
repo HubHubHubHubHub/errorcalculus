@@ -216,7 +216,7 @@ class StructureWarning(UserWarning):
 
 class PacketWarning(UserWarning):
     """An estimate of :mod:`errorcalculus.packets` to read with care: a variance whose standard error exceeds 30 % of it (too
-    few pairs, or a variance that does not exist), or a negative estimate of a part of the variance, for a random simulator
+    few pairs, or a variance that does not exist), a function that has the same value at every point, or a negative estimate of a part of the variance, for a random simulator
     whose internal noise is corrected (returned as it is: setting it to 0 would create a bias)."""
 
 

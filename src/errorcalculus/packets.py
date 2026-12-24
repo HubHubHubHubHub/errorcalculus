@@ -53,10 +53,12 @@ from .limits import (Law, RandomFunction, _check_declared, _check_one_scale, _ch
 
 __all__ = ["packet", "scan", "from_pairs", "Packet", "Scan"]
 
-_PARTS = ("odd", "even", "variance", "bias", "affine_defect")
+_PARTS = ("odd", "even", "variance", "std", "bias", "affine_defect")
+_RATES = ("odd", "even", "variance", "bias")
 _UNKNOWN = 0.3               # a standard error above this fraction of the variance is warned
 _DECLARED_DRAWS = 10_000     # draws (no evaluation of F) that check the declared properties of a noise given by a sampler
 _SHOWN = 10                  # outputs printed
+_REPEATS = 10                # points at the same x that show whether a vectorised simulator shares its draws
 
 
 # ======================================================================================================================
@@ -68,16 +70,20 @@ class Packet:
     the shape of the output, every output being treated on its own.
 
     ``odd`` estimates E[O²], ``even`` Var(E), ``variance`` (their sum) Var F(x + W), and ``bias`` the mean of F(x + W) − F(x),
-    for the error W at this ``scale``. ``value`` is F(x). ``first_order`` is ∇Fᵀ C ∇F, C the covariance of W at this scale,
+    for the error W at this ``scale``. ``std`` is √variance, a standard deviation, and NaN if the estimate of the variance is negative, which only a
+    random simulator can give. ``value`` is F(x). ``first_order`` is ∇Fᵀ C ∇F, C the covariance of W at this scale,
     if ``gradient`` was given.
 
     ``affine_defect`` estimates the variance that the best affine function of z leaves in F(x + W), W = √scale·L z:
     Var F(x + W) − cᵀc with c = E[O z], since the components of z have mean 0, variance 1 and no correlation (orthogonal
     projection). cᵀc is estimated by the mean of (Oᵢ zᵢ)·(Oⱼ zⱼ) over the pairs i ≠ j, which are independent: this estimate too is
-    unbiased. It can be negative, and is, about one time in two, when F is affine.
+    unbiased. It can be negative, and often is when F is affine.
 
     ``stderr`` holds the standard errors, under the same names: those of a mean for ``odd`` and ``bias``, and the
-    delete-one jackknife over the pairs for the others.
+    delete-one jackknife over the pairs for the others. That of ``std`` is that of the variance, divided by 2·std (first order).
+
+    With few pairs, a standard error is itself badly known, and ± 2 standard errors contain the exact value less often than 95 %. This is worst for
+    ``even`` when F is nearly linear: it is then most often too small, and its standard error too.
 
     ``evaluations`` counts the calls of F, a point of a vectorised call counting for one (0 for :func:`from_pairs`). ``plus`` and
     ``minus`` are the values F(x + W) and F(x − W), the pairs on the last axis, and ``noise`` the draws z, of shape
@@ -88,6 +94,7 @@ class Packet:
     odd: Any
     even: Any
     variance: Any
+    std: Any
     bias: Any
     affine_defect: Any
     stderr: Any
@@ -100,7 +107,6 @@ class Packet:
     plus: np.ndarray
     minus: np.ndarray
     noise: np.ndarray | None
-    _normal: bool = False
 
     def __post_init__(self):
         _freeze_fields(self)
@@ -114,7 +120,7 @@ class Packet:
         return f"Packet({what}, pairs={self.pairs}, scale={self.scale:.6g})"
 
     def __str__(self) -> str:
-        rows = [("first order", self.first_order, None)]
+        rows = [("F(x)", self.value, None), ("first order", self.first_order, None)]
         rows += [(name.replace("_", " "), getattr(self, name), self.stderr.get(name)) for name in _PARTS]
         rows = [r for r in rows if r[1] is not None]
 
@@ -124,22 +130,6 @@ class Packet:
 
         return "\n".join([*_target(self), f"packet of {self.pairs} pairs, scale {self.scale:.6g}, {self.evaluations} evaluations of F",
                           f"{'':<13} {'estimate':>13} {'standard error':>14}", *_by_output(np.shape(self.variance), block)])
-
-    def gradient_matrix(self) -> np.ndarray:
-        """½(M − tr(M)/(k + 2)·I), with M the mean of O² z zᵀ: a k × k matrix (for each output), for a normal noise only.
-
-        For an affine function and independent pairs, it is an unbiased estimate of g gᵀ, where g = √scale·Lᵀ∇F is the
-        gradient with respect to z: then O = g·z and, for a normal z, E[(g·z)² z zᵀ] = gᵀg I + 2 g gᵀ, of trace
-        (k + 2) gᵀg. For a random simulator that is affine in x, it estimates the mean of g gᵀ over the runs
-        (``"path"``), or g gᵀ for the mean gradient (``"mean"``). For any other function it is only an
-        approximation of g gᵀ, better at a small scale if F is smooth. It can have negative eigenvalues."""
-        if not self._normal:
-            raise InputError("gradient_matrix needs the draws of a normal noise: its formula uses the fourth moments of the "
-                             "normal distribution")
-        z, k = self.noise, len(self.noise)
-        O = _runs(0.5 * (self.plus - self.minus), self.estimand)
-        M = np.einsum("...n,in,jn->...ij", O[0] * O[-1], z, z, optimize=True) / self.pairs
-        return 0.5 * (M - np.trace(M, axis1=-2, axis2=-1)[..., None, None] / (k + 2) * np.eye(k))
 
 
 @dataclass(frozen=True, eq=False, repr=False)
@@ -189,14 +179,14 @@ class Scan:
     @property
     def stderr(self) -> dict:
         """The standard errors of the four rates."""
-        return {name: self._rate(name, True) for name in _PARTS[:4]}
+        return {name: self._rate(name, True) for name in _RATES}
 
     def __repr__(self) -> str:
         return f"Scan(scales={self.scales.tolist()}, pairs={self.packets[0].pairs})"
 
     def __str__(self) -> str:
         se = self.stderr
-        columns = [(getattr(self, name + "_rate"), se[name]) for name in _PARTS[:4]]
+        columns = [(getattr(self, name + "_rate"), se[name]) for name in _RATES]
 
         def block(i):
             lines = [f"{r.scale:>10.4g} " + " ".join(f"{format(v[(m, *i)], '.5g') + ' ± ' + format(e[(m, *i)], '.2g'):>20}"
@@ -204,7 +194,7 @@ class Scan:
             return lines + ([] if self.first_order is None else [f"first order: {np.asarray(self.first_order)[i]:.6g}"])
 
         return "\n".join([*_target(self.packets[0]), f"{self.packets[0].pairs} pairs, the same at every scale, {self.evaluations} evaluations of F",
-                          f"{'scale':>10} " + " ".join(f"{name + '/s':>20}" for name in _PARTS[:4]),
+                          f"{'scale':>10} " + " ".join(f"{name + '/s':>20}" for name in _RATES),
                           *_by_output(columns[0][0].shape[1:], block)])
 
 
@@ -267,7 +257,7 @@ def _estimates(O, E, z) -> tuple[dict, dict]:
     return est, se
 
 
-def _packet(plus, minus, at_x, z, *, scale, value, first_order, evaluations, estimand=None, normal=False) -> Packet:
+def _packet(plus, minus, at_x, z, *, scale, value, first_order, evaluations, estimand=None) -> Packet:
     """``at_x``: what the bias is counted from, broadcast against ``plus`` (None: no bias)."""
     with np.errstate(over="ignore", invalid="ignore"):
         ref = 0.0 if at_x is None else at_x
@@ -277,7 +267,11 @@ def _packet(plus, minus, at_x, z, *, scale, value, first_order, evaluations, est
         del est["bias"], se["bias"]
     if not all(np.all(np.isfinite(a)) for a in (*est.values(), *se.values())):
         raise NonFiniteError("the squares of the values of F overflow: rescale F")
-    _warn(est, se, scale)
+    with np.errstate(invalid="ignore", divide="ignore"):                # no root of a negative estimate: NaN
+        est["std"] = np.sqrt(est["variance"])
+        se["std"] = np.where(se["variance"] == 0, 0.0, se["variance"] / (2 * est["std"]))
+    values = np.concatenate([plus, minus], axis=-1)
+    _warn(est, se, scale, np.ptp(values, axis=(0, -1) if estimand == "mean" else -1) == 0, values.shape[-1])
 
     def out(a):
         return float(a) if np.ndim(a) == 0 else a
@@ -286,16 +280,19 @@ def _packet(plus, minus, at_x, z, *, scale, value, first_order, evaluations, est
                   stderr=_FrozenMap({name: out(se[name]) for name in _PARTS if name in se}),
                   value=None if value is None else out(value), first_order=None if first_order is None else out(first_order),
                   scale=scale, pairs=plus.shape[-1], evaluations=evaluations, estimand=estimand, plus=plus, minus=minus,
-                  noise=z, _normal=normal)
+                  noise=z)
 
 
-def _warn(est, se, scale) -> None:
+def _warn(est, se, scale, same, n) -> None:
     def some(bad):
         return f" for {np.count_nonzero(bad)} of the {bad.size} outputs" if bad.ndim else ""
 
     negative = [name for name in ("odd", "even", "variance") if np.any(est[name] < 0)]
     unknown = np.asarray(se["variance"] > _UNKNOWN * np.abs(est["variance"]))
     text = []
+    if np.any(same):
+        text.append(f"F has the same value at the {n} points{some(same)}: either it does not depend on this error, or it changes too rarely "
+                    "to be seen with this number of pairs, and the standard error 0 does not say so")
     if negative:
         text.append(f"a negative estimate ({', '.join(negative)}), returned as it is: the correction of the internal noise of the "
                     "simulator is right on average, and this part is smaller than its standard error, or close to it")
@@ -309,9 +306,9 @@ def _warn(est, se, scale) -> None:
 # ======================================================================================================================
 # Evaluation of F
 # ======================================================================================================================
-def _real(r, what: str) -> np.ndarray:
+def _real(r, what: str, hint: str = "") -> np.ndarray:
     """An array of its own of the real numbers ``r`` (internal)."""
-    _no_complex(r, what, advice="Give the real part and the imaginary part as two real outputs, np.array([y.real, y.imag])")
+    _no_complex(r, what, advice=(hint or "Give") + " the real part and the imaginary part as two real outputs, np.array([y.real, y.imag])")
     try:
         return np.array(r, dtype=float)
     except (TypeError, ValueError) as exc:
@@ -364,13 +361,48 @@ class _Calls:
             raise InputError("F returned None: is a return statement missing?")
         if isinstance(r, (Quantity, QuantityArray)):
             raise InputError("F returned a quantity on plain numbers: write it with numbers only")
-        return _real(r, "the output of F")
+        return _real(r, "the output of F" if self.vectorized else f"the output of F at the point {_shown(x)}",
+                     "In Python a non-integer power of a negative number is complex: the error may carry x below 0. If F is complex by nature, give")
+
+
+def _shown(x):
+    return float(x) if np.ndim(x) == 0 else x.tolist() if x.size <= _SHOWN else np.array2string(x, threshold=_SHOWN)
 
 
 def _not_finite(x) -> NonFiniteError:
-    where = float(x) if x.ndim == 0 else x.tolist() if x.size <= _SHOWN else np.array2string(x, threshold=_SHOWN)
-    return NonFiniteError(f"F is not finite at the point {where}. If the error carries x out of the domain of F, the variance of "
-                          "F(x + W) does not exist for this distribution: give a bounded noise, or change F")
+    return NonFiniteError(f"F is not finite at the point {_shown(x)} (a division by 0, a logarithm or a non-integer power of a negative number?). "
+                          "If the error carries x out of the domain of F, the variance of F(x + W) does not exist for this distribution: "
+                          "give a bounded noise, or, for a positive quantity, write F as a function of log x")
+
+
+def _check_shared(runs, call, x, seed) -> None:
+    """Refuses a vectorised simulator that uses the same draws for all its points (internal). At the same x, repeated, the values of
+    each run are then all equal, and those of some runs differ. ``runs``: the values already known, one array per run.
+
+    Eight runs of 10 points are added only if every run known is constant. If the points are independent, with values of probabilities
+    p₁, p₂, … (the values of all the outputs together), two given runs of at least n points are constant and different with probability at
+    most Σ_{i≠j} (pᵢ pⱼ)ⁿ ≤ 4^(1 − n), since pᵢ pⱼ ≤ 1/4 and Σ pᵢ pⱼ ≤ 1. For n = 10 and the at most 17 pairs of runs that hold a known
+    one, a wrong refusal has a probability below 1e-4."""
+    def constant(a):
+        return np.all(np.ptp(a, axis=-1) <= 1e-12 * np.max(np.abs(a), axis=-1))
+
+    if runs[0].shape[-1] < _REPEATS or not all(map(constant, runs)):
+        return
+    runs = [*runs, *(call(np.repeat(x, _REPEATS, axis=-1), s) for s in seed.spawn(8))]
+    if all(map(constant, runs)) and not constant(np.stack([a[..., 0] for a in runs], axis=-1)):
+        raise InputError("the simulator uses the same random numbers for all the points of a call, and the pairs would not be independent. With "
+                         "vectorized=True, x holds one point per element of its last axis: draw for each of them, for example "
+                         "rng.random((50, x.shape[-1])) instead of rng.random(50)[:, None]")
+
+
+def _check_repeated(first, second, plus, minus) -> None:
+    """Refuses a function whose two values at x differ by more than 1 % of the standard deviation of F(x + W) (internal)."""
+    with np.errstate(over="ignore", invalid="ignore"):
+        gap, std = np.abs(first - second)[..., 0], np.std(np.concatenate([plus, minus], axis=-1), axis=-1)
+        noisy = np.any(gap > 0.01 * std + 1e-12 * np.abs(first[..., 0]))
+    if noisy:
+        raise InputError("F gives two different values at the same point x: it is random, and its own noise would be counted in the variance. Give "
+                         "errorcalculus.limits.RandomFunction(F, estimand=\"mean\"), with F(x, rng) that draws from the generator rng")
 
 
 def _spread(cov, std, d) -> np.ndarray:
@@ -415,6 +447,19 @@ def _noise(noise, k) -> Law:
     return noise
 
 
+def _check_reduced(Z) -> None:
+    """A noise declared reduced: the empirical covariance of its draws, on the last axis, against the identity (internal). An entry
+    is refused if it is both more than 0.1 and more than 6 of its standard errors away: a check, not a proof."""
+    n, z2 = Z.shape[1], Z * Z
+    C = Z @ Z.T / n
+    gap, se = np.abs(C - np.eye(len(Z))), np.sqrt(np.maximum(z2 @ z2.T / n - C * C, 0) / n)
+    wrong = (gap > 0.1) & (gap > 6 * se)
+    if np.any(wrong):
+        i, j = np.unravel_index(np.argmax(np.where(wrong, gap, 0)), C.shape)
+        raise GermError(f"the noise is declared reduced, but its empirical covariance has the entry {C[i, j]:.3g} at [{i}, {j}], instead of {int(i == j)}: "
+                        "give draws of variance 1 without correlation, and put the size and the correlations in std= or cov=")
+
+
 def _first_order(gradient, x, number, L, shape) -> np.ndarray:
     """∇Fᵀ L Lᵀ ∇F for each output."""
     g = _real(gradient(float(x[0]) if number else x.copy()) if callable(gradient) else gradient, "gradient")
@@ -440,12 +485,14 @@ def _packets(F, at, cov, std, noise, scales, pairs, gradient, seed, vectorized):
     x = _point(at, max(np.size(at), 1))
     L = _spread(cov, std, x.size)
     noise = _noise(noise, L.shape[-1])
-    s_z, s_check, *streams = _seed_sequence(seed).spawn(4)
+    s_z, s_check, *streams = _seed_sequence(seed).spawn(5)
     if not noise.has_quadrature:
-        _check_declared(noise, noise.sample(_DECLARED_DRAWS, rng=np.random.default_rng(s_check)), "pairs")
+        draws = noise.sample(_DECLARED_DRAWS, rng=np.random.default_rng(s_check))
+        _check_declared(noise, draws, "pairs")
+        _check_reduced(draws)
     z = noise.sample(n, rng=np.random.default_rng(s_z))
     W = L[:, None] * z if L.ndim == 1 else L @ z
-    streams = [None] if estimand is None else streams[:2 if estimand == "mean" else 1]
+    other, streams = streams[2], [None] if estimand is None else streams[:2 if estimand == "mean" else 1]
     calls = _Calls(F, vectorized)
 
     def values(X):
@@ -462,14 +509,16 @@ def _packets(F, at, cov, std, noise, scales, pairs, gradient, seed, vectorized):
     if estimand is not None:
         x0 = np.repeat(x0, n, axis=1)
     ref = values(x0)
+    if vectorized and estimand is not None:
+        _check_shared(list(ref) if estimand == "mean" else [ref], calls, x if number else x[:, None], other)
     value = np.mean(ref, axis=(0, -1) if estimand == "mean" else -1)
     g = None if gradient is None else _first_order(gradient, x, number, L, calls.shape)
-    base, out = calls.count, []
-    for s in scales:
-        D = math.sqrt(s) * W
-        plus, minus = values(x[:, None] + D), values(x[:, None] - D)
-        out.append(_packet(plus, minus, ref, z, scale=s, value=value, first_order=None if g is None else s * g,
-                           evaluations=base + 2 * n * len(streams), estimand=estimand, normal=noise._kind == "normal"))
+    at_x = calls.count + (estimand is None)
+    sides = [(values(x[:, None] + D), values(x[:, None] - D)) for D in (math.sqrt(s) * W for s in scales)]
+    if estimand is None:
+        _check_repeated(ref, values(x0), *sides[-1])                     # the smallest scale; last, for a function that has a memory
+    out = [_packet(plus, minus, ref, z, scale=s, value=value, first_order=None if g is None else s * g,
+                   evaluations=at_x + 2 * n * len(streams), estimand=estimand) for s, (plus, minus) in zip(scales, sides)]
     return out, g, calls.count
 
 
@@ -483,7 +532,8 @@ def packet(F, *, at, cov=None, std=None, noise=None, scale=1.0, pairs=1000, grad
     ``at`` is the point x, a number or a vector of d numbers. The error W = √scale·L z has mean 0; give either ``cov``, its
     covariance matrix L Lᵀ (d × d, singular or not), or ``std``, the standard deviations of independent errors (one number serves for all).
     ``noise`` is the distribution of z, a :class:`~errorcalculus.limits.Law` that is symmetric and reduced (mean 0,
-    variance 1, no correlation), normal by default; its dimension is d with ``std``, the rank of the matrix with ``cov``.
+    variance 1, no correlation), normal by default. What a sampler declares is checked on 10 000 separate draws, and an error of
+    less than 10 % on a variance is not seen; a distribution with very heavy tails (Student, 3 degrees of freedom) is refused wrongly for a few seeds. The dimension of the noise is d with ``std``, the rank of the matrix with ``cov``.
     With ``cov`` and a noise that is not normal, the distribution of W depends on L, which is the Cholesky factor of ``cov`` (for a
     singular matrix, or nearly so, a factor from its eigenvectors): with ``std``, each coordinate has the distribution of its own component.
     A distribution that is not symmetric is refused: see :func:`~errorcalculus.compare_methods`.
@@ -491,7 +541,9 @@ def packet(F, *, at, cov=None, std=None, noise=None, scale=1.0, pairs=1000, grad
     F receives one point at a time, a number if ``at`` is a number, otherwise an array of shape (d,), and returns a number
     or an array of real numbers, always of the same shape. With ``vectorized=True`` it receives all the points at once, on the
     last axis (shape (m,) or (d, m)), and must keep this axis. A value that is not finite raises
-    :class:`~errorcalculus.NonFiniteError`, with the point; no draw is ever left out. ``pairs`` pairs cost 2·pairs + 1 evaluations.
+    :class:`~errorcalculus.NonFiniteError`, with the point; no draw is ever left out. The cost is
+    2·pairs + 2 evaluations: F is evaluated twice at x, and refused if the two values differ by more than 1 % of the standard deviation found (the
+    smallest one in a scan), since it is then random. A small noise, or an output with few possible values, can escape this check.
 
     ``gradient``, the gradient of F at x (an array, or a function of x; for an output of shape q, the shape is q, then d),
     gives the first-order variance for comparison; for a random simulator, give the gradient of its mean, to compare with
@@ -509,12 +561,17 @@ def packet(F, *, at, cov=None, std=None, noise=None, scale=1.0, pairs=1000, grad
     F is run at x too, once per run, so that the standard error of the bias counts the noise on F(x): the cost is 6·pairs
     evaluations, or 3·pairs + 2 for ``"path"``. The three points of a run receive generators of the same seed. If the simulator draws the same
     numbers whatever x, much of the internal noise cancels in the differences. ``"path"`` has a meaning only then; ``"mean"`` does not
-    need it, nor that the simulator uses the generator at all: its estimates are unbiased as soon as the two runs are
-    independent. With ``vectorized=True`` one generator serves for all the points: if the number of draws depends on x, the points
-    x + W and x − W of different pairs can share draws, the pairs are not quite independent, and the estimates and their standard errors
-    are only approximate. One point at a time has not this defect.
+    need it, nor that the simulator uses the generator at all: its estimates are unbiased if the two runs are independent and if
+    the pairs are independent of each other.
 
-    A :class:`~errorcalculus.PacketWarning` is also given when the standard error of the variance exceeds 30 % of it."""
+    With ``vectorized=True`` one generator serves for all the points of a call, and F must draw separate numbers for each: ``rng.random((50, x.shape[-1]))``,
+    not ``rng.random(50)[:, None]``. From 10 pairs on, a simulator that uses the same numbers for all the points is refused
+    (80 more evaluations, made only if all the values at x are equal). One that shares
+    only a part of them is not detected, and its standard errors are wrong. If the number of draws depends on x, the values at x + W, x − W and x of
+    different pairs can share draws too, and the standard errors are only approximate. One point at a time has none of these defects.
+
+    A :class:`~errorcalculus.PacketWarning` is also given when the standard error of the variance exceeds 30 % of it, and
+    when F has the same value at every point. The absence of a warning does not prove that the variance exists."""
     return _packets(F, at, cov, std, noise, [_check_one_scale(scale)], pairs, gradient, seed, vectorized)[0][0]
 
 
@@ -529,12 +586,14 @@ def scan(F, *, at, scales, cov=None, std=None, noise=None, pairs=1000, gradient=
     return Scan(*_packets(F, at, cov, std, noise, s, pairs, gradient, seed, vectorized))
 
 
-def from_pairs(plus, minus, scale=1.0) -> Packet:
+def from_pairs(plus, minus, value=None, scale=1.0) -> Packet:
     """The result of :func:`packet` from values computed elsewhere: ``plus`` holds F(x + Wᵢ) and ``minus`` F(x − Wᵢ), arrays
     of one shape with **the pairs on the last axis**: (N,) for a number, (q, N) for q outputs. The Wᵢ must be independent draws of
     one symmetric distribution. ``scale`` is recorded.
 
-    Without F(x) there is no ``bias``, and without the draws no ``affine_defect``: these fields are None."""
+    ``value`` is F(x), of the shape of one output, and gives the ``bias``. It is taken as exact: if it is itself an estimate, as the mean of
+    some runs of a random code, its error adds to that of the bias, and ``stderr`` does not count it. Without ``value``, ``bias`` is None.
+    ``affine_defect``, which needs the draws, is always None."""
     p, m = _real(plus, "plus"), _real(minus, "minus")
     if p.shape != m.shape or p.ndim == 0:
         raise InputError(f"plus and minus must be arrays of the same shape, the pairs on the last axis; got the shapes {p.shape} and {m.shape}")
@@ -543,4 +602,11 @@ def from_pairs(plus, minus, scale=1.0) -> Packet:
     bad = ~np.all(np.isfinite(np.stack([p, m]).reshape(-1, p.shape[-1])), axis=0)
     if np.any(bad):
         raise NonFiniteError(f"the values of pair {np.argmax(bad)} are not finite")
-    return _packet(p, m, None, None, scale=_check_one_scale(scale), value=None, first_order=None, evaluations=0)
+    if value is not None:
+        value = _real(value, "value")
+        if value.shape != p.shape[:-1]:
+            raise InputError(f"value must have the shape of one output, {p.shape[:-1]}, got {value.shape}")
+        if not np.all(np.isfinite(value)):
+            raise NonFiniteError("value is not finite")
+    return _packet(p, m, None if value is None else value[..., None], None, scale=_check_one_scale(scale), value=value, first_order=None,
+                   evaluations=0)

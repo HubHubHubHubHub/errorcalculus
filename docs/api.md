@@ -400,7 +400,6 @@ The names of `errorcalculus.packets` stay in that module (only its warning is al
 .. autofunction:: errorcalculus.packets.from_pairs
 
 .. autoclass:: errorcalculus.packets.Packet
-   :members: gradient_matrix
 
 .. autoclass:: errorcalculus.packets.Scan
    :members: odd_rate, even_rate, variance_rate, bias_rate, stderr
