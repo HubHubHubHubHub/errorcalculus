@@ -3,6 +3,7 @@ bias are those of the closed form (1 %), or a warning is given; the results and 
 modulus 1 and above and with ``step=``. The rule is in the docstring of ``two_scales``."""
 
 import math
+import re
 import warnings
 from pathlib import Path
 
@@ -1356,8 +1357,20 @@ def test_a_slow_iteration_started_from_the_solution_looks_like_a_plateau():
     assert silent(lambda: one(relaxed(1e-5), 2.0, 0.05, 1, gradient=lambda t: [3.0])).std == approx(0.15, rel=1e-12)
     q, texts = warned(lambda: one(relaxed(1e-5, 0.5), 2.0, 0.05, 1))                             # a faster one is warned
     assert q.std == 0 and len(texts) == 1
-    text = page("external-solver.md")
-    assert "y += 0.03 * (3 * t - y)" in text and "t = 2 ± 0.05" in text and "0 instead of 0.15" in text
+    text = page("external-solver.md")                                        # the loop of the page, run as it is written
+    loop = re.search(r"computed from y = 6 by `(while [^`]*)`, the standard deviation at t = 2 ± 0.05 is 0 instead of 0.15", text)[1]
+    other = re.search(r"With the relative tolerance `([^`]*)` it is 0 as well, but with a warning", text)[1]
+
+    def written(loop):
+        def f(t):
+            names = {"t": t, "y": 6.0}
+            exec(loop, names)
+            return names["y"]
+        return f
+    assert silent(lambda: one(written(loop), 2.0, 0.05, 1)).std == 0
+    assert silent(lambda: one(written(loop.replace("6e-5", "1e-12")), 2.0, 0.05, 1)).std == approx(0.15, rel=1e-6)
+    q, texts = warned(lambda: one(written(loop.replace("6e-5", other)), 2.0, 0.05, 1))
+    assert q.std == 0 and len(texts) == 1
 
 
 def test_a_small_term_on_a_large_one():
@@ -1423,3 +1436,47 @@ def test_a_rounded_output_that_one_standard_deviation_moves_too_little():
                 assert abs(q.bias - b2) < 0.01 * b2
             q, _ = warned(lambda: one(f, x, sd, order, step=0.75 * L))
             assert abs(q.std / s1 - 1) > 0.05
+
+
+def test_the_two_numbers_of_a_warning_are_written_differently():
+    """1e-06 > 1e-06 said nothing: as many digits as it takes."""
+    x = 5.00001
+    seen = []
+    for sd in (4e-7 * x, 2e-6, 2.1e-6, 3e-6, 1e-5):
+        q, texts = warned(lambda: one(lambda t: math.log(t - 5), x, sd, 1, step=0.01 * sd))
+        assert q.std == approx(sd / 1e-5, rel=1e-4) and len(texts) == 1
+        gap, rtol = re.search(r"relative gap (\S+) > (\S+) ", texts[0]).groups()
+        assert gap != rtol and float(gap) > float(rtol) == 1e-6
+        seen.append(len(gap))
+    assert min(seen) <= len("2.25e-06") < max(seen)                          # 3 digits where they are enough
+
+
+@pytest.mark.parametrize("f", [math.sin, math.exp, math.log, lambda t: 1 / t, lambda t: 1e3 + t * t], ids=["sin", "exp", "log", "1/t", "1000 + t²"])
+@pytest.mark.parametrize("x", [(1.7,), (5.485,), (19.5,), (2.4, 74.0), (0.3, 12.0), (0.3, 1e-3)])
+def test_a_smooth_function_gives_no_warning_at_order_two(f, x):
+    """Large arguments, small ones, and both: the gap between two steps is not a doubt for a large argument."""
+    m = ec.Model(order=2)
+    x = [v / 10 if f is math.exp and v > 10 else v for v in x]
+    q = silent(lambda: ec.wrap(lambda *t: sum(map(f, t)))(*[m.input(v, std=0.02 * v, bias=0.0) for v in x]))
+    assert q.std > 0
+
+
+def test_two_outputs_keep_their_own_steps_in_the_mixed_derivatives():
+    """The first output needs the small steps, the second keeps the former one: each has its own row."""
+    u, sd, rho = 5e-8, 2.5e-9, 0.6
+    m = ec.Model(order=2)
+    a, b = m.correlated([u, u], std=[sd, sd], corr=[[1, rho], [rho, 1]], bias=0.0)
+    p, q = ec.wrap(lambda a, b: [math.tanh(a / u) * math.tanh(b / u), 1 + a + 2 * b], n_outputs=2)(a, b)
+    t1, d1 = math.tanh(1), 1 - math.tanh(1) ** 2
+    assert p.bias == approx((sd / u) ** 2 * (-2 * t1 * d1 * t1 + rho * d1 * d1), rel=1e-4)
+    assert abs(q.bias) < 1e-6 * q.std and q.std == approx(sd * math.sqrt(5 + 4 * rho), rel=1e-6)
+
+
+def test_the_shortcuts_of_the_usual_case_refuse_what_was_refused():
+    """A float where a sequence is expected, and a list of gradients with a complex number in it."""
+    a = ec.Model(order=1).input(2.0, std=0.1)
+    with pytest.raises(ec.InputError):
+        ec.wrap(lambda t: 2.0 * t, n_outputs=1)(a)
+    for bad in ([1j], [2.0 + 0j]):
+        with pytest.raises(ec.InputError, match="complex"):
+            ec.wrap(lambda t: 2.0 * t, gradient=lambda t: bad)(a)
