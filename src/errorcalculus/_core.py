@@ -33,6 +33,7 @@ import numpy as np
 from . import _ext, _rules, _scope
 from ._format import format_quantity
 from ._real import COMPLEX_INPUT_ADVICE, complex_message as _complex_message, refuse_complex as _no_complex
+from ._real import unmasked as _unmasked
 from .errors import (
     CovarianceError,
     DegenerateFirstOrderWarning,
@@ -803,6 +804,7 @@ def _std_arg(std, variance) -> float:
 
 def _real_array(o, what: str, shape=None) -> np.ndarray:
     """Real array (optionally broadcast to ``shape``); InputError otherwise (never a bare ValueError)."""
+    _unmasked(o)
     try:
         raw = np.asarray(o)
         if raw.dtype.kind not in "biuf":

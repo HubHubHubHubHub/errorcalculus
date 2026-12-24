@@ -9,7 +9,7 @@ import warnings
 import numpy as np
 
 from . import _rules
-from ._real import refuse_complex as _no_complex
+from ._real import refuse_complex as _no_complex, unmasked as _unmasked
 from ._array import QuantityArray, _as_qa, _binary_fn_array, _contains_quantity, _model_of, _unary_array, array
 from ._core import (
     Model,
@@ -212,6 +212,7 @@ def _corner(J1: np.ndarray, J2: np.ndarray, scale: float, strict: bool) -> None:
 
 def _complex_values(r, what: str) -> np.ndarray:
     """The numbers returned by the user's code, as a complex array (real ones have a zero imaginary part)."""
+    _unmasked(r)
     try:
         raw = np.asarray(r)
         if raw.dtype.kind not in "biufcO" or (raw.dtype == object and any(e is None for e in raw.reshape(-1))):
@@ -261,7 +262,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
 
     def call(fn, x):
         """``fn`` (func, gradient or hessian) at the floats x, in the form of the user's functions."""
-        return fn(np.array(x, dtype=float)) if array_input else fn(*[float(t) for t in x])
+        return _unmasked(fn(np.array(x, dtype=float)) if array_input else fn(*[float(t) for t in x]))
 
     mo_in = 1 if n_outputs is None else n_outputs          # outputs of func
 
@@ -330,7 +331,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         wanted = "with array_input=True, the wrapped function takes one argument, a one-dimensional array or list"
         if len(args) != 1:
             raise InputError(wanted)
-        a = args[0]
+        a = _unmasked(args[0])
         if type(a) is np.ndarray and a.dtype != object:
             return a
         if isinstance(a, (list, tuple)) or (isinstance(a, np.ndarray) and a.ndim):

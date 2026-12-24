@@ -72,6 +72,7 @@ from ._array import (
     array,
 )
 from ._core import _new
+from ._real import unmasked as _unmasked
 from .errors import DomainError, InputError, NonFiniteError, UncertifiedError
 
 __all__ = ["solve", "inv", "det"]
@@ -99,6 +100,7 @@ _TINY = float(np.finfo(float).tiny)
 
 def _lift(o):
     """A (nested) list or tuple holding quantities as a QuantityArray, as the elementwise functions accept it."""
+    _unmasked(o)
     if isinstance(o, (list, tuple)) and _contains_quantity(o):
         return array(o)
     if isinstance(o, np.ndarray) and o.dtype == object and _contains_quantity(o.tolist()):

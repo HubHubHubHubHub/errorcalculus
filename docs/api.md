@@ -128,9 +128,10 @@ the element alone, bit for bit: `.values` (read-only complex128, assembled part 
 the same entry point, except `==` and `!=`, which compare each element as the scalar `==` does (see *Equality*), and
 a NumPy boolean given alone in a construction sequence (see *Numbers*). Real arrays also accept scalar real numbers
 that NumPy keeps as objects, and compare mixed quantity sequences element by element. A
-NumPy array in a sequence is read as NumPy reads it, without its subclass: the rows of a `np.matrix`, the data of a
-masked array under its mask. *0-d arrays*: an operation on a 0-d array (the operators, the NumPy functions, `abs`, and an
-operation of a 0-d real array with something complex, `q0 * 1j`) gives a 0-d array, whose element is the scalar
+NumPy array in a sequence is read as NumPy reads it, without its subclass: the rows of a `np.matrix`. A masked array
+with a masked element is refused (`InputError`), here and wherever numbers are read.
+*0-d arrays*: an operation on a 0-d array (the operators, the NumPy functions, `abs`, and an operation of a 0-d real
+array with something complex, `q0 * 1j`) gives a 0-d array, whose element is the scalar
 result; a reduction (`sum`, `mean`, and `@` or `np.dot` of two 1-d arrays), an index that selects one element (`A[()]`,
 `A[0]` of a 1-d array, `reshape(())`) and `tolist` give the element, a `ComplexQuantity`; `np.dot` with a 0-d operand
 is the product `*`, a 0-d array for two 0-d operands, as for the real arrays; `==` and `!=` give a NumPy boolean; `abs2`

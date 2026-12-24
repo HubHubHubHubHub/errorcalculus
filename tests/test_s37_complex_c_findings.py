@@ -494,9 +494,9 @@ SUBCLASSES = [
     ("matrix float 1x2", lambda: np.matrix([[2.0, 3.0]])),
     ("matrix complex 1x2", lambda: np.matrix([[2j, 3.0]])),
     ("matrix int 2x1", lambda: np.matrix([[4], [5]])),
-    ("masked bool", lambda: np.ma.array([True, True], mask=[False, True])),
-    ("masked float", lambda: np.ma.array([1.0, 5.0], mask=[False, True])),
-    ("masked complex", lambda: np.ma.array([1j, 5.0], mask=[False, True])),
+    ("masked bool", lambda: np.ma.array([True, True], mask=[False, False])),
+    ("masked float", lambda: np.ma.array([1.0, 5.0], mask=[False, False])),
+    ("masked complex", lambda: np.ma.array([1j, 5.0], mask=[False, False])),
     ("masked without mask", lambda: np.ma.array([1.0, 5.0])),
     ("read-only", lambda: _ro([2.0, 3.0])),
     ("view with a step", lambda: np.array([True, False, False, True])[::-2]),
@@ -521,9 +521,9 @@ _NO_MATRIX_WARNING = pytest.mark.filterwarnings("ignore:the matrix subclass:Pend
 @pytest.mark.parametrize("entry, fn", ENTRIES, ids=[e[0] for e in ENTRIES])
 @pytest.mark.parametrize("label, make", SUBCLASSES, ids=[s[0] for s in SUBCLASSES])
 def test_a_subclass_of_ndarray_in_a_sequence_is_read_as_its_data(label, make, entry, fn):
-    """A np.matrix, a masked array (the data under the mask), a read-only array, a view, a big-endian array: read as
+    """A np.matrix, a masked array without a masked element, a read-only array, a view, a big-endian array: read as
     np.asarray reads them, as the real ``array`` does (the booleans of a matrix gave wrong values, a matrix of floats
-    was refused, a masked element gave NonFiniteError)."""
+    was refused)."""
     S = _scope()
     x = make()
     C = _fill(np.shape(np.asarray(x)), S["F"], 1j)
@@ -541,7 +541,7 @@ def test_the_cases_of_the_review_and_their_real_twins():
     S = _scope()
     a, qa, ca, F = S["a"], S["qa"], S["ca"], S["F"]
     MF, MFT = np.matrix([[False]]), np.matrix([[False, True]])
-    MT = np.ma.array([True, True], mask=[False, True])                   # the data True under the mask
+    MT = np.ma.array([True, True], mask=[False, False])
     # the real twins, unchanged
     assert ec.array([[[a]], MF]).values.tolist() == [[[2.0]], [[0.0]]]
     assert ec.array([[[a, 1.0]], MFT]).values.tolist() == [[[2.0, 1.0]], [[0.0, 1.0]]]
@@ -559,16 +559,15 @@ def test_the_cases_of_the_review_and_their_real_twins():
     assert ec.array([[[F]], np.matrix([[2.0]])]).values.tolist() == [[[1 + 1j]], [[2 + 0j]]]
 
 
-@pytest.mark.filterwarnings("ignore:Warning. converting a masked element to nan:UserWarning")
-def test_a_masked_element_alone_in_a_sequence_is_refused_as_by_the_real_array():
-    """A 0-d masked array whose element is masked: the masked constant, not finite (refused, as the real ``array``
-    refuses it); unmasked, its data."""
+def test_a_masked_element_in_a_sequence_is_refused_as_by_the_real_array():
+    """A masked array with a masked element, 0-d or not: refused (since 0.7.0 when it is not 0-d; the number under the
+    mask was read before); a 0-d one without a masked element, its data."""
     S = _scope()
     for x in (np.ma.array(True, mask=True), np.ma.array(4.0, mask=True)):
-        with pytest.raises(ec.NonFiniteError):
-            ec.array([S["a"], x])
-        with pytest.raises(ec.NonFiniteError):
-            ec.array([S["F"], x])
+        for held in ([S["a"], x], [S["F"], x], [[S["a"], 1.0], np.ma.array([True, True], mask=[False, True])],
+                     [[S["F"], 1.0], np.ma.array([1j, 5.0], mask=[False, True])]):
+            with pytest.raises(ec.InputError, match="masked element"):
+                ec.array(held)
     assert ec.array([S["F"], np.ma.array(4.0)]).values.tolist() == [1 + 1j, 4 + 0j]
 
 

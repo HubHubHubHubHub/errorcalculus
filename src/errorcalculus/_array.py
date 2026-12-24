@@ -15,7 +15,7 @@ import operator
 import numpy as np
 
 from . import _rules, _wide
-from ._real import refuse_complex as _no_complex
+from ._real import refuse_complex as _no_complex, unmasked as _unmasked
 from ._core import (
     _UNCERTIFIED,
     _num,
@@ -1630,7 +1630,7 @@ def apply_ufunc(ufunc, operands):
     if ufunc is np.power:
         return _pow_array(operands[0], operands[1], m, marked)
     if ufunc in _CMP:
-        a, b = operands
+        a, b = map(_unmasked, operands)
         av = a.values if isinstance(a, QuantityArray) else (a._v if isinstance(a, Quantity) else np.asarray(a))
         bv = b.values if isinstance(b, QuantityArray) else (b._v if isinstance(b, Quantity) else np.asarray(b))
         _no_complex(av, "an operand of a comparison", UnsupportedOperationError)
@@ -1980,6 +1980,7 @@ def array(seq) -> QuantityArray:
     """A :class:`QuantityArray` from a (nested) sequence of quantities (numbers are taken as exact)."""
     if isinstance(seq, QuantityArray):
         return seq
+    _unmasked(seq)
     objs = np.empty(np.shape(np.array(seq, dtype=object)), dtype=object)
     src = np.array(seq, dtype=object)
     for ix in np.ndindex(src.shape):
