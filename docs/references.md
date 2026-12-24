@@ -20,6 +20,14 @@
   Simulated by Clusters", p. 249–251 (estimating the bias by drawing points in a neighbourhood of x),
   doi:10.1007/978-3-030-88575-5_11; section 18.2.1, "The Cluster-Based Simulation Method", p. 406 (which distribution
   to take for the points, left open), doi:10.1007/978-3-030-88575-5_18.
+- **Owen.** A. B. Owen, *Monte Carlo Theory, Methods and Examples*, chapter 8, "Variance reduction", version of 2018,
+  <https://artowen.su.domains/mc/Ch-var-basic.pdf>. Section 8.2, p. 7: the even and odd parts of a function under a
+  symmetric distribution, and the split of its variance, eq. (8.4).
+- **Clements et al. 2024.** K. B. Clements, G. Geraci, A. J. Olson, T. S. Palmer, "A variance deconvolution estimator for efficient
+  uncertainty quantification in Monte Carlo radiation transport applications", preprint submitted to
+  *Journal of Quantitative Spectroscopy & Radiative Transfer*, SAND2024-06809J, 28 May 2024,
+  <https://www.osti.gov/servlets/purl/2369212>. Eq. (8)–(10) and Theorem 3.3, p. 7: the variance of the output of a
+  random solver, minus the mean of its internal variance, without bias.
 - **Landau and Lifshitz.** L. D. Landau, E. M. Lifshitz, *Statistical Physics*, Part 1, 3rd edition, Pergamon,
   Oxford, 1980, § 112 (fluctuations of the fundamental thermodynamic quantities).
 - **Paris 2016.** M. G. A. Paris, "Achieving the Landau bound to precision of quantum thermometry in systems with

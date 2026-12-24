@@ -1,7 +1,7 @@
 # API reference
 
 The names of the first sections are exported at the root of the package (`import errorcalculus as ec`). Those of
-`errorcalculus.linalg`, `limits`, `structures`, `symbolic` and `applications`, and the functions `sigma_points`,
+`errorcalculus.linalg`, `limits`, `packets`, `structures`, `symbolic` and `applications`, and the functions `sigma_points`,
 `monte_carlo` and `taylor2_variance` and the class `SimulatedInterval` of `errorcalculus.compare`, stay in their module.
 
 ## Models and quantities
@@ -387,6 +387,25 @@ The names of `errorcalculus.limits` stay in that module (only its two exceptions
 .. autofunction:: errorcalculus.limits.ou_semigroup
 ```
 
+## The packet method (provisional API)
+
+The names of `errorcalculus.packets` stay in that module (only its warning is also at the root). Examples: {doc}`packets`.
+
+```{eval-rst}
+.. automodule:: errorcalculus.packets
+   :no-members:
+
+.. autofunction:: errorcalculus.packets.packet
+.. autofunction:: errorcalculus.packets.scan
+.. autofunction:: errorcalculus.packets.from_pairs
+
+.. autoclass:: errorcalculus.packets.Packet
+   :members: gradient_matrix
+
+.. autoclass:: errorcalculus.packets.Scan
+   :members: odd_rate, even_rate, variance_rate, bias_rate, stderr
+```
+
 ## Error structures (layer 3, provisional API)
 
 `FormEvaluation.energy` refuses the same powers as the quantities (see *Powers* above), also for a power of an
@@ -564,4 +583,5 @@ Examples: {doc}`examples-thermodynamics`.
 .. autoclass:: errorcalculus.IntervalWarning
 .. autoclass:: errorcalculus.LimitWarning
 .. autoclass:: errorcalculus.StructureWarning
+.. autoclass:: errorcalculus.PacketWarning
 ```
