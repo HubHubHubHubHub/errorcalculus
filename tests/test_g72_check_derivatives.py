@@ -592,3 +592,24 @@ def test_oscillating_ode_solutions_are_not_accused(name, q):
     tight = lambda p: solution(p, rtol=1e-9, atol=1e-11)                                                    # noqa: E731
     assert silent(lambda: ec.check_derivatives(tight, lambda p: exact, converged=True, **kw)).verdict == "agreement"
     assert quiet(lambda: ec.check_derivatives(tight, lambda p: 1.5 * exact, converged=True, **kw)).verdict == "incompatible"
+
+
+def test_rounded_complex_values_are_not_accused():
+    """A complex output read from a text file: at this point the real part, 1.00003, moves by its rounding only, while the
+    imaginary part moves at every step. Each part has its own rounding."""
+    def transfer(R, L, C, w):
+        return 1 / (1 - w ** 2 * L * C + 1j * w * R * C)
+
+    def slopes(R, L, C, w):
+        return -transfer(R, L, C, w) ** 2 * np.array([1j * w * C, -w ** 2 * C, -w ** 2 * L + 1j * w * R,
+                                                      -2 * w * L * C + 1j * R * C])
+
+    def rounded(*x):
+        v = transfer(*x)
+        return complex(float("%.5e" % v.real), float("%.5e" % v.imag))
+
+    kw = dict(at=[15.105171671696413, 0.003984187862168237, 3.661689941985021e-07, 148.03799414432484], order=1,
+              converged=True)
+    assert silent(lambda: ec.check_derivatives(transfer, slopes, **kw)).verdict == "agreement"
+    assert silent(lambda: ec.check_derivatives(rounded, slopes, **kw)).verdict == "undetermined"
+    assert quiet(lambda: ec.check_derivatives(transfer, lambda *x: np.conj(slopes(*x)), **kw)).verdict == "incompatible"

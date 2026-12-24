@@ -189,10 +189,14 @@ class _Sampler:
 
     def resolution(self) -> np.ndarray:
         """The smallest non-zero gap between the values met, by output (0 if they are all equal)."""
+        return np.max(self.units(), axis=-1)
+
+    def units(self) -> np.ndarray:
+        """The same, by output and part."""
         v = np.sort(np.array([self.y0, *(self.memo[k] for k in sorted(self.met))]), axis=0)
         gaps = np.diff(v, axis=0)
         gaps = np.where(gaps > 0, gaps, np.inf).min(axis=0, initial=np.inf)            # a nan compares False
-        return np.max(np.where(np.isfinite(gaps), gaps, 0.0), axis=-1)
+        return np.where(np.isfinite(gaps), gaps, 0.0)
 
     def variation(self, t: float) -> np.ndarray:
         """max |F(x ± t d) − F(x)|, by output."""
@@ -259,10 +263,14 @@ def _confirmed(F: _Sampler, S, order: int, rtol: float, size, U, largest, D1) ->
     reach = np.array([D1, D3, *(np.where(np.isfinite(E), E, D1) for E in coarser)])
     # values that do not move at the finest step are rounded (a text file, single precision): the unit of their rounding
     # is an uncertainty of the differences
-    unit = F.resolution()
-    margin = margin + np.where(F.variation(1e-5) == 0, order * 2 * unit / h ** order, 0.0)
-    margin = np.where(unit == 0, np.inf, margin)             # values that do not move at all: constant, or rounded
-    out = np.max(np.maximum(reach.min(axis=0) - S, S - reach.max(axis=0)), axis=(0, 2)) > margin
+    # (each part of a complex output has its own; a part that never moves, and is not 0, may hide any rounding)
+    still = np.all([F(j, e) == F.y0 for j in range(len(F.D)) for e in (1e-5, -1e-5)], axis=0)
+    units, all_still = F.units(), np.all(still, axis=-1, keepdims=True)
+    unit = np.where(all_still, np.max(units, axis=-1, keepdims=True), units)
+    unit = np.where((units == 0) & (F.y0 != 0) | np.all(units == 0, axis=-1, keepdims=True), np.inf, unit)
+    margin = margin[:, None] + np.where(still, order * 2 * unit / h ** order, 0.0)
+    out = np.max(np.maximum(reach.min(axis=0) - S, S - reach.max(axis=0)), axis=0) > margin
+    out = np.any(out, axis=-1)
     return np.isfinite(gap) & np.isfinite(J3) & ~corner & resolved & ~reproduced & out, corner
 
 
