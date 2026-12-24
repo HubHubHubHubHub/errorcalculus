@@ -50,7 +50,7 @@ def test_correct_derivatives_are_never_incompatible(name, noise):
     seen = []
     for t in range(40):
         x = rng.normal(size=N)
-        for hess, converged in ((h, False), (None, False), (h, True)):
+        for hess, converged in ((h, False), (h, True), (None, True)):
             r = silent(lambda: ec.check_derivatives(noisy, g, hess, at=x, array_input=True, seed=t, converged=converged))
             assert r.verdict in ("agreement", "undetermined"), (name, noise, t, str(r))
             seen.append(r.verdict)
@@ -115,7 +115,8 @@ def test_rounded_values_are_not_accused(rounded, converged):
             r = silent(lambda: ec.check_derivatives(f, lambda x: [b * (1 + 0.2 * x)], lambda x: [[0.2 * b]], at=[x],
                                                     converged=converged))
             assert r.verdict != "incompatible", (a, x, str(r))
-    r = quiet(lambda: ec.check_derivatives(lambda x: ROUNDED["%.10e"](math.exp(x)), lambda x: [-math.exp(x)], at=[1.0], order=1))
+    r = quiet(lambda: ec.check_derivatives(lambda x: ROUNDED["%.10e"](math.exp(x)), lambda x: [-math.exp(x)], at=[1.0], order=1,
+                                           converged=True))
     assert r.verdict == "incompatible"                           # rounded far below the differences: still judged
 
 
@@ -130,7 +131,8 @@ def test_arguments_in_small_units(d, converged):
         for t in np.random.default_rng(8).uniform(0.2, 2, 30):
             kw = dict(at=[t * d], converged=converged)
             assert silent(lambda: ec.check_derivatives(f, g, h, **kw)).verdict == "agreement"
-            assert quiet(lambda: ec.check_derivatives(f, lambda x: [2 * g(x)[0]], h, order=1, **kw)).verdict == "incompatible"
+            assert quiet(lambda: ec.check_derivatives(f, lambda x: [2 * g(x)[0]], h, order=1, **kw)
+                         ).verdict == ("incompatible" if converged else "undetermined")
 
 
 @pytest.mark.parametrize("converged", [False, True])
@@ -223,8 +225,9 @@ def test_the_rounding_of_a_constant_function():
     for a in (0.5, 1.0):
         f = lambda x: (1 + a * x) - a * x                                                                  # noqa: E731
         for x in np.linspace(0.3, 0.9, 20):
-            assert silent(lambda: ec.check_derivatives(f, lambda x: [0.0], at=[x], order=1)).verdict == "agreement"
-            assert quiet(lambda: ec.check_derivatives(f, lambda x: [1.0], at=[x], order=1)).verdict == "incompatible"
+            kw = dict(at=[x], order=1, converged=True)
+            assert silent(lambda: ec.check_derivatives(f, lambda x: [0.0], **kw)).verdict == "agreement"
+            assert quiet(lambda: ec.check_derivatives(f, lambda x: [1.0], **kw)).verdict == "incompatible"
 
 
 def test_the_default_scale_follows_large_values():
@@ -232,7 +235,7 @@ def test_the_default_scale_follows_large_values():
                                             at=[1e12]))
     assert r.verdict == "agreement"
     assert quiet(lambda: ec.check_derivatives(lambda x: (x / 1e12) ** 2, lambda x: [5 * x / 1e24], at=[1e12],
-                                              order=1)).verdict == "incompatible"
+                                              order=1, converged=True)).verdict == "incompatible"
 
 
 def test_a_function_that_becomes_complex():
@@ -248,7 +251,8 @@ def test_a_noisy_function_of_one_variable():
     for t in range(400):
         x = float(rng.uniform(0.5, 2))
         r = silent(lambda: ec.check_derivatives(lambda u: math.exp(u) * (1 + 1e-5 * rng.uniform(-1, 1)),
-                                                lambda u: [math.exp(u)], lambda u: [[math.exp(u)]], at=[x], seed=t))
+                                                lambda u: [math.exp(u)], lambda u: [[math.exp(u)]], at=[x], seed=t,
+                                                converged=True))
         assert r.verdict != "incompatible"
 
 
@@ -257,12 +261,14 @@ def test_the_silent_error_of_wrap_is_found():
     """Σx² with the gradient 5x: wrap gives a standard deviation 2.5 times too large without a word."""
     f, g = (lambda *x: sum(t * t for t in x)), (lambda *x: [5 * t for t in x])
     with pytest.warns(ec.SuppliedDerivativeWarning, match="incompatible"):
-        r = ec.check_derivatives(f, g, at=[0.1, 0.2, 0.3])
-    assert (r.first_order, r.second_order) == ("incompatible", "undetermined")
-    r = quiet(lambda: ec.check_derivatives(f, g, at=[0.1, 0.2, 0.3], converged=True))
+        r = ec.check_derivatives(f, g, at=[0.1, 0.2, 0.3], converged=True)
     assert r.verdict == r.first_order == r.second_order == "incompatible"
     with pytest.raises(ec.SuppliedDerivativeError, match="incompatible"):
-        ec.check_derivatives(f, g, at=[0.1, 0.2, 0.3], strict=True)
+        ec.check_derivatives(f, g, at=[0.1, 0.2, 0.3], converged=True, strict=True)
+    # without converged=True: the gap is given in a note, and nothing is declared, even with strict=True
+    r = silent(lambda: ec.check_derivatives(f, g, at=[0.1, 0.2, 0.3], strict=True))
+    assert r.verdict == r.first_order == r.second_order == "undetermined"
+    assert "a gap of 0.6" in r.notes[0] and "converged=True" in r.notes[0]
     # at the origin the gradient 5x is right: only the second order shows the error
     assert silent(lambda: ec.check_derivatives(f, g, at=[0.0, 0.0, 0.0])).second_order == "undetermined"
     r = quiet(lambda: ec.check_derivatives(f, g, at=[0.0, 0.0, 0.0], converged=True))
@@ -270,7 +276,8 @@ def test_the_silent_error_of_wrap_is_found():
     r = silent(lambda: ec.check_derivatives(f, g, at=[0.0, 0.0, 0.0], order=1))
     assert r.verdict == "agreement" and r.second_order is None
     # an incompatible order comes before an undetermined one
-    r = quiet(lambda: ec.check_derivatives(lambda x: x + x * abs(x), lambda x: [-1 - 2 * abs(x)], lambda x: [[2.0]], at=[0.0]))
+    r = quiet(lambda: ec.check_derivatives(lambda x: x + x * abs(x), lambda x: [-1 - 2 * abs(x)], lambda x: [[2.0]], at=[0.0],
+                                           converged=True))
     assert (r.verdict, r.first_order, r.second_order) == ("incompatible", "incompatible", "undetermined")
 
 
@@ -284,14 +291,14 @@ def test_wrong_derivatives_are_found(name):
         i = int(np.argmax(np.abs(g(x))))
         flip = np.where(np.arange(N) == i, -1.0, 1.0)
         ten = np.where(np.arange(N) == i, 1.1, 1.0)
-        kw = dict(at=x, array_input=True, seed=t)
+        kw = dict(at=x, array_input=True, seed=t, converged=True)
         count["gradient"] += quiet(lambda: ec.check_derivatives(f, lambda y: 2.5 * g(y), h, **kw)).first_order == "incompatible"
         count["sign"] += quiet(lambda: ec.check_derivatives(f, lambda y: flip * g(y), h, directions=np.eye(N),
                                                             **kw)).first_order == "incompatible"
-        count["hessian"] += quiet(lambda: ec.check_derivatives(f, g, lambda y: 2 * h(y), converged=True,
-                                                               **kw)).second_order == "incompatible"
+        count["hessian"] += quiet(lambda: ec.check_derivatives(f, g, lambda y: 2 * h(y), **kw)
+                                  ).second_order == "incompatible"
         count["axes"] += quiet(lambda: ec.check_derivatives(f, lambda y: ten * g(y), order=1, directions=np.eye(N),
-                                                            converged=True, **kw)).verdict == "incompatible"
+                                                            **kw)).verdict == "incompatible"
     assert min(count.values()) >= 36, count
 
 
@@ -347,7 +354,7 @@ def test_a_note_says_that_a_small_derivative_is_hardly_judged():
     f, g = (lambda x: (x - 1) ** 2), (lambda x: [-2 * (x - 1)])
     r = silent(lambda: ec.check_derivatives(f, g, at=[1 + 1e-5], order=1, converged=True))
     assert r.verdict == "agreement" and "not seen" in r.notes[0]
-    assert quiet(lambda: ec.check_derivatives(f, g, at=[1.1], order=1)).verdict == "incompatible"
+    assert quiet(lambda: ec.check_derivatives(f, g, at=[1.1], order=1, converged=True)).verdict == "incompatible"
     assert not ec.check_derivatives(math.exp, lambda x: [math.exp(x)], at=[1.0]).notes
 
 
@@ -392,7 +399,7 @@ def test_a_wrong_gradient_of_a_flat_function_is_found():
     assert r.verdict == "undetermined" and "do not move" in r.notes[0]
     # x²(1 + x) at 0: the slope measured is of the order of the step squared
     assert quiet(lambda: ec.check_derivatives(lambda x: x * x * (1 + x), lambda x: [1.0], at=[0.0],
-                                              order=1)).verdict == "incompatible"
+                                              order=1, converged=True)).verdict == "incompatible"
 
 
 def test_a_missing_off_diagonal_term_is_found():
@@ -408,18 +415,19 @@ def test_several_outputs_and_complex_outputs():
     h = lambda x, y: [[[0, 1], [1, 0]], [[0, 0], [0, 2]]]                                                  # noqa: E731
     assert silent(lambda: ec.check_derivatives(f, g, h, at=[1.0, 2.0])).verdict == "agreement"
     bad = lambda x, y: [[y, x], [1.0, -2 * y]]                                                              # noqa: E731
-    assert quiet(lambda: ec.check_derivatives(f, bad, h, at=[1.0, 2.0])).first_order == "incompatible"
+    assert quiet(lambda: ec.check_derivatives(f, bad, h, at=[1.0, 2.0], converged=True)).first_order == "incompatible"
     F = lambda x, y: np.exp(1j * (x + 2 * y))                                                              # noqa: E731
     G = lambda x, y: np.array([1j, 2j]) * F(x, y)                                                          # noqa: E731
     H = lambda x, y: -np.array([[1, 2], [2, 4]]) * F(x, y)                                                 # noqa: E731
     for at in ([0.3, 0.4], [0.0, 0.0]):                          # at the origin Re F is stationary and Im F is not
         assert silent(lambda: ec.check_derivatives(F, G, H, at=at)).verdict == "agreement"
-        assert quiet(lambda: ec.check_derivatives(F, lambda x, y: np.conj(G(x, y)), H, at=at)).verdict == "incompatible"
+        assert quiet(lambda: ec.check_derivatives(F, lambda x, y: np.conj(G(x, y)), H, at=at, converged=True)
+                     ).verdict == "incompatible"
         assert quiet(lambda: ec.check_derivatives(F, G, lambda x, y: np.conj(H(x, y)), at=[0.3, 0.4], converged=True)
                      ).second_order == "incompatible"
     # a small output is judged on its own scale, not on that of the largest one
     small = lambda x: (1e6 * x, 1e-6 * x * x)                                                              # noqa: E731
-    r = quiet(lambda: ec.check_derivatives(small, lambda x: [[1e6], [5e-6 * x]], at=[1.0], order=1))
+    r = quiet(lambda: ec.check_derivatives(small, lambda x: [[1e6], [5e-6 * x]], at=[1.0], order=1, converged=True))
     assert r.verdict == "incompatible"
 
 
@@ -560,3 +568,27 @@ def test_refusals():
         ec.check_derivatives(f, lambda x: [math.inf], **ok)
     with pytest.raises(ZeroDivisionError):                       # an error at the point itself is the user's
         ec.check_derivatives(lambda x: 1 / (x - 1), g, **ok)
+
+
+@pytest.mark.parametrize("name, q", [("lotka", [1.32, 0.37, 0.71, 0.38]), ("lotka", [1.12, 0.56, 0.77, 0.34]),
+                                     ("lotka", [0.96, 0.42, 1.08, 0.46]), ("pol", [1.36, 0.87]), ("pol", [1.1, 1.08])])
+def test_oscillating_ode_solutions_are_not_accused(name, q):
+    """Lotka-Volterra and Van der Pol by solve_ivp at its default tolerance (rtol = 1e-3): the derivatives of the exact
+    solution lie 50 to 150 % away from the slopes of the computed one. Without converged=True, no gap is an accusation."""
+    solve_ivp = pytest.importorskip("scipy.integrate").solve_ivp
+    rhs, y0, end = {"lotka": (lambda s, y, p: [p[0] * y[0] - p[1] * y[0] * y[1], -p[2] * y[1] + p[3] * y[0] * y[1]],
+                              [1.5, 1.0], 5.0),
+                    "pol": (lambda s, y, p: [y[1], p[0] * (1 - y[0] ** 2) * y[1] - p[1] * y[0]], [1.0, 0.5], 6.0)}[name]
+
+    def solution(p, **tolerances):
+        return solve_ivp(rhs, (0.0, end), y0, args=(p,), **tolerances).y[:, -1]
+
+    fine, q = dict(rtol=1e-11, atol=1e-13, method="DOP853"), np.array(q)
+    exact = np.array([(solution(q + h, **fine) - solution(q - h, **fine)) / (2 * h.sum()) for h in np.diag(1e-3 * q)]).T
+    kw = dict(at=q, array_input=True, order=1)
+    r = silent(lambda: ec.check_derivatives(solution, lambda p: exact, **kw))
+    assert r.verdict == "undetermined" and r.gradient_gap > 0.1 and r.notes
+    # with a tight tolerance the same derivatives agree, and a wrong one is found
+    tight = lambda p: solution(p, rtol=1e-9, atol=1e-11)                                                    # noqa: E731
+    assert silent(lambda: ec.check_derivatives(tight, lambda p: exact, converged=True, **kw)).verdict == "agreement"
+    assert quiet(lambda: ec.check_derivatives(tight, lambda p: 1.5 * exact, converged=True, **kw)).verdict == "incompatible"

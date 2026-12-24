@@ -9,7 +9,8 @@ signatures, and says so below.
 
 - `check_derivatives(func, gradient, hessian=None, at=...)` compares the derivatives that you supply to `wrap` with
   differences of the function along a few directions, and gives one of three verdicts: `"agreement"`, `"incompatible"`
-  (with a `SuppliedDerivativeWarning`, or a `SuppliedDerivativeError` with `strict=True`) or `"undetermined"`. `wrap` still
+  (with a `SuppliedDerivativeWarning`, or a `SuppliedDerivativeError` with `strict=True`) or `"undetermined"`. An
+  incompatibility is declared only with `converged=True`, which says that the function is computed accurately. `wrap` still
   trusts its derivatives: a wrong adjoint gradient gives a wrong standard deviation without a message.
 - `wrap(..., array_input=True)`: the function, its gradient and its Hessian receive one array, and the wrapped function
   takes a one-dimensional array of quantities. `wrap(..., complex_output=True)`: they may return complex numbers, and

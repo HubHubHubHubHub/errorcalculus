@@ -238,8 +238,9 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
 
     The derivatives given (``gradient``, ``hessian``) are trusted: they are never compared with ``func``; ``check``
     and ``strict`` concern the numerical derivatives only. A wrong gradient gives a wrong Γ, and a wrong bias, without
-    a message: compare the derivatives with ``func`` once, at a point or two, with :func:`check_derivatives`. The steps
-    of the numerical derivatives are too large for an argument much smaller than 1 (a length in metres): give ``step``.
+    a message: compare the derivatives with ``func`` once, at a point or two, with :func:`check_derivatives`
+    (``converged=True``). The steps of the numerical derivatives are too large for an argument much smaller than 1 (a
+    length in metres): give ``step``.
 
     With ``array_input=True`` the wrapped function takes one argument, a one-dimensional array (or list) of n
     quantities, and ``func``, ``gradient`` and ``hessian`` are called with one argument, a new ndarray of n floats; the
