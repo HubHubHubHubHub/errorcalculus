@@ -136,7 +136,8 @@ print(f"{f.value:12.3f} ± {f.std:8.3f} {f.bias:+10.3f}")   # 2.700 ± 0.145 +0.
 - **Reading.** `m.input` reads the forms that it writes: `1.23(4)`, `1.23 ± 0.04`, `1.23+/-0.04`, and `1.23(4)e-5` or
   `(1.23 ± 0.04)e-5` for a power of ten common to both. The digits may be in groups of three, as in the tables of CODATA.
   The number in parentheses, or after ±, is taken as one standard deviation: divide it first if the source gives two
-  standard deviations, or a tolerance. A bias in brackets is read too, by a model of order 2. These texts are refused:
+  standard deviations, or a tolerance. A bias in brackets is read too, by a model of order 2 (at order 1, `[bias 0]` only).
+  These texts are refused:
   - `1.23` alone (`uncertainties` takes one unit of the last digit, 0.01);
   - an exponent on one of the two numbers only: `1.23 ± 0.04e-5`, or `1.23 ± 4e-05` as `print` can write it;
   - a standard deviation written `0.00` or `0`, which may have been rounded to zero: for an exact constant, write
@@ -161,8 +162,8 @@ readings = ec.array([m.input(s) for s in ["1.23(4)", "1.31(5)", "1.27(4)"]])
 print(readings.std)                             # [0.04 0.05 0.04]
 ```
 
-  What is written has lost digits, and its link with the inputs: `m.input(f"{depth:.2uS}")` is a new, independent input. A
-  bias that was only assumed to be zero is written `[bias 0]` too, and is then read as declared. To store a result as text, use
+  What is written has lost digits, its degrees of freedom, and its link with the inputs: `m.input(f"{depth:.2uS}")`
+  is a new, independent input. A bias that was only assumed to be zero is written `[bias 0]` too, and is then read as declared. To store a result as text, use
   `f"{q:S}"`.
 
 ## What is missing

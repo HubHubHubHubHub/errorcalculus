@@ -453,7 +453,7 @@ class Model:
     def _add_group(self, gname: str, factor: np.ndarray, src_names: list[str], assumed: bool,
                    members=None) -> tuple[int, list[int]]:
         gid = len(self._grp_names)
-        vars(self).setdefault("_members", {})[gname] = (gname,) if members is None else tuple(members)   # absent before 0.7
+        vars(self).setdefault("_members", {})[gname] = (gname,) if members is None else tuple(members)   # absent from an older pickle
         first = len(self._src_names)
         ids = list(range(first, first + len(src_names)))
         self._src_names.extend(src_names)
@@ -518,7 +518,7 @@ class Model:
             value, std, read = read_quantity(value)
             if read is not None and bias is not None:
                 raise InputError("the bias is given twice, in the text and by bias=")
-            bias = bias if read is None else read
+            bias = read if read or self._order == 2 and read is not None else bias      # [bias 0] at order 1: nothing is lost
         v = _finite_real(value, "value", complex_input=True)
         sigma = _std_arg(std, variance)
         nu = _df_arg(df)
@@ -539,14 +539,15 @@ class Model:
         ``resolution``: the step d of the display. Give it when the readings take only a few different values; equal
         readings are refused without it. The known variance d²/12 of a rounding is added to s²/n. For normal readings, the
         interval at 95 % then holds the true value in at least 91 % of cases from three readings on (81 % for two), and is too
-        wide for many readings on a coarse display. Without it, 20 readings on a step of 5 times their scatter, when they are
-        not all equal, give an interval that holds the true value in as few as 35 % of cases, according to its place in the step.
+        wide for many readings: 98 % for 20 readings on a step of half their scatter. Without it, 20 readings on a step of 5
+        times their scatter, when they are not all equal, give an interval that holds the true value in as few as 35 % of cases,
+        according to its place in the step.
 
         ``bias`` and ``name`` are those of :meth:`input`.
         """
         if np.ma.is_masked(values):
             raise InputError("some readings are masked, and a model does not read masks: give values.compressed()")
-        v = _real_array(_no_complex(values, "values"), "values")
+        v = _real_array(_no_complex(values, "values"), "the readings")
         n = v.size
         if v.ndim > 1 and n == max(v.shape):
             raise InputError(f"the readings are in an array of shape {v.shape}: give values.ravel()")
@@ -946,8 +947,8 @@ def _std_arg(std, variance) -> float:
 
 def _df_arg(df, shape=None) -> np.ndarray:
     """Degrees of freedom: one number, or an array broadcast to ``shape``."""
-    if np.asarray(df).dtype.kind == "b":
-        raise InputError("df must be a number, not a bool")
+    if df is None or np.asarray(df).dtype.kind in "bUS":
+        raise InputError(f"df must be a number (leave it out for a standard deviation that is known), got {df!r}")
     nu = _real_array(df, "df", shape)
     if shape is None and nu.ndim:
         raise InputError("df must be one number: it is that of one estimate")
@@ -969,13 +970,15 @@ def _real_array(o, what: str, shape=None) -> np.ndarray:
         return a if shape is None else np.broadcast_to(a, shape)
     except (TypeError, ValueError) as exc:
         target = "" if shape is None else f" of a shape compatible with {shape}"
-        if what == "values" and any(isinstance(e, str) for e in raw.flat):
+        if what in ("values", "the readings") and any(isinstance(e, str) for e in raw.flat):
             try:
                 raw.astype(float)
                 target = "; for numbers written as texts, give np.array(texts, dtype=float)"
             except (TypeError, ValueError) as bad:
                 bad = str(bad).replace("np.str_(", "").rstrip(")")
-                target = f": {bad}" if not any(c in str(e) for e in raw.flat for c in ("(", "±", "+/-")) else (
+                spread = [str(e) for e in raw.flat if any(c in str(e) for c in ("(", "±", "+/-"))]
+                target = f": {bad}" if not spread else (
+                    f"; {spread[0]!r} already gives a standard deviation: m.input({spread[0]!r})") if what != "values" else (
                     "; for texts such as '1.23(4)', write ec.array([m.input(t) for t in " + (
                         "texts])" if raw.ndim == 1 else "np.ravel(texts)]).reshape(np.shape(texts))"))
         raise InputError(f"{what} must be an array of real numbers{target}") from exc

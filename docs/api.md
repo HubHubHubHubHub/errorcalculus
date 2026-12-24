@@ -19,10 +19,16 @@ The names of the first sections are exported at the root of the package (`import
 .. autoclass:: errorcalculus.CoverageInterval
    :no-members:
 
+.. autoclass:: errorcalculus.Budget
+   :no-members:
+
+.. autoclass:: errorcalculus.BudgetLine
+   :no-members:
+
 .. autofunction:: errorcalculus.array
 ```
 
-## Readings
+## Variances, covariances and budget
 
 ```{eval-rst}
 .. autofunction:: errorcalculus.gamma

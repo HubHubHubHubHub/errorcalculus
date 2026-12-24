@@ -12,7 +12,7 @@ import errorcalculus.compare as cmp
 import errorcalculus.errors as errs
 
 CLASSES = ["Model", "Quantity", "QuantityArray", "ErrorSummary", "BiasOperator", "Comparison", "MethodResult",
-           "ComplexQuantity", "ComplexMethodResult", "DerivativeCheck"]
+           "ComplexQuantity", "ComplexMethodResult", "DerivativeCheck", "CoverageInterval", "Budget", "BudgetLine"]
 TOOLS = ["gamma", "gamma_via_bias", "covariance_matrix", "correlation_matrix", "contributions", "budget",
          "sensitivities", "array", "complex_quantity", "hermitian_gamma", "pseudo_gamma", "hermitian_covariance", "pseudo_covariance",
          "check_derivatives", "from_derivatives", "error_directions"]
@@ -32,11 +32,11 @@ LAYER_EXCEPTIONS = LIMITS_EXCEPTIONS + STRUCTURES_EXCEPTIONS
 
 def test_names():
     assert len(FUNCTIONS) == 23 and len(EXCEPTIONS) == 25
-    assert len(CLASSES) == 10
+    assert len(CLASSES) == 13
     for n in CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS:
         assert hasattr(ec, n), n
         assert getattr(calc, n) is getattr(ec, n)
-    assert len(CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS) + 1 == 77  # + __version__
+    assert len(CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS) + 1 == 80  # + __version__
     for n in EXCEPTIONS + LAYER_EXCEPTIONS:
         assert getattr(errs, n) is getattr(ec, n)
     assert set(errs.__all__) == set(EXCEPTIONS + LAYER_EXCEPTIONS)

@@ -288,6 +288,15 @@ def test_invalid_degrees_of_freedom(df):
     assert m.input(1.0, std=0.1, df=np.int64(3)).df == pytest.approx(3) and m.input(1.0, std=0.1, df=1).df == 1
 
 
+def test_what_is_said_of_a_df_that_is_not_a_number():
+    m = ec.Model(order=1)
+    for df, said in (("4", "'4'"), (None, "None"), (True, "True")):
+        with pytest.raises(ec.InputError, match=rf"^df must be a number \(leave it out for a standard deviation that is known\), got {said}$"):
+            m.input(1.0, std=0.1, df=df)
+    with pytest.raises(ec.UnsupportedOperationError, match="^df and interval exist for one real quantity, not for an array: "):
+        m.input_array([1.0, 2.0], std=0.1).interval()
+
+
 @pytest.mark.parametrize("level", [0, 1, 95, -0.5, math.nan, "0.95", None, True, 1 - 1e-7, 1 - 1e-16])
 def test_invalid_levels(level):
     with pytest.raises(ec.InputError, match="level"):
@@ -442,6 +451,12 @@ def test_the_table_of_the_page():
     assert "of three standard deviations leaves 38 % instead of 95 for the mean of five readings" in " ".join(page.split()) and "the rate would be 86 %" in page
     below, above = np.mean(square[0] ** 2 + U < 1), np.mean(square[0] ** 2 - U > 1)
     assert round(10 * below / (below + above)) == 9 and "nine misses in ten are intervals that lie too low" in page
+    (p, u), (q, w) = readings(1.0, 0.1, 5), readings(1.0, 0.1, 5)                                 # the quotient of two means
+    u, w = u / q, w * p / q ** 2
+    U = stdtrit(4 * (u ** 2 + w ** 2) ** 2 / (u ** 4 + w ** 4), 0.975) * np.hypot(u, w)
+    below, above = np.mean(p / q + U < 1), np.mean(p / q - U > 1)
+    assert 100 * (1 - below - above) == pytest.approx(95, abs=0.75) and round(4 * below / (below + above)) == 3
+    assert "each with a standard deviation of 10 % of its value, three misses in four are intervals that lie too low" in " ".join(page.split())
     assert 0.5 ** 2 / (2 * 0.5) == 0.25 and "The bias, a quarter of the standard deviation there" in page
     m = ec.Model(order=1)
     data = rng.standard_normal((3, 6))                                                                 # the call of the page

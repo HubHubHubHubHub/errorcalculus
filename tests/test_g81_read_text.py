@@ -78,8 +78,11 @@ def test_read_a_bias(text, value, std, bias):
     q = m.input(text, name="q")
     assert (q.value, q.std, q.bias) == (value, std, bias)
     assert q.summary().assumed_zero_bias == ()
-    with pytest.raises(ec.FirstOrderError, match="order=2"):
-        read(text)
+    if bias:
+        with pytest.raises(ec.FirstOrderError, match="order=2"):
+            read(text)
+    else:                                               # nothing is lost at order 1: what a model of order 2 stored is read again
+        assert read(text) == (value, std)
     with pytest.raises(ec.InputError, match="bias"):
         read(text, order=2, bias=0.0)
 
