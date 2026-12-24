@@ -336,6 +336,8 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         raise InputError("n_outputs must be a positive integer")
     _no_complex(gradient_rtol, "gradient_rtol")
     _no_complex(hessian_rtol, "hessian_rtol")
+    if isinstance(step, (np.ndarray, list)):
+        step = step.copy()                                 # read at each call: the array of the user may change
 
     def call(fn, x):
         """``fn`` (func, gradient or hessian) at the floats x, in the form of the user's functions."""
@@ -654,7 +656,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
             if hessian is not None:
                 r = call(hessian, x)
                 H = (two_parts(r, "hessian", (n, n)) if complex_output
-                     else np.asarray(_no_complex(r, "hessian"), dtype=float))
+                     else np.asarray(_no_complex(r, "hessian"), dtype=float).copy("K"))
                 if H.shape == (n, n) and mo == 1:
                     H = H[None]
                 if H.shape != (mo, n, n):

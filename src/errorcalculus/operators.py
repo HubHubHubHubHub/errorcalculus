@@ -38,7 +38,7 @@ __all__ = ["BiasOperator"]
 
 
 def _symmetric_psd(D: np.ndarray, m: int) -> np.ndarray:
-    D = np.asarray(_no_complex(D, "the diffusion", CovarianceError), dtype=float)
+    D = np.asarray(_no_complex(D, "the diffusion", CovarianceError), dtype=float).copy("K")
     if D.shape != (m, m):
         raise CovarianceError(f"the diffusion must have shape ({m}, {m}), got {D.shape}")
     if not np.all(np.isfinite(D)):
@@ -139,8 +139,9 @@ class BiasOperator:
         if self._coef is not None:
             b, D = self._coef(w)
         else:
-            b = _drift(self._drift(w) if callable(self._drift) else self._drift, self._m)
-            D = self._diffusion(w) if callable(self._diffusion) else self._diffusion
+            # copies: the functions may write in their argument
+            b = _drift(self._drift(w.copy()) if callable(self._drift) else self._drift, self._m)
+            D = self._diffusion(w.copy()) if callable(self._diffusion) else self._diffusion
         return _drift(b, self._m), _symmetric_psd(D, self._m)
 
     def _inputs_at(self, w: np.ndarray) -> list:

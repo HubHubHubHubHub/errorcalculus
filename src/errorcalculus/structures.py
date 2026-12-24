@@ -1954,7 +1954,7 @@ class ErrorStructure:
         def values(X):
             r, complex_ = None, False
             try:
-                r = cd(X)
+                r = cd(X.copy())                      # a copy: drift may write in its argument
                 complex_ = _has_complex(r)
                 b = None if complex_ else np.asarray(r, dtype=float).copy("K")  # a copy: the same array may come back
             except Warning:
@@ -3704,7 +3704,7 @@ def _map_array(phi, Z, d):
     V, complex_ = None, False
     try:
         with np.errstate(all="ignore"):
-            V = _as_tuple(phi(*Z), d, "the map")
+            V = _as_tuple(phi(*Z.copy("K")), d, "the map")            # a copy: phi may write in its arguments
         complex_ = _has_complex(V)
         if not complex_:
             out = np.stack([np.broadcast_to(np.asarray(v, dtype=float), (N,)) for v in V])
@@ -4564,7 +4564,7 @@ def _eval_points(fn, X, what):
     r, complex_ = None, False
     try:
         with np.errstate(all="ignore"):
-            r = fn(*X)
+            r = fn(*X.copy("K"))                        # a copy: fn may write in its arguments
             complex_ = _has_complex(r)
             v = None if complex_ else np.asarray(r, dtype=float).copy("K")  # a copy: the same array may come back
         if v is not None and v.shape == (N,):
@@ -4598,7 +4598,7 @@ def _eval_matrices(fn, X, d, what):
     r, complex_ = None, False
     try:
         with np.errstate(all="ignore"):
-            r = fn(*X)
+            r = fn(*X.copy("K"))                        # a copy: fn may write in its arguments
             complex_ = _has_complex(r)
             v = np.empty(0) if complex_ else np.asarray(r, dtype=float).copy("K")
         if v.shape == (d, d, N):

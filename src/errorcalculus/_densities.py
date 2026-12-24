@@ -140,7 +140,7 @@ def _evaluate(fn, X):
     r, complex_ = None, False
     try:
         with np.errstate(all="ignore"):
-            r = fn(X)
+            r = fn(X.copy("K"))                         # a copy: fn may write in its argument
             complex_ = _has_complex(r)
             v = None if complex_ else np.asarray(r, dtype=float).copy("K")  # a copy: the same array may come back
     except Warning:
