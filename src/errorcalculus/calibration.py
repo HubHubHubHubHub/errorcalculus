@@ -16,12 +16,18 @@ over such draws keeps its mean and reduces its spread. This costs further evalua
 A usual alternative, which draws from the normal distribution fitted to the measurements and takes the variance of the
 outputs, is biased: for F = |x|² in two dimensions, a true variance of 6 and six measurements, its mean is 8.13.
 
+If F is *known* to be a polynomial of degree at most 2, the mean of the sample variance over all such draws is computed
+exactly from a few values of F (``"interpolation"``): no unbiased estimate has a smaller risk. ``"simplex"`` and
+``"reflection"`` are cheaper in high dimension. :func:`plan` gives the risks before any measurement.
+
 *Sources.* A sample drawn given its mean and its covariance matrix: R. C. H. Cheng, *J. Statist. Comput. Simul.* 21
 (1985) 39–49, and Ø. Langsrud, *Statistics and Computing* 15 (2005) 53–60, eq. (1)–(4) and (12)–(17) (random rotations,
 any rank); given its mean and one scale: B. H. Lindqvist and G. Taraldsen, *Biometrika* 92 (2005) 451–464, example 1.
 Averaging an estimator over such draws: J. E. Angus (1993). The three measurements reflected by ``"triplet"`` are a
 rotation restricted to a subspace (Langsrud 2005, eq. (43)–(45)); ``"pair"`` is one step of the random walk of M. Kac on
-a sphere (E. A. Carlen, J. S. Geronimo and M. Loss, 2008, eq. (1.1)).
+a sphere (E. A. Carlen, J. S. Geronimo and M. Loss, 2008, eq. (1.1)). The points of ``"simplex"`` are those of S. J.
+Julier, *Proc. American Control Conference* (2003) 2430–2434, turned at random as in A. Genz and J. Monahan, *SIAM J.
+Sci. Comput.* 19 (1998) 426–439. The best unbiased estimate for a polynomial in one dimension: M. H. Hoyle (1968).
 """
 
 from __future__ import annotations
@@ -38,12 +44,13 @@ from ._real import real_array, refuse_complex
 from .errors import CalibrationWarning, InputError, NonFiniteError
 from .limits import _freeze_fields, _reduce_frozen, _seed_sequence
 
-__all__ = ["Calibration", "VarianceEstimate", "Options", "MethodOption", "CalibrationWarning"]
+__all__ = ["Calibration", "VarianceEstimate", "Options", "MethodOption", "plan", "Plan", "PlanRow", "CalibrationWarning"]
 
 _TARGET = "variance of F over one measurement (not of the mean of the n measurements)"
 _NORMAL = "for independent normal measurements "
 _ONLY = '. Outside this normal model, only "direct" keeps its guarantee'
 _KNOWN = "of covariance σ²C, C the given shape"
+_DEGREE = " and F a polynomial of degree at most 2 (declared, not checked)"
 _GUARANTEE = {
     "direct": "unbiased for independent measurements with the same distribution, whatever this distribution (if the "
               "variance of F is finite)",
@@ -53,15 +60,51 @@ _GUARANTEE = {
                f"is not almost everywhere affine (if F has a finite fourth moment){_ONLY}",
     "blocks": f"unbiased {_NORMAL}{{model}}; its risk is never above that of \"direct\" (if F has a finite fourth "
               f"moment){_ONLY}",
+    "interpolation": f"unbiased, and of smallest risk among the unbiased estimates, {_NORMAL}{{model}}{_DEGREE}{_ONLY}",
+    "simplex": f"unbiased {_NORMAL}{{model}}{_DEGREE}; equal to \"interpolation\" if the second derivatives of F are "
+               f"proportional to C⁻¹{_ONLY}",
+    "reflection": f"unbiased {_NORMAL}{{model}}{_DEGREE}{_ONLY}",
 }
 _CONDITIONS = {                                          # the same conditions in a few words, for the table of the options
     "direct": "independent measurements, any distribution",
     "pair": "normal measurements, covariance known up to a factor",
     "triplet": "normal measurements; no effect if F is affine",
     "blocks": "normal measurements",
+    "interpolation": "normal measurements, F known to be quadratic (quadratic=True)",
+    "simplex": "normal measurements, covariance known up to a factor, F known to be quadratic (quadratic=True)",
+    "reflection": "normal measurements, F known to be quadratic (quadratic=True)",
 }
 _METHODS = tuple(_GUARANTEE)
-_SETTINGS = {"blocks": ("blocks",)}                      # the settings that each method uses
+_QUADRATIC = ("interpolation", "simplex", "reflection")  # they evaluate F at chosen points, not at the measurements
+_SETTINGS = {"direct": ("outputs",), "pair": ("outputs",), "triplet": ("outputs",), "blocks": ("outputs", "blocks"),
+             "reflection": ("pairs",)}                   # the settings that each method uses
+
+
+def _missing(method, n, d, known) -> str | None:
+    """What prevents a method, for n measurements in dimension d."""
+    if method != "direct" and n < 3:
+        return 'at least 3 measurements are needed (with 2, use "direct")'
+    if method in ("pair", "simplex") and not known:
+        return ("the covariance must be known up to a factor (shape=)"
+                + (': with a free covariance, a pair cannot move; use "triplet" or "blocks"' if method == "pair" else ""))
+    if method == "pair" and d == 1:
+        return 'in dimension 1 a renewed pair only exchanges its members; use "triplet" or "blocks"'
+    return None
+
+
+def _fitting(method, n, budget) -> dict:
+    """The settings of a method: the default ones, or the largest that a budget allows."""
+    if method == "blocks":
+        return {"blocks": 1 if budget is None else max(1, budget // n - 1)}
+    if method == "reflection":
+        return {"pairs": n if budget is None else max(2, budget // 2)}
+    return {}
+
+
+def _cost(method, n, d, rank, blocks=0, pairs=0) -> int:
+    """The number of evaluations of F; ``rank`` is the number of directions of the polynomial of the interpolation."""
+    return {"direct": n, "pair": n + 2, "triplet": n + 3, "blocks": (blocks + 1) * n,
+            "interpolation": (rank + 1) * (rank + 2) // 2, "simplex": d + 2, "reflection": 2 * pairs}[method]
 
 
 # ======================================================================================================================
@@ -129,6 +172,81 @@ def _triplet(f, X, y):
 def _blocks(f, X, y, L, rng, m):
     """The variances to average: that of the measurements, then those of m complete draws."""
     return np.stack([_s2(y)] + [_s2(f(_draw(X, L, rng))) for _ in range(m)], -1)
+
+
+def _axes(R, rank):
+    """Orthonormal directions of the space spanned by the residuals, shape (..., d, rank), and the singular values: they
+    depend on R through RᵀR only (the largest coordinate of each direction is made positive)."""
+    s, V = np.linalg.svd(R, full_matrices=False)[1:]
+    V = V[..., :rank, :]
+    V = V * np.sign(np.take_along_axis(V, np.argmax(np.abs(V), -1)[..., None], -1))
+    return np.swapaxes(V, -1, -2), s[..., :rank]
+
+
+def _polynomial(f, c, M):
+    """The slope β and the second derivatives D at 0 of the polynomial of degree 2 equal to z ↦ F(c + M z) at 0, ±eᵢ and
+    eᵢ + eⱼ, i < j: (r + 1)(r + 2)/2 points, r the number of columns of M."""
+    r = M.shape[-1]
+    I, (i, j) = np.eye(r), np.triu_indices(r, 1)
+    y = f(c + np.concatenate([np.zeros((1, r)), I, -I, I[i] + I[j]]) @ np.swapaxes(M, -1, -2))
+    centre, p, q = y[..., :1], y[..., 1:r + 1], y[..., r + 1:2 * r + 1]
+    D = (p + q - 2 * centre)[..., None] * I
+    D[..., i, j] = D[..., j, i] = y[..., 2 * r + 1:] - p[..., i] - p[..., j] + centre
+    return (p - q) / 2, D
+
+
+def _weight(n, d):
+    """(1 − 2/n)·ν/(ν + 2), ν = d(n − 1): the weight that corrects the part of the second derivatives."""
+    return (1 - 2 / n) * d * (n - 1) / (d * (n - 1) + 2)
+
+
+def _mean_direct(beta, D, n, known):
+    """The mean of the direct variance over the draws, for a polynomial of slope β and second derivatives D in the
+    coordinates z: x = mean + s·L z for a known shape, x = mean + M z with M Mᵀ = RᵀR for a free covariance."""
+    b, t = np.sum(beta**2, -1), np.sum(D**2, (-2, -1))
+    if known:
+        return b + _weight(n, D.shape[-1]) * t / 2
+    k = n - 1
+    return b / k + (k * t - np.trace(D, axis1=-2, axis2=-1)**2) / (2 * k * n * (n + 1))
+
+
+def _frame(X, L, rank):
+    """The mean c and the matrix M of these coordinates."""
+    c, R = _centred(X)
+    if L is None:
+        B, s = _axes(R, rank)
+        return c, B * s[..., None, :]
+    return c, _norm(R, L) / np.sqrt(R.shape[-1] * (R.shape[-2] - 1)) * L
+
+
+def _interpolation(f, X, L, rank):
+    return _mean_direct(*_polynomial(f, *_frame(X, L, rank)), X.shape[-2], L is not None)
+
+
+def _simplex(f, X, L, rng):
+    n, d = X.shape[-2:]
+    c, M = _frame(X, L, d)
+    w = _weight(n, d)
+    r = np.sqrt(w * (d + 2))
+    V = np.sqrt((d + 1) / d) * _contrasts(d + 1).T @ _haar(X.shape[:-2], d, rng)          # d + 1 unit vectors of sum 0
+    y = f(np.concatenate([c, c + r * V @ np.swapaxes(M, -1, -2)], -2))
+    a = y[..., 1:] - y[..., :1]
+    slope = d / (r * (d + 1)) * np.sum(a[..., None] * V, -2)
+    trace = 2 * d / (r**2 * (d + 1)) * a.sum(-1)
+    return np.sum(slope**2, -1) + w * trace**2 / (2 * d)
+
+
+def _reflection(f, X, L, rng, N):
+    n, d = X.shape[-2:]
+    c, R = _centred(X)
+    if L is None:
+        w = rng.standard_normal((*X.shape[:-2], N, n - 1))
+        step = w / np.linalg.norm(w, axis=-1, keepdims=True) @ (_contrasts(n) @ R)
+    else:
+        step = rng.standard_normal((*X.shape[:-2], N, d)) @ np.swapaxes(_frame(X, L, d)[1], -1, -2)
+    y = f(np.concatenate([c + step, c - step], -2))
+    odd, even = (y[..., :N] - y[..., N:]) / 2, (y[..., :N] + y[..., N:]) / 2
+    return np.mean(odd**2, -1) + ((n - 1) / n if L is None else _weight(n, d)) * _s2(even)
 
 
 def _scatter(W):
@@ -259,6 +377,7 @@ class Calibration:
         self._L = None if shape is None else self._factor(shape)
         c, R = _centred(X)
         self.mean = c[0]
+        self._rank = self.d if shape is not None else int(np.linalg.matrix_rank(R))
         self.cov = (R.T @ R / (self.n - 1) if shape is None else
                     _norm(R, self._L)**2 / (self.d * (self.n - 1)) * (self._L @ self._L.T))
         self.mean.setflags(write=False)
@@ -281,21 +400,6 @@ class Calibration:
         return (f"Calibration({self.n} measurements, dimension {self.d}, "
                 f"{'covariance unknown' if self._L is None else 'covariance known up to a factor'})")
 
-    def _missing(self, method) -> str | None:
-        """What prevents a method, for :meth:`options` and :meth:`variance`."""
-        if method != "direct" and self.n < 3:
-            return 'at least 3 measurements are needed (with 2, use "direct")'
-        if method == "pair":
-            if self._L is None:
-                return ("the covariance must be known up to a factor (shape=): with a free covariance, a pair cannot "
-                        'move; use "triplet" or "blocks"')
-            if self.d == 1:
-                return 'in dimension 1 a renewed pair only exchanges its members; use "triplet" or "blocks"'
-        return None
-
-    def _cost(self, method, blocks=0) -> int:
-        return self.n + {"direct": 0, "pair": 2, "triplet": 3, "blocks": blocks * self.n}[method]
-
     def options(self, budget=None) -> Options:
         """The methods available for this calibration, with their number of evaluations of F: a table to choose a method
         from *before* evaluating F, which is not an argument here. The estimates are unbiased for a method chosen
@@ -307,11 +411,10 @@ class Calibration:
             budget = _count(budget, "budget")
         rows = []
         for method in _METHODS:
-            settings, note = {}, self._missing(method)
+            note = _missing(method, self.n, self.d, self._L is not None)
             if note is None:
-                if method == "blocks":
-                    settings["blocks"] = 1 if budget is None else max(1, budget // self.n - 1)
-                cost = self._cost(method, **settings)
+                settings = _fitting(method, self.n, budget)
+                cost = _cost(method, self.n, self.d, self._rank, **settings)
                 if budget is None or cost <= budget:
                     rows.append(MethodOption(method, cost, True, settings, _CONDITIONS[method]))
                     continue
@@ -322,7 +425,8 @@ class Calibration:
     def _guarantee(self, method) -> str:
         return _GUARANTEE[method].format(model="of any covariance" if self._L is None else _KNOWN)
 
-    def variance(self, F, method="direct", *, blocks=None, outputs=None, vectorized=False, seed=None) -> VarianceEstimate:
+    def variance(self, F, method="direct", *, quadratic=False, blocks=None, pairs=None, outputs=None, vectorized=False,
+                 seed=None) -> VarianceEstimate:
         """An estimate of the variance of F over one measurement (not over the mean of the n measurements: see
         :meth:`errorcalculus.Model.readings` for the mean).
 
@@ -343,6 +447,16 @@ class Calibration:
           average is stable. A :class:`~errorcalculus.CalibrationWarning` says when it is not, for m ≥ 2; the value is
           unchanged.
 
+        Three methods are for a function *known* to be a polynomial of degree at most 2 in x, from its formula. No number
+        of values of F can establish it, so that it has to be declared with ``quadratic=True``; if it is false, the
+        estimate may be wrong by any factor. They do not evaluate F at the measurements (n ≥ 3):
+
+        - ``"interpolation"`` ((r + 1)(r + 2)/2 evaluations, r = d for a known shape, min(d, n − 1) otherwise): the mean of
+          ``"direct"`` over all the draws, computed exactly from the coefficients of the polynomial. No draw.
+        - ``"simplex"`` (``shape`` given; d + 2 evaluations): the values at the mean and at d + 1 points around it, turned at
+          random. It equals ``"interpolation"`` when the second derivatives of F are proportional to C⁻¹.
+        - ``"reflection"`` (2N evaluations, N = ``pairs`` ≥ 2, n by default): N random pairs symmetric about the mean.
+
         The choices at random do not look at the measurements, so that their order in X (sorted, for instance) creates no
         bias.
 
@@ -359,21 +473,36 @@ class Calibration:
             raise InputError("F must be a callable: F(x) -> number, or array of a fixed shape")
         if method not in _METHODS:
             raise InputError(f"method must be one of {', '.join(map(repr, _METHODS))}, got {method!r}")
-        missing = self._missing(method)
+        missing = _missing(method, self.n, self.d, self._L is not None)
         if missing:
             raise InputError(f"method {method!r}: {missing}")
-        for name, value in (("blocks", blocks),):
+        for name, value in (("blocks", blocks), ("pairs", pairs), ("outputs", outputs)):
             if value is not None and name not in _SETTINGS.get(method, ()):
                 raise InputError(f"{name}= is not used by method {method!r}")
+        if method in _QUADRATIC and quadratic is not True:
+            raise InputError(f"method {method!r} is for a polynomial of degree at most 2. This cannot be established from "
+                             "values of F: if the formula of F shows it, declare it with quadratic=True; otherwise use "
+                             '"triplet" or "blocks"')
         m = 1 if blocks is None else _count(blocks, "blocks")
+        N = self.n if pairs is None else _count(pairs, "pairs", 2)
         if isinstance(seed, (np.random.Generator, np.random.RandomState)):
             raise InputError("seed must be an integer, a sequence of integers or a numpy SeedSequence, not a generator: "
                              "the same seed gives the same estimate")
         rng = np.random.default_rng(_seed_sequence(seed))
         f = _Function(F, "F", self._number, vectorized)
-        y = f(self.X) if outputs is None else self._given(outputs)
-        X, L, gain, spread = self.X, self._L, None, None
-        if method == "direct":
+        X, L, y, gain, spread = self.X, self._L, None, None, None
+        if outputs is not None:
+            y = self._given(outputs)
+            f.shape = y.shape[:-1]
+        elif method not in _QUADRATIC:
+            y = f(X)
+        if method == "interpolation":
+            value = _interpolation(f, X, L, self._rank)
+        elif method == "simplex":
+            value = _simplex(f, X, L, rng)
+        elif method == "reflection":
+            value = _reflection(f, X, L, rng, N)
+        elif method == "direct":
             value = _s2(y)
         elif method in ("pair", "triplet"):
             i = rng.permutation(self.n)                  # the first rows of X[i] move: a uniform choice, whatever the order
@@ -390,7 +519,7 @@ class Calibration:
                                 "standard deviation of the variances of the fresh blocks). The value is returned as it "
                                 "is; for a stable average, start again with many more blocks", CalibrationWarning)
         return VarianceEstimate(_number(value), method, f.count, _number(gain), self._guarantee(method),
-                                np.moveaxis(y, -1, 0), _number(spread))
+                                None if y is None else np.moveaxis(y, -1, 0), _number(spread))
 
     def _given(self, outputs):
         y = _values(outputs, "outputs")
@@ -444,3 +573,103 @@ class _Function:
         if shape != self.shape:
             raise InputError(f"{self.name} must return arrays of the same shape at every point, got {self.shape} and "
                              f"{shape}")
+
+
+# ======================================================================================================================
+# Before the measurements
+# ======================================================================================================================
+@dataclass(frozen=True)
+class PlanRow:
+    """One line of :class:`Plan`: ``covariance`` is "known" (up to a factor) or "free"; ``risk`` is the mean square error of
+    the estimate, over the square of the true variance."""
+
+    covariance: str
+    method: str
+    evaluations: int
+    settings: dict
+    risk: float
+
+
+@dataclass(frozen=True)
+class Plan:
+    """The exact risks of the methods for n measurements in dimension d (:func:`plan`), in ``rows``."""
+
+    n: int
+    d: int
+    ratio: float
+    rows: tuple[PlanRow, ...]
+
+    def __str__(self) -> str:
+        lines = [f"error on the variance of F over one measurement: {self.n} normal measurements in dimension {self.d},",
+                 f"F quadratic with an isotropic curvature, first-order part over curvature part = {self.ratio:g}",
+                 f"{'covariance':12s}{'method':15s}{'evaluations':>12s}{'rms error':>11s}  settings"]
+        for r in self.rows:
+            lines.append(f"{r.covariance:12s}{r.method:15s}{r.evaluations:12d}{100 * np.sqrt(r.risk):9.0f} %  "
+                         + ", ".join(f"{k}={v}" for k, v in r.settings.items()))
+        return "\n".join(line.rstrip() for line in lines)
+
+
+def plan(n, d, *, ratio, budget=None) -> Plan:
+    """The exact risks of the methods of :meth:`Calibration.variance`, *before* any measurement, for a reference function:
+    n normal measurements in dimension d, and F quadratic with an isotropic curvature (second derivatives proportional to
+    the inverse of the covariance), like |x|² for independent coordinates of the same variance.
+
+    For such an F, the variance is G + V: G is that of the linear part of F at the true mean (the first-order variance),
+    V that of its curvature. ``ratio`` is G/V: 0 at a stationary point, large when F is nearly affine. For F = |x|² and
+    the covariance σ²I, G = 4σ²|q|² and V = 2dσ⁴, q the mean.
+
+    The risk is E(estimate − variance)²/variance²; its square root, printed in %, says how far the estimate typically is
+    from the true variance: with few measurements it is large for every method, and no number of evaluations of F brings
+    it below that of ``"interpolation"``. With a ``budget``, the settings are the largest that it allows, and the methods
+    that exceed it are left out. ``"reflection"`` is given for a known shape only (no closed form is used here for a free
+    covariance). For another function the risks differ: the table compares the methods, it does not predict an error."""
+    n, d = _count(n, "n", 2), _count(d, "d")
+    if budget is not None:
+        budget = _count(budget, "budget")
+    try:
+        r = float(refuse_complex(ratio, "ratio"))
+    except (TypeError, ValueError) as exc:
+        raise exc if isinstance(exc, InputError) else InputError("ratio must be a number") from exc
+    if not 0 <= r < np.inf:
+        raise InputError("ratio must be finite and not negative")
+    rows = []
+    for known in (True, False):
+        for method in _METHODS:
+            if _missing(method, n, d, known) or (method == "reflection" and not known):
+                continue
+            settings = _fitting(method, n, budget)
+            cost = _cost(method, n, d, d if known else min(d, n - 1), **settings)
+            if budget is None or cost <= budget:
+                rows.append(PlanRow("known" if known else "free", method, cost, settings,
+                                    _risk(method, n, d, r, known, **settings) / (r + 1)**2))
+    return Plan(n, d, r, tuple(rows))
+
+
+def _risk(method, n, d, r, known, blocks=0, pairs=0):
+    """The risk in units of V², for G = r, V = 1, χ = uᵀM²u = 2r/d and τ = tr M⁴ = 4/d (u the scaled gradient and M the
+    scaled second derivatives, G = |u|², V = tr M²/2)."""
+    chi, tau = 2 * r / d, 4 / d
+    direct = 2 * (r + 1)**2 / (n - 1) + (12 * chi + 3 * tau) / n
+    if method == "direct":
+        return direct
+    if method == "pair":
+        return direct - (d - 1) / (d * (n - 1)**2) * ((r + 1)**2 + (2 + 4 * r) / d)
+    if method == "triplet":
+        return direct - 4 / (n - 1)**2 * (2 / 3 * (r + chi) + 2 / 9 * (2 + tau))
+    if known:
+        nu, w = d * (n - 1), _weight(n, d)
+        m2 = 1 + 2 / nu                                  # moments of the estimated factor: m_j = E(s²)ʲ/σ²ʲ
+        m3 = m2 * (1 + 4 / nu)
+        m4 = m3 * (1 + 6 / nu)
+        g2 = (r + 2 / n)**2 + 4 * chi / n + 2 * tau / n**2                          # E of the squared G at the mean
+        least = m2 * g2 + 2 * w * m3 * (r + 2 / n) + w**2 * m4 - (r + 1)**2
+    else:
+        c = n**2 * (n - 1) * (n + 1)
+        least = (2 * r**2 / (n - 1) + 8 * r / (n * (n - 1)) + 4 * (2 * n - 1) * chi / (n * (n - 1))
+                 + 4 * (n**2 - n + 4) / c + (2 * n**3 + n**2 - 5 * n + 8) * tau / c)
+    if method == "blocks":
+        return least + (direct - least) / (blocks + 1)
+    if method == "reflection":
+        return (least + (2 * m2 * g2 + 4 * w * m3 * (chi + tau / n) + 3 * w**2 * m4 * tau) / pairs
+                + 2 * w**2 * m4 / (pairs - 1))
+    return least                                         # interpolation, and simplex since the curvature is isotropic

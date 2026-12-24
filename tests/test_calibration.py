@@ -493,3 +493,199 @@ def test_the_numbers_read_on_a_calibration():
     R = X - X.mean(0)
     np.testing.assert_allclose(g.cov, np.sum(R @ np.linalg.inv(C2) * R) / 10 * C2, rtol=1e-13)
     assert (c.n, c.d) == (6, 2) and "6 measurements" in repr(c) and "2" in repr(c)
+
+
+# --- a function known to be quadratic -----------------------------------------------------------------------------------
+def polynomial(d, seed=0, A=None):
+    """F(x) = 0.7 + b·x + ½ xᵀAx, with b and A, for points on the last axis but one."""
+    rng = np.random.default_rng(100 + seed)
+    b, M = rng.standard_normal(d), rng.standard_normal((d, d))
+    A = M + M.T if A is None else A
+    return (lambda x: 0.7 + x @ b + np.einsum("...i,ij,...j->...", x, A, x) / 2), b, A
+
+
+def smallest(X, C, b, A):
+    """The conditional mean of the direct variance given the mean and the estimated covariance, for a quadratic F."""
+    n, d = X.shape
+    R = X - X.mean(0)
+    g = b + A @ X.mean(0)                               # the gradient at the mean
+    if C is None:
+        S, k = R.T @ R, n - 1
+        return g @ S @ g / k + (k * np.trace(S @ A @ S @ A) - np.trace(S @ A)**2) / (2 * k * n * (n + 1))
+    nu = d * (n - 1)
+    v = np.sum(R @ np.linalg.inv(C) * R) / nu
+    return v * g @ C @ g + (1 - 2 / n) * nu / (nu + 2) * v**2 * np.trace(C @ A @ C @ A) / 2
+
+
+def spd(d, seed=0):
+    M = np.random.default_rng(200 + seed).standard_normal((d, d))
+    return M @ M.T + np.eye(d)
+
+
+@pytest.mark.parametrize("n, d", [(6, 2), (3, 1), (3, 4), (5, 3), (4, 3)])
+@pytest.mark.parametrize("known", [True, False])
+def test_interpolation_is_the_conditional_mean_of_the_direct_variance(n, d, known):
+    X, C = data(n, d, 3), spd(d) if known else None
+    f, b, A = polynomial(d)
+    c = cal.Calibration(X, shape=C)
+    v = c.variance(one(f), "interpolation", quadratic=True)
+    U = smallest(X, C, b, A)
+    r = d if known else min(d, n - 1)
+    assert v.value == pytest.approx(U, rel=1e-9) and v.evaluations == (r + 1) * (r + 2) // 2
+    assert v.outputs is None and v.gain is None and v.spread is None
+    # the oracle itself: the mean of the variances of many complete draws
+    rng = np.random.default_rng(41)
+    many = np.broadcast_to(X, (40_000, n, d))
+    Y = cal._draw(many, None if C is None else np.linalg.cholesky(C), rng)
+    close_to(s2(f(Y)), U)
+
+
+def test_interpolation_where_the_measurements_span_less_than_expected():
+    # four measurements on a line of the plane, and four equal ones
+    X = np.outer([0.0, 1.0, 2.5, 4.0], [1.0, 2.0]) + 1.0
+    f, b, A = polynomial(2)
+    v = cal.Calibration(X).variance(one(f), "interpolation", quadratic=True)
+    assert v.evaluations == 3 and v.value == pytest.approx(smallest(X, None, b, A), rel=1e-9)
+    assert cal.Calibration(np.ones((4, 2))).variance(one(f), "interpolation", quadratic=True).value == 0.0
+
+
+@pytest.mark.parametrize("n, d", [(6, 2), (3, 1), (3, 5), (8, 3)])
+def test_simplex_is_the_same_number_when_the_curvature_is_isotropic(n, d):
+    X, C = data(n, d, 7), spd(d, 1)
+    f, b, A = polynomial(d, 1, 1.7 * np.linalg.inv(C))
+    c = cal.Calibration(X, shape=C)
+    for seed in range(5):
+        v = c.variance(one(f), "simplex", quadratic=True, seed=seed)
+        assert v.value == pytest.approx(smallest(X, C, b, A), rel=1e-9) and v.evaluations == d + 2
+    f, b, A = polynomial(d, 2)
+    values = cal._simplex(f, np.broadcast_to(X, (40_000, n, d)), np.linalg.cholesky(C), np.random.default_rng(42))
+    assert values.min() >= 0
+    if d > 1:
+        assert values.std() > 1e-3 * values.mean()
+        close_to(values, smallest(X, C, b, A))
+
+
+@pytest.mark.parametrize("n, d", [(6, 2), (3, 1), (3, 5), (5, 3)])
+@pytest.mark.parametrize("known", [True, False])
+def test_reflection_has_the_same_conditional_mean(n, d, known):
+    X, C = data(n, d, 8), spd(d, 2) if known else None
+    f, b, A = polynomial(d, 3)
+    L = None if C is None else np.linalg.cholesky(C)
+    close_to(cal._reflection(f, np.broadcast_to(X, (40_000, n, d)), L, np.random.default_rng(43), 3), smallest(X, C, b, A))
+    F = Recorder(f)
+    v = cal.Calibration(X, shape=C).variance(F, "reflection", quadratic=True, pairs=4, seed=1)
+    P = np.array(F.points)
+    assert v.evaluations == len(P) == 8 and v.value >= 0
+    np.testing.assert_allclose(P[:4] + P[4:], np.broadcast_to(2 * X.mean(0), (4, d)), atol=1e-12)
+    assert cal.Calibration(X, shape=C).variance(one(f), "reflection", quadratic=True).evaluations == 2 * n
+    with pytest.raises(ec.InputError, match="pairs"):
+        cal.Calibration(X, shape=C).variance(one(f), "reflection", quadratic=True, pairs=1)
+
+
+def test_rule_4_the_degree_is_declared_never_certified():
+    c = cal.Calibration(data(), shape=np.eye(2))
+    for method in ("interpolation", "simplex", "reflection"):
+        with pytest.raises(ec.InputError, match="quadratic=True") as e:
+            c.variance(one(square), method)
+        assert "cannot be established from values of F" in str(e.value) and '"blocks"' in str(e.value)
+        g = c.variance(one(square), method, quadratic=True, seed=1).guarantee
+        assert "polynomial of degree at most 2" in g and "declared" in g
+        with pytest.raises(ec.InputError, match="outputs= is not used"):
+            c.variance(one(square), method, quadratic=True, outputs=np.zeros(6))
+    with pytest.raises(ec.InputError, match="shape="):
+        cal.Calibration(data()).variance(one(square), "simplex", quadratic=True)
+    # the warning is needed: on a function that is not quadratic, the interpolation is far from the variance
+    f = lambda x: 10 * np.log10(2 + (x**2).sum(-1))
+    X = sample(np.zeros(2), np.eye(2), 6, np.random.default_rng(44), 20_000)
+    bias = cal._interpolation(f, X, np.eye(2), 2).mean() / truth(f, np.zeros(2), np.eye(2)) - 1
+    assert bias == pytest.approx(1.24, abs=0.05)
+
+
+def test_the_running_example():
+    # F = |x|², sigma = 1, |q|² = 1/2, n = 6: Γ = 2, variance 6, fitted distribution 8.13, corrected 6
+    X = sample(Q, np.eye(2), 6, np.random.default_rng(45))
+    m, v = X.mean(1), ((X - X.mean(1, keepdims=True))**2).sum((1, 2)) / 10
+    first_order, curvature = 4 * v * (m**2).sum(1), 4 * v**2                    # under N(m, vI)
+    fitted, U = first_order + curvature, cal._interpolation(square, X, np.eye(2), 2)
+    np.testing.assert_allclose(U, first_order + 5 / 9 * curvature, rtol=1e-9)
+    assert truth(square, Q, np.eye(2)) == pytest.approx(6.0)
+    close_to(first_order, 10 / 3)
+    close_to(fitted, 8 + 2 / 15)
+    close_to(U, 6.0)
+    close_to((U / 6 - 1)**2, 811 / 1215)
+    close_to((s2(square(X)) / 6 - 1)**2, 58 / 45)
+    close_to((fitted / 6 - 1)**2, 1.3354320987654321)
+
+
+# --- choosing before measuring ------------------------------------------------------------------------------------------
+def risks(p):
+    return {(r.covariance, r.method): r for r in p.rows}
+
+
+def test_plan_gives_the_exact_risks():
+    r = risks(cal.plan(6, 2, ratio=0.5, budget=12))
+    F = Fraction
+    for key, value in {("known", "direct"): F(58, 45), ("known", "interpolation"): F(811, 1215), ("known", "simplex"): F(811, 1215),
+                       ("known", "pair"): F(58, 45) - F(1, 50) * F(17, 9), ("known", "triplet"): F(2386, 2025),
+                       ("known", "blocks"): (F(58, 45) + F(811, 1215)) / 2, ("free", "direct"): F(58, 45),
+                       ("free", "interpolation"): F(2246, 2835), ("free", "blocks"): F(590, 567),
+                       ("free", "triplet"): F(2386, 2025)}.items():
+        assert r[key].risk == pytest.approx(float(value), rel=1e-12), key
+    # reflection, N = 6: 811/540 + (487/45)/6 + (224/135)/5, over (3/2)²
+    assert r["known", "reflection"].risk == pytest.approx(float((F(811, 540) + F(487, 270) + F(224, 675)) / F(9, 4)))
+    assert r["known", "reflection"].settings == {"pairs": 6} and ("free", "reflection") not in r
+    assert ("free", "pair") not in r and ("free", "simplex") not in r
+    r = risks(cal.plan(6, 10, ratio=0.5, budget=21))
+    for key, value in {("free", "direct"): F(26, 45), ("known", "simplex"): F(5491, 43875), ("free", "interpolation"): F(1322, 4725),
+                       ("free", "triplet"): F(1726, 3375)}.items():
+        assert r[key].risk == pytest.approx(float(value), rel=1e-12), key
+    assert r["free", "blocks"].settings == {"blocks": 2} and ("known", "interpolation") not in r      # 66 evaluations
+    assert risks(cal.plan(6, 10, ratio=0.5))["free", "blocks"].risk == pytest.approx(2026 / 4725)
+
+
+@pytest.mark.parametrize("n, d, ratio", [(6, 2, 0.5), (5, 3, 2.0)])
+def test_the_risks_of_plan_are_those_of_a_simulation(n, d, ratio):
+    # F = |x|²: V = 2d, G = 4|q|², in units of sigma⁴
+    q = np.zeros(d)
+    q[0] = np.sqrt(ratio * d / 2)
+    rng = np.random.default_rng(51)
+    X, I = sample(q, np.eye(d), n, rng), np.eye(d)
+    y, theta = square(X), 2 * d * (1 + ratio)
+    r = risks(cal.plan(n, d, ratio=ratio, budget=3 * n))
+    N = r["known", "reflection"].settings["pairs"]
+    values = {("known", "direct"): s2(y), ("known", "pair"): cal._pair(square, X, y, I, rng)[0],
+              ("known", "triplet"): cal._triplet(square, X, y)[0],
+              ("known", "blocks"): cal._blocks(square, X, y, I, rng, 2).mean(-1),
+              ("free", "blocks"): cal._blocks(square, X, y, None, rng, 2).mean(-1),
+              ("known", "interpolation"): cal._interpolation(square, X, I, d),
+              ("free", "interpolation"): cal._interpolation(square, X, None, min(d, n - 1)),
+              ("known", "simplex"): cal._simplex(square, X, I, rng),
+              ("known", "reflection"): cal._reflection(square, X, I, rng, N)}
+    for key, value in values.items():
+        close_to(value / theta, 1.0)
+        close_to((value / theta - 1)**2, r[key].risk)
+
+
+def test_plan_counts_as_options_and_as_variance_do():
+    X = data(5, 3)
+    f = polynomial(3, 5)[0]
+    for shape, name in ((np.eye(3), "known"), (None, "free")):
+        c = cal.Calibration(X, shape=shape)
+        rows = {m.method: m for m in c.options(budget=25).rows}
+        for r in cal.plan(5, 3, ratio=1.0, budget=25).rows:
+            if r.covariance == name:
+                assert (r.evaluations, r.settings) == (rows[r.method].evaluations, rows[r.method].settings), r.method
+                assert c.variance(one(f), r.method, quadratic=True, **r.settings).evaluations == r.evaluations <= 25
+
+
+def test_plan_refuses_and_prints():
+    text = str(cal.plan(6, 2, ratio=0.5, budget=12))
+    assert "one measurement" in text and "quadratic" in text and "114 %" in text and "82 %" in text
+    for bad in ({"ratio": -1.0}, {"ratio": np.inf}, {"ratio": 0.5, "budget": 0}, {"ratio": None}):
+        with pytest.raises(ec.InputError):
+            cal.plan(6, 2, **bad)
+    with pytest.raises(ec.InputError, match="n must"):
+        cal.plan(1, 2, ratio=1.0)
+    assert [r.method for r in cal.plan(2, 2, ratio=1.0).rows] == ["direct", "direct"]
+    assert cal.plan(6, 2, ratio=0.5, budget=1).rows == ()
+    assert "pair" not in {r.method for r in cal.plan(6, 1, ratio=0.5).rows}

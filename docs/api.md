@@ -495,6 +495,14 @@ The names of `errorcalculus.structures` stay in that module (only its exceptions
 
 .. autoclass:: errorcalculus.calibration.MethodOption
    :no-members:
+
+.. autofunction:: errorcalculus.calibration.plan
+
+.. autoclass:: errorcalculus.calibration.Plan
+   :no-members:
+
+.. autoclass:: errorcalculus.calibration.PlanRow
+   :no-members:
 ```
 
 ## The formal layer (optional, provisional API)
