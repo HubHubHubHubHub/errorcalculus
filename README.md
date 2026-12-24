@@ -107,10 +107,12 @@ Layer 1, the calculus in finite dimension:
 - user functions: `wrap` (with given or numerical derivatives, checked by step halving; real or complex outputs, scalar
   or array arguments) and `sensitivities` (exact gradient and Hessian);
 - external solvers: `check_derivatives` compares the derivatives that you supply (an adjoint gradient) with differences
-  of the function, and `from_derivatives` builds a quantity from a value, a gradient and second derivatives already
-  computed, optionally along the directions of the errors (`error_directions`);
+  of the function, and `from_derivatives` builds one or several quantities from values, gradients and second derivatives
+  already computed; both take second derivatives along the directions of the errors (`error_directions`);
 - measurements: `Model.readings` (the mean of repeated readings), `m.input("1.23(4)")`, degrees of freedom (`df=`),
-  `Quantity.interval` (Student's t) and `budget`, the table of an uncertainty budget;
+  `Quantity.interval` (Student's t), and `budget`, the table of an uncertainty budget (`Model.members` names the inputs of
+  a group);
+- distributions of the inputs, for the simulation: `rectangular`, `triangular`, `u_shaped`, `student`;
 - results: `gamma`, `covariance_matrix`, `correlation_matrix`, `contributions` (of the error variance, and of the
   bias by source), `summary(scale=s)` with s = ε², where ε is Bouleau's gauge;
 - printing: `f"{q:.3f}"`, `f"{q:.3e}"`, `f"{q:.2u}"`, `f"{q:.2uS}"`, `f"{q:.2uSL}"`, that is the codes `f`, `e`, `u`, `S` and
@@ -118,7 +120,8 @@ Layer 1, the calculus in finite dimension:
 - `BiasOperator`: the bias operator L as an operator on functions, the identity Γ(φ, ψ) = L(φψ) − φL(ψ) − ψL(φ), and
   its transport by a diffeomorphism;
 - `compare_methods`: the same model computed by several methods (error calculus, first order, sensitivities, sigma
-  points, Monte Carlo, second-order Taylor moments), side by side.
+  points, Monte Carlo, second-order Taylor moments), side by side; the simulation also gives a coverage interval,
+  `results["monte_carlo"].interval(0.95)`.
 
 Layer 2, the limits (`errorcalculus.limits`, provisional API), after N. Bouleau, *The Mathematics of Errors*
 (section 11.1):

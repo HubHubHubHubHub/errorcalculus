@@ -24,13 +24,43 @@ Not assigned to a version yet.
   `"1.23 ± 0.04"`, `"1.23(4)e-5"`, `"1.23(4) [bias 0.01]"`. A text with two possible readings, or with a standard deviation of
   zero, is refused, and the message says what to write.
 - `Model.members` gives the names of the inputs of each group, such as `{'c0': ('a', 'b')}`.
+- Distributions of the inputs: `std=ec.rectangular(a)`, `ec.triangular(a)`, `ec.u_shaped(a)` or `ec.student(scale, df)`, in
+  `Model.input` and `Model.input_array`, gives the standard deviation, and the distribution to `compare_methods` and
+  `compare.monte_carlo`, which draw each input from its own (correlated inputs are jointly normal). `repr` of the input shows it.
+- `MethodResult.interval`: `results["monte_carlo"].interval(0.95)` gives the coverage interval of the simulated values (JCGM 101,
+  7.7), a `compare.SimulatedInterval`, symmetric in probability, with the standard errors of its ends, or the shortest with
+  `shortest=True`. It takes at least 4000 samples at 95 %, 20 000 at 99 %. For real outputs only.
+- `from_derivatives` accepts several outputs: m values, a gradient (m, n) and second derivatives (m, n, n), or (m, r) along r
+  directions, give an array of quantities.
+- `check_derivatives(..., directional=(D, c))` compares second derivatives given along directions, as `from_derivatives` takes
+  them, with differences of the function: two evaluations by direction. `map=pool.map` runs the evaluations of a step in parallel.
+- The format code `L` writes the same digits for the math mode of LaTeX: `f"{q:SL}"` gives `1.23(4) \times 10^{3}`. An interval takes
+  it too, as in `f"{i:.2uL}"`. The version 0.7.0 refuses it.
 
 ### Changed
 
+- **Default of `distribution`.** In `compare_methods` and `compare.monte_carlo`, it is now `None`, and no longer `"normal"`: each input
+  has the distribution declared with it, and is normal without one. If none is declared, the results are those of `"normal"`. A
+  distribution given in the call still applies to every input.
+- **`"taylor2"` with a declared distribution.** It supposes normal inputs, and now raises `UnsupportedDistributionError` when an input
+  was declared with `rectangular`, `triangular`, `u_shaped` or `student`. `distribution="normal"` in the call of `compare_methods`
+  takes every input as normal.
+- **New warning.** `"monte_carlo"` gives a `RuntimeWarning` when the standard error of the simulated variance exceeds 30 % of it, as
+  for a quotient whose denominator comes near 0. A program that turns warnings into errors stops there.
 - More refusals say what to write: `ec.array` of numbers alone, of arrays or of texts, a covariance matrix rounded to a few
   digits, a name taken by a default name such as `c0`, texts given to `input_array`.
+- `check_derivatives` displaces a quantity whose value is 0, or below a tenth of its standard deviation, on the scale of 10 standard
+  deviations, and no longer of 1 or of the value. A note says when a Hessian given as 0 could not be checked.
+- `Model.correlated` raises `InputError` or `CovarianceError`, and no longer the `ValueError` of NumPy, for a matrix that holds a text or
+  whose rows have different lengths.
+- *An external solver* shows several outputs at once, second derivatives along directions, and a pool.
 - *Comparing methods, and other packages*: degrees of freedom and coverage intervals are no longer among what
   errorcalculus does not do, except for complex quantities.
+
+### Fixed
+
+- `Model.correlated(..., names=["c0", "c1"])` without `group=` raised `DuplicateNameError` in a new model: the default name of the
+  group now leaves the names given.
 
 ## 0.7.0 — unreleased
 
@@ -60,13 +90,12 @@ Not assigned to a version yet.
   otherwise `wrap` with `array_input=True`, with the zero Hessian to give at the second order for a piecewise linear
   function. The message says when it does not read the other arguments of the call. For complex arrays, only the refusals
   of `np.diff`, `np.trapezoid`, `np.polyval`, `keepdims=True` and a format code print an expression.
-- `format(q, spec)` and f-strings accept a format specification for a `Quantity`, with the codes `f`, `e`, `u`, `S` and
-  `L` of `uncertainties` (not `P`, `p`, `g`, `%`): `f"{q:.3f}"` and `f"{q:.3e}"` give the value, the standard deviation and,
+- `format(q, spec)` and f-strings accept a format specification for a `Quantity`, with the codes `f`, `e`, `u` and `S` of
+  `uncertainties` (not `L`, `P`, `p`, `g`, `%`): `f"{q:.3f}"` and `f"{q:.3e}"` give the value, the standard deviation and,
   at the second order, the bias with three decimals; `f"{q:S}"` gives the short form 2.70(15), its digits chosen from the
-  standard deviation by the rule of the Particle Data Group, and `f"{q:.2uS}"` keeps two of them. `L` writes the same
-  digits for the math mode of LaTeX, without a package: `f"{q:SL}"` gives `1.23(4) \times 10^{3}`; an interval takes it
-  too (`f"{i:.2uL}"`). The bias follows in brackets, as in `0.09(30) [bias 0.25]`, and a bias that is not zero is never
-  shown as zero (next to a common exponent it has its own: `4.0(8)e+02 [bias 4e+00]`). A width applies to the whole text. A code on a `QuantityArray` or a
+  standard deviation by the rule of the Particle Data Group, and `f"{q:.2uS}"` keeps two of them. The bias follows in
+  brackets, as in `0.09(30) [bias 0.25]`, and a bias that is not zero is never shown as zero (next to a common exponent
+  it has its own: `4.0(8)e+02 [bias 4e+00]`). A width applies to the whole text. A code on a `QuantityArray` or a
   `ComplexQuantityArray` is refused, with the loop to write. `str(q)`, `repr(q)` and `f"{q}"` are unchanged. A
   specification that is not supported raises `InputError` (a `ValueError`); before, every one raised `TypeError`.
 - Documentation:
