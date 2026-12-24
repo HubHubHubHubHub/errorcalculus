@@ -421,7 +421,7 @@ def test_the_rounded_print_and_the_text_without_loss():
     said('`print(f"{x:u}")`', '`f"{x.value!r} {x.std!r}"`', "`v, s = map(float, text.split())`")
     m = ec.Model(order=1)
     x = m.input(5.0, std=0.223606797749979)
-    assert f"{x:u}" == "5.00 ± 0.22" and str(x) == "5.0 ± 0.223606797749979"
+    assert f"{x:u}" == "5.00 ± 0.22" and str(x) == "5.00 ± 0.22"
     uncertainties = pytest.importorskip("uncertainties")
     assert str(uncertainties.ufloat(5.0, 0.223606797749979)) == "5.00+/-0.22"
 

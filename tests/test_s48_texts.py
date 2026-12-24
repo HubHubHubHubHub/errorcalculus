@@ -294,7 +294,8 @@ def test_the_readme_begins_with_uncertainty_propagation():
     out = io.StringIO()
     with contextlib.redirect_stdout(out):                                     # (10 + h)²: 20·0.5 and 0.5², by hand
         exec(re.search(r"```python\n(.*?)```", readme, re.S)[1], {})
-    assert out.getvalue() == "100.0 ± 10.0 [bias 0.25]\n" and f"# {out.getvalue()}" in readme
+    printed = out.getvalue().splitlines()
+    assert printed == ["100 ± 10 [bias 0.2]", "100.0 10.0 0.25"] and all(f"# {line}\n" in readme for line in printed)
 
 
 def test_the_api_reference_describes_the_present_version():

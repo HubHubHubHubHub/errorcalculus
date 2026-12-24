@@ -7,6 +7,16 @@ signatures, and says so below.
 
 ### Changed
 
+- **`print(q)`, `str(q)` and `f"{q}"` round** to two digits of the standard deviation, as `f"{q:.2u}"`: `2.70 ± 0.15 [bias 0.01]`
+  instead of `2.6997176151520064 ± 0.1453842429031768 [bias 0.014038531598790434]`, as announced in 0.8.0. No computation
+  changes: `q.value`, `q.std`, `q.bias` and `repr(q)` have every digit, and arrays and `q.summary()` still print every digit. Each part
+  of a complex quantity is rounded by its own standard deviation. An input declared with `std=0` and without a bias is written whole.
+  - **Programs that store the printed text now lose digits, without a message**: `csv`, `to_csv` of pandas, `np.savetxt` with
+    `fmt="%s"`, `json.dumps` with `default=str`, `logging`, and every `str(q)` or `f"{q}"`. Write the numbers `q.value`, `q.std` and
+    `q.bias` instead. To keep the former text, character for character: `f"{q.value!r} ± {q.std!r}"` at the first order,
+    `f"{q.value!r} ± {q.std!r} [bias {q.bias!r}]"` at the second.
+  - `Model.input` reads every printed text whose standard deviation is not zero, to 5 % of the standard deviation. It refused those of
+    the former kind that had one exponent, such as `1.23 ± 4e-05`.
 - **The symmetry of a covariance is judged on the correlations**, by `Model.correlated`, `limits.fit_order(covariance=)` and the diffusion
   of `BiasOperator`: |C_ij − C_ji| is compared with 1e-12 √(C_ii C_jj). It was compared with the largest entry of the matrix: with
   quantities in very different units, a wrong covariance was accepted without a message, and averaged with its opposite. In

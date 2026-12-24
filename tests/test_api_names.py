@@ -140,4 +140,4 @@ def test_quantity_not_constructible():
     with pytest.raises(AttributeError):
         x.value = 2.0
     assert repr(x) == "Quantity(value=1.0, std=0.1, bias=0.0)"
-    assert str(x) == "1.0 ± 0.1 [bias 0.0]"
+    assert str(x) == "1.00 ± 0.10 [bias 0]"

@@ -2321,12 +2321,14 @@ class Quantity:
         return f"Quantity(value={self._v!r}, std={self._std_norm()!r}{bias}{'' if shape is None else f', distribution={shape!r}'})"
 
     def __str__(self) -> str:
-        if self._a is None:
-            return f"{self._v!r} ± {self._std_norm()!r}"
-        return f"{self._v!r} ± {self._std_norm()!r} [bias {self._a!r}]"
+        s = self._std_norm()
+        if _isfinite(s):
+            return format_quantity(self, ".2u")
+        return f"{self._v!r} ± {s!r}" + ("" if self._a is None else f" [bias {self._a!r}]")    # beyond the floats: no digit to keep
 
     def __format__(self, spec: str) -> str:
-        """``f"{q}"`` is ``str(q)``, with every digit. A format code rounds the numbers:
+        """``f"{q}"`` is ``str(q)``, the text that ``print`` writes, rounded as by ``.2u``: 2.70 ± 0.15. ``repr(q)`` has every
+        digit. A format code chooses them:
 
         - ``.3f``, ``.3e``: three decimals; with ``e``, one power of ten for the value and the standard deviation.
         - ``.2u``: the decimals that leave two digits to the standard deviation. ``u``: one or two digits, by the rule of
@@ -2345,6 +2347,13 @@ class Quantity:
 
         An alignment and a width come first and apply to the whole text, brackets included: ``>30S``. For columns, format
         the numbers one by one: ``f"{q.value:12.3f} ± {q.std:8.3f} {q.bias:+10.3f}"`` (no bias at the first order).
+
+        With a standard deviation of zero, ``.2u`` writes the whole value, or keeps two digits of the bias if there is one.
+
+        A rounded text loses digits: to store a result, write the numbers ``q.value``, ``q.std`` and ``q.bias``, since ``csv``,
+        ``pandas``, ``np.savetxt``, ``json`` and ``logging`` call ``str``. Arrays and ``q.summary()`` print every digit. Until 0.8,
+        ``str(q)`` had every digit: it was ``f"{q.value!r} ± {q.std!r}"``, and at the second order
+        ``f"{q.value!r} ± {q.std!r} [bias {q.bias!r}]"``.
 
         Any other code raises :class:`~errorcalculus.InputError`, a ``ValueError``."""
         return format_quantity(self, spec) if spec else str(self)

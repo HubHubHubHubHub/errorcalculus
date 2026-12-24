@@ -131,10 +131,11 @@ def test_what_is_written_is_read():
         s = rng.choice([0.0] + 9 * [10**rng.uniform(-6, 4)])
         m = ec.Model(order=order)
         bias = dict(bias=rng.choice([0.0, 1, -1, 1]) * 10**rng.uniform(-8, 3)) if order == 2 else {}
-        text = format(m.input(rng.choice([-1, 1]) * 10**rng.uniform(-6, 6), std=s, **bias), rng.choice(specs))
+        q, spec = m.input(rng.choice([-1, 1]) * 10**rng.uniform(-6, 6), std=s, **bias), rng.choice(["former"] + specs)
+        text = f"{q.value!r} ± {q.std!r}" + (f" [bias {q.bias!r}]" if order == 2 else "") if spec == "former" else format(q, spec)
         numbers, std = written(text.strip())
         main = text.split(" [")[0]
-        one_exponent = "e" in main and not re.search(r"\)e|e.*±.*e", main)          # str: 1.23 ± 4e-05
+        one_exponent = "e" in main and not re.search(r"\)e|e.*±.*e", main)          # str until 0.8: 1.23 ± 4e-05
         if float(std) == 0:                                 # zero, or rounded to zero
             kinds["refused"] += 1
             with pytest.raises(ec.InputError, match="rounded to zero"):
@@ -147,7 +148,7 @@ def test_what_is_written_is_read():
             kinds["read"] += 1
             q = m.input(text)
             assert [q.value, q.std] + ([q.bias] if order == 2 else []) == numbers, text
-    assert kinds["read"] > 14000 and kinds["refused"] > 2000 and 500 < kinds["exponent"] < 800, kinds
+    assert kinds["read"] > 14000 and kinds["refused"] > 2000 and 200 < kinds["exponent"] < 500, kinds
 
 
 def test_written_again_the_same():

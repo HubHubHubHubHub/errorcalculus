@@ -23,7 +23,8 @@ x = m.input(2.0, std=0.1, name="x")
 y = m.input(3.0, std=0.2, name="y")
 
 f = x * ec.exp(y / 10)
-print(f)                   # 2.6997176151520064 ± 0.1453842429031768
+print(f)                   # 2.70 ± 0.15
+print(f.value, f.std)      # 2.6997176151520064 0.1453842429031768
 print(f.gamma)             # 0.021136578084529907, the error variance Γ[f]
 print(dict(f.sharp))       # {'x': 0.13498588075760032, 'y': 0.05399435230304014}
 print(ec.contributions(f)) # {'x': 0.01822118800390509, 'y': 0.0029153900806248158}
@@ -54,7 +55,7 @@ x = m.input(2.0, std=0.1, bias=0.01, name="x")
 y = m.input(3.0, std=0.2, name="y")        # bias not declared
 
 f = x * ec.exp(y / 10)
-print(f)                     # 2.6997176151520064 ± 0.1453842429031768 [bias 0.014038531598790434]
+print(f)                     # 2.70 ± 0.15 [bias 0.01]
 s = f.summary(scale=1.0)
 print(s.mean_value)          # 2.713756146750797, value + bias: not a correction, see below
 print(s.assumed_zero_bias)   # ('y',)
@@ -62,9 +63,15 @@ print(f"{f:.3f}")            # 2.700 ± 0.145 [bias 0.014]
 print(f"{f:S}")              # 2.70(15) [bias 0.01]
 ```
 
-`print(f)` gives all the digits (from version 0.9.0 on, it will round as `.2u`). A format code rounds: `.3f` gives three decimals, and `S` the short form, where the number in
-parentheses is the standard deviation in units of the last digits (2.70(15) is 2.70 ± 0.15). `help(ec.Quantity.__format__)` lists the
-codes.
+`print(f)` keeps two digits of the standard deviation, and the other numbers stop at the same decimal (a bias too small
+for it keeps one digit). A format code chooses the digits: `.3f` gives three decimals, and `S` the short form, where the
+number in parentheses is the standard deviation in units of the last digits (2.70(15) is 2.70 ± 0.15).
+`help(ec.Quantity.__format__)` lists the codes.
+
+Nothing is rounded in `f` itself: `f.value`, `f.std` and `f.bias` have every digit, and so has `repr(f)`, which a notebook
+shows for a cell that ends with `f`. Arrays and `f.summary()` print every digit too. To store a result, write these three
+numbers, not the text: `csv`, `pandas`, `np.savetxt` with `fmt="%s"`, `json.dumps` with `default=str` and `logging` call
+`str(f)`, which has lost digits.
 
 The bias of `y` was not declared: it is taken as zero, and `summary().assumed_zero_bias` names `y` for every result that
 depends on it (`print` does not show it). With `Model(order=2, require_bias=True)`, an undeclared bias raises {class}`~errorcalculus.MissingBiasError` instead.
@@ -225,7 +232,7 @@ def h(u, t):
 m = ec.Model(order=2)
 u = m.input(1.5, std=0.05, bias=0.0, name="u")
 t = m.input(0.3, std=0.01, bias=0.0, name="t")
-print(h(u, t))                # 0.4432803099920093 ± 0.02058350645646124 [bias -2.21640150894018e-05]
+print(h(u, t))                # 0.443 ± 0.021 [bias -2e-05]
 ```
 
 The steps of these differences are 6e-6 · max(|x|, 1) for the first derivatives and 1.2e-4 · max(|x|, 1) for the second

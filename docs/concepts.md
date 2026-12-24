@@ -154,7 +154,7 @@ import errorcalculus as ec
 m = ec.Model(order=2)
 t = m.input_array(20.0 + 0.01 * np.arange(10), std=0.1, bias=0.0, name="t")
 hottest = t.max()                                          # TieWarning: max of close values
-print(hottest)                                             # 20.09 ± 0.1 [bias 0.0]
+print(hottest)                                             # 20.09 ± 0.10 [bias 0]
 result = ec.compare_methods(lambda v: np.max(v, axis=0), [t], methods=("calculus", "monte_carlo"), seed=1)
 simulated = result.results["monte_carlo"]
 print(round(simulated.bias, 2))                            # 0.12

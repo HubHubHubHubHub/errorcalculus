@@ -11,7 +11,8 @@ import errorcalculus as ec
 m = ec.Model(order=2)
 side = m.input(10.0, std=0.5, bias=0.0, name="side")
 area = side ** 2
-print(area)                                # 100.0 ± 10.0 [bias 0.25]
+print(area)                                # 100 ± 10 [bias 0.2]
+print(area.value, area.std, area.bias)     # 100.0 10.0 0.25
 ```
 
 It also takes the result of a fit (NumPy, SciPy, lmfit), repeated readings, your own functions and the derivatives of an
@@ -53,11 +54,12 @@ x = m.input(2.0, std=0.1, bias=0.01, name="x")
 y = m.input(3.0, std=0.2, name="y")       # no bias declared: assumed zero, and reported
 
 f = x * ec.exp(y / 10)
-print(f)              # 2.6997176151520064 ± 0.1453842429031768 [bias 0.014038531598790434]
-print(f.gamma)        # Γ[f], the error variance of f (not the variance of f)
-print(dict(f.sharp))  # {'x': 0.13498588075760032, 'y': 0.05399435230304014}
-print(ec.contributions(f))          # Γ[f] split by input
-print(f.summary(scale=1.0))         # ... (bias assumed zero for: y)
+print(f)                     # 2.70 ± 0.15 [bias 0.01]
+print(f.value, f.std)        # 2.6997176151520064 0.1453842429031768
+print(f.gamma)               # 0.021136578084529907, Γ[f], the error variance of f (not the variance of f)
+print(dict(f.sharp))         # {'x': 0.13498588075760032, 'y': 0.05399435230304014}
+print(ec.contributions(f))   # {'x': 0.01822118800390509, 'y': 0.0029153900806248158}, Γ[f] split by input
+print(f.summary().assumed_zero_bias)   # ('y',), the inputs whose bias was assumed to be zero
 ```
 
 The bias is the mean of the error of f: a curved function creates one, even from errors of mean 0. To correct a result

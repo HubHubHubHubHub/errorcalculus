@@ -1,5 +1,9 @@
 """The front pages. README: every printed value of the example of layer 3 is computed exactly by SymPy, outside the
-library. Index of the documentation: its first example against closed forms, and the pages in its table of contents."""
+library; its first computation prints what is written. Index of the documentation: its first example against closed forms, and
+the pages in its table of contents."""
+import ast
+import contextlib
+import io
 import math
 import pathlib
 import re
@@ -8,7 +12,7 @@ import pytest
 
 sp = pytest.importorskip("sympy")
 
-from _pages import DOCS, run  # noqa: E402
+from _pages import DOCS, FENCE, after, run  # noqa: E402
 
 from errorcalculus import structures as st  # noqa: E402
 from errorcalculus.errors import BoundaryError  # noqa: E402
@@ -59,6 +63,22 @@ def test_the_pages_print_these_values(page):
                  "# 13.5 checked", "print(U.local_bias(lambda x: x, at=0.3))       # 0.0", "# BoundaryError",
                  "9/16", "21/16", "27/2"):
         assert line in text, line
+
+
+def test_the_first_computation_of_the_readme():
+    """Each output is written in the comment of its line: print(f) character for character, the other numbers to 1e-9."""
+    blocks = FENCE.findall((ROOT / "README.md").read_text(encoding="utf-8"))
+    code = next(text for kind, text in blocks if "print(f.value, f.std)" in text)
+    ns, seen = {}, []
+    for node in ast.parse(code).body:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            exec(compile(ast.Module([node], []), "README.md", "exec"), ns)
+        if out.getvalue():
+            written = code.splitlines()[node.end_lineno - 1].partition("  # ")[2]
+            assert after(out.getvalue().strip(), written) is not None, (written, out.getvalue())
+            seen.append((ast.unparse(node), written))
+    assert seen[0] == ("print(f)", str(ns["f"])) and seen[1][0] == "print(f.value, f.std)" and len(seen) == 6
 
 
 def test_the_first_example_of_the_index():

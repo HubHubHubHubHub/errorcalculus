@@ -18,12 +18,11 @@ def quantity(value, std, bias=None):
     return m.input(value, std=std) if bias is None else m.input(value, std=std, bias=bias)
 
 
-# --- what does not change ---------------------------------------------------------------------------------------------
+# --- without a specification ------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("args", [(2.5, 0.25), (2.5, 0.25, 0.01), (2.5, 0.0, 0.0), (1e300, 1e-300, -1e-5)])
 def test_no_specification_is_str(args):
     q = quantity(*args)
-    v, s = args[0], args[1]
-    assert f"{q}" == str(q) == format(q, "") == f"{v!r} ± {s!r}" + (f" [bias {args[2]!r}]" if len(args) == 3 else "")
+    assert f"{q}" == str(q) == format(q, "") == f"{q:.2u}"
     assert f"{q!r}" == repr(q)
 
 
@@ -268,9 +267,9 @@ def test_a_bias_is_never_shown_as_zero():
 
 
 def test_the_text_to_write_to_keep_all_the_digits():
-    """The changelog announces that str(q) will round, and gives the expressions of the present text."""
-    for order in (1, 2):
-        m = ec.Model(order=order)
-        for v, s in ((3.0, 0.2), (-1e-7, 2e-9), (1.5e30, 0.0)):
-            q = m.input(v, std=s, **({"bias": -0.1 * s} if order == 2 else {}))
-            assert str(q) == f"{q}" == f"{q.value!r} ± {q.std!r}" + (f" [bias {q.bias!r}]" if order == 2 else "")
+    """The expressions that the changelog gives write the text of 0.8, with every digit."""
+    m = ec.Model(order=2)
+    for v, s, b, text in ((3.0, 0.2, -0.02, "3.0 ± 0.2 [bias -0.02]"), (-1e-7, 2e-9, 3e-10, "-1e-07 ± 2e-09 [bias 3e-10]"),
+                          (1.5e30, 0.0, -0.0, "1.5e+30 ± 0.0 [bias -0.0]")):
+        q = m.input(v, std=s, bias=b)
+        assert f"{q.value!r} ± {q.std!r} [bias {q.bias!r}]" == text != str(q)

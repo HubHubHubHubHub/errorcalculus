@@ -38,7 +38,7 @@ print(f.value, f.std)                 # 2.6997176151520064 0.1453842429031768
 | `ufloat(2.0, 0.1, "x")` (a tag) | `m.input(2.0, std=0.1, name="x")` (a name, unique in the model) |
 | `ufloat_fromstr("2.00(10)")` | `m.input("2.00(10)")` (see *What differs*) |
 | `f.n`, `f.s` | `f.value`, `f.std` |
-| `print(x)`, which rounds | `print(f"{x:u}")`; `print(x)` gives every digit |
+| `print(x)`, one or two digits of the standard deviation | `print(f"{x:u}")`; `print(x)` keeps two digits |
 | `f"{f:.3f}"`, `f"{f:.1uS}"` | the same codes, with the bias at the second order (see *What differs*) |
 | `umath.sin(x)` | `ec.sin(x)`, or `np.sin(x)` |
 | `umath.gamma(x)` (the function Γ) | `ec.wrap(math.gamma)(x)`; `ec.gamma(x)` is the variance of the error of x |
@@ -125,7 +125,8 @@ shape of their distributions, as the example with a rectangular tilt in {doc}`ex
 - **NumPy functions.** An array of quantities `a` refuses some of them, such as `np.average`, `np.prod`, `np.median` and
   `np.where`, and the assignment `a[0] = x`. They work on `o = np.array(a.tolist())`, an array of objects like those of
   `unumpy`. There `np.exp`, `np.std`, `np.percentile` and `np.linalg` fail: `ec.array(o)` brings it back.
-- **Printing.** `print(f)` gives every digit; from version 0.9.0 on, it will round as `f"{f:.2u}"`. The format codes `.3f`, `.3e`, `.2u`, `u` and `S` round as in
+- **Printing.** `print(f)` keeps two digits of the standard deviation (`uncertainties`: one or two, the code `u` here), and `repr(f)` every
+  digit. The format codes `.3f`, `.3e`, `.2u`, `u` and `S` round as in
   `uncertainties`, with " ± " for `+/-`, and the bias follows in brackets. It is the mean of the error, in the unit of the
   value; one too small for the decimals of the standard deviation keeps one digit, so that only a zero bias is written 0.
 
@@ -160,7 +161,7 @@ print(f"{f.interval(0.95):.2uL}")        # 2.70 \pm 0.28\ [\mathrm{bias}\ 0.01]\
   standard deviations, or a tolerance. A bias in brackets is read too, by a model of order 2 (at order 1, `[bias 0]` only).
   These texts are refused:
   - `1.23` alone (`uncertainties` takes one unit of the last digit, 0.01);
-  - an exponent on one of the two numbers only: `1.23 ± 0.04e-5`, or `1.23 ± 4e-05` as `print` can write it;
+  - an exponent on one of the two numbers only: `1.23 ± 0.04e-5`, or `1.23 ± 4e-05` as `print` could write it until 0.8;
   - a standard deviation written `0.00` or `0`, which may have been rounded to zero: for an exact constant, write
     `m.input(1234.0, std=0)`;
   - `1.23(4.5)`, where 4.5 may be the number itself or a number of units of the last digit;
@@ -176,7 +177,7 @@ print(g.value, g.std, t.value, t.std, t.bias)   # 9.81 0.02 0.15 0.001 0.002
 depth = g * t ** 2 / 2
 print(f"{depth:.2uS}")                          # 0.1104(15) [bias 0.0029]
 print(m.input(f"{depth:.2uS}").std)             # 0.0015
-print(m.input("6.674 30(15)e-11"))              # 6.6743e-11 ± 1.5e-15 [bias 0.0]
+print(m.input("6.674 30(15)e-11"))              # (6.67430 ± 0.00015)e-11 [bias 0]
 m.input("1.23 ± 0.04e-5")                       # InputError: cannot read '1.23 ± 0.04e-5': is the power of ten that ...
 m.input("1234 ± 0")                             # InputError: cannot read '1234 ± 0': the standard deviation is zero, or ...
 readings = ec.array([m.input(s) for s in ["1.23(4)", "1.31(5)", "1.27(4)"]])
