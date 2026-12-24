@@ -112,28 +112,26 @@ chosen, and what the checks can miss.
 
 **The cost.** For n parameters, order 1 takes 4n + 1 calls of the solver (17 for these four) and order 2 takes 8n² + 4n + 1
 (145); with `check=False`, 2n + 1 and 4n² + 2n + 1. With `gradient=`, order 1 takes one call of the solver and one of
-`gradient`, and order 2 one and 4n + 1. For a parameter below 1, each derivative along it takes 4 to 10 evaluations instead of 4
-(of 2 with `check=False`), for the reason below: about twice as many calls in all at order 2, and up to 4 times as many (8
-with `check=False`) when several outputs keep different steps.
+`gradient`, and order 2 one and 4n + 1. For a parameter below 1, a derivative along it can take 6, 8 or 10
+evaluations instead of 4 (6 or 8 instead of 2 with `check=False`), for the reason below; order 2 without the gradient takes
+more when several outputs keep different steps.
 
 **The steps.** They are about 6e-6 · max(|x|, 1) for the gradient and 1.2e-4 · max(|x|, 1) for the Hessian. For a parameter
-much smaller than 1 (a capacitance, a length in metres), such a step can exceed the scale of the function, which then has
-the same values at the step and at half of it. Where the step is above 1e-3 of L = max(|x|, σ), or above the standard
-deviation σ, its difference is therefore compared with those of two smaller steps, about 6e-6 · L (1.2e-4 · L for the
-Hessian), or σ if it is smaller:
+much smaller than 1 (a capacitance, a length in metres), such a step can exceed the scale of the function. Where it is above
+1e-3 of max(|x|, σ), or above the standard deviation σ, two smaller steps are tried as well. The larger is about
+6e-6 · max(|x|, 200σ) (1.2e-4 for the Hessian), the other is √18 times smaller and does not exceed σ. The rule has three
+sentences:
 
-- if they agree, the former is kept;
-- if not, the small steps are used when they confirm each other, and the former when they see only the noise of the values;
-- when nothing decides, a warning is given. It is given as well when the values do not change at all over the small steps but
-  do over the former (a rounded output, or a plateau: the 0 found is then right), and when the derivative kept is of the size
-  of its rounding error: a parameter 1e4 to 1e8 times smaller than the scale of the function, with σ < |x|. For
-  cos(1e6·t) at t = 10 ps ± 3 ps, the bias is −4.5e-12, and 0 is found, with a warning.
+1. The former step is kept as long as the smallest one gives the same derivative.
+2. If not, the small steps replace it when they agree with each other within a tenth of the gap that separates them from it,
+   and when halving the former step moves its result by more than a tenth of this gap: a gap that the halving does not see
+   comes from the small steps (the tolerance of a solver, a rounding).
+3. A warning is given when they disagree and the former step is kept all the same, or when the slope between x − σ and x + σ,
+   the range that the error calculus is about, differs from that of the small steps by more than a curvature explains.
 
-A doubt that cannot move the result, by 1e-6 standard deviation through the gradient or 6e-10 through the Hessian, gives no
-warning when a parameter is small.
-
-A step that would take the parameter beyond 0, while σ < |x|, is tried only if the small steps do not agree closely, or give
-a derivative 0: at order 2, a function linear in this parameter is still called beyond 0. `check=False` does not avoid the
+A doubt that cannot move the result, by 1e-6 of its largest term through the gradient or 6e-10 standard deviation through the
+Hessian, gives no warning when a parameter is small. The former step is always tried, and it can go beyond 0: an error that
+the function raises there does not come out, but a solver that never returns needs `step=`. `check=False` does not avoid the
 comparison, on which the values depend; `step=`, one step per parameter, does.
 
 **The checks.** Each derivative is computed again with half the step, and a corner, or a bend sharper than the step, is
@@ -142,6 +140,9 @@ parameter, of any size, it is also called at x ± σ (not with `check=False`), a
 there: it is rounded, or comes from a loose tolerance, or the point is stationary or on a plateau. The values do not tell
 which: for 1 + x⁴ at 0, the derivative 0 is right, and the warning is given as well. On a plateau, keep this 0: a step of one
 standard deviation would read the slope beyond the edge.
+
+For a small parameter, a warning can come on a right result: for a curvature that one standard deviation makes sensible, a
+function lost in the rounding of a larger one (exp(x) − 1: use `math.expm1`), or a line much narrower than the former step.
 
 **What the checks can miss**, without a warning:
 
@@ -152,7 +153,11 @@ standard deviation would read the slope beyond the edge.
 - *An output rounded more coarsely than its own error*: a thermometer read in whole degrees, with an error of 0.1 °C, gives
   25.0 ± 0.0.
 - *A structure much narrower than |x| and σ* (than |x| alone if it is 1 or more), or a period that divides the steps exactly.
-- *A parameter equal to 0 without error*, or with an error of 1 or more: it has no small scale.
+- *A parameter equal to 0 without error*, or with an error of 1 or more: it has no small scale. The bias is lost, for instance,
+  when the error is far larger than max(|x|, 1).
+- *The bias of a small term added to a much larger one*: its second differences can be 0 in the rounding of the sum.
+- *One output among several, or one term, far below the others*, for a parameter of 1 or more: the check is relative to the
+  largest.
 
 **What to do.**
 
@@ -165,11 +170,11 @@ standard deviation would read the slope beyond the edge.
 - *For a sum of a large and a small term*, a warning can come on a right result: the small one is lost in the rounding of the
   sum. Propagate the two terms apart, and add the results.
 - *For a rounded output*, return the value before the rounding. If you cannot, take a larger step, `step=std`, but only if one standard
-  deviation moves the output by at least 100 units of its last digit (about 300 for the bias): below, the standard deviation can be wrong by
-  30 % without a message. With this step, a warning often comes back on a right result, because the step is too large for the
+  deviation moves the output by at least 1000 units of its last digit (100 are enough at order 1): below, the bias, then the standard
+  deviation, can be wrong without a message. With this step, a warning often comes back on a right result, because the step is too large for the
   default thresholds: set `gradient_rtol=` and `hessian_rtol=` to the accuracy that you need.
 - *For a formula*, take a step small before the scale over which it varies, not only before σ.
-- *If the function fails, returns nan, or never returns*, beyond 0 or another end of its domain (√(1 − β²) at β = 0.99995),
+- *If the function fails, returns nan, or never returns*, beyond 0 or another end of its domain (log(x − 5) at x = 5.00001),
   `step=0.01*std` keeps the points within the errors, for a formula or a tight tolerance. When σ is 10 % of x, this step can give a warning on a
   right result; when σ is 1e-6 of x, too, and the bias, then far below σ, can be lost in the rounding.
 
