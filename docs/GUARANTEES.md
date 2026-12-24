@@ -195,7 +195,7 @@ The edge cases found by reviews are kept as tests: `tests/test_review_replays.py
   the tolerances is accepted, directions along the axes do not read the cross terms of the Hessian, and a derivative that is small against the other
   order over the scale, as a gradient near a minimum, is hardly judged: a note says so). An incompatibility is a statement about the function as it is computed, at
   the steps used, and it is declared only with `converged=True`: exact derivatives can be declared incompatible with a solver
-  declared `converged` whose tolerance changes its slopes by 1 %, or its second derivatives by 5 %, or with a function whose structure, on a scale of about
+  declared `converged` whose values are not accurate enough (about 1e-6 of the variation over `scale`, 1e-8 for the second order), so that it changes its slopes by 1 %, or its second derivatives by 5 %, or with a function whose structure, on a scale of about
   1e-4 of `scale` and below, is too small to be seen in its values, or that oscillates more than about 10⁶ times over `scale`, or with a table interpolated
   linearly, declared `converged`, when they are those of the curve tabulated.
 - **`from_derivatives`** checks the directions, not the second derivatives along them: these are trusted, as the gradient

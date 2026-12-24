@@ -59,7 +59,8 @@ print(check.evaluations)                         # 25
 ```
 
 `converged=True` declares that the function is computed accurately: a formula, a direct linear solver as here, or an
-iterative solver of tight tolerance. The verdict is `"agreement"` (no incompatibility seen at this point, along these
+iterative solver of tight tolerance (as an order of magnitude, values accurate to 1e-6 of the variation of the function
+over the scale of its arguments, 1e-8 for the second order). The verdict is `"agreement"` (no incompatibility seen at this point, along these
 directions), `"incompatible"`, with a {class}`~errorcalculus.SuppliedDerivativeWarning`, or `"undetermined"`, when the
 differences do not decide; `notes` then say why. Here is a gradient with the wrong sign:
 

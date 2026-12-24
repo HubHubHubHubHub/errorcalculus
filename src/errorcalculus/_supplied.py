@@ -387,8 +387,9 @@ def check_derivatives(func, gradient, hessian=None, *, at, order=2, array_input=
     a solution computed with a loose tolerance (a relative tolerance of 1e-3, the default of ``solve_ivp`` in SciPy) can
     differ by more than 100 % from those of the exact solution. By default, a gap is therefore ``"undetermined"``, with a
     note that gives it, and ``strict=True`` raises nothing.
-    With ``converged=True``, which declares that ``func`` is a formula or a solver of tight tolerance, a gap beyond
-    ``gradient_rtol`` or ``hessian_rtol`` is an incompatibility. A structure of the function on a scale of about 1e-4 of
+    ``converged=True`` declares that ``func`` is a formula or a solver of tight tolerance: as an order of magnitude, that
+    its values are accurate to 1e-6 of its variation over ``scale`` for the gradient, 1e-8 for the Hessian. A gap beyond
+    ``gradient_rtol`` or ``hessian_rtol`` is then an incompatibility. A structure of the function on a scale of about 1e-4 of
     ``scale`` and below, too small to be seen in its values, is not seen, and exact derivatives can then be declared
     incompatible. A table interpolated linearly is not the curve tabulated: do not declare it converged when the
     derivatives are those of the curve.
