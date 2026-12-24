@@ -1402,13 +1402,7 @@ def complex_input(m: Model, value, *, std=None, variance=None, pseudo_variance, 
     else:
         bz, declared = _complex_number(bias, "bias"), True
     cols = _factor(gs, k, p)
-    if name is None:
-        i = 0
-        while any(n in m._names for n in (f"z{i}", f"z{i}.re", f"z{i}.im", f"z{i}[0]", f"z{i}[1]")):
-            i += 1
-        gname = f"z{i}"
-    else:
-        gname = _check_name(name)
+    gname = m._new_name("z", ("", ".re", ".im", "[0]", "[1]")) if name is None else _check_name(name)
     inames = [f"{gname}.re", f"{gname}.im"]
     r = len(cols)
     snames = [f"{gname}[{j}]" for j in range(r)]

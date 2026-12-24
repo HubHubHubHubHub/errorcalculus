@@ -57,6 +57,10 @@ signatures, and says so below.
     each time, correlations between times, the error of the integrator apart), names three cases that give a wrong result
     without a message (an event, the maximum of a solution, a long duration), then wraps a solver that has its own
     sensitivity equations;
+  - *Coming from uncertainties* has more equivalents (rounded printing, `umatrix`, the arguments of `wrap` that are not
+    quantities, a text without loss, plots, the NumPy functions that an array of quantities refuses);
+  - *Getting started* and *An external solver* show an error that the first order does not see, and *From a fit to a
+    result* a check of the bias of the estimates without a simulation;
   - each value printed in the two pages of examples is checked by a test, and against closed forms or published numbers;
   - *Comparing methods, and other packages* says what fourteen other packages return and offer, and what errorcalculus does
     not do (degrees of freedom, coverage intervals, distribution of the output). A quantity can be the magnitude of a
@@ -65,6 +69,10 @@ signatures, and says so below.
 
 ### Changed
 
+- `Model.correlated`: the refusal of a covariance matrix that is not symmetric gives the asymmetry found and the remedy for
+  a rounded matrix, `(C + C.T) / 2`. The tolerance is unchanged.
+- A function given by `wrap` and called with an option, `ec.wrap(f)(x, mode="b")`, still raises `TypeError`; the message no
+  longer says that `f` has no such argument, and says what to write.
 - A `TieWarning` met inside NumPy (`np.max` of a list of quantities, `np.less`), and the `DegenerateFirstOrderWarning` of
   the `summary` of an array or of a complex quantity, are attributed to the line of the user.
 - The refusals of `float(q)` and of the functions that convert their argument to a float, such as `math.exp(q)`, name
@@ -93,6 +101,9 @@ signatures, and says so below.
 
 ### Fixed
 
+- Declaring n inputs without names took a time proportional to n²: the search for a free name started again from 0 each
+  time (`input`, `input_array`, `complex_input`, `correlated`). 20 000 calls to `input` took about 45 s, and now take
+  0.2 s. The names are the same.
 - A masked array of NumPy (`np.ma`) with a masked element lost its mask without a message: the number under the mask
   entered the calculus, as in `m.input_array(np.ma.array([10.3, 9.8, 1000.0], mask=[0, 0, 1]), std=0.1)`, which declared
   three inputs. It is now refused by `InputError` (a `ValueError`), which says what to write: with `a` the masked array

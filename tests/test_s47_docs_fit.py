@@ -266,3 +266,41 @@ def test_the_scaled_deviation_is_known_to_one_over_root_two_nu():
     s = np.sqrt(residuals / 6)
     assert s.std() == pytest.approx(1 / 12**0.5, abs=0.01)
     assert np.mean(s**2) * np.linalg.inv(np.vander(x, 2).T @ np.vander(x, 2))[0, 0] == pytest.approx(p[0].var(), rel=0.04)
+
+
+def test_the_whole_fit_through_wrap(page):
+    """The matrix (JᵀJ)⁻¹σ² and the formula of M. J. Box, against the derivatives of the fit itself, at the curve; not at the readings."""
+    fit, popt, b = page["fit"], page["popt"], page["b"]
+
+    def through(values):
+        return ec.wrap(fit, array_input=True, n_outputs=2)(ec.Model(order=2).input_array(values, std=0.5, bias=0.0))
+
+    at_curve, at_readings = through(page["model"](popt)), through(page["y"])
+    assert [q.std for q in at_curve] == pytest.approx(np.sqrt(np.diag(page["pcov"])), rel=1e-6)
+    assert [q.bias for q in at_curve] == pytest.approx(b, rel=1e-4)
+    assert (round(at_curve[0].bias, 4), round(at_readings[0].bias, 4)) == (0.0053, 0.0057)
+
+
+def test_the_counts_reach_the_maximum_of_the_likelihood():
+    """The weights 1/f repeated, against the zero of the derivatives of Σ (n ln f − f), on Poisson counts."""
+    mpmath = pytest.importorskip("mpmath")
+    t = np.arange(12.0)
+    n = np.random.default_rng(3).poisson(40 * np.exp(-0.4 * t) + 2).astype(float)
+
+    def curve(q):
+        return q[0] * np.exp(-q[1] * t) + 2
+
+    q = np.array([40.0, 0.4])
+    for _ in range(30):                                                         # the weights
+        s = np.sqrt(curve(q))
+        for _ in range(30):                                                     # Gauss–Newton, with these weights
+            J = np.stack([np.exp(-q[1] * t), -q[0] * t * np.exp(-q[1] * t)], axis=1) / s[:, None]
+            q = q + np.linalg.solve(J.T @ J, J.T @ ((n - curve(q)) / s))
+
+    def slope(a, k):
+        e = [mpmath.exp(-k * u) for u in t]
+        r = [c / (a * w + 2) - 1 for c, w in zip(n, e)]
+        return sum(x * w for x, w in zip(r, e)), sum(-x * a * u * w for x, u, w in zip(r, t, e))
+
+    best = mpmath.findroot(slope, (32, 0.3))
+    assert q == pytest.approx([float(v) for v in best], rel=1e-9)
