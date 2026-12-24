@@ -438,7 +438,7 @@ def test_the_distributions_of_the_page():
     u = sp.symbols("u", positive=True)
     for k, first in ((4, 6), (8, 10)):
         assert [sp.integrate(u ** (k - nu - 1), (u, 1, sp.oo)).is_finite for nu in (first - 2, first - 1)] == [False, True]       # density ~ u^(-ν - 1)
-    assert "`ec.student(25, 18)` for l_s has the standard deviation of that table" in t
+    assert "`ec.student(25, 18)` for l_s has the scale and the degrees of freedom of that table" in t
 
 
 # --- the limits ----------------------------------------------------------------------------------------------------------

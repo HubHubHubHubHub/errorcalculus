@@ -596,7 +596,8 @@ class Model:
         nothing detects it. An error common to all the readings (calibration) is not in s: add it as another input.
 
         ``resolution``: the step d of the display. Give it when the readings take only a few different values; equal
-        readings are refused without it. The known variance d²/12 of a rounding is added to s²/n. For normal readings, the
+        readings are refused without it. The known variance d²/12 of a rounding is added to s²/n, and
+        ``df`` is then larger than n − 1 (Welch–Satterthwaite). For normal readings, the
         interval at 95 % then holds the true value in at least 91 % of cases for 3 to 100 readings (81 % for two), on the steps
         tried, of 0.1 to 8 times their scatter. It is too wide for many readings: 98 % for 20 readings on a step of half their
         scatter. Without it, 20 readings on a step of 5 times their scatter, when they are not all equal, give an interval that

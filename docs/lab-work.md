@@ -47,7 +47,7 @@ R = 99.95 ± 0.67 Ω; ± 0.16 forgets the meters. (`.2u` keeps two digits of the
 
 **The numbers that you read, once each; compute the others from them.** On an optical bench, declare the three positions, not the
 distances p and q, which share that of the lens: with 2 mm on each, p = 0.30 m and q = 0.60 m, the focal length has a standard
-deviation of 1.13 mm, and p and q declared apart would give 0.92 mm.
+deviation of 1.13 mm. p and q declared apart would give 0.92 mm with 2 mm on each, and 1.30 mm with 2√2 mm, that of a difference.
 
 **The noise** is supposed here to be the same for all the readings; if it grows with them, see {doc}`from-a-fit`.
 
@@ -173,8 +173,9 @@ print(round(a.value / a.std, 1))                  # -10.3
 
 **Result:** the peak is at 531.27 ± 0.18 nm, and its absorbance is 0.8988 ± 0.0057 (one standard deviation).
 
-**The window must not be wider than half of the peak's width at half height** (here, 12 nm for 28 nm). At this limit the height is
-0.1 to 0.2 % too low: with a much smaller noise, take it narrower. Beyond, both standard deviations are too small, even for a symmetrical
+**The window must not be wider than half of the peak's width at half height** (here, 12 nm for 28 nm). At this limit the height
+of a Gaussian peak is 0.1 to 0.2 % too low, and that of a Lorentzian one, whose wings are wide, 0.4 to 0.6 %: with a smaller noise than
+here, or for wide wings, take it narrower. Beyond, both standard deviations are too small, even for a symmetrical
 peak: with a window of 28 nm, ± 2 of them hold the true position in 55 to 75 % of the cases, depending on where the top falls
 between two abscissae, and the true height almost never. The window must also show the curvature: a negative by three standard
 deviations at least (here, ten).

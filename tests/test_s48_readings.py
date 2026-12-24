@@ -219,6 +219,8 @@ def test_the_coverage_with_a_coarse_display():
     doc = " ".join(ec.Model.readings.__doc__.split())
     assert ("For normal readings, the interval at 95 % then holds the true value in at least 91 % of cases for 3 to 100 readings (81 % for two), on the "
             "steps tried, of 0.1 to 8 times their scatter") in doc
+    assert "``df`` is then larger than n − 1 (Welch–Satterthwaite)" in doc
+    assert ec.Model(order=1).readings(DATA, resolution=0.1).df > len(DATA) - 1
     assert "in as few as 35 % of cases" in doc and "equal readings are refused without it" in doc
 
 

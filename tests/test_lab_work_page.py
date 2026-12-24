@@ -113,7 +113,8 @@ def test_the_lens():
     f = p * q / (p + q)
     u, v = (f / p) ** 2, (f / q) ** 2
     apart, right = 2 * math.hypot(u, v), 2 * math.sqrt(u ** 2 + (u - v) ** 2 + v ** 2)                                  # mm
-    assert f"a standard deviation of {right:.2f} mm, and p and q declared apart would give {apart:.2f} mm" in T
+    assert f"a standard deviation of {right:.2f} mm. p and q declared apart would give {apart:.2f} mm with 2 mm on each" in T
+    assert f"and {apart * math.sqrt(2):.2f} mm with 2√2 mm, that of a difference" in T
     m = ec.Model(order=1)
     source, lens, screen = (m.input(x, std=0.002) for x in (0.0, p, p + q))
     P, Q = lens - source, screen - lens
@@ -297,10 +298,14 @@ def test_the_width_of_the_window():
         assert held(height - 0.9, s2) < 0.01 and "and the true height almost never" in T
     assert 0.55 < min(cover) < 0.6 and 0.7 < max(cover) < 0.75 and cover[1] == pytest.approx(cover[3], abs=0.01)
     assert "in 55 to 75 % of the cases, depending on where the top falls between two abscissae" in T
+    low = []
     for points in (7, 15, 201):                                              # at the limit, on the exact curve
         u = np.linspace(-width / 4, width / 4, points)
         assert 0.1 <= round(100 * (1 - np.polyfit(u, np.exp(-u ** 2 / 2), 2)[2]), 1) <= 0.2
-    assert "the height is 0.1 to 0.2 % too low" in T
+        v = np.linspace(-0.5, 0.5, points)                                   # in units of the half width at half height
+        low.append(round(100 * (1 - np.polyfit(v, 1 / (1 + v ** 2), 2)[2]), 1))
+    assert "the height of a Gaussian peak is 0.1 to 0.2 % too low" in T
+    assert f"that of a Lorentzian one, whose wings are wide, {min(low)} to {max(low)} %" in T
 
 
 def test_argmax_in_wrap(peak):

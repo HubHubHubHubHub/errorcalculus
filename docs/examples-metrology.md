@@ -454,7 +454,7 @@ print(result.interval(0.95))                         # [9.84, 10.56] (95 %)
 **The gauge block, as the Supplement simulates it.** The Supplement gives 36 nm, not 34, for the gauge block (Table
 11): it replaces some normal distributions by Student's t, whose standard deviations are √(ν/(ν − 2)) times larger for ν
 degrees of freedom, and widens two rectangular ones, whose limits are themselves inexact. To follow it, declare the distributions of
-its Table 10, whose numbers are rounded; `ec.student(25, 18)` for l_s has the standard deviation of that table. Without the widening:
+its Table 10, whose numbers are rounded; `ec.student(25, 18)` for l_s has the scale and the degrees of freedom of that table. Without the widening:
 
 ```python
 shapes = [ec.student(25, 18), ec.student(6, 24), ec.student(4, 5), ec.student(7, 8), ec.rectangular(2e-6), 0.2, ec.u_shaped(0.5),
