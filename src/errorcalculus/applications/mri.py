@@ -226,8 +226,8 @@ def fitted_variance(signal, sigma, n, *, coils=1) -> FittedVariance:
     Notes
     -----
     Under these hypotheses the two averages are integrals over that mean, computed by Gauss rules of 32 nodes, to
-    1e-4 (relative) or better: the largest errors are those of two channels and very few scans. With h the variance for σ = 1 and
-    t = signal/σ, fitted − actual = σ² [h″(t) + (4 coils − 3) h′(t)/t]/(2n) + O(1/n²).
+    2e-4 (relative) or better: the largest errors are those of two channels and very few scans. With h the variance for σ = 1 and
+    t = signal/σ, fitted − actual = σ² [h″(t) + (4 coils − 3) h′(t)/t]/(2n) + O(1/n²), for a fixed t > 0.
 
     Not counted: the error of σ. If σ is estimated from the same n scans, both the mean and the scatter of the variance found
     change. For one channel, a signal of σ and 5 scans, the ratio is 1.03 instead of 1.05, if the estimate of σ² has the divisor

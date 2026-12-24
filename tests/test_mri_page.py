@@ -134,8 +134,9 @@ def test_the_jackknife_when_the_scans_are_not_independent():
         ar[:, i] = 0.8 * ar[:, i - 1] + 0.6 * e[:, i]
     assert compare(e) == pytest.approx(1, abs=0.02)
     assert compare(e + np.linspace(-1, 1, 20)) > 1.1 and compare(ar) < 0.8
+    assert compare(e - 0.3 * e.mean(axis=1, keepdims=True)) > 1.3          # negative correlations
     assert compare(e[:, :10], np.median) > 1.2
-    assert "a drift makes this error too large, and a correlation between scans of different groups makes it too small" in t
+    assert "a drift usually makes this error too large, and a positive correlation between scans of different groups makes it too small" in t
     assert "varies smoothly with the data: a corrected signal, a ratio, a fit, but not a median" in t
 
 

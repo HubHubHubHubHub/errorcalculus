@@ -350,6 +350,21 @@ def test_fitted_variance_against_the_mixture(signal, n, coils, fitted, actual):
     assert r.actual == pytest.approx(actual, rel=5e-5 if coils == 2 else 2e-8)
 
 
+def test_the_accuracy_announced_for_fitted_variance():
+    """Two channels and one scan are the worst case: 1.7e-4 for ``actual`` (reference: the mixture above, with 80 nodes)."""
+    r = mri.fitted_variance(1.15, 1.0, 1, coils=2)
+    assert r.actual == pytest.approx(0.5664697607331542, rel=2e-4)
+    assert r.fitted == pytest.approx(0.8265485249094573, rel=1e-12)
+    assert "2e-4 (relative)" in mri.fitted_variance.__doc__
+
+
+def test_a_list_of_quantities_and_numbers():
+    q = ec.Model(order=1).input(3.0, std=0.1)
+    r = mri.rice_mean([q, 2.0], 1.0)
+    assert np.array_equal(r.values, mri.rice_mean(np.array([3.0, 2.0]), 1.0))
+    assert r[0].std == mri.rice_mean(q, 1.0).std > 0 == r[1].std
+
+
 @pytest.mark.parametrize("t", [1.0, 2.0, 4.0])
 @pytest.mark.parametrize("coils", [1, 2, 6])
 @needs_mpmath

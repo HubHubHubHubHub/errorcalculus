@@ -98,7 +98,7 @@ print(f"{corrected(groups):.1f} ± {error:.1f}")                 # 61.1 ± 1.7
 ```
 
 The pixels need not be independent, nor the region and the background. The groups must have the same size and be independent of each other: a
-drift makes this error too large, and a correlation between scans of different groups makes it too small (take longer groups). Over 4000 such
+drift usually makes this error too large, and a positive correlation between scans of different groups makes it too small (take longer groups). Over 4000 such
 series, the results have a standard deviation of 1.16, and this error is 1.15 (root mean square). It scatters by 24 % from one series to the
 other, with 10 groups: the one above is large. With all the pixels taken as independent, it would be 0.6. For a plain mean, this error is that of
 `readings` for the averages of the groups. The jackknife serves for another result, if it varies smoothly with the data: a corrected signal, a
