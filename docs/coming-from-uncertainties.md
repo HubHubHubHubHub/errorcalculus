@@ -52,6 +52,7 @@ print(f.value, f.std)                 # 2.6997176151520064 0.1453842429031768
 | `unumpy.umatrix(values, stds)`, `a * b`, `a.I` | `m.input_array(values, std=stds)`, `a @ b`, `ec.linalg.inv(a)`; `a * b` is the product element by element |
 | `uncertainties.wrap(f)` | `ec.wrap(f)`, with `gradient=` if it is known ({doc}`external-solver`) |
 | `uncertainties.wrap(f)(x, table, mode="b")` | `ec.wrap(lambda x: f(x, table, mode="b"))(x)`: arrays, options and integers go inside |
+| `uncertainties.wrap(f)(x, gain=g)`, g a quantity | `ec.wrap(lambda x, g: f(x, gain=g))(x, g)`: a quantity stays an argument |
 | `ufloat_fromstr(repr(x))`, without loss | write `f"{x.value!r} {x.std!r}"` (and `x.bias!r` at the second order); read `v, s = map(float, text.split())`, then `m.input(v, std=s)`, a new independent input |
 | `plt.errorbar(x, unumpy.nominal_values(y), unumpy.std_devs(y))` | `plt.errorbar(x, y.values, yerr=y.std, fmt="o")`; `plt.plot(x, y)` draws the values alone, without a message |
 
@@ -78,7 +79,8 @@ print(round(ec.covariance_matrix([a, b])[0, 1], 9))   # -0.018
 
 The two errors nearly cancel in a + 2b. Declared independent, the same parameters would give 0.283, three times too
 much: never copy the standard deviations of a fit without its covariance matrix. Whether this matrix has the right scale
-depends on the options of the fit: see {doc}`from-a-fit`.
+depends on the options of the fit: see {doc}`from-a-fit`. Copy a printed matrix with all its digits, and both triangles:
+rounded to three decimals, it can be refused, or give a wrong standard deviation without a message.
 
 ## What the second order adds
 

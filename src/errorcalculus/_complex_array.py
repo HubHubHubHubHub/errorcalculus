@@ -1277,25 +1277,11 @@ def complex_input_array(m, values, *, std=None, variance=None, pseudo_variance, 
         _c._factor(gs, k, p)
         b = None if bias is None else _c._complex_number(bz[ix], "bias")
         plans.append((ix, z, b))
-    def derived(base):
-        names = [f"{base}[{','.join(str(i) for i in ix)}]" if ix else f"{base}[()]" for ix in idxs]
-        every = [base]
-        for nm in names:
-            every += [nm, f"{nm}.re", f"{nm}.im", f"{nm}[0]", f"{nm}[1]"]
-        return names, every
-
-    if name is None:                                   # the first free z<i> whose derived names are free too
-        i = 0
-        while True:
-            names, every = derived(f"z{i}")
-            if not any(n in m._names for n in every):
-                break
-            i += 1
-        base = f"z{i}"
-    else:
-        base = _c._check_name(name)
-        names, every = derived(base)
-    m._reserve(every)
+    ends = [f"[{','.join(str(i) for i in ix)}]" if ix else "[()]" for ix in idxs]
+    every = ["", *(e + s for e in ends for s in ("", ".re", ".im", "[0]", "[1]"))]
+    base = m._new_name("z", every, shape) if name is None else _c._check_name(name)
+    names = [base + e for e in ends]
+    m._reserve([base + e for e in every])
     m._names.add(base)
     U = np.empty(shape, dtype=object)
     V = np.empty(shape, dtype=object)
