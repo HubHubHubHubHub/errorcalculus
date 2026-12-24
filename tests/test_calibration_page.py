@@ -20,7 +20,7 @@ def test_the_page_prints_what_it_says():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         ns, checked = run(PAGE, stated=["the two parts of the variance under N(mean, s2)"])
-    assert checked == 13
+    assert checked == 11
 
 
 def test_the_table_of_the_path():
@@ -39,13 +39,14 @@ def test_the_table_of_the_path():
 
 
 def test_the_costs_of_the_table():
-    n, d, k, m, N, c = 7, 3, 5, 2, 4, 1.5
+    n, d, k, m, N, c = 7, 3, 4, 2, 4, 1.5                # the pilot has 4 blocks by default
+    assert cal._PILOT == k
     page = text(PAGE)
     for method, formula, value in (
             ("pair", "n + 2", n + 2), ("triplet", "n + 3", n + 3), ("blocks", "(m + 1)·n", (m + 1) * n),
-            ("interpolation", "(r + 1)(r + 2)/2", (d + 1) * (d + 2) // 2), ("simplex", "d + 2", d + 2), ("reflection", "2N", 2 * N),
-            ("control", "(d + 1)(d + 2)/2 + (k + m + 1)·n", (d + 1) * (d + 2) // 2 + (k + m + 1) * n),
-            ("gradient", "(r + 1)(1 + c) + (k + m + 1)·n", (d + 1) * (1 + c) + (k + m + 1) * n)):
+            ("interpolation", "(d + 1)(d + 2)/2", (d + 1) * (d + 2) // 2), ("simplex", "d + 2", d + 2), ("reflection", "2N", 2 * N),
+            ("control", "(d + 1)(d + 2)/2 + (m + 5)·n", (d + 1) * (d + 2) // 2 + (k + m + 1) * n),
+            ("gradient", "(d + 1)(1 + c) + (m + 5)·n", (d + 1) * (1 + c) + (k + m + 1) * n)):
         line = page[page.index(f'| `"{method}"` |'):]
         assert line.split(" | ")[2] == formula
         settings = {"blocks": {"blocks": m}, "reflection": {"pairs": N}, "control": {"blocks": m, "pilot": k},
@@ -56,9 +57,12 @@ def test_the_costs_of_the_table():
 def test_the_errors_of_the_prose():
     page = text(PAGE)
     for n, words in ((50, "with 50, the same table gives {} % for `\"direct\"` and {} % for `\"interpolation\"`"),
-                     (500, "with 500 measurements it is {} % in the example, against {} % for `\"interpolation\"`")):
+                     ):
         r = {(p.covariance, p.method): f"{100 * p.risk**0.5:.0f}" for p in cal.plan(n, 2, ratio=0.5).rows}
         assert words.format(r["known", "direct"], r["known", "interpolation"]) in page
+    more, six = ({(p.covariance, p.method): f"{100 * p.risk**0.5:.0f}" for p in cal.plan(n, 2, ratio=0.5).rows} for n in (12, 6))
+    assert f"twelve measurements has an error of {more['known', 'direct']} %, against {six['known', 'interpolation']} %" in page
+    assert "13.5 in the example" in page and 6 / (4 * 0.5 / 6 + 4 / 6**2) == pytest.approx(13.5)     # 4|q|²σ²/n + 4σ⁴/n²
 
 
 def test_the_simulations_of_the_prose():
@@ -70,19 +74,27 @@ def test_the_simulations_of_the_prose():
     page = text(PAGE)
     f = lambda x: 10 * np.log10(2 + square(x))
     assert f"gives on average {cal._interpolation(f, X, I, 2).mean() / variance(f):.1f} times the variance" in page
-    f = lambda x: np.sin(1.3 * x[..., 0]) + np.exp(0.4 * x[..., 1]) + 0.3 * x[..., 0] * x[..., 1]
-    g = lambda x: np.stack([1.3 * np.cos(1.3 * x[..., 0]) + 0.3 * x[..., 1], 0.4 * np.exp(0.4 * x[..., 1]) + 0.3 * x[..., 0]], -1)
+    # a wrong shape, then errors that are not normal: |x|² with errors of variance v, third moment t and fourth moment u
+    mean = lambda e, shape: cal._interpolation(square, q + e, shape, 2).mean() / (
+        square(2 * q * np.sqrt((e**2).mean((0, 1)))) + 4 * q @ (e**3).mean((0, 1)) + ((e**4).mean((0, 1)) - (e**2).mean((0, 1))**2).sum())
+    assert f"gives here {mean(rng.standard_normal((50_000, 6, 2)) * [1, 3], I):.1f} times the variance" in page
+    assert f"{mean((rng.random((50_000, 6, 2)) - 0.5) * 12**0.5, None):.1f} times the variance for uniform" in page
+    assert mean(rng.exponential(size=(200_000, 6, 2)) - 1, None) == pytest.approx(0.47, abs=0.015) and "0.47 times for exponential" in page
+    f = lambda x: np.sin(1.3 * x[..., 0]) + np.cos(x[..., 1])
+    g = lambda x: np.stack([1.3 * np.cos(1.3 * x[..., 0]), -np.sin(x[..., 1])], -1)
     direct = np.mean((f(X).var(-1, ddof=1) - variance(f))**2)
     a, warned = cal._gradient(f, g, X, f(X), rng, 2, 1, 4)
     b = cal._gradient(lambda x: f(-x), lambda x: -g(-x), -X, f(X), rng, 2, 1, 4)[0]
     a, b = (np.mean((e - variance(f))**2) / direct for e in (a, b))
-    assert "was 1.1 to 1.5 times that" in page and "two times out of three" in page
-    assert a == pytest.approx(1.13, abs=0.06) and b == pytest.approx(1.48, abs=0.1)
-    assert np.mean(warned > 12 / 42) == pytest.approx(2 / 3, abs=0.03)
+    assert "was about 2.5 times larger" in page and "four times out of five" in " ".join(page.split())
+    assert a == pytest.approx(2.55, abs=0.15) and b == pytest.approx(2.35, abs=0.15)          # b: with the opposite axes
+    assert np.mean(warned > 12 / 42) == pytest.approx(0.82, abs=0.03)
 
 
 def test_the_standard_error_and_the_correlated_measurements():
     rng, page = np.random.default_rng(72), text(PAGE)
+    v = cal.Calibration([[1.05, 0.82], [1.04, -1.30], [1.61, 0.45], [0.17, 0.58], [1.07, 0.29], [0.74, 0.55]]).variance(square)
+    assert f"here {v.variance:.2f} ± {v.stderr['variance']:.2f} for the variance" in page
     for n, many, share in ((6, 40_000, 62), (20, 20_000, 75), (50, 20_000, 83), (200, 5_000, 90)):
         y = square(q + rng.standard_normal((many, n, 2)))
         v = y.var(-1, ddof=1)

@@ -22,6 +22,7 @@ mean 0, as here. With `order=1`, only the standard deviations are computed.
 | You have | Read |
 |---|---|
 | a series of measurements | [Repeated measurements](getting-started.md#repeated-measurements) |
+| a few measurements, and a function that is not linear at the scale of their errors | {doc}`calibration` |
 | the parameters of a fit | {doc}`from-a-fit` |
 | a fit to data that already carry errors, on x too | [Data that already carry an error](from-a-fit.md#data-that-already-carry-an-error) |
 | a fit to a series in time | {doc}`from-a-fit`, then {doc}`examples-carbon-dioxide` |

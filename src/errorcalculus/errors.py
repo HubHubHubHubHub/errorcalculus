@@ -217,7 +217,8 @@ class StructureWarning(UserWarning):
 class CalibrationWarning(UserWarning):
     """An estimate of a variance from a few measurements to be read with care (:mod:`errorcalculus.calibration`): an
     average over fresh draws that is not stable, a control that is not worth its cost according to its pilot, a function
-    that gives two values at the same point, or the same value at every point, or a negative estimate. The value is returned as it is."""
+    that gives two values at the same point, or the same value at every point, or that is not the polynomial declared, a
+    ``shape`` computed from the same measurements, or a negative estimate. The value is returned as it is."""
 
 
 # The public name of every exception is at the root of the package (``errorcalculus.DomainError``): tracebacks, the
