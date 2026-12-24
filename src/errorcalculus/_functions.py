@@ -351,7 +351,10 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
             raise InputError(wanted)
         return tuple(a.tolist())
 
-    def wrapped(*args):
+    def wrapped(*args, **options):
+        if options:
+            raise TypeError(f"a wrapped function takes positional arguments only: give {next(iter(options))}= inside, "
+                            f"ec.wrap(lambda x: f(x, {next(iter(options))}=...))")
         if array_input:
             xs = elements(args)
             if isinstance(xs, np.ndarray):

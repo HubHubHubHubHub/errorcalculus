@@ -418,10 +418,14 @@ class Model:
                 f"groups={len(self._grp_names)})")
 
     # --- registry -----------------------------------------------------------------------------------------------
-    def _new_name(self, prefix: str) -> str:
-        i = 0
-        while f"{prefix}{i}" in self._names:
+    def _new_name(self, prefix: str, suffixes=("",)) -> str:
+        """The first of prefix0, prefix1, ... that is free with each suffix. No name is ever freed: the search starts from
+        the last one found."""
+        last = vars(self).setdefault("_last_names", {})     # absent from the models pickled before 0.7
+        i = last.get(prefix, 0)
+        while any(f"{prefix}{i}{s}" in self._names for s in suffixes):
             i += 1
+        last[prefix] = i
         return f"{prefix}{i}"
 
     def _reserve(self, names: list[str]) -> None:
@@ -588,8 +592,8 @@ class Model:
         """Declare correlated inputs: one group, whose sources are the columns of a factor L, cov = L Lᵀ.
 
         Give either ``cov`` (n × n), or ``std`` (n) and ``corr`` (n × n). The matrix must be symmetric (to 1e-12
-        relative) and positive semidefinite; it is symmetrised, then factorised on its correlation matrix: by
-        Cholesky (the sparsest sharps) when every pivot² exceeds 1e-8, otherwise by the spectral decomposition, which
+        relative; for a rounded matrix C, give (C + C.T) / 2) and positive semidefinite; it is symmetrised, then
+        factorised on its correlation matrix: by Cholesky (the sparsest sharps) when every pivot² exceeds 1e-8, otherwise by the spectral decomposition, which
         decides the rank r ≤ n (the eigenvalues greater than m·1e-15 are kept, m inputs of non-zero variance). The
         sources are named ``group[0]``, ..., ``group[r-1]``. ``names`` are labels, in the order of ``values``; the
         contributions and the summaries name the group (``c0`` by default): give ``group`` a name that recalls the inputs.
@@ -632,19 +636,22 @@ class Model:
         if not np.all(np.isfinite(C)):
             raise CovarianceError("the covariance matrix must be finite")
         scale = np.max(np.abs(C)) if C.size else 0.0
-        if np.max(np.abs(C - C.T), initial=0.0) > 1e-12 * scale:
-            raise CovarianceError("the covariance matrix is not symmetric (tolerance 1e-12 relative)")
+        gap = np.max(np.abs(C - C.T), initial=0.0)
+        if gap > 1e-12 * scale:
+            raise CovarianceError(f"the covariance matrix is not symmetric: the difference between two opposite entries reaches "
+                                  f"{gap / scale:.1e} of the largest entry (tolerance 1e-12); if it comes from rounding, "
+                                  "in a published table or a computation, give (C + C.T) / 2, with "
+                                  f"C = np.array({'corr' if cov is None else 'cov'})")
         C = _symmetrise(C)
         L = _factorize(C)
         bs, declared = self._bias_arg(bias, n)
         gname = self._new_name("c") if group is None else _check_name(group)
         if names is None:
-            inames = []
-            for _ in range(n):
-                i = 0
-                while f"x{i}" in self._names or f"x{i}" in inames:
-                    i += 1
-                inames.append(f"x{i}")
+            inames, i = [], int(self._new_name("x")[1:])
+            while len(inames) < n:
+                if f"x{i}" not in self._names:
+                    inames.append(f"x{i}")
+                i += 1
         else:
             inames = [_check_name(nm) for nm in names]
             if len(inames) != n:
