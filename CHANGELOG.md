@@ -71,6 +71,8 @@ signatures, and says so below.
 
 ### Changed
 
+- `check_derivatives(..., strict=True)` without `converged=True` raises `InputError`. In 0.6.0 this call was accepted and could never raise,
+  whatever the derivatives. Add `converged=True`, or test `result.verdict == "agreement"`.
 - `correlated` and `fitted`: the refusal of a matrix that is not symmetric gives the asymmetry of the correlations, and the
   matrix to give when only one triangle was given, `C + C.T - np.diag(np.diag(C))`, or when the matrix was rounded,
   `(C + C.T) / 2`. The tolerances are unchanged. The refusal of a matrix that is not positive names the rounding too.

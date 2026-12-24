@@ -82,7 +82,7 @@ whatever its size, even for a wrong sign: no warning is issued, and a note gives
 tolerance can explain it: with `solve_ivp` of SciPy at its default relative tolerance, 1e-3, the slopes of the computed
 solution can differ by more than 100 % from those of the exact solution. Tighten the tolerance for the check, give
 `converged=True`, and read the verdict. In a test, write `assert check.verdict == "agreement"`: `strict=True` raises a
-{class}`~errorcalculus.SuppliedDerivativeError` for `"incompatible"` only, and never without `converged=True`.
+{class}`~errorcalculus.SuppliedDerivativeError` for `"incompatible"` only, and is refused without `converged=True`.
 
 A random direction sees a wrong component only in proportion to its size. `directions=np.eye(n)` looks along the axes, one
 by one, at 8 evaluations each; the gaps are still relative to the largest component, so that a component that is small
