@@ -279,6 +279,13 @@ def test_invalid_arguments(f):
         assert isinstance(e.value, ec.ErrorCalculusError)
 
 
+def test_shapes_that_do_not_broadcast():
+    for f, what in ((mri.rice_mean, "signal"), (mri.rice_second_moment, "signal"), (mri.rice_variance, "signal"), (mri.signal_from_mean, "mean")):
+        with pytest.raises(ec.InputError, match=rf"{what} and sigma .*\(4, 3\).*\(4,\)"):
+            f(np.full((4, 3), 3.0), np.ones(4))
+        assert f(np.full((4, 3), 3.0), np.ones((4, 1))).shape == (4, 3)
+
+
 def test_invalid_numbers_of_scans_and_coils():
     for n, coils in ((0, 1), (2.5, 1), (5, 0), (5, 1.5), (True, 1), ("5", 1)):
         with pytest.raises(ec.InputError, match="integer"):

@@ -89,6 +89,10 @@ def _numbers(x, sigma, what="signal") -> tuple:
     x, sigma = real_array(x, what), real_array(sigma, "sigma")
     if not (np.all(np.isfinite(x)) and np.all(np.isfinite(sigma)) and np.all(x >= 0) and np.all(sigma > 0)):
         raise InputError(f"{what} must be finite and non-negative, sigma finite and positive")
+    try:
+        np.broadcast_shapes(x.shape, sigma.shape)
+    except ValueError:
+        raise InputError(f"{what} and sigma have shapes that do not broadcast: {x.shape} and {sigma.shape}") from None
     return x, sigma
 
 
@@ -146,8 +150,8 @@ def signal_from_mean(mean, sigma, *, below="raise"):
 
     No signal gives a mean below σ√(π/2), that of the noise alone. An average with little or no signal falls there by chance.
     By default it is a :class:`~errorcalculus.DomainError`, which says how many values are concerned. With ``below="nan"``
-    the result is NaN for these values, and the others are unchanged. In both cases, to keep only the others gives too large
-    a signal on average. An argument that is not valid (not finite, a negative mean, σ ≤ 0) is an error whatever ``below``.
+    the result is NaN for these values, and the others are unchanged. In both cases, the
+    mean of the others alone is biased, upwards if many are missing. An argument that is not valid (not finite, a negative mean, σ ≤ 0) is an error whatever ``below``.
 
     A quantity cannot be NaN: below σ√(π/2) it is an error, even with ``below="nan"``. At this value, where the derivative
     is infinite, it is a :class:`~errorcalculus.NonDifferentiableError`."""
@@ -196,7 +200,8 @@ def fitted_variance(signal, sigma, n, *, coils=1) -> FittedVariance:
     Parameters
     ----------
     signal : float
-        The magnitude of the signal combined with the best weights, the norm of the vector of the channels.
+        The magnitude of the signal combined with the best weights: the norm of the vector of the channels, √coils times the
+        signal of one channel if all are equal.
     sigma : float
         The standard deviation of the noise of each part of each channel, equal and independent (channels made so by a
         linear transformation, if they are not). It is taken as known.
@@ -211,9 +216,9 @@ def fitted_variance(signal, sigma, n, *, coils=1) -> FittedVariance:
     1e-4 (relative) or better: the largest errors are those of two channels and very few scans. With h the variance for σ = 1 and
     t = signal/σ, fitted − actual = σ² [h″(t) + (4 coils − 3) h′(t)/t]/(2n) + O(1/n²).
 
-    Not counted: the error of σ. If σ is estimated from the same n scans, as is usual, this error adds to the effect given
-    here, and changes ``fitted`` from one series of scans to the other. At a single point of the image it is large: the relative
-    standard deviation of the estimate of σ² is 1/√(coils (n − 1)).
+    Not counted: the error of σ. If σ is estimated from the same n scans, both the mean and the scatter of the variance found
+    change. For one channel, a signal of σ and 5 scans, the ratio is 1.03 instead of 1.05, if the estimate of σ² has the divisor
+    n − 1, and the variance found has a scatter of 44 % from one series of scans to the other.
 
     With one channel, the sample variance of the n magnitudes themselves is unbiased and needs no model.
     """

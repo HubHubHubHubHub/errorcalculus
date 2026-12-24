@@ -92,23 +92,41 @@ average, and propagates the errors of the average and of σ: 61.1 ± 2.4, for a 
 of the result: here σ is known well enough. The error bar is larger than that of the average, because the mean of a magnitude depends less and
 less on the signal when this one vanishes. Over 4000 simulated images, the signals found have a mean of 60.0 and a standard deviation of 2.4.
 
-Two other ways are common. The mean of the squares is signal² + 2σ², exactly:
+**The 400 pixels are independent here; those of a real image often are not**, after an interpolation or a filter. `readings` then announces too
+small an error. For 400 pixels of an image interpolated by zero filling, by 2 in each direction, with the same signal and the same σ, the error
+found is 2.3, and the true one 4.5: they count for about 100 independent pixels (see the limits below).
+
+If σ is known in another way, for one channel and a background without signal, divide:
+
+| You have, for the background | divide by |
+|---|---|
+| its standard deviation | √(2 − π/2) = 0.655 |
+| its mean | √(π/2) = 1.253 |
+| the standard deviation of the complex noise, √(mean of its squared modulus) | √2 = 1.414 |
+
+Two other corrections are common. The mean of the squares is signal² + 2σ², exactly:
 
 ```python
 square = m.readings(region**2, bias=0.0, name="squares")
 print(f"{ec.sqrt(square - 2 * sigma**2):.1f}")                  # 61.1 ± 2.5 [bias -0.1]
 ```
 
-(Here `square` and `mean` come from the same pixels: do not combine them as independent quantities.) And if the complex image is available,
-average n scans before taking the magnitude: σ is then divided by √n, and the bias σ²/(2 signal) by n.
+(Here `square` and `mean` come from the same pixels: do not combine them as independent quantities.) And if the complex images
+are available, average n scans before taking the magnitude: σ is then divided by √n, and the bias σ²/(2 signal) by n. This needs a phase that is
+the same in all scans: a normal phase drift of standard deviation d, in radians, multiplies the signal by exp(−d²/2).
 
 Limits of this correction:
 
 - The error bar is that of the first order: it means little when it is not small against the signal.
+- Correlated pixels: multiply the standard error by √(pixels/independent pixels), in the background too. Or repeat the scan, and give to
+  `readings` the averages of the region, one for each scan.
+- The signal must be the same in the whole region. For a region half without signal and half at 2 σ, the result is 1.34 σ, and the
+  mean of the signals is σ.
 - σ must be the same in the region and in the background. With parallel imaging it can vary over the image, and with several channels the
   magnitude need not have the distribution of Rice ([St-Jean et al. 2020](references.md)).
 - An average below 1.25 σ, which happens by chance when the signal is weak, has no solution: `signal_from_mean` raises a `DomainError`, which
-  says how many values are concerned. For an array, `below="nan"` gives NaN for them instead, and a mean that ignores these NaN is too large.
+  says how many values are concerned. For an array, `below="nan"` gives NaN for them instead, and a mean that ignores these NaN is biased,
+  upwards if they are many.
 
 ## A noise model fitted to a few scans
 
@@ -138,11 +156,15 @@ Columns: signal/σ; ratio fitted/actual for 1 channel and 5, 20, 80 scans; the s
 changes sign near a signal of 1.6 σ. With 8 channels, a signal of σ and 5 scans, the variance is too large by 69 %. More draws in the simulation
 do not change this. More scans do: for many scans, the excess is proportional to 1/n.
 
+The signal is that of the combined image, the norm of the vector of the channels. If each of the 8 channels has a signal of σ, it is √8 σ, and
+the ratios are 1.060, 1.015 and 1.004.
+
 What these numbers are worth:
 
 - The means and variances of a magnitude are exact formulas. `fitted` and `actual` are integrals computed numerically, under the hypotheses of
   {func}`~errorcalculus.applications.mri.fitted_variance`: normal noise, independent channels of the same σ, σ known, the same signal in all scans.
-- The error of σ is not counted. If σ is estimated from the same scans, this error adds to the effect shown here.
+- They suppose that σ is known. If it is estimated from the same scans, the mean and the scatter of the variance found both change: for one
+  channel, a signal of σ and 5 scans, the ratio is 1.03 instead of 1.05, with a scatter of 44 % from one series to the other.
 - They are checked against simulations of the channels, not against measurements on a scanner.
 - They are means over the series of scans. One series can fall on the other side.
 
