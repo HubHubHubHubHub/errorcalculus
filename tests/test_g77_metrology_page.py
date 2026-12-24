@@ -70,7 +70,17 @@ RULES = (
     "means that the first order is not enough. `\"taylor2\"` and the simulation suppose normal errors: if there is a gap and an input is not "
     "normal, simulate with the true distributions (see \"Distributions\" above). Where the simulation differs from `\"taylor2\"` by more than its "
     "own error (`variance_stderr`, `bias_stderr`), keep the simulation.",
-    "5. Compare the bias with the standard deviation, and choose its sign by the question that you answer.")
+    "5. Compare the bias with the standard deviation, and choose its sign by the question that you answer.",
+    "6. For an interval, give `df=` for each standard deviation that comes from a few readings, and read `interval` only if step 4 shows no "
+    "gap that matters.",
+    "**One estimate counts once.** The formula supposes that the standard deviations were estimated independently of each other.",
+    "Nothing shows that the same s was given to two calls of `m.input`: the result would then have too many degrees of freedom.",
+    "The loss comes from the formula of Welch and Satterthwaite, which is an approximation, bad when an estimate with 1 or 2 degrees of "
+    "freedom is neither dominant nor negligible.",
+    "One cause of error is declared once",
+    "The interval is centred on the value, not on the value corrected",
+    "Subtract a bias that you know before you read the interval.",
+    "it is printed beside the interval, `[bias …]`, and is neither added nor subtracted")
 
 
 @pytest.fixture(scope="module")
@@ -86,7 +96,7 @@ def _block(start):
 
 
 def test_every_printed_value_is_the_one_written(page):
-    assert page[1] == 11
+    assert page[1] == 14
 
 
 @pytest.mark.parametrize("rule", RULES)
@@ -228,22 +238,22 @@ def test_the_standard_deviations_of_the_table():
     variances = {"rectangular": sp.integrate(x ** 2 / (2 * a), (x, -a, a)),
                  "triangular": 2 * sp.integrate(x ** 2 * (a - x) / a ** 2, (x, 0, a)),
                  "U-shaped": sp.integrate((a * sp.sin(phi)) ** 2, (phi, 0, 2 * sp.pi)) / (2 * sp.pi)}
-    rows = [r.split("|") for r in (DOCS / PAGE).read_text(encoding="utf-8").splitlines() if r.startswith("|")]
+    rows = [r.replace("\\|", "").split("|") for r in (DOCS / PAGE).read_text(encoding="utf-8").splitlines() if r.startswith("|")]
     for word, variance in variances.items():
         divisor = sp.simplify(a ** 2 / variance)
-        assert [r[2].strip() for r in rows if word in r[1]] == [f"a/√{divisor}"]
+        assert [r[2].strip() for r in rows if word in r[1] and len(r) == 6] == [f"a/√{divisor}"]
     assert [r[2].strip() for r in rows if "95 %" in r[1]] == [f"U/{NormalDist().inv_cdf(0.975):.2f}"]
     # the other rows, and the paragraph of each: read in the two documents
-    table = {r[1].strip(): (r[2].strip(), r[3].strip()) for r in rows if len(r) == 5 and "/" in r[2] and "ec." not in r[2]}
+    table = {r[1].strip(): tuple(c.strip() for c in r[2:5]) for r in rows if len(r) == 6 and "/" in r[2]}
     assert table == {
-        "n repeated readings of standard deviation s, their mean being used": ("s/√n", "GUM 4.2.3"),
-        "the same, s being known from other, more numerous readings": ("s/√n", "GUM 4.2.4"),
-        "an uncertainty U equal to k standard deviations": ("U/k", "GUM 4.3.3"),
-        "limits ±U said to hold at 95 %, for normal errors": ("U/1.96", "GUM 4.3.4"),
-        "the same, U being computed from n readings only": ("U/t₉₅(n − 1)", "GUM G.3.2, Table G.2"),
-        "limits ±a, all values between them equally probable (rectangular distribution)": ("a/√3", "GUM 4.3.7"),
-        "limits ±a, values near the centre more probable (triangular distribution)": ("a/√6", "GUM 4.3.9"),
-        "a sinusoidal cycle of amplitude a (arcsine, or U-shaped, distribution)": ("a/√2", "JCGM 101, 6.4.6")}
+        "n repeated readings of standard deviation s, their mean being used": ("s/√n", "n − 1", "GUM 4.2.3"),
+        "the same, s being known from other, more numerous readings": ("s/√n", "that of s: N − 1 for N readings", "GUM 4.2.4"),
+        "an uncertainty U equal to k standard deviations": ("U/k", "ν, if the certificate gives it", "GUM 4.3.3"),
+        "limits ±U said to hold at 95 %, for normal errors": ("U/1.96", "", "GUM 4.3.4"),
+        "the same, U being computed from n readings only": ("U/t₉₅(n − 1)", "n − 1", "GUM G.3.2, Table G.2"),
+        "limits ±a, all values between them equally probable (rectangular distribution)": ("a/√3", "", "GUM 4.3.7"),
+        "limits ±a, values near the centre more probable (triangular distribution)": ("a/√6", "", "GUM 4.3.9"),
+        "a sinusoidal cycle of amplitude a (arcsine, or U-shaped, distribution)": ("a/√2", "", "JCGM 101, 6.4.6")}
 
 
 def test_the_paragraphs_cited():
@@ -254,7 +264,7 @@ def test_the_paragraphs_cited():
                   "from what H.1.3 says of it", "u_c(l) = 32 nm (H.1.5)", "= 1.7 nm (H.1.7)", "the GUM (5.1.2, note) also has terms with third derivatives",
                   "δY = X₁² + X₂² (JCGM 101, 9.4.1)", '"incorrectly", as the Supplement says (9.4.2.2.1)', "the published value (Table 8)",
                   "analytical results of Tables 8 and 9 of the Supplement", "the GUM has no formula of the second order (9.4.3.1.1)",
-                  "takes l (1 − u²(β)/2) (F.2.4.4)", "degrees of freedom of the GUM (G.4.1)", "in its Table G.2", "u_c = 32 nm (H.1.6)",
+                  "takes l (1 − u²(β)/2) (F.2.4.4)", "the GUM takes ν = 1/(2r²) (G.4.2)", "degrees of freedom of the GUM (G.4.1)", "in its Table G.2", "u_c = 32 nm (H.1.6)",
                   "is [0, 150·10⁻⁶] (Table 8)", "for the gauge block (Table 11)"):
         assert cited in t, cited
 
@@ -386,10 +396,10 @@ def test_the_coverage_factor_and_the_degrees_of_freedom(page):
     c = [1, 1, 1, 1, 50e6 * 0.1, 50e6 * 11.5e-6]                                 # |∂f/∂x| of (H.5)
     parts = [(k * STD[name]) ** 2 for k, name in zip(c, DEGREES)]
     nu = sum(parts) ** 2 / sum(p ** 2 / n for p, n in zip(parts, DEGREES.values()))
-    assert round(nu, 1) == round(page[0]["effective"], 1) == 16.7                 # published in H.1.6
-    assert page[0]["effective"] == pytest.approx(nu, rel=1e-4)
+    assert round(nu, 1) == round(page[0]["block"].df, 1) == 16.7                   # published in H.1.6
+    assert page[0]["block"].df == pytest.approx(nu, rel=1e-4) and page[0]["block"].std == page[0]["length"].std
     assert page[0]["degrees"] == DEGREES and round(2.92 * 32) == 93              # t99(16) = 2.92, U99 = 93 nm in H.1.6
-    assert "finds 16.7 as well, reads t₉₉(16) = 2.92 in its Table G.2, and gives U₉₉ = 93 nm, from u_c = 32 nm" in text(PAGE)
+    assert "finds 16.7 as well, truncates it to 16, reads t₉₉(16) = 2.92 in its Table G.2, and gives U₉₉ = 93 nm, from u_c = 32 nm" in text(PAGE)
 
 
 def test_the_convention_of_the_supplement_for_the_gauge_block(page):

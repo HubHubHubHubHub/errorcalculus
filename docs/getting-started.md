@@ -118,18 +118,19 @@ import numpy as np
 
 v = np.array([5.007, 4.994, 5.005, 4.990, 4.999])
 m = ec.Model(order=2)
-volt = m.input(v.mean(), std=v.std(ddof=1) / np.sqrt(len(v)), bias=0.0, name="volt")
+volt = m.input(v.mean(), std=v.std(ddof=1) / np.sqrt(len(v)), df=len(v) - 1, bias=0.0, name="volt")
 print(round(volt.value, 6), round(volt.std, 6))   # 4.999 0.003209
+print(volt.interval(0.95))                        # 4.9990 ± 0.0089 [bias 0] (95 %, k = 2.78, df = 4)
 ```
 
-`v.std(ddof=1)` is s (without `ddof=1`, NumPy divides by n). With few readings, s is itself uncertain, by about 35 % for
-five readings with normal errors (1/√(2(n − 1))), and a 95 % interval takes the quantiles of Student's t with n − 1 degrees
-of freedom: see {doc}`from-a-fit`. The same holds for quantities measured *together*, at each
+`v.std(ddof=1)` is s (without `ddof=1`, NumPy divides by n). `df` is its number of degrees of freedom, n − 1. Only the
+interval and `volt.df` read it: without `df`, s would count as known, and the interval at 95 %, too short, would hold the true value in 88 % of cases
+({doc}`examples-metrology`, "An interval at 95 %"). The same holds for quantities measured *together*, at each
 repetition: declare their means, with the covariance matrix of the means, which is that of the measurements divided by n.
 
 ```python
 amp = np.array([0.01966, 0.01964, 0.01967, 0.01963, 0.01965])        # read at the same times as v
-u, i = m.correlated([v.mean(), amp.mean()], cov=np.cov(v, amp) / len(v), bias=0.0, names=["u", "i"])
+u, i = m.correlated([v.mean(), amp.mean()], cov=np.cov(v, amp) / len(v), df=len(v) - 1, bias=0.0, names=["u", "i"])
 print(round((u / i).value, 3), round((u / i).std, 3))   # 254.402 0.082
 ```
 

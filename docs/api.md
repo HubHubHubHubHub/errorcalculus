@@ -16,6 +16,9 @@ The names of the first sections are exported at the root of the package (`import
 .. autoclass:: errorcalculus.ErrorSummary
    :no-members:
 
+.. autoclass:: errorcalculus.CoverageInterval
+   :no-members:
+
 .. autofunction:: errorcalculus.array
 ```
 

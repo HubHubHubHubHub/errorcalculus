@@ -20,16 +20,19 @@ the bias of an instrument: a known systematic error is corrected before the budg
 
 `std` is always one standard deviation. Data sheets and certificates give other numbers:
 
-| The information | `std` | Source |
-|---|---|---|
-| n repeated readings of standard deviation s, their mean being used | s/√n | GUM 4.2.3 |
-| the same, s being known from other, more numerous readings | s/√n | GUM 4.2.4 |
-| an uncertainty U equal to k standard deviations | U/k | GUM 4.3.3 |
-| limits ±U said to hold at 95 %, for normal errors | U/1.96 | GUM 4.3.4 |
-| the same, U being computed from n readings only | U/t₉₅(n − 1) | GUM G.3.2, Table G.2 |
-| limits ±a, all values between them equally probable (rectangular distribution) | a/√3 | GUM 4.3.7 |
-| limits ±a, values near the centre more probable (triangular distribution) | a/√6 | GUM 4.3.9 |
-| a sinusoidal cycle of amplitude a (arcsine, or U-shaped, distribution) | a/√2 | JCGM 101, 6.4.6 |
+| The information | `std` | `df` | Source |
+|---|---|---|---|
+| n repeated readings of standard deviation s, their mean being used | s/√n | n − 1 | GUM 4.2.3 |
+| the same, s being known from other, more numerous readings | s/√n | that of s: N − 1 for N readings | GUM 4.2.4 |
+| an uncertainty U equal to k standard deviations | U/k | ν, if the certificate gives it | GUM 4.3.3 |
+| limits ±U said to hold at 95 %, for normal errors | U/1.96 | | GUM 4.3.4 |
+| the same, U being computed from n readings only | U/t₉₅(n − 1) | n − 1 | GUM G.3.2, Table G.2 |
+| limits ±a, all values between them equally probable (rectangular distribution) | a/√3 | | GUM 4.3.7 |
+| limits ±a, values near the centre more probable (triangular distribution) | a/√6 | | GUM 4.3.9 |
+| a sinusoidal cycle of amplitude a (arcsine, or U-shaped, distribution) | a/√2 | | JCGM 101, 6.4.6 |
+
+`df` is the number of degrees of freedom of `std`. It serves only for an interval ("An interval at 95 %" below); where the column is
+empty, leave it out. A certificate that gives U = 0.06 at k = 2 with ν = 30 is declared by `std=0.06 / 2, df=30`.
 
 ## The calibration of a gauge block
 
@@ -237,20 +240,109 @@ Independent errors would give 0.0071 g. **Correlated inputs share one line of th
 the correlation: `balance`, of standard deviation 0.005 √0.8, added to both readings, and an error of 0.005 √0.2 for
 each. The standard deviation is the same, and `balance` has no line: its error cancels.
 
-## What the library does not do
+## An interval at 95 %
 
-**Coverage factors and degrees of freedom.** The library knows standard deviations, not how well each is known. The
-effective number of degrees of freedom of the GUM (G.4.1) follows, for independent inputs, from the contributions and
-from the numbers of Table H.1:
+A standard deviation estimated from a few readings is itself uncertain. Its number of degrees of freedom ν says how well it is
+known: n − 1 for n readings, n − p for a fit of p parameters to n points. For one that you judge right to within a fraction r of
+itself, the GUM takes ν = 1/(2r²) (G.4.2), that is 8 for 25 %. Give ν by `df=`; without it, the standard deviation counts as
+known. Five readings and their mean:
+
+```python
+readings = np.array([10.3, 9.8, 10.6, 10.1, 10.2])
+s = readings.std(ddof=1)
+m = ec.Model(order=1)
+x = m.input(readings.mean(), std=s / math.sqrt(5), df=4)
+print(x.interval(0.95))                              # 10.20 ± 0.36 (95 %, k = 2.78, df = 4)
+```
+
+The interval is value ± k·`std`; k is the factor of Student's t for ν degrees of freedom, 1.96 at 95 % when every standard deviation is
+known. `x.interval(0.95)` has the fields `k`, `half_width`, `low`, `high`. `df = inf` in the printed text means that every
+standard deviation was declared as known: check that no `df` was forgotten. `f"{x.interval():.3f}"` sets the number of decimals. An
+interval is asked by its level: for U at k = 2, take `2 * y.std`; it holds about 95 % only when `df` is large.
+
+The gauge block again, with the numbers of Table H.1:
 
 ```python
 degrees = {"ls": 18, "d_mean": 24, "d1": 5, "d2": 8, "d_alpha": 50, "d_theta": 2}
-effective = length.gamma ** 2 / sum(parts[name] ** 2 / nu for name, nu in degrees.items())
-print(round(effective, 1))                           # 16.7
-print(round(2.92 * length.std))                      # 92
+m = ec.Model(order=1)
+again = [m.input(q.value, std=q.std, df=degrees.get(name, math.inf), name=name) for name, q in zip(names, inputs)]
+block = gauge(*again)
+print(round(block.df, 1))                            # 16.7
+print(block.interval(0.99))                          # 50000838 ± 92 (99 %, k = 2.90, df = 16.7)
 ```
 
-The GUM finds 16.7 as well, reads t₉₉(16) = 2.92 in its Table G.2, and gives U₉₉ = 93 nm, from u_c = 32 nm (H.1.6).
+`block.df` is the effective number of degrees of freedom of the GUM (G.4.1), by the formula of Welch and Satterthwaite,
+ν = u⁴ / Σ (uᵢ⁴/νᵢ), uᵢ² being the contributions to the variance u². The GUM finds 16.7 as well, truncates it to 16, reads
+t₉₉(16) = 2.92 in its Table G.2, and gives U₉₉ = 93 nm, from u_c = 32 nm (H.1.6).
+
+**One estimate counts once.** The formula supposes that the standard deviations were estimated independently of each other. When
+one estimate serves for several inputs, declare them together, with one `df`:
+
+- readings that share one standard deviation: `input_array` with one number `std`. An array `std` means one estimate for each
+  element, and `df` can then be an array;
+- the means of n simultaneous readings of several quantities: `m.correlated(means, cov=np.cov(data) / n, df=n - 1)`, with one row of
+  `data` for each quantity;
+- the parameters of a fit whose matrix was multiplied by χ²/ν: `m.fitted(popt, pcov, df=nu)` ({doc}`from-a-fit`).
+
+```python
+shared = m.input_array(readings, std=s, df=4)
+print(shared.mean().interval())                      # 10.20 ± 0.36 (95 %, k = 2.78, df = 4)
+```
+
+The same holds for a calibration line and new readings whose scatter is that of the fit: one estimate s², so one group, whose
+matrix holds that of the fit and the variance s²/r of the mean of the r new readings. Here a line is fitted to five points, and x
+is read on it from r = 3 readings; `np.polyfit` multiplies its matrix by s², which has 5 − 2 = 3 degrees of freedom:
+
+```python
+at, seen = np.arange(5.0), np.array([1.02, 2.97, 5.04, 7.01, 8.93])
+new = np.array([6.42, 6.37, 6.41])
+line, pcov = np.polyfit(at, seen, 1, cov=True)
+s2 = np.sum((seen - np.polyval(line, at)) ** 2) / 3
+cov = np.zeros((3, 3))
+cov[:2, :2], cov[2, 2] = pcov, s2 / len(new)
+slope, start, reading = m.correlated([*line, new.mean()], cov=cov, df=3)
+print(((reading - start) / slope).interval())        # 2.708 ± 0.054 (95 %, k = 3.18, df = 3)
+```
+
+With `m.fitted` for the line and `m.input` for the new mean, this s would count as two estimates, and the interval at 95 % would hold
+the true value in 91 % of cases. These two calls are right when the new readings give their own standard deviation, with its
+own `df`, here 3 − 1 = 2: there are then two estimates.
+
+Nothing shows that the same s was given to two calls of `m.input`: the result would then have too many degrees of freedom.
+One cause of error is declared once: a standard used for two means is one input, added to both, and its error cancels in their
+difference. Declared twice, it would count as two independent errors.
+
+**What the interval supposes.** The errors are normal, or several contributions of comparable size add up; the function is nearly
+linear over the errors. Here is how often `interval(0.95)` holds the true value, in simulations:
+
+| Case | In the interval |
+|---|---|
+| the mean of 3 normal readings | 95 % |
+| the sum of two means, of 4 and 6 readings of the same scatter | 95 % |
+| the mean of 3 readings, plus a rectangular error twice as large | 97 % |
+| the mean of 2 readings, plus a known normal error half as large | 89 % |
+| the mean of 3 readings, plus the same | 92 % |
+| the sum of the means of 2 and of 20 readings of the same scatter | 88 % |
+| exp(x), x being the mean of 5 readings; the mean has the standard deviation 0.3 | 94 % |
+| x² at x = 1, x being the mean of 5 readings; the mean has the standard deviation 0.5 | 89 % |
+
+For the means of 4 and 6 readings, the rate is 94 to 96 % when one scatter is up to four times the other.
+
+**Two or three readings plus another error.** For the three sums at 88 to 92 %, every hypothesis holds: the errors are normal and
+the function is linear. The loss comes from the formula of Welch and Satterthwaite, which is an approximation, bad when an
+estimate with 1 or 2 degrees of freedom is neither dominant nor negligible. GTC gives the same degrees of freedom and the same
+intervals. Take more readings: for the first of these sums, with 10 readings instead of 2, the rate is 95 %.
+
+**A curved function.** For x², nine misses in ten are intervals that lie too low. The bias, a quarter of the standard deviation there, is
+the sign to look for: at order 2, it is printed beside the interval, `[bias …]`, and is neither added nor subtracted (see above for
+its sign). To subtract it is not enough: the rate would be 86 %. Simulate. Closer to x = 0, `interval` gives at order 2 the warning
+of `summary`. At order 1, nothing shows it: take `order=2` when you doubt. At x = 0, where the first order gives no error
+to x², the interval is refused.
+
+**A declared bias.** The interval is centred on the value, not on the value corrected: an unsubtracted bias of three standard
+deviations leaves 38 % instead of 95 for the mean of five readings. Subtract a bias that you know before you read the interval.
+
+## What the library does not do
 
 **Distributions.** The first order and the bias depend on the standard deviations and the correlations, not on the shape
 of the distributions. **The second order of the variance depends on the shape** when the effect of an input is not
@@ -295,3 +387,5 @@ degrees of freedom, and widens two rectangular ones. To follow it, declare these
    the simulation differs from `"taylor2"` by more than its own error (`variance_stderr`, `bias_stderr`), keep the
    simulation.
 5. Compare the bias with the standard deviation, and choose its sign by the question that you answer.
+6. For an interval, give `df=` for each standard deviation that comes from a few readings, and read `interval` only if step 4 shows
+   no gap that matters.

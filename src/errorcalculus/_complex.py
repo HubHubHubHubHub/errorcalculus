@@ -45,6 +45,7 @@ from ._core import (
     _times,
     _zunion,
 )
+from ._intervals import refused
 from .errors import (
     CovarianceError,
     DomainError,
@@ -240,6 +241,8 @@ class ComplexQuantity:
 
     def cov(self, *args, **kwargs):
         raise _ambiguous("cov")
+
+    df, interval = refused("a complex quantity", "read those of its two parts, .real and .imag")
 
     def __repr__(self) -> str:
         return f"ComplexQuantity(real={self._u!r}, imag={self._v!r})"

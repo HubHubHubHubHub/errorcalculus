@@ -339,6 +339,8 @@ class Model:
     # such a model only records that a tie was met (_tie_met), and layer 3 compares the two sides where it has not.
     _quiet_ties = False
     _tie_met = False
+    # group -> (first group of the estimate, degrees of freedom), for the groups declared with df (see _intervals)
+    _df: Mapping = MappingProxyType({})
 
     def __init__(self, *, order: Literal[1, 2], require_bias: bool = False, bias_breakdown: bool = False,
                  name: str | None = None, certified: bool = False) -> None:
@@ -470,7 +472,7 @@ class Model:
         return [float(v) for v in b], True
 
     # --- inputs -------------------------------------------------------------------------------------------------
-    def input(self, value, *, std=None, variance=None, bias=None, name=None) -> Quantity:
+    def input(self, value, *, std=None, variance=None, df=math.inf, bias=None, name=None) -> Quantity:
         """Declare an independent input: its own group, with one source of coefficient ``std``.
 
         Exactly one of ``std`` (≥ 0) and ``variance`` (≥ 0) is given; quantities are declared in physical units,
@@ -478,13 +480,65 @@ class Model:
         error, measured value minus true value. With ``std == 0`` and no
         (or a zero) bias, the input is an exact constant; with ``std == 0`` and a non-zero bias, a group without
         source (a purely systematic error), which is not a constant at a singular point (G17).
+
+        ``df``: the degrees of freedom of ``std``, a number ≥ 1, when it is itself an estimate: n − 1 for the mean of n
+        readings and ``std`` = s/√n (:meth:`readings` computes the three). By default ``std`` is known. Only :attr:`Quantity.df` and
+        :meth:`Quantity.interval` read it. One call is one estimate: if the same s is given to several calls, nothing shows it and
+        the result has too many degrees of freedom. Use :meth:`input_array` with one number ``std``, or :meth:`correlated`.
         """
         v = _finite_real(value, "value", complex_input=True)
         sigma = _std_arg(std, variance)
+        nu = _df_arg(df)
         b, declared = self._bias_arg(bias, None)
         name = self._new_name("x") if name is None else _check_name(name)
         self._reserve([name])
-        return self._make_input(v, sigma, b, declared, name)
+        q = self._make_input(v, sigma, b, declared, name)
+        self._estimated([q], nu)
+        return q
+
+    def readings(self, values, *, resolution=None, bias=None, name=None) -> Quantity:
+        """Declare the mean of n ≥ 2 repeated readings of one quantity: :meth:`input` with the mean, its standard deviation s/√n and
+        ``df`` = n − 1, s² = Σ (vᵢ − v̄)²/(n − 1).
+
+        The errors of the readings are supposed independent: a drift, or readings too close in time, make s/√n too small, and
+        nothing detects it. An error common to all the readings (calibration) is not in s: add it as another input.
+
+        ``resolution``: the step d of the display. Give it when the readings take only a few different values; equal
+        readings are refused without it. The known variance d²/12 of a rounding is added to s²/n. For normal readings, the
+        interval at 95 % then holds the true value in at least 91 % of cases from three readings on (81 % for two), and is too
+        wide for many readings on a coarse display. Without it, 20 readings on a step of 5 times their scatter, when they are
+        not all equal, give an interval that holds the true value in as few as 35 % of cases, according to its place in the step.
+
+        ``bias`` and ``name`` are those of :meth:`input`.
+        """
+        if np.ma.is_masked(values):
+            raise InputError("some readings are masked, and a model does not read masks: give values.compressed()")
+        v = _real_array(_no_complex(values, "values"), "values")
+        n = v.size
+        if v.ndim > 1 and n == max(v.shape):
+            raise InputError(f"the readings are in an array of shape {v.shape}: give values.ravel()")
+        if v.ndim > 1:
+            raise InputError("readings takes the readings of one quantity. For quantities read together, one row each, write "
+                             "`m.correlated(data.mean(axis=1), cov=np.cov(data) / data.shape[1], df=data.shape[1] - 1)`; for "
+                             "quantities read separately, `[m.readings(row) for row in data]`")
+        if n < 2:
+            raise InputError(f"at least two readings are needed to estimate a standard deviation, got {n}: for one reading, write "
+                             "input(value, std=...), with the standard deviation of a certificate or of earlier readings")
+        if not np.all(np.isfinite(v)):
+            raise InputError("the readings must be finite: remove the missing ones")
+        d = 0.0 if resolution is None else _finite_real(resolution, "resolution")
+        if resolution is not None and d <= 0:
+            raise InputError(f"resolution must be positive, got {d!r}: the step of the display")
+        equal = np.all(v == v[0])
+        if equal and not d:
+            raise InputError(f"the {n} readings are all equal to {float(v[0])!r}, but their scatter is not zero. Take more readings: a few "
+                             "can be equal by chance. If the scatter is surely below the step d of the display, give resolution=d. If "
+                             "the standard deviation s of one reading is known, write "
+                             f"`m.input({float(v[0])!r}, std=math.hypot(s / {n} ** 0.5, d / 12 ** 0.5))`")
+        a = 0.0 if equal else v.std(ddof=1) / math.sqrt(n)
+        u = math.hypot(a, d / math.sqrt(12))
+        share = (a / u) ** 4 if a else 0.0                  # Welch–Satterthwaite, d²/12 being known
+        return self.input(v[0] if equal else v.mean(), std=u, df=(n - 1) / share if share else math.inf, bias=bias, name=name)
 
     def _make_input(self, v: float, sigma: float, b, declared: bool, name: str) -> Quantity:
         bb = {} if self._bb else None
@@ -503,11 +557,24 @@ class Model:
         self._inputs.append(q)
         return q
 
-    def input_array(self, values, *, std=None, variance=None, bias=None, name=None):
+    def _estimated(self, inputs, df) -> None:
+        """Record that the variances of these inputs come from one estimate, with ``df`` degrees of freedom."""
+        if df == math.inf:
+            return
+        groups = {self._src_group[k] for q in inputs for k in q._s}
+        if groups:
+            self.__dict__.setdefault("_df", {}).update(dict.fromkeys(groups, (min(groups), float(df))))
+
+    def input_array(self, values, *, std=None, variance=None, df=math.inf, bias=None, name=None):
         """Declare an array of independent inputs (n groups of one source each, named ``name[i]``).
 
         ``std`` / ``variance`` / ``bias`` are numbers or arrays of the shape of ``values``. The elements of the
         returned :class:`QuantityArray` are the registered inputs themselves.
+
+        ``df``: the degrees of freedom of ``std`` (see :meth:`input`). One number ``std`` is one estimate, shared by the
+        elements: the mean of n readings of the same estimated ``std`` has the same ``df``. An array ``std`` holds one estimate
+        per element, independent of the others, and ``df`` is then a number or an array: the same s repeated in an array would
+        give too many degrees of freedom to the results.
         """
         from ._array import QuantityArray
 
@@ -524,6 +591,11 @@ class Model:
         if not np.all(np.isfinite(spread)) or np.any(spread < 0):
             raise InputError("std / variance must be finite and non-negative")
         sig = spread if std is not None else np.sqrt(spread)
+        shared = np.ndim(std if std is not None else variance) == 0
+        if shared and np.ndim(df):
+            raise InputError("one std has one df: give an array of standard deviations if each element has its own "
+                             "estimate")
+        nu = _df_arg(df, None if shared else vals.shape)
         if self._order == 1:
             if bias is not None:
                 raise FirstOrderError("a first-order model does not propagate biases; declare the model with "
@@ -547,6 +619,10 @@ class Model:
         for ix, nm in zip(idxs, names):
             b = None if self._order == 1 else float(bs[ix])
             objs[ix] = self._make_input(float(vals[ix]), float(sig[ix]), b, declared, nm)
+            if not shared:
+                self._estimated([objs[ix]], nu[ix])
+        if shared:
+            self._estimated(objs.ravel(), nu)
         return QuantityArray._from_quantities(objs, self)
 
     def complex_input(self, value, *, std=None, variance=None, pseudo_variance, bias=None, name=None):
@@ -583,7 +659,7 @@ class Model:
         return complex_input_array(self, values, std=std, variance=variance, pseudo_variance=pseudo_variance,
                                    bias=bias, name=name)
 
-    def correlated(self, values, *, cov=None, std=None, corr=None, bias=None, names=None, group=None,
+    def correlated(self, values, *, cov=None, std=None, corr=None, df=math.inf, bias=None, names=None, group=None,
                    as_array=False):
         """Declare correlated inputs: one group, whose sources are the columns of a factor L, cov = L Lᵀ.
 
@@ -593,6 +669,9 @@ class Model:
         decides the rank r ≤ n (the eigenvalues greater than m·1e-15 are kept, m inputs of non-zero variance). The
         sources are named ``group[0]``, ..., ``group[r-1]``. ``names`` are labels, in the order of ``values``; the
         contributions and the summaries name the group (``c0`` by default): give ``group`` a name that recalls the inputs.
+
+        ``df``: the degrees of freedom of the matrix, one number, when it is estimated as a whole (see :meth:`input`): n − 1
+        for the means of n simultaneous readings of all the inputs.
         """
         from ._array import QuantityArray
 
@@ -603,7 +682,7 @@ class Model:
         vals = _float_array(_no_complex(values, "values", advice=COMPLEX_INPUT_ADVICE), "values must be finite")
         if vals.ndim != 1:
             raise InputError("values must be one-dimensional")
-        n = vals.shape[0]
+        n, nu = vals.shape[0], _df_arg(df)
         if not np.all(np.isfinite(vals)):
             raise InputError("values must be finite")
         if cov is not None:
@@ -664,6 +743,7 @@ class Model:
             self._names.add(inames[i])
             self._inputs.append(q)
             out.append(q)
+        self._estimated(out, nu)
         if as_array:
             objs = np.empty(n, dtype=object)
             for i, q in enumerate(out):
@@ -671,7 +751,7 @@ class Model:
             return QuantityArray._from_quantities(objs, self)
         return out
 
-    def fitted(self, popt, pcov=None, *, names=None, bias=None, group=None, as_array=False):
+    def fitted(self, popt, pcov=None, *, df=math.inf, names=None, bias=None, group=None, as_array=False):
         """Declare the parameters given by a least-squares fit: :meth:`correlated` on ``popt`` and ``pcov``, the
         estimates and their covariance matrix (``scipy.optimize.curve_fit``, ``np.polyfit(..., cov=True)``).
 
@@ -686,6 +766,8 @@ class Model:
         one model need different names. ``bias`` is the mean of the errors of the estimates (estimate minus true value).
         ``as_array=True`` returns a :class:`QuantityArray` instead of a list; ``np.cumsum`` needs it, or
         ``np.cumsum(ec.array(p))`` for a list p (NumPy makes of the list itself a plain array of objects).
+        ``df`` (see :meth:`input`) is ν, the number of points minus the number of parameters, when the matrix was
+        multiplied by χ²/ν, or n(r − 1) when the σᵢ come from the scatter of r readings at each of the n points, in one estimate common to them. Leave it out when the σᵢ are known.
 
         The matrix is taken as it is, never rescaled: whether it was multiplied by χ²/ν depends on the tool and on its
         options (see the page *From a fit to a result*, which also lists the wrong matrices that pass unseen). A variance of
@@ -765,7 +847,7 @@ class Model:
                                              "parameters of this fit, names=[...]")
         if group is None:
             group = self._new_name("fit") if names is None else f"fit({', '.join(names)})"
-        return self.correlated(popt, cov=_symmetrise(C), names=names, bias=bias, group=group, as_array=as_array)
+        return self.correlated(popt, cov=_symmetrise(C), df=df, names=names, bias=bias, group=group, as_array=as_array)
 
     def _from_factor(self, values, L, bias) -> list:
         """Private: inputs with prescribed sharps (rows of L) and declared biases, in a fresh group.
@@ -800,6 +882,19 @@ def _std_arg(std, variance) -> float:
     if v < 0:
         raise InputError("variance must be non-negative")
     return math.sqrt(v)
+
+
+def _df_arg(df, shape=None) -> np.ndarray:
+    """Degrees of freedom: one number, or an array broadcast to ``shape``."""
+    if np.asarray(df).dtype.kind == "b":
+        raise InputError("df must be a number, not a bool")
+    nu = _real_array(df, "df", shape)
+    if shape is None and nu.ndim:
+        raise InputError("df must be one number: it is that of one estimate")
+    if not np.all(nu >= 1.0):
+        raise InputError(f"df must be at least 1, got {df!r}: a standard deviation is estimated from two readings at least "
+                         "(leave df out for one that is known)")
+    return nu
 
 
 def _real_array(o, what: str, shape=None) -> np.ndarray:
@@ -1946,6 +2041,40 @@ class Quantity:
     def sharp(self) -> Mapping[str, float]:
         names = self._m._src_names
         return MappingProxyType({names[k]: c for k, c in sorted(self._s.items())})
+
+    @property
+    def df(self) -> float:
+        """The effective degrees of freedom of :attr:`std` (Welch–Satterthwaite formula: GUM, G.4.1), from the ``df`` declared
+        with the inputs; ``math.inf`` if every standard deviation is known. The variances estimated must be independent of
+        each other, except in one declaration, which counts as one estimate: ``correlated``, ``fitted``, or ``input_array`` with
+        one number ``std``. :class:`~errorcalculus.UnsupportedOperationError` where the first order gives no error to a quantity
+        that depends on inputs with errors (x² at 0, but also x - x: the first order does not tell them apart)."""
+        from ._intervals import effective_df
+
+        return effective_df(self)
+
+    def interval(self, level: float = 0.95, *, k=None) -> CoverageInterval:
+        """The interval ``value`` ± k·``std`` that holds the true value with the probability ``level``, approximately: k is the
+        factor of Student's t for :attr:`df` degrees of freedom, 1.96 at 95 % if every standard deviation is known.
+
+        It supposes that the errors are normal, or that several of comparable size add up, and that the function is
+        nearly linear over them. The interval is too wide when one rectangular distribution dominates, and often too short when
+        an estimate with 1 or 2 degrees of freedom is added to other errors (88 % instead of 95 % for the means of 2 and of 20
+        readings): the formula of :attr:`df` is an approximation.
+
+        The interval is centred on ``value``. The bias is returned beside, neither added nor subtracted: when it is not small
+        compared with ``std``, the interval does not hold the true value with the probability ``level``. Subtract a bias that
+        you know.
+
+        When the function is curved at the scale of the error, the interval is wrong: simulate. Near a point where the
+        derivative is 0 (x² near 0), a model of ``order=2`` gives the warning of :meth:`summary`; at order 1, nothing shows it.
+        At the point itself, the interval is refused as in :attr:`df`.
+
+        Returns a :class:`CoverageInterval`, which prints as ``10.2 ± 1.1 (95 %, k = 2.78, df = 4)``. ``k`` is not an
+        argument (it is refused): the expanded uncertainty at k = 2 is ``2 * q.std``."""
+        from ._intervals import interval
+
+        return interval(self, level, k)
 
     def summary(self, *, scale: float = 1.0) -> ErrorSummary:
         """The error at scale s = ε², ε being Bouleau's gauge: variance s·Γ, std √(s·Γ), bias s·A, value + s·A (see

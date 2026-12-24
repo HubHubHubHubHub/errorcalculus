@@ -144,7 +144,12 @@ the cause rather than multiply. For ν = 6, it lies between 0.21 and 2.41 in 95 
 
 **Intervals.** When the σᵢ are estimated, an interval takes the quantiles of Student's t instead of the normal ones, with ν
 degrees of freedom for the factor χ²/ν, n(r − 1) for repeated readings. With 3 points read twice, ± 2 standard deviations hold
-the true value in 86 % of the cases; 95 % takes ± 3.2. errorcalculus does not carry the degrees of freedom: note them.
+the true value in 86 % of the cases; 95 % takes ± 3.2. Give ν by `df=`, and `interval` finds the factor:
+
+```python
+estimated = ec.log(2.0) / ec.Model(order=1).fitted(popt, pcov * reduced, df=nu)[1]
+print(estimated.interval(0.95))                   # 1.38 ± 0.17 (95 %, k = 2.45, df = 6)
+```
 
 ## Do not leave the covariance behind
 
