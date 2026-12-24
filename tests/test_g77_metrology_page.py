@@ -65,10 +65,10 @@ RULES = (
     "2. Declare one input per independent effect, including those estimated at 0, with the table of the second section; inputs that share a cause "
     "(the same instrument, the same standard) are correlated: use `m.correlated`, or write the common effect as an input of its own.",
     "3. Read `ec.contributions`, input by input as above: the largest line says what to improve; correlated inputs share one.",
-    "4. In every case, run `compare_methods` with `\"calculus\"`, `\"taylor2\"` and `\"monte_carlo\"`. A gap that matters between "
-    "`\"calculus\"` and the others means that the first order is not enough. `\"taylor2\"` and the simulation suppose normal errors: if there is "
-    "a gap and an input is not normal, declare its distribution (see \"A distribution for each input\") and simulate again, without "
-    "`\"taylor2\"`, which is then refused. Where the simulation differs from `\"taylor2\"` by more than its own error (`variance_stderr`, "
+    "4. In every case, run `compare_methods` with `\"calculus\"` and `\"monte_carlo\"`, and with `\"taylor2\"` if every input is normal (it is "
+    "refused otherwise). A gap that matters between `\"calculus\"` and the others means that the first order is not enough. An input declared "
+    "with a number is simulated as normal: if there is a gap and the input is not normal, declare its distribution (see \"A distribution for "
+    "each input\") and simulate again. Where the simulation differs from `\"taylor2\"` by more than its own error (`variance_stderr`, "
     "`bias_stderr`), keep the simulation.",
     "5. Compare the bias with the standard deviation, and choose its sign by the question that you answer.")
 
@@ -289,10 +289,12 @@ def test_the_ratios_and_the_interval_in_the_text():
     assert "its mean is 50·10⁻⁶, the published value (Table 8)" in t
     assert "with a standard uncertainty of 0.005 on each part" in t
     assert "three values of x₁, with x₂ = 0, and a correlation r of the two errors of 0 or 0.9." in t
-    assert "ask for the shortest interval. For the loss of the power meter with x₁ = x₂ = 0 and r = 0, it is [0, 150·10⁻⁶]" in t
+    assert "For the loss of the power meter with x₁ = x₂ = 0 and r = 0, it is [0, 150·10⁻⁶]" in t
     assert "the first order gives 100 ± 100 and no warning, where the mean is 150" in t
     # equation (F.4) of the Supplement with α = 0; Table 8 rounds it to [0, 150]
     assert "[0, {:.0f}·10⁻⁶] (Table 8)".format(-2e6 * u ** 2 * math.log(0.05)) in t
+    assert "the exact ends are {:.1f} and {:.1f} for the first interval, 0 and {:.1f} for the second".format(
+        *(-2e6 * u ** 2 * math.log(p) for p in (0.975, 0.025, 0.05))) in t
     # the printed intervals against the quantiles of that exponential distribution
     symmetric, shortest = (tuple(map(float, line.strip("[]").split(", "))) for line in _block("[1,").splitlines())
     assert np.allclose(symmetric, [-2e6 * u ** 2 * math.log(p) for p in (0.975, 0.025)], atol=0.7) and np.allclose(shortest, (0, 149.8), atol=0.7)
@@ -398,7 +400,7 @@ def test_the_interval_of_the_page(page):
     def below(y):
         return integrate.quad(lambda b: cdf((y / math.cos(b) - 2500) / 0.3), 0, b0, epsabs=1e-12)[0] / b0
 
-    for p, end, stderr in ((0.025, ns["low"], ns["low_stderr"]), (0.975, ns["high"], ns["high_stderr"])):
+    for p, end, stderr in ((0.025, ns["low"], ns["coverage"].low_stderr), (0.975, ns["high"], ns["coverage"].high_stderr)):
         exact = optimize.brentq(lambda y: below(y) - p, 2490, 2510)
         assert abs(end - exact) < 4 * stderr and stderr < 0.002
 

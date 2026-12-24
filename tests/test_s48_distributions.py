@@ -29,6 +29,12 @@ def simulate(f, inputs, **kw):
     return ec.compare_methods(f, inputs, methods=("monte_carlo",), **{"seed": 1, **kw}).results["monte_carlo"]
 
 
+def shortest_holds(interval, low, high, half_digit=0.0):
+    """The ends of the shortest interval, without a standard error: 1 % of its length (their scatter is 0.2 % on the examples below)."""
+    gap = half_digit + 0.01 * (high - low)
+    return interval.low_stderr is None and interval.high_stderr is None and abs(interval.low - low) <= gap and abs(interval.high - high) <= gap
+
+
 def holds(interval, low, high, half_digit=0.0, times=4):
     """The published ends, themselves the result of a simulation when half_digit is not 0."""
     n = times * (2 if half_digit else 1)
@@ -67,7 +73,11 @@ def test_a_half_width_of_zero_is_an_exact_input():
     (lambda m: m.input(1.0, std=ec.rectangular(1.0), variance=1.0), "exactly one"),
     (lambda m: m.input_array([1.0], std=ec.rectangular(1.0), variance=1.0), "exactly one"),
     (lambda m: m.input(1.0, variance=ec.rectangular(1.0)), "variance must be a real number"),
-    (lambda m: m.input_array([1.0, 2.0], std=[ec.rectangular(1.0), 0.1]), "std"),
+    (lambda m: m.input_array([1.0, 2.0], std=[ec.rectangular(1.0), 0.1]), r"for different ones.*errorcalculus.array\(\[m.input"),
+    (lambda m: m.input_array([1.0, 2.0], std=ec.rectangular(np.array([1.0, 2.0]))), r"half_width.*errorcalculus.array\(\[m.input"),
+    (lambda m: ec.student([1.0, 2.0], 5), r"scale.*errorcalculus.array\(\[m.input"),
+    (lambda m: m.input_array([1.0, 2.0], std=["a", 0.1]), "std / variance must be an array of real numbers"),
+    (lambda m: m.correlated([1.0, 2.0], cov=ec.rectangular(1.0)), "jointly normal"),
     (lambda m: m.correlated([1.0, 2.0], std=[ec.rectangular(1.0), 0.1], corr=[[1, 0.5], [0.5, 1]]), "jointly normal"),
     (lambda m: m.complex_input(1j, std=ec.rectangular(1.0), pseudo_variance=0), "std must be a real number")])
 def test_refusals_of_a_declaration(call, words):
@@ -75,6 +85,32 @@ def test_refusals_of_a_declaration(call, words):
     with pytest.raises(ec.InputError, match=words):
         call(m)
     assert m.inputs == () and m.sources == ()
+
+
+def test_an_input_shows_its_distribution():
+    """repr of the input, copies included; not of a derived quantity, nor of an input given by a number."""
+    m1, m = ec.Model(order=1), ec.Model(order=2)
+    x, v = m.input(1.0, std=ec.rectangular(0.3), name="x"), m.input_array([1.0, 2.0], std=ec.student(1, 4))
+    assert repr(x) == f"Quantity(value=1.0, std={x.std!r}, bias=0.0, distribution=rectangular(0.3))" and "rectangular" in repr(m.inputs[0])
+    assert repr(m1.input(1.0, std=ec.u_shaped(2))) == f"Quantity(value=1.0, std={2 / math.sqrt(2)!r}, distribution=u_shaped(2.0))"
+    assert "distribution=student(1.0, 4.0)" in repr(v[1]) and "distribution=rectangular(0.3)" in repr(pickle.loads(pickle.dumps(x)))
+    for q in (x + 1.0, 2 * x, m.input(1.0, std=0.1), m.input(1.0, std=ec.rectangular(0.0)), *m.correlated([1.0], cov=[[1.0]])):
+        assert "distribution" not in repr(q)
+    assert "distribution" not in str(x)
+
+
+def test_the_note_names_the_inputs():
+    m = ec.Model(order=2)
+    a, b = m.input(1.0, std=ec.rectangular(0.3), name="a"), m.input(1.0, std=0.1, name="b")
+    v = m.input_array(np.zeros(5), std=ec.triangular(1.0), name="v")
+
+    def note(*x):
+        return simulate(lambda *x: x[0] if np.ndim(x[0]) < 2 else x[0][0], list(x), n_samples=400).notes[-1]
+
+    assert "distribution declared: a rectangular(0.3), normal for the others;" in note(b, a)
+    assert "distribution declared: a rectangular(0.3);" in note(a)
+    assert "distribution declared: a rectangular(0.3), v[0] triangular(1.0), v[1] triangular(1.0) and 3 more, normal for the others;" in note(v, a, b)
+    assert "distribution declared: v[0] triangular(1.0), v[1] triangular(1.0), v[2] triangular(1.0), v[3] triangular(1.0);" in note(*v[:4])
 
 
 def test_a_distribution_is_not_a_number():
@@ -158,6 +194,10 @@ def test_taylor2_is_refused_with_a_declared_distribution():
         ec.compare_methods(lambda x: x * x, [x], methods=("calculus", "taylor2"))
     both = ec.compare_methods(lambda x: x * x, [x], methods=("taylor2", "monte_carlo"), distribution="normal", seed=1).results
     assert both["monte_carlo"].variance == pytest.approx(both["taylor2"].variance, rel=0.01)
+    # called directly, which gave the normal value 0.2256 instead of 0.0909 for x² y
+    for complex_output in (False, True):
+        with pytest.raises(ec.UnsupportedDistributionError, match=r'x0 rectangular\(0.1\).*distribution="normal"'):
+            ec.compare.taylor2_variance(lambda x: x * x, [x], complex_output=complex_output)
     # an input declared but not given to the function does not count
     ec.compare_methods(lambda y: y * y, [m.input(1.0, std=0.1)], methods=("taylor2",))
 
@@ -204,9 +244,11 @@ def test_the_ranks_of_the_supplement():
         assert (i.low, i.high) == (y[k - 1], y[k + q - 1])
         lengths = [y[j + q] - y[j] for j in range(M - q)]
         s = r.interval(p, shortest=True)
-        assert s.high - s.low == min(lengths) and s.low in y
+        assert s.high - s.low == min(lengths) and s.low in y and s.low_stderr is None and s.high_stderr is None
     assert all(type(v) is float for v in r.interval()) and r.interval() == r.interval(0.95)
-    assert r.interval()._fields == ("low", "high", "low_stderr", "high_stderr")
+    i = r.interval()
+    low, high = i
+    assert (low, high) == (i.low, i.high) and repr(i).startswith("SimulatedInterval(low=") and "high_stderr=" in repr(i)
 
 
 CASES = {"sum": (lambda x, y: x + y, lambda q: 2 - math.sqrt(2 * (1 - q)) if q > 0.5 else math.sqrt(2 * q)),      # on [0, 2]
@@ -230,21 +272,23 @@ def test_the_standard_errors_of_the_ends(case, user):
     assert np.all(np.abs(np.std(z, axis=0) - 1.0) < 0.2) and np.all(np.abs(np.mean(z, axis=0)) < 0.35)
 
 
-def test_the_standard_errors_of_the_shortest_interval():
-    """exp of a normal error and the sum of two squares: the standard errors, from 20 batches, are of the right size or too large."""
-    m = ec.Model(order=2)
-    x = [m.input(0.0, std=0.5, bias=0.0) for _ in range(2)]
-    for f, ends in ((lambda x, y: np.exp(x), (0, 1)), (lambda x, y: x * x + y * y, (1,))):
-        got = np.array([simulate(f, x, n_samples=10_000, seed=s).interval(shortest=True) for s in range(150)])
-        for k in ends:
-            assert 0.8 < got[:, 2 + k].mean() / got[:, k].std() < 2.0
+def test_the_ends_of_a_discrete_output():
+    """A reading rounded to 0.1, and an indicator: the end is one of the separate values, and changes with the seed. Its standard error is not 0 then."""
+    x = [ec.Model(order=2).input(0.0, std=1.0, bias=0.0)]
+    for f, n in ((lambda x: np.round(x, 1), 4000), (lambda x: np.round(x, 1), 40_000), (lambda x: 1.0 * (x > 1.96), 10_000)):
+        got = np.array([(i.high, i.high_stderr) for i in (simulate(f, x, n_samples=n, seed=s).interval() for s in range(200))])
+        assert len(set(got[:, 0])) > 1 and np.mean(got[:, 1] == 0) < 0.02
+        assert 0.6 < got[:, 1].mean() / got[:, 0].std() < 1.5
+    # far from the next value, the end does not change
+    i = simulate(lambda x: 1.0 * (x > 0.5), x, n_samples=10_000).interval()
+    assert (i.low, i.high, i.low_stderr, i.high_stderr) == (0.0, 1.0, 0.0, 0.0)
 
 
 def test_the_shortest_interval_favours_no_side():
     """The antithetic values of a linear function are symmetric, and so are the lengths: taking the first of two mirror images would shift the
     interval to the left, by 0.5 to 1 standard error on average."""
     x = ec.Model(order=2).input(0.0, std=1.0, bias=0.0)
-    got = np.array([simulate(lambda x: x, [x], n_samples=20_000, seed=s).interval(0.95, shortest=True) for s in range(200)])
+    got = np.array([tuple(simulate(lambda x: x, [x], n_samples=20_000, seed=s).interval(0.95, shortest=True)) for s in range(200)])
     centre = 0.5 * (got[:, 0] + got[:, 1])
     assert abs(centre.mean()) < 4 * centre.std() / math.sqrt(200) and np.min(np.abs(centre)) > 0
     assert 60 < np.sum(centre > 0) < 140
@@ -368,7 +412,7 @@ def test_9_3_the_mass_calibration():
 
     r = simulate(deviation, x)
     assert round(deviation(*x).std, 4) == 0.0539 and abs(math.sqrt(r.variance) - 0.0754) < 3e-4
-    assert holds(r.interval(shortest=True), 1.0834, 1.3825, 5e-5)
+    assert shortest_holds(r.interval(shortest=True), 1.0834, 1.3825, 5e-5)
 
 
 # Tables 8 (r = 0) and 9 (r = 0.9), columns of the Monte Carlo method, in 1e-6: u and the shortest 95 % interval
@@ -382,10 +426,10 @@ def test_9_4_the_comparison_loss(x1, r):
     pair = m.correlated([x1, 0.0], std=[0.005, 0.005], corr=[[1, r], [r, 1]], bias=0.0)
     s = simulate(lambda a, b: 1e6 * (a * a + b * b), pair)
     u, low, high = LOSS[x1, r]
-    assert abs(math.sqrt(s.variance) - u) < 0.5 + 0.01 * u and holds(s.interval(shortest=True), low, high, 0.5)
+    assert abs(math.sqrt(s.variance) - u) < 0.5 + 0.01 * u and shortest_holds(s.interval(shortest=True), low, high, 0.5)
     if (x1, r) == (0.0, 0.0):                                       # F.2: the distribution of the loss is exponential, of mean 50
         i = s.interval(shortest=True)
-        assert i.low < 0.01 and abs(i.high + 50 * math.log(0.05)) <= 4 * i.high_stderr
+        assert i.low < 0.01 and shortest_holds(i, 0.0, -50 * math.log(0.05))
         assert holds(s.interval(), -50 * math.log(0.975), -50 * math.log(0.025))
 
 
@@ -404,4 +448,4 @@ def test_9_5_the_gauge_block():
 
     r = simulate(block, x)
     assert round(r.value) == 838 and round(math.sqrt(r.variance)) == 36
-    assert holds(r.interval(0.99, shortest=True), 745, 932, 0.5)
+    assert shortest_holds(r.interval(0.99, shortest=True), 745, 932, 0.5)

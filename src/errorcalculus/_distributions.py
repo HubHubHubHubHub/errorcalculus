@@ -37,9 +37,15 @@ class Distribution:
         return math.sqrt((df - 2.0) / df) * rng.standard_t(df, n)
 
 
+ONE_BY_ONE = ("one distribution holds for one input, or for all the elements of input_array; for different ones, declare the inputs one "
+              "by one and gather them: errorcalculus.array([m.input(v, std=rectangular(a)) for v, a in zip(values, half_widths)])")
+
+
 def _positive(x, what: str) -> float:
     from ._core import _finite_real
 
+    if isinstance(x, (list, tuple)) or getattr(x, "shape", ()):
+        raise InputError(f"{what} must be one number: {ONE_BY_ONE}")
     v = _finite_real(x, what)
     if v < 0:
         raise InputError(f"{what} must be non-negative, got {v!r}")
@@ -48,10 +54,11 @@ def _positive(x, what: str) -> float:
 
 def rectangular(half_width):
     """The rectangular distribution between limits ± ``half_width``, all values equally probable, to be given as the ``std`` of
-    an input: ``m.input(11.5e-6, std=ec.rectangular(2e-6))``. Its standard deviation is ``half_width``/√3 (GUM, 4.3.7).
+    an input: ``m.input(11.5e-6, std=ec.rectangular(2e-6))``. The argument is the half-width a, not the standard deviation, which
+    is a/√3 (GUM, 4.3.7): 1.15e-6 here.
 
-    The error calculus uses the standard deviation only (attribute ``std``). By default, :func:`compare_methods` and
-    :func:`errorcalculus.compare.monte_carlo` simulate each input with the distribution of its declaration."""
+    The error calculus uses the standard deviation only (attribute ``std``); ``repr`` of the input shows the distribution. By default,
+    :func:`compare_methods` and :func:`errorcalculus.compare.monte_carlo` simulate each input with the distribution of its declaration."""
     a = _positive(half_width, "half_width")
     return Distribution("rectangular", (a,), a / math.sqrt(3.0))
 

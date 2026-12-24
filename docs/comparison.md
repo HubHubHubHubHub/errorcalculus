@@ -49,10 +49,14 @@ of it. It does not see everything: with c = 1 ± 0.2, a million samples seldom c
 denominator that cannot vanish needs a distribution that says so, such as `ec.triangular(a)`. The coverage interval exists in every case.
 
 `results["monte_carlo"].interval(0.95)` is the coverage interval of the simulated values (JCGM 101, 7.7): the probabilistically
-symmetric one, or the shortest with `shortest=True`. It needs 4000 samples at 95 % and 20 000 at 99 %. With each end comes its
-standard error. For the symmetric interval, 300 repetitions with 10 000 samples gave ends whose scatter agrees with it to 20 %. The
-ends of the shortest interval vary more from one seed to another, and their standard errors are
-approximate: between 0.8 and 1.8 times the true ones in the cases tried.
+symmetric one, or the shortest with `shortest=True`. It needs 4000 samples at 95 % and 20 000 at 99 %. The ends of the symmetric interval
+come with their standard errors: over 300 seeds with 10 000 samples, the scatter of the ends agrees with them to 20 % for smooth outputs. If the
+output takes separate values, as a rounded reading does, the end is one of them; a standard error that is not 0, even smaller than the step, then
+says that another seed may give the next value.
+
+The shortest interval has no standard errors, because its ends are badly determined where the density is flat. For a rectangular output on
+[−1, 1], every interval of the level 95 % has the same length, and the ends move by 0.03 from one seed to another, with 4000 samples as with
+200 000. For a skewed output, the end on the steep side is slightly inside the exact interval. Try other seeds, or take the symmetric interval.
 
 ## Second-order Taylor moments
 

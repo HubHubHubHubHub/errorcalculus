@@ -266,19 +266,21 @@ the distribution in the place of the standard deviation, there is nothing else t
 ```python
 x = [m.input(2500.0, std=0.3, bias=0.0), m.input(0.0, std=ec.rectangular(bound), bias=0.0)]
 result = ec.compare_methods(projected, x, methods=("monte_carlo",), seed=1).results["monte_carlo"]
-low, high, low_stderr, high_stderr = result.interval(0.95)
+coverage = result.interval(0.95)
+low, high = coverage
 print(round(result.variance ** 0.5, 2), round(low, 2), round(high, 2))       # 0.54 2498.37 2500.4
-print(round(low_stderr, 4), round(high_stderr, 4))                           # 0.0013 0.001
+print(round(coverage.low_stderr, 3), round(coverage.high_stderr, 3))         # 0.001 0.001
 ```
 
 `ec.rectangular(a)`, `ec.triangular(a)` and `ec.u_shaped(a)` take the limit a of the table of the second section, and compute the
 standard deviation. `ec.student(s / math.sqrt(n), n - 1)` is the distribution that the Supplement gives to the mean of n readings
 (6.4.9); its standard deviation is larger than s/√n, and exists from four readings on. An input declared with a number is
-simulated as normal, and correlated inputs as jointly normal.
+simulated as normal, and correlated inputs as jointly normal. `repr` of an input shows its distribution, and `result.notes` those that were
+simulated.
 
 `interval(0.95)` holds 95 % of the simulated values, with as many values below it as above it (7.7 of the Supplement). Its ends are
 estimates: `low_stderr` and `high_stderr` say how much another seed would move them. When the values accumulate at a limit, ask
-for the shortest interval. For the loss of the power meter with x₁ = x₂ = 0 and r = 0, it is [0, 150·10⁻⁶] (Table 8), which no
+for the shortest interval, which has no standard errors ({doc}`comparison` says why). For the loss of the power meter with x₁ = x₂ = 0 and r = 0, it is [0, 150·10⁻⁶] (Table 8), which no
 "± 2 std" gives:
 
 ```python
@@ -293,6 +295,8 @@ for interval in (result.interval(0.95), result.interval(0.95, shortest=True)):
 [1, 185]
 [0, 150]
 ```
+
+The distribution of this loss is exponential: the exact ends are 1.3 and 184.4 for the first interval, 0 and 149.8 for the second.
 
 ## What the library does not do
 
@@ -321,9 +325,9 @@ for l_s has that of its Table 10.
    inputs that share a cause (the same instrument, the same standard) are correlated: use `m.correlated`, or write the
    common effect as an input of its own.
 3. Read `ec.contributions`, input by input as above: the largest line says what to improve; correlated inputs share one.
-4. In every case, run `compare_methods` with `"calculus"`, `"taylor2"` and `"monte_carlo"`. A gap that matters between
-   `"calculus"` and the others means that the first order is not enough. `"taylor2"` and the simulation suppose normal
-   errors: if there is a gap and an input is not normal, declare its distribution (see "A distribution for each input")
-   and simulate again, without `"taylor2"`, which is then refused. Where the simulation differs from `"taylor2"` by more
-   than its own error (`variance_stderr`, `bias_stderr`), keep the simulation.
+4. In every case, run `compare_methods` with `"calculus"` and `"monte_carlo"`, and with `"taylor2"` if every input is
+   normal (it is refused otherwise). A gap that matters between `"calculus"` and the others means that the first order is
+   not enough. An input declared with a number is simulated as normal: if there is a gap and the input is not normal,
+   declare its distribution (see "A distribution for each input") and simulate again. Where the simulation differs from
+   `"taylor2"` by more than its own error (`variance_stderr`, `bias_stderr`), keep the simulation.
 5. Compare the bias with the standard deviation, and choose its sign by the question that you answer.

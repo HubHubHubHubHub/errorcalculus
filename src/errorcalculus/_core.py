@@ -31,7 +31,7 @@ from typing import Literal, Mapping
 import numpy as np
 
 from . import _ext, _rules, _scope
-from ._distributions import Distribution
+from ._distributions import ONE_BY_ONE, Distribution
 from ._format import format_quantity
 from ._real import COMPLEX_INPUT_ADVICE, complex_message as _complex_message, refuse_complex as _no_complex
 from ._real import unmasked as _unmasked
@@ -531,6 +531,8 @@ class Model:
         std, shape = _split(std)
         if (std is None) == (variance is None):
             raise InputError("give exactly one of std= and variance=")
+        if _holds_distribution(std):
+            raise InputError(f"std is a list: {ONE_BY_ONE}")
         spread = _real_array(std if std is not None else variance, "std / variance", vals.shape)
         if not np.all(np.isfinite(spread)) or np.any(spread < 0):
             raise InputError("std / variance must be finite and non-negative")
@@ -618,6 +620,10 @@ class Model:
         n = vals.shape[0]
         if not np.all(np.isfinite(vals)):
             raise InputError("values must be finite")
+        if isinstance(cov, Distribution) or _holds_distribution(std):
+            raise InputError("correlated inputs are taken as jointly normal: a standard deviation and a correlation do not define "
+                             "another joint distribution. Give numbers in std= (the attribute std of a distribution), or "
+                             "write the common effect as an independent input of its own")
         if cov is not None:
             if std is not None or corr is not None:
                 raise InputError("give either cov=, or std= and corr=, not both")
@@ -628,10 +634,6 @@ class Model:
         else:
             if std is None or corr is None:
                 raise InputError("give either cov=, or std= and corr=")
-            if any(isinstance(u, Distribution) for u in np.asarray(std, dtype=object).ravel()):
-                raise InputError("correlated inputs are taken as jointly normal: a standard deviation and a correlation do not define "
-                                 "another joint distribution. Give numbers in std= (the attribute std of a distribution), or "
-                                 "write the common effect as an independent input of its own")
             sd = _float_array(_no_complex(std, "std"), "std must be finite and non-negative")
             R = _float_array(_no_complex(corr, "corr"), "corr must be finite", CovarianceError)
             if sd.shape != (n,):
@@ -807,6 +809,13 @@ class Model:
 def _split(std):
     """(standard deviation, distribution or None) of the argument ``std`` of an independent input."""
     return (std.std, std) if isinstance(std, Distribution) else (std, None)
+
+
+def _holds_distribution(std) -> bool:
+    """Whether ``std``, one distribution or a sequence, contains a distribution."""
+    if isinstance(std, np.ndarray):
+        std = std.ravel() if std.dtype == object else ()
+    return isinstance(std, Distribution) or isinstance(std, (list, tuple, np.ndarray)) and any(isinstance(u, Distribution) for u in std)
 
 
 def _std_arg(std, variance) -> float:
@@ -2002,9 +2011,9 @@ class Quantity:
                             tuple(names[g] for g in sorted(self._z)))
 
     def __repr__(self) -> str:
-        if self._a is None:
-            return f"Quantity(value={self._v!r}, std={self._std_norm()!r})"
-        return f"Quantity(value={self._v!r}, std={self._std_norm()!r}, bias={self._a!r})"
+        bias = "" if self._a is None else f", bias={self._a!r}"
+        shape = self._m._distributions.get(next(iter(self._s), None)) if self._inp else None        # of an input declared with one
+        return f"Quantity(value={self._v!r}, std={self._std_norm()!r}{bias}{'' if shape is None else f', distribution={shape!r}'})"
 
     def __str__(self) -> str:
         if self._a is None:
