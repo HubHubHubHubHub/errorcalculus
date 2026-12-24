@@ -72,7 +72,7 @@ def test_the_elements_of_a_matrix_keep_its_shape(a):
 
 
 @pytest.mark.parametrize("f, args", [(np.floor, ()), (np.ceil, ()), (np.rint, ()), (np.trunc, ()), (np.sign, ()), (np.signbit, ()),
-                                     (np.isnan, ()), (np.isfinite, ()), (np.isinf, ()), (np.heaviside, (0.5,)), (np.floor_divide, (2.0,))])
+                                     (np.spacing, ()), (np.isnan, ()), (np.isfinite, ()), (np.isinf, ()), (np.heaviside, (0.5,)), (np.floor_divide, (2.0,))])
 def test_a_step_function_is_not_sent_to_wrap(q, a, f, args):
     """``ec.wrap`` finds a derivative of 0 between the jumps: a result without error."""
     for x in (q, a):
@@ -85,6 +85,22 @@ def test_why_a_step_function_is_not_sent_to_wrap(q):
     assert ec.wrap(math.floor)(q).std == 0.0
     text = message(lambda: np.remainder(q, 1.0))                             # its derivative is 1 between the jumps
     assert "ec.wrap(f)(q)" in text and ec.wrap(lambda x: x % 1.0)(q).std == pytest.approx(0.1, rel=1e-8)
+
+
+def test_the_two_functions_that_return_a_step_function_and_another_result(q):
+    """np.modf and np.frexp: ``ec.wrap(f)`` would refuse a pair; the expressions printed, for a quantity and for an array."""
+    a = ec.Model(order=1).input_array([[1.3, -2.6], [0.4, 40.0]], std=0.1)
+    for x, name in ((a, "a"), (q, "q")):
+        v = a.values if name == "a" else q.value
+        for f, expression, slope in ((np.modf, "a - np.trunc(a.values)", 1.0),
+                                     (np.frexp, "a / 2.0 ** np.frexp(a.values)[1]", 0.5 ** np.frexp(v)[1])):
+            text = message(lambda: f(x))
+            assert text.startswith(f"the NumPy function {f.__name__} is not supported on quantities with errors; ")
+            assert "ec.wrap" not in text and expression in text and "with q and q.value for one quantity" in text
+            got = eval(expression.replace("a.values", "q.value").replace("a ", "q ") if name == "q" else expression,
+                       {"np": np, "a": a, "q": q})
+            np.testing.assert_allclose(got.values if name == "a" else got.value, f(v)[0], rtol=1e-15)
+            np.testing.assert_allclose(got.std, 0.1 * np.broadcast_to(slope, np.shape(v)), rtol=1e-15)
 
 
 def test_a_conversion_to_an_array_of_numbers(a):

@@ -161,6 +161,9 @@ fourteen other packages offer.
 
 <https://errorcalculus.readthedocs.io>
 
+The page [Lab work](https://errorcalculus.readthedocs.io/en/latest/lab-work.html) treats five classic measurements, from the
+readings to the written result.
+
 ## Contributing, support
 
 See [CONTRIBUTING.md](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/CONTRIBUTING.md). Questions and reports: <https://github.com/HubHubHubHubHub/errorcalculus/issues>.

@@ -343,6 +343,27 @@ def test_certified_sum_and_mean_are_the_rounding_of_the_exact_sum(seed):
         _check(M1[i], _scaled(_sum_of(elems[i]), F(1, p)))
 
 
+@pytest.mark.parametrize("order, breakdown", [(1, False), (2, False), (2, True)])
+def test_certified_reductions_of_an_array_of_dimension_0(order, breakdown):
+    """One element: every reduction gives this quantity, whose errors are already floats, without any rounding."""
+    m = ec.Model(order=order, certified=True, bias_breakdown=breakdown)
+    second = {"bias": 0.01} if order == 2 else {}
+    x, y = m.input(0.7, std=0.05, name="x", **second), m.input(0.3, std=0.02, name="y")
+    for q in (x, x * y, x * 0.0, m.input(5e-324, std=0.1)):
+        a = ec.array(q)
+        assert a.shape == ()
+        for f in (a.sum, a.mean, a.max, a.min, lambda: np.sum(a), lambda: np.mean(a), lambda: np.max(a), lambda: a.cumsum()[0],
+                  lambda: a.sum(axis=()), lambda: a.mean(axis=())):
+            r = f()
+            assert isinstance(r, ec.Quantity) and r == q
+            assert (r.value, r.std, ec.contributions(r)) == (q.value, q.std, ec.contributions(q))
+            assert ec.gamma(r, x) == ec.gamma(q, x) and ec.gamma(r, y) == ec.gamma(q, y)
+            if order == 2:
+                assert r.bias == q.bias and r.summary().assumed_zero_bias == q.summary().assumed_zero_bias
+            if breakdown:
+                assert ec.contributions(r, kind="bias") == ec.contributions(q, kind="bias")
+
+
 def test_certified_sum_keeps_small_terms_that_cancel_large_ones():
     """[2^60, 1, −2^60]: the float sum loses the 1 (pairwise or not); the certified sum is exactly 1, and so are its
     sharp and bias."""
