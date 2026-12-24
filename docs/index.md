@@ -1,7 +1,7 @@
 # errorcalculus
 
-errorcalculus gives the error of a result from the errors of the quantities it is computed from. The computation is
-ordinary Python code:
+errorcalculus gives the error of a result from the errors of the quantities it is computed from. Install it with
+`python -m pip install errorcalculus` (Python 3.10 or later, NumPy). The computation is ordinary Python code:
 
 ```python
 import errorcalculus as ec
@@ -29,7 +29,8 @@ mean 0, as here. With `order=1`, only the standard deviations are computed.
 | a script written for `uncertainties` | {doc}`coming-from-uncertainties` |
 | amplitudes, impedances, complex numbers | {doc}`complex-quantities` |
 | a bias, and a doubt about its sign | [What the bias means](getting-started.md#what-the-bias-means-and-how-to-correct-by-it) |
-| another package, to compare | {doc}`comparison` |
+| a result, to check by a simulation | {doc}`comparison` |
+| another package, to compare | [Other libraries](comparison.md#other-libraries) |
 
 ## The calculus
 
@@ -45,7 +46,7 @@ F^\sharp = \sum_i \partial_i F\, x_i^\sharp, \qquad
 A[F] = \sum_i \partial_i F\, A[x_i] + \tfrac12 \sum_{i,j} \partial_{ij} F\, \Gamma[x_i, x_j].
 $$
 
-The library has three layers. The first one propagates errors by these rules; it is enough for all the pages of the table.
+The library has three layers. The first one propagates errors by these rules; the pages of the table need only this one.
 The two others say where Γ and A come from:
 
 - `errorcalculus.limits` starts from a model of the error itself, made smaller and smaller, and gives Γ and A as limits

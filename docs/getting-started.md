@@ -122,7 +122,9 @@ volt = m.input(v.mean(), std=v.std(ddof=1) / np.sqrt(len(v)), bias=0.0, name="vo
 print(round(volt.value, 6), round(volt.std, 6))   # 4.999 0.003209
 ```
 
-`v.std(ddof=1)` is s (without `ddof=1`, NumPy divides by n). The same holds for quantities measured *together*, at each
+`v.std(ddof=1)` is s (without `ddof=1`, NumPy divides by n). With few readings, s is itself uncertain, by about 35 % for
+five readings with normal errors (1/√(2(n − 1))), and a 95 % interval takes the quantiles of Student's t with n − 1 degrees
+of freedom: see {doc}`from-a-fit`. The same holds for quantities measured *together*, at each
 repetition: declare their means, with the covariance matrix of the means, which is that of the measurements divided by n.
 
 ```python
@@ -200,6 +202,23 @@ u = m.input(1.5, std=0.05, bias=0.0, name="u")
 t = m.input(0.3, std=0.01, bias=0.0, name="t")
 print(h(u, t))                # 0.4432803099920093 ± 0.02058350645646124 [bias -2.21640150894018e-05]
 ```
+
+The steps of these differences are 6e-6 · max(|x|, 1) for the first derivatives and 1.2e-4 · max(|x|, 1) for the second
+ones. They are too large for an argument much smaller than 1, such as a capacitance in farads. Then give `step=`, one
+step per argument, a small fraction of its value, or choose other units. For the gain of an RC filter at 200 Hz:
+
+```python
+def gain(R, C):
+    return 1 / np.sqrt(1 + (2 * np.pi * 200 * R * C) ** 2)
+
+m = ec.Model(order=2)
+R = m.input(1e3, std=10.0, bias=0.0, name="R")          # ohms
+C = m.input(1e-6, std=2e-8, bias=0.0, name="C")         # farads
+print(f"{ec.wrap(gain, step=[1.0, 1e-9])(R, C):.5f}")   # 0.62268 ± 0.00852 [bias 0.00008]
+```
+
+Without `step=`, the standard deviation is 0.00381, and a {class}`~errorcalculus.NumericalDerivativeWarning` is given. After
+this warning, do not use the result: change the steps, or give the derivatives.
 
 With `array_input=True`, the function receives one array. This gives the NumPy functions that arrays of quantities do
 not support, for example the median of the powers above:

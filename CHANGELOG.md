@@ -7,17 +7,17 @@ signatures, and says so below.
 
 ### Added
 
-- `Model.fitted(popt, pcov)` declares the parameters given by a least-squares fit, with their covariance matrix: `m.fitted(*curve_fit(...))`,
-  `m.fitted(*np.polyfit(..., cov=True))`, or `m.fitted(result)` for a fit by lmfit, whose parameters keep their names. On a sound matrix, it gives
-  the quantities of `Model.correlated`, bit for bit, in a group named after the parameters, such as `fit(a, k)`. It never rescales the matrix. It takes
-  the matrices of `np.polyfit` that `correlated` refuses for an asymmetry of 1e-11 left by the inversion, and refuses, with the cause and the remedy, a
-  matrix that is missing, infinite, not symmetric, has a negative variance, or is spoilt by rounding, and a parameter of lmfit that ended at its bound.
-- Documentation: a page *From a fit to a result* (`docs/from-a-fit.md`): which matrix each tool returns and when to multiply it by χ²/ν, what to do when
-  the noise grows with the signal or with a few readings per point, a decay from the readings to the half-life, the bias of the least-squares estimates and the direction of its correction, the
-  matrices that `fitted` refuses, and those that it cannot tell from right ones.
+- `Model.fitted(popt, pcov)` declares the parameters given by a least-squares fit, with their covariance matrix:
+  `m.fitted(*curve_fit(...))`, `m.fitted(*np.polyfit(..., cov=True))`, or `m.fitted(result)` for a fit by lmfit, whose
+  parameters keep their names. On a sound matrix, it gives the quantities of `Model.correlated`, bit for bit, in a group
+  named after the parameters, such as `fit(a, k)`. It never rescales the matrix. It takes the matrices of `np.polyfit`
+  that `correlated` refuses for an asymmetry of 1e-11 left by the inversion, and refuses, with the cause and the remedy, a
+  matrix that is missing, infinite, not symmetric, has a negative variance, or is spoilt by rounding, and a parameter of
+  lmfit that ended at its bound.
 - `cumsum`, `max` and `min` of arrays of quantities (`a.cumsum(axis)`, `a.max(axis)`, `a.min(axis)`, `np.cumsum`,
   `np.max`, `np.min`, `np.amax`, `np.amin`), refused until now. `cumsum` is the exact linear rule on the value, the
-  sharps, the bias and its breakdown, also for complex quantities. `max` and `min` give the element of largest or
+  sharps, the bias and its breakdown, also for complex quantities. In a certified model the three are certified
+  operations: each partial sum is rounded once. `max` and `min` give the element of largest or
   smallest value with all its errors; when several elements have that value and their errors differ, the first one is
   given, with one `TieWarning` per call. For close values that are not equal, no warning is given and the bias is that
   of the element: *Concepts* explains what is left out, how `compare_methods` shows it, and what to compute for the
@@ -30,29 +30,34 @@ signatures, and says so below.
   the functions that move elements (`np.flip`, `np.roll`, `np.take`, …) or join arrays, and for `keepdims=True`;
   otherwise `wrap` with `array_input=True`. The message says when it does not read the other arguments of the call. For
   complex arrays, only the refusals of `np.diff`, `np.trapezoid` and `np.polyval` print an expression.
-- Documentation: two pages of worked examples. `docs/examples-metrology.md` computes again two published uncertainty
-  budgets, the gauge block of the GUM (H.1) and the comparison loss of its Supplement 1 (9.4), with what the first order
-  does not see, the sign of the correction by the bias, the budget of correlated inputs and the part of the shape of the
-  distributions. `docs/examples-differential-equation.md` runs a Runge–Kutta integrator on quantities (standard
-  deviation and bias at each time, correlations between times, the error of the integrator apart), names three cases
-  that give a wrong result without a message (an event, the maximum of a solution, a long duration), then wraps a solver
-  that has its own sensitivity equations. Each printed value is checked by a test, and against closed forms or published
-  numbers.
-- Documentation: *Comparing methods, and other packages* says what fourteen other packages return and offer, and what
-  errorcalculus does not do (degrees of freedom, coverage intervals, distribution of the output). A quantity can be the
-  magnitude of a `pint` quantity (parity test).
-- Documentation: the home page starts from an example and from what the reader has (measurements, a fit, a code, a
-  solver). *Getting started* says what the bias means and how to correct by it: subtract it from a result computed from
-  measurements; `mean_value` (value + bias) is the mean of the results when the declared values are the true ones.
-  The register of the guarantees has the rows of the complex quantities (G64 to G70).
-- `format(q, spec)` and f-strings accept a format specification for a `Quantity`, with the codes of `uncertainties`:
-  `f"{q:.3f}"` and `f"{q:.3e}"` give the value, the standard deviation and, at the second order, the bias with three
-  decimals; `f"{q:S}"` gives the short form 2.70(15), its digits chosen from the standard deviation by the rule of the
-  Particle Data Group, and `f"{q:.2uS}"` keeps two of them. The bias follows in brackets, as in `0.09(30) [bias 0.25]`,
-  and a bias that is not zero is never shown as zero (next to a common exponent it has its own: `4.0(8)e+02 [bias
-  4e+00]`). A width applies to the whole text. A code on a `QuantityArray` or a `ComplexQuantityArray` is refused, with
-  the loop to write. `str(q)`, `repr(q)` and `f"{q}"` are unchanged. A specification that is not supported raises
-  `InputError` (a `ValueError`); before, every one raised `TypeError`.
+- `format(q, spec)` and f-strings accept a format specification for a `Quantity`, with the codes `f`, `e`, `u` and `S` of
+  `uncertainties` (not `L`, `P`, `p`, `g`, `%`): `f"{q:.3f}"` and `f"{q:.3e}"` give the value, the standard deviation and,
+  at the second order, the bias with three decimals; `f"{q:S}"` gives the short form 2.70(15), its digits chosen from the
+  standard deviation by the rule of the Particle Data Group, and `f"{q:.2uS}"` keeps two of them. The bias follows in
+  brackets, as in `0.09(30) [bias 0.25]`, and a bias that is not zero is never shown as zero (next to a common exponent
+  it has its own: `4.0(8)e+02 [bias 4e+00]`). A width applies to the whole text. A code on a `QuantityArray` or a
+  `ComplexQuantityArray` is refused, with the loop to write. `str(q)`, `repr(q)` and `f"{q}"` are unchanged. A
+  specification that is not supported raises `InputError` (a `ValueError`); before, every one raised `TypeError`.
+- Documentation:
+  - the home page starts from an example and from what the reader has (measurements, a fit, a code, a solver);
+  - *Getting started* says what the bias means and how to correct by it: subtract it from a result computed from
+    measurements; `mean_value` (value + bias) is the mean of the results when the declared values are the true ones;
+  - a page *From a fit to a result* (`docs/from-a-fit.md`): which matrix each tool returns and when to multiply it by χ²/ν,
+    what to do when the noise grows with the signal or with a few readings per point, a decay from the readings to the
+    half-life, the bias of the least-squares estimates and the direction of its correction, the matrices that `fitted`
+    refuses, and those that it cannot tell from right ones;
+  - `docs/examples-metrology.md` computes again two published uncertainty budgets, the gauge block of the GUM (H.1) and the
+    comparison loss of its Supplement 1 (9.4), with what the first order does not see, the sign of the correction by the
+    bias, the budget of correlated inputs and the part of the shape of the distributions;
+  - `docs/examples-differential-equation.md` runs a Runge–Kutta integrator on quantities (standard deviation and bias at
+    each time, correlations between times, the error of the integrator apart), names three cases that give a wrong result
+    without a message (an event, the maximum of a solution, a long duration), then wraps a solver that has its own
+    sensitivity equations;
+  - each value printed in the two pages of examples is checked by a test, and against closed forms or published numbers;
+  - *Comparing methods, and other packages* says what fourteen other packages return and offer, and what errorcalculus does
+    not do (degrees of freedom, coverage intervals, distribution of the output). A quantity can be the magnitude of a
+    `pint` quantity (parity test);
+  - the register of the guarantees has the rows of the complex quantities (G64 to G70).
 
 ### Changed
 

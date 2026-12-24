@@ -3,7 +3,7 @@
 In layer 3 an error structure is a probability distribution P with a *carré du champ* Γ, the operator that gives the error
 variance Γ[u] of a function u at each point. In dimension 1, P has a density p on
 an interval ]l, h[ and Γ[u] = c u′², with c = Γ[I] the error variance of the identity. The bias of the identity is
-not a second datum: it is deduced from the distribution and from c,
+not given separately: it is deduced from the distribution and from c,
 
   A[I] = a = (p c)′/(2p),
 
