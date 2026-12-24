@@ -78,3 +78,36 @@ def test_the_default_name_of_a_group_leaves_the_names_of_the_model():
     assert list(m.groups) == ["c0", "c1[1]", "c2"]
     m.correlated([1.0, 2.0], cov=np.eye(2), names=["c3", "c4"])
     assert list(m.groups)[-1] == "c5"
+
+
+def test_a_name_taken_by_a_group_says_so():
+    """The user did not write c0: it is the default name of the group declared before."""
+    def declare(m, **options):
+        return m.correlated([1.0, 2.0], cov=np.eye(2), names=["a", "b"], **options)
+
+    for second in (lambda m: m.correlated([1.0, 2.0], cov=np.eye(2), names=["c0", "c1"]), lambda m: m.input(1.0, std=0.1, name="c0"),
+                   lambda m: m.fitted([1.0, 2.0], np.eye(2), names=["c0", "c1"])):
+        m = ec.Model(order=1)
+        declare(m)
+        with pytest.raises(ec.DuplicateNameError, match=r"'c0' is already used in this model: .*group of the inputs a, b; group=") as e:
+            second(m)
+        assert list(m.members) == ["c0"] and "gives this group another name" in str(e.value)
+        m = ec.Model(order=1)
+        declare(m, group="first")                           # the advice, followed
+        second(m)
+        assert "c0" in [name for names in m.members.values() for name in names]
+
+
+def test_a_name_taken_by_an_input_does_not_speak_of_a_group():
+    m = ec.Model(order=1)
+    m.input(1.0, std=0.1, name="x")
+    m.input_array([1.0], std=0.1, name="v")
+    m.complex_input(1j, std=0.1, pseudo_variance=0.0, name="z")
+    m.correlated([1.0, 2.0], cov=np.eye(2), names=["a", "b"])
+    for name in ("x", "v", "v[0]", "z", "z.re", "a", "c0[0]"):
+        with pytest.raises(ec.DuplicateNameError, match="is already used in this model$"):
+            m.input(1.0, std=0.1, name=name)
+    m = ec.Model(order=1)
+    m.correlated(np.zeros(5), cov=np.eye(5))
+    with pytest.raises(ec.DuplicateNameError, match=r"inputs x0, x1, x2, \.\.\.; group="):
+        m.input(1.0, std=0.1, name="c0")

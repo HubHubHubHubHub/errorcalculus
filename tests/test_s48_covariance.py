@@ -71,8 +71,21 @@ def test_a_singular_matrix_rounded_to_a_few_digits():
     assert taken(C)[1] == 2
     with pytest.raises(ec.CovarianceError, match="negative variance.*a few digits.*all its digits") as e:
         taken(np.round(C, 4))
+    assert "declare the independent ones and compute the others" in str(e.value)       # a published table has no more digits
+    m = ec.Model(order=1)
+    a, b = m.correlated([0.2, 0.3], cov=np.round(C, 4)[:2, :2])
+    c = 1 - a - b
+    assert (a + b + c).std == 0 and c.std == pytest.approx(C[2, 2] ** 0.5, rel=1e-3)
     least = float(re.search(r"eigenvalue (\S+) of", str(e.value)).group(1))
     assert least == pytest.approx(np.linalg.eigvalsh(corr(np.round(C, 4)))[0], rel=5e-3)
+
+
+def test_the_table_of_the_page_on_the_concepts():
+    std = [0.02, 0.03, 0.031]
+    with pytest.raises(ec.CovarianceError, match="a few digits"):
+        ec.Model(order=1).correlated([0.2, 0.3, 0.5], std=std, corr=[[1, -0.3, -0.359], [-0.3, 1, -0.783], [-0.359, -0.783, 1]])
+    a = ec.Model(order=1).correlated([0.2, 0.3, 0.5], std=std, corr=[[1, -0.3, -0.359], [-0.3, 1, -0.782], [-0.359, -0.782, 1]])
+    assert 0 < sum(a).std < 0.05 * max(std)                 # one unit of the last digit less: taken, with an error on the sum
 
 
 def test_a_variance_below_the_rounding_is_not_seen():

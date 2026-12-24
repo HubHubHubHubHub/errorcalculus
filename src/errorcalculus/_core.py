@@ -212,6 +212,8 @@ def _float_array(o, what: str, error: type = InputError) -> np.ndarray:
         return np.asarray(o, dtype=float)
     except OverflowError:
         raise error(f"{what}: {_beyond_floats()}") from None
+    except ValueError as exc:                               # a text, rows of different lengths
+        raise error(f"{what}: {exc}") from None
 
 
 def _finite_real(x, what: str, *, complex_input=False) -> float:
@@ -404,7 +406,8 @@ class Model:
     @property
     def members(self) -> Mapping[str, tuple]:
         """Group -> names of its inputs, in the order of their declaration, as ``{'c0': ('a', 'b')}``. The keys are those of
-        :attr:`groups` and of :func:`contributions`."""
+        :attr:`groups` and of :func:`contributions`. ``()`` stands for the names that are not known: a model saved by a version
+        without this attribute."""
         names = vars(self).get("_members", {})
         return MappingProxyType({g: names.get(g, ()) for g in self._grp_names})
 
@@ -434,8 +437,15 @@ class Model:
         seen = set()
         for n in names:
             if n in self._names or n in seen:
-                raise DuplicateNameError(f"the name {n!r} is already used in this model")
+                raise DuplicateNameError(self._taken(n))
             seen.add(n)
+
+    def _taken(self, name: str) -> str:
+        text, of = f"the name {name!r} is already used in this model", self.members.get(name, ())
+        if of and of[0] not in (name, f"{name}.re"):        # c0, a default name that the user did not write
+            text += (f": it names the group of the inputs {', '.join(of[:3])}{', ...' * (len(of) > 3)}; group=..., where they "
+                     "are declared, gives this group another name")
+        return text
 
     def _add_group(self, gname: str, factor: np.ndarray, src_names: list[str], assumed: bool,
                    members=None) -> tuple[int, list[int]]:
@@ -487,13 +497,17 @@ class Model:
         source (a purely systematic error), which is not a constant at a singular point (G17).
 
         ``value`` may also be a text that gives the standard deviation, which is then not given again: ``"1.23(4)"``,
-        ``"1.23 ± 0.04"``, ``"1.23+/-0.04"``, ``"1.23(4)e-5"``, ``"(1.23 ± 0.04)e-5"``. It is read as **one** standard deviation. A
-        bias in brackets, ``"1.23(4) [bias 0.01]"``, as ``format(q, "S")`` writes it, declares ``bias``; without it, the bias is not
-        declared. A text with two possible readings, such as ``"1.23 ± 0.04e-5"``, is refused with :class:`InputError`.
+        ``"1.23 ± 0.04"``, ``"1.23+/-0.04"``, ``"1.23(4)e-5"``, ``"(1.23 ± 0.04)e-5"``, ``"6.674 30(15)e-11"``. It is read as **one**
+        standard deviation. A bias in brackets, ``"1.23(4) [bias 0.01]"``, as ``format(q, "S")`` writes it, declares ``bias``;
+        without it, the bias is not declared. ``[bias 0]`` declares a bias of zero, even when it was written for a bias
+        that was only assumed to be zero. A text with two possible readings is refused with :class:`InputError`: an
+        exponent on one of the two numbers only, ``"1.23 ± 0.04e-5"``, or a standard deviation written as zero, which may
+        have been rounded to zero (an exact constant is ``input(value, std=0)``). So ``str(q)``, which can write
+        ``1.23 ± 4e-05``, is not always read; ``format(q, "S")`` is, unless ``q`` has no standard deviation.
         """
         if isinstance(value, str):
             if std is not None or variance is not None:
-                raise InputError(f"the text gives the standard deviation: input({str(value)!r}) without std= or variance=")
+                raise InputError(_text_and_spread(str(value), std, variance))
             value, std, read = read_quantity(value)
             if read is not None and bias is not None:
                 raise InputError("the bias is given twice, in the text and by bias=")
@@ -789,8 +803,8 @@ class Model:
             names = [_check_name(name) for name in names]
             for name in names:
                 if name in self._names:
-                    raise DuplicateNameError(f"the name {name!r} is already used in this model: give other names to the "
-                                             "parameters of this fit, names=[...]")
+                    raise DuplicateNameError(f"{self._taken(name)}; give other names to the parameters of this fit, "
+                                             "names=[...]")
         if group is None:
             group = self._new_name("fit") if names is None else f"fit({', '.join(names)})"
         return self.correlated(popt, cov=_symmetrise(C), names=names, bias=bias, group=group, as_array=as_array)
@@ -816,6 +830,19 @@ class Model:
         return out
 
 
+def _text_and_spread(text: str, std, variance) -> str:
+    """The message for a text given with std= or variance=: a quantity, or a number that was not converted."""
+    try:
+        read_quantity(text)
+        return f"the text gives the standard deviation: input({text!r}) without std= or variance="
+    except InputError:
+        why, key = f"value must be a real number, got the text {text!r}", "variance" if std is None else "std"
+    try:
+        return f"{why}: write input({_finite_real(float(text), 'value')}, {key}={float(variance if std is None else std)})"
+    except (TypeError, ValueError):
+        return why
+
+
 def _std_arg(std, variance) -> float:
     if (std is None) == (variance is None):
         raise InputError("give exactly one of std= and variance=")
@@ -832,6 +859,7 @@ def _std_arg(std, variance) -> float:
 
 def _real_array(o, what: str, shape=None) -> np.ndarray:
     """Real array (optionally broadcast to ``shape``); InputError otherwise (never a bare ValueError)."""
+    raw = np.empty(0)
     try:
         raw = np.asarray(o)
         if raw.dtype.kind not in "biuf":
@@ -840,8 +868,13 @@ def _real_array(o, what: str, shape=None) -> np.ndarray:
         return a if shape is None else np.broadcast_to(a, shape)
     except (TypeError, ValueError) as exc:
         target = "" if shape is None else f" of a shape compatible with {shape}"
-        if what == "values" and raw.dtype.kind == "U":
-            target = "; for texts such as '1.23(4)', write ec.array([m.input(t) for t in texts])"
+        if what == "values" and any(isinstance(e, str) for e in raw.flat):
+            try:
+                raw.astype(float)
+                target = "; for numbers written as texts, give np.array(texts, dtype=float)"
+            except (TypeError, ValueError):
+                target = "; for texts such as '1.23(4)', write ec.array([m.input(t) for t in " + (
+                    "texts])" if raw.ndim == 1 else "np.ravel(texts)]).reshape(np.shape(texts))")
         raise InputError(f"{what} must be an array of real numbers{target}") from exc
 
 
@@ -889,7 +922,8 @@ def _factorize(C: np.ndarray) -> np.ndarray:
             raise CovarianceError("the covariance matrix is not positive semidefinite (eigenvalue "
                                   f"{w.min():.3g} of the correlation matrix): a combination of these errors would have a "
                                   "negative variance. Either a covariance is wrong, or the errors are linked by an equation "
-                                  "and the matrix was rounded to a few digits: give all its digits")
+                                  "and the matrix was rounded to a few digits: give all its digits, or declare the "
+                                  "independent ones and compute the others by that equation, as in c = 1 - a - b")
         keep = w > tol
         LR = V[:, keep] * np.sqrt(w[keep])
     L = np.zeros((n, LR.shape[1]))

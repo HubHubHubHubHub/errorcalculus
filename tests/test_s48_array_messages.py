@@ -14,7 +14,7 @@ def test_numbers_among_quantities_are_exact():
     assert ec.array([[2.0, x], [x, x]]).std.tolist() == [[0.0, 0.1], [0.1, 0.1]]
 
 
-@pytest.mark.parametrize("seq", [[1.0, 2.0], [1, 2], np.array([1.0, 2.0]), [[1.0], [2.0]], 3.0, []])
+@pytest.mark.parametrize("seq", [[1.0, 2.0], [1, 2], np.array([1.0, 2.0]), [[1.0], [2.0]], 3.0, [1j, 2.0]])
 def test_numbers_alone_are_refused_with_the_two_ways_out(seq):
     with pytest.raises(ec.InputError, match="no quantity in the sequence, only numbers, which belong to no model") as e:
         ec.array(seq)
@@ -25,14 +25,30 @@ def test_numbers_alone_are_refused_with_the_two_ways_out(seq):
     assert m.input_array([1.0, 2.0], std=0.1).std.tolist() == [0.1, 0.1]    # the second
 
 
+def test_an_empty_sequence():
+    for seq in ([], [[], []], np.array([])):
+        with pytest.raises(ec.InputError, match="the sequence is empty"):
+            ec.array(seq)
+
+
 def test_an_array_in_the_sequence_keeps_its_errors():
     """The advice was ``.values``, which would drop the errors."""
     m = ec.Model(order=1)
     a, b, x = m.input_array([1.0, 2.0], std=0.1), m.input_array([3.0, 4.0], std=0.2), m.input(0.0, std=1.0)
-    for seq in ([a, b], (a, b), [a, 1.0], [x, a]):
+    c, A = m.input_array([1.0, 2.0, 3.0], std=0.1), m.input_array([[1.0, 2.0], [3.0, 4.0]], std=0.1)
+    for seq, advice in [([a, b], ["np.stack", "np.concatenate"]), ((a, b), ["np.stack", "np.concatenate"]), ([A, A], ["np.stack", "np.concatenate"]),
+                        ([a, c], ["np.concatenate"]), ([a, 1.0], ["unpack"]), ([x, a], ["unpack"]), ([[x, a], [x, b]], ["unpack"])]:
         with pytest.raises(ec.UnsupportedOperationError) as e:
             ec.array(seq)
-        assert ".values" not in str(e.value) and "np.stack" in str(e.value) and "np.concatenate" in str(e.value)
+        text = str(e.value)
+        assert ".values" not in text and [w for w in ("np.stack", "np.concatenate", "unpack") if w in text] == advice
+        for f in advice:                                    # each advice, followed on that sequence
+            if f == "unpack":
+                assert "ec.array([x, *a])" in text
+            else:
+                assert getattr(np, f[3:])(seq).std.size == sum(e.size for e in seq)
+    assert ec.array([x, *a]).std.tolist() == [1.0, 0.1, 0.1] and ec.array([*a, 1.0]).std.tolist() == [0.1, 0.1, 0.0]
+    assert ec.array([[x, *a], [x, *b]]).shape == (2, 3)
     assert np.stack([a, b]).std.tolist() == [[0.1, 0.1], [0.2, 0.2]] and np.concatenate([a, b]).shape == (4,)
     assert ec.array(a) is a
 

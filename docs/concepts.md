@@ -68,6 +68,20 @@ variance has been lost. {meth}`Model.fitted <errorcalculus.Model.fitted>`, for t
 matrix. An eigenvalue that is negative beyond the rounding is always refused; the usual cause is a singular matrix copied
 with a few digits.
 
+Give then all its digits. If a table gives no more, declare the independent quantities, and compute the others by the
+equation that links them. Let the table give for a, b and c = 1 − a − b the standard deviations 0.02, 0.03, 0.031, and the
+correlations −0.3 (a, b), −0.359 (a, c), −0.783 (b, c); this matrix is refused, and two of the three are enough:
+
+```python
+m = ec.Model(order=1)
+a, b = m.correlated([0.2, 0.3], std=[0.02, 0.03], corr=[[1, -0.3], [-0.3, 1]], names=["a", "b"])
+c = 1 - a - b
+print(round(c.std, 4), (a + b + c).std)                    # 0.0307 0.0
+```
+
+Do so even when the rounded matrix is accepted: with −0.782 in place of −0.783 it is taken without a message, and
+a + b + c, which is 1 exactly, gets a small error.
+
 The split of Γ by group (`contributions(q, by="group")`) does not depend on the factorisation; the split by source
 does when a group has several sources.
 

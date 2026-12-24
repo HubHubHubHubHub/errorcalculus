@@ -1136,7 +1136,9 @@ def _complex_array(seq) -> ComplexQuantityArray:
             elif mm is not m:
                 raise ModelMismatchError("these quantities belong to two different models")
     if m is None:
-        raise InputError("no quantity in the sequence: use a NumPy array")
+        raise InputError("no quantity in the sequence, only numbers, which belong to no model: keep them in a NumPy array, "
+                         "np.array([...]), which combines with quantities as exact constants, or declare their errors, "
+                         "m.complex_input_array(values, std=..., pseudo_variance=...)")
     if m._cert:
         raise UncertifiedError("certified mode: complex quantities are not supported in a certified model; declare "
                                "the model without certified=True")

@@ -45,12 +45,15 @@ def read(text, order=1, **options):
     ("+1.23(4)", 1.23, 0.04),
     ("\u22121.23(4)e\u22125", -1.23e-5, 4e-7),          # the minus sign of a printed text
     ("  1.23(4)\n", 1.23, 0.04),
-    ("2.375(0)", 2.375, 0.0),                           # 0: no error
-    ("1.0 ± 0", 1.0, 0.0),
-    ("1.23 ± 4e-07", 1.23, 4e-7),                       # as str writes two floats
-    ("-1.5e-05 ± 0.04", -1.5e-5, 0.04),
-    ("0 ± 1.5e-5", 0.0, 1.5e-5),                        # one of the two is 0: the exponent is that of the other
-    ("1.23e-5 ± 0", 1.23e-5, 0.0),
+    ("6.674 30(15)e-11", 6.6743e-11, 1.5e-15),          # CODATA 2022: digits in groups of three, from the decimal point
+    ("0.510 998 950 69(16)", 0.51099895069, 1.6e-10),
+    ("9.109 383 7139(28)e-31", 9.1093837139e-31, 2.8e-40),      # a last group of four there
+    ("1 836.152 673 426(32)", 1836.152673426, 3.2e-8),
+    ("25 812.807(1)", 25812.807, 0.001),
+    ("6.674\u202f30(15)e-11", 6.6743e-11, 1.5e-15),     # narrow, thin and no-break spaces
+    ("6.674\u200930 ± 0.000\u00a015", 6.6743, 0.00015),
+    ("(6.674 30 ± 0.000 15)e-11", 6.6743e-11, 1.5e-15),
+    ("1 234 567(89)", 1234567.0, 89.0),
 ])
 def test_read(text, value, std):
     assert read(text) == (value, std)
@@ -63,10 +66,10 @@ def test_read(text, value, std):
     ("2.70(15) [bias +0.01]", 2.7, 0.15, 0.01),
     ("1.23(4)e+03 [bias 0.02e+03]", 1230.0, 40.0, 20.0),
     ("(1.23 ± 0.04)e+03 [bias 2e+00]", 1230.0, 40.0, 2.0),
-    ("4.0(8)e+02 [bias 0]", 400.0, 80.0, 0.0),
+    ("4.0(8)e+02 [bias 0]", 400.0, 80.0, 0.0),          # declared, and zero, even if it was only assumed zero when written
     ("4.0(8)e+02 [bias \u22124e+00]", 400.0, 80.0, -4.0),
     ("400(80) [bias 4]", 400.0, 80.0, 4.0),
-    ("1.000(0) [bias -0.005]", 1.0, 0.0, -0.005),
+    ("1.234 56(78) [bias 0.000 12]", 1.23456, 7.8e-4, 1.2e-4),
     ("1e-05 ± 1e-06 [bias 0.001]", 1e-5, 1e-6, 0.001),
 ])
 def test_read_a_bias(text, value, std, bias):
@@ -118,7 +121,7 @@ def written(text):
 def test_what_is_written_is_read():
     rng = random.Random(81)
     specs = ["", "S", "u", ".1uS", ".2uS", ".3u", ".3f", ".1f", ".0fS", ".2e", ".3eS", ".2ueS", ".1ufS", ".4e", "14S", "<30.2f", "^40"]
-    kinds = {"read": 0, "refused": 0}
+    kinds = {"read": 0, "refused": 0, "exponent": 0}
     for i in range(20000):
         order = 1 + i % 2
         s = rng.choice([0.0] + 9 * [10**rng.uniform(-6, 4)])
@@ -126,15 +129,21 @@ def test_what_is_written_is_read():
         bias = dict(bias=rng.choice([0.0, 1, -1, 1]) * 10**rng.uniform(-8, 3)) if order == 2 else {}
         text = format(m.input(rng.choice([-1, 1]) * 10**rng.uniform(-6, 6), std=s, **bias), rng.choice(specs))
         numbers, std = written(text.strip())
-        if float(std) == 0 and std != "0":                  # zero, or rounded to zero
+        main = text.split(" [")[0]
+        one_exponent = "e" in main and not re.search(r"\)e|e.*±.*e", main)          # str: 1.23 ± 4e-05
+        if float(std) == 0:                                 # zero, or rounded to zero
             kinds["refused"] += 1
             with pytest.raises(ec.InputError, match="rounded to zero"):
+                m.input(text)
+        elif one_exponent:
+            kinds["exponent"] += 1
+            with pytest.raises(ec.InputError, match="both numbers"):
                 m.input(text)
         else:
             kinds["read"] += 1
             q = m.input(text)
             assert [q.value, q.std] + ([q.bias] if order == 2 else []) == numbers, text
-    assert kinds["read"] > 15000 and kinds["refused"] > 1000
+    assert kinds["read"] > 14000 and kinds["refused"] > 2000 and 500 < kinds["exponent"] < 800, kinds
 
 
 def test_written_again_the_same():
@@ -152,9 +161,9 @@ def test_written_again_the_same():
 # --- refused ---------------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("text", [
     "1.23", "12", "1e-5", "", "abc", "nan", "1.23(nan)", "inf(1)", "1.23()", "(4)", "1.23 (4)", "1,23(4)", "1.23(4)(5)", "1.23(4", "1.23 4", "(1.23(4))",
-    "1.23 ± 0.04 ± 0.05", "1.23 ± -0.04", "1.23(-4)", "1.23 ± 4%", "1.23 ±", "± 0.04", "6.674 30(15)e-11", "1.23(4)e", "1.23(4) e-5", "1.23(4)e-5.0", "1.23(4)e1000",
+    "1.23 ± 0.04 ± 0.05", "1.23 ± -0.04", "1.23(-4)", "1.23 ± 4%", "1.23 ±", "± 0.04", "1.23(4)e", "1.23(4) e-5", "1.23(4)e-5.0", "1.23(4)e1000",
     "1.23e-5(4)", "(1.23e-3 ± 0.04)e-5", "(1.23 ± 0.04e-3)e-5", "(1.23 ± 0.04", "1.23 ± 0.04)", "1.23 ± 0.04)e-5", "1_000(1)", "1.23(4) m", "1.23(4) [bias]", "1.23(4) [bias 0.1", "1.23(4)[bias 0.1]",
-    "1.23(4) [bias nan]", "2.0 ± inf", "\u0661(\u0662)", "1.23(4)\n1.23(4)",
+    "1.23(4) [bias nan]", "2.0 ± inf", "\u0661(\u0662)", "1.23(4)\n1.23(4)", "1\n234(5)", "1.234\t56(7)",
 ])
 def test_not_read(text):
     m = ec.Model(order=2)
@@ -175,20 +184,34 @@ def test_not_read(text):
     ("1.23 ± 0.04e-5", "both", ["(1.23 ± 0.04)e-5"]),
     ("12.3 ± 1.5e-5", "both", ["(12.3 ± 1.5)e-5"]),
     ("1.23e-5 ± 0.04", "both", ["(1.23 ± 0.04)e-5"]),
-    ("1.23e-05 ± 4", "both", ["(1.23 ± 4)e-05"]),       # str would write 4.0
+    ("1.23e-05 ± 4.0", "both", ["(1.23 ± 4.0)e-05", "1.23e-05 ± 4.0e0"]),
+    ("5.2 ± 1.3e-10", "both", ["(5.2 ± 1.3)e-10", "5.2e0 ± 1.3e-10"]),                   # whatever the exponent
+    ("16.7+/-1.5e-27", "both", ["(16.7 ± 1.5)e-27", "16.7e0 ± 1.5e-27"]),
+    ("5.2 ± 1.3e-05 [bias 0.1]", "the bias follows", ["(5.2 ± 1.3)e-05", "5.2e0 ± 1.3e-05"]),
+    ("5.2 ± 1.3e-05", "both", ["(5.2 ± 1.3)e-05", "5.2e0 ± 1.3e-05"]),
+    ("3.5 ± 1.2e+20", "both", ["(3.5 ± 1.2)e+20", "3.5e0 ± 1.2e+20"]),
+    ("0 ± 1.5e-5", "both", ["(0 ± 1.5)e-5"]),
+    ("1234+/-0", "rounded to zero", []),                # uncertainties: f"{ufloat(1234.5, 0.3):.0f}"
+    ("(1+/-0)e+03", "rounded to zero", []),
+    ("2.375(0)", "rounded to zero", []),                # f"{q:S}" for an exact constant
+    ("1.000(0) [bias -0.005]", "rounded to zero", []),
+    ("1.23e-5 ± 0", "rounded to zero", []),
+    ("1.23 ± 0e-5", "rounded to zero", []),
+    ("1.23(4)e-330", "rounded to zero", []),            # below the smallest float
     ("1.23(00)", "rounded to zero", []),
     ("3(0.)", "rounded to zero", []),
     ("2.70 ± 0.00", "rounded to zero", []),
     ("2.7 ± 0.0", "rounded to zero", []),               # f"{q:.1f}" for 2.7 ± 0.01, or str of an exact constant
     ("(2.70 ± 0.00)e+01", "rounded to zero", []),
-    ("4.0(8)e+02 [bias 4]", "exponent", []),
-    ("(4.0 ± 0.8)e+02 [bias -4.0]", "exponent", []),
+    ("4.0(8)e+02 [bias 4]", "exponent", ["4.0(8)e+02 [bias 4e+02]", "4.0(8)e+02 [bias 4e0]"]),
+    ("(4.0 ± 0.8)e+02 [bias -4.0]", "exponent", ["(4.0 ± 0.8)e+02 [bias -4.0e+02]", "(4.0 ± 0.8)e+02 [bias -4.0e0]"]),
 ])
 def test_two_readings(text, reason, remedies):
     m = ec.Model(order=2)
     with pytest.raises(ec.InputError, match=reason) as e:
         m.input(text)
     message = str(e.value)
+    assert ("the bias follows" in message) == (reason == "the bias follows")
     assert repr(text) in message and m.inputs == () and m.sources == ()
     for remedy in remedies:
         assert repr(remedy) in message
@@ -203,6 +226,74 @@ def test_an_exponent_on_each_number_is_the_way_out(text):
     assert read(each) in [(1.23, 0.04e-5), (1.23e-5, 0.04)]
 
 
+def test_a_standard_deviation_of_zero_gives_what_to_write():
+    for text in ("1234 ± 0", "1234(0)", "1234.0 ± 0.0"):
+        with pytest.raises(ec.InputError, match="rounded to zero") as e:
+            read(text)
+        call = re.search(r"input\(value, std=0\)", str(e.value)).group()
+        q = eval("ec.Model(order=1)." + call, {"ec": ec, "value": 1234.0})
+        assert (q.value, q.std, dict(q.sharp)) == (1234.0, 0.0, {})
+
+
+def test_groups_of_three_digits():
+    """Read as the same digits without the spaces; one space elsewhere, and the text is refused."""
+    rng = random.Random(812)
+    for _ in range(3000):
+        whole, decimals = str(rng.randint(0, 10 ** rng.randint(1, 9))), "".join(rng.choices("0123456789", k=rng.randint(0, 12)))
+        left = len(whole) % 3 or 3
+        groups = [whole[:left], *(whole[i:i + 3] for i in range(left, len(whole), 3))]
+        parts = [decimals[i:i + 3] for i in range(0, len(decimals), 3)]
+        end = f"({rng.randint(1, 99)}){rng.choice(['', 'e-5'])}"
+        dot = "." if decimals else ""
+        plain, spaced = whole + dot + decimals + end, " ".join(groups) + dot + " ".join(parts) + end
+        assert read(spaced) == read(plain), spaced
+        if " " in spaced:
+            i = rng.choice([i for i, c in enumerate(spaced) if c == " "])
+            for wrong in (spaced[:i] + "  " + spaced[i + 1:], spaced[:i] + spaced[i + 1:i + 2] + " " + spaced[i + 2:]):
+                with pytest.raises(ec.InputError):          # two spaces, or a space moved by one digit
+                    read(wrong)
+
+
+@pytest.mark.parametrize("text, cause", [
+    ("1,23(4)", "comma"), ("1.23 ± 0,04", "comma"), ("1,234.5(3)", "comma"),
+    ("(1.230±0.040)×10⁻⁵", "e-5 for a power of ten"), ("1.23(4) x 10^-5", "e-5 for a power of ten"), ("1.23(4)·10⁻⁵", "e-5 for a power of ten"),
+    ("$1.23(4)$", "LaTeX"), (r"1.23 \pm 0.04", "LaTeX"), (r"1.23(4) \times 10^{-5}", "e-5 for a power of ten"),
+    ("1.23 +- 0.04", "not +-"),
+    ("172.57 ± 0.29 GeV", "unit"), ("1.23(4) m", "unit"), ("1.23(4)mm", "unit"), ("1.23(4)%", "unit"), ("1.23 ± 4%", "unit"), ("20.0(1) °C", "unit"),
+    ("1.23 (4)", "space"), ("1.23(4) e-5", "space"), ("(1.23 ± 0.04) e-5", "space"), ("1.23 456(7)", "space"), ("1.2345 678(9)", "space"), ("1234 567(8)", "space"),
+    ("172.57 ± 0.29 eV", "unit"), ("1.234 (5)", "space"), ("1.234 56789(1)", "space"),
+])
+def test_the_cause_that_is_found_is_named(text, cause):
+    """And no other: the general message follows."""
+    causes = {"comma", "e-5 for a power of ten", "LaTeX", "not +-", "unit", "space"}
+    with pytest.raises(ec.InputError) as e:
+        read(text)
+    first = str(e.value).replace(repr(text), "").split("; write")[0]
+    assert cause in first
+    if "\\" not in text:
+        assert not any(c in first for c in causes - {cause})
+    for text in ("abc", "nan", "1.23", "1.23(4)(5)", "1.23(4)e1000", "1.23(4) [bias]", "2.0 ± inf"):       # none of these causes
+        with pytest.raises(ec.InputError) as e:
+            read(text)
+        assert not any(c in str(e.value).split("write the value")[0] for c in causes)
+
+
+def test_a_long_text_is_cut_in_the_message():
+    with pytest.raises(ec.InputError) as e:
+        read("1" * 100000)
+    assert len(str(e.value)) < 600
+
+
+def test_a_bias_assumed_zero_is_read_as_declared():
+    """The help says it: [bias 0] is written for both."""
+    m = ec.Model(order=2)
+    q = m.input(1.5, std=0.1)
+    assert f"{q:S}" == "1.50(10) [bias 0]" and q.summary().assumed_zero_bias == ("x0",)
+    assert m.input(f"{q:S}").summary().assumed_zero_bias == ()
+    help = " ".join(ec.Model.input.__doc__.split())
+    assert "``[bias 0]`` declares a bias of zero, even when" in help and "exponent" in help
+
+
 def test_a_text_and_a_standard_deviation():
     m = ec.Model(order=1)
     for text, options in (("1.23(4)", dict(std=0.04)), ("1.23", {})):       # a NumPy string is shown as the text it holds
@@ -212,6 +303,14 @@ def test_a_text_and_a_standard_deviation():
     for options in (dict(std=0.04), dict(variance=0.0016), dict(std=0.0)):
         with pytest.raises(ec.InputError, match="the text gives the standard deviation"):
             m.input("1.23(4)", **options)
+    for text, options, advice in (("1.23", dict(std=0.04), "input(1.23, std=0.04)"), (" 12", dict(variance="4"), "input(12.0, variance=4.0)")):
+        with pytest.raises(ec.InputError, match="value must be a real number, got the text") as e:         # a column of a file, not converted
+            m.input(text, **options)
+        assert advice in str(e.value) and "gives the standard deviation" not in str(e.value)
+        assert eval("ec.Model(order=1)." + advice, {"ec": ec}).std in (0.04, 2.0)
+    for text, options in (("abc", dict(std=0.04)), ("nan", dict(std=0.04)), ("1.23", dict(std="abc")), ("1.23", dict(std=[1.0]))):
+        with pytest.raises(ec.InputError, match=f"got the text '{text}'$"):          # nothing to advise
+            m.input(text, **options)
     assert m.inputs == ()
     with pytest.raises(ec.InputError, match="exactly one of std= and variance="):
         m.input(1.23)
@@ -226,9 +325,22 @@ def test_an_array_of_texts_gives_the_loop():
         loop = re.search(r"ec\.array\(\[.*?\]\)", str(e.value)).group()
     a = eval(loop, {"ec": ec, "m": m, "texts": texts})
     assert a.values.tolist() == [1.23, 2.5] and a.std.tolist() == [0.04, 0.1]
-    with pytest.raises(ec.InputError) as e:
-        m.input_array([1.0, None], std=0.1)
-    assert "ec.array" not in str(e.value)
+    for values in (np.array(texts, dtype=object), np.array([["1.23(4)"], ["2.5 ± 0.1"]])):
+        with pytest.raises(ec.InputError) as e:
+            m.input_array(values, std=0.1)
+        a = eval(re.search(r"ec\.array\(\[.*?\]\)(\.reshape\(.*\))?", str(e.value)).group(), {"ec": ec, "m": m, "np": np, "texts": values})
+        assert a.shape == values.shape and a.std.ravel().tolist() == [0.04, 0.1]
+    for values in (["1.23", "2.0"], np.array(["1.23", "2.0"], dtype=object)):        # numbers, not converted
+        with pytest.raises(ec.InputError) as e:
+            m.input_array(values, std=0.1)
+        assert "ec.array" not in str(e.value)
+        numbers = eval(re.search(r"np\.array\(.*?\)", str(e.value)).group(), {"np": np, "texts": values})
+        assert m.input_array(numbers, std=0.1).values.tolist() == [1.23, 2.0]
+    for values in ([1.0, None], [[1.0, 2.0], [3.0]]):
+        with pytest.raises(ec.InputError, match="values must be an array of real numbers$"):
+            m.input_array(values, std=0.1)
+    with pytest.raises(ec.InputError, match="values must be finite: .*1.23"):
+        m.correlated(texts, cov=np.eye(2))
 
 
 # --- against uncertainties -----------------------------------------------------------------------------------------------
@@ -250,7 +362,8 @@ def test_uncertainties():
 @pytest.mark.filterwarnings("ignore:Using UFloat objects with std_dev==0")
 def test_where_uncertainties_reads_what_is_refused_here():
     fromstr = pytest.importorskip("uncertainties").ufloat_fromstr
-    for text, std in [("1.23", 0.01), ("1.23(4.5)", 4.5), ("1.23 ± 0.04e-5", 4e-7), ("1.23e-5 ± 0.04", 0.04), ("(1.23(4))", 0.04), ("2.70 ± 0.00", 0.0)]:
+    for text, std in [("1.23", 0.01), ("1.23(4.5)", 4.5), ("1.23 ± 0.04e-5", 4e-7), ("1.23e-5 ± 0.04", 0.04), ("(1.23(4))", 0.04), ("2.70 ± 0.00", 0.0),
+                      ("5.2 ± 1.3e-10", 1.3e-10), ("1234+/-0", 0.0)]:
         assert fromstr(text).s == std
         with pytest.raises(ec.InputError):
             read(text)

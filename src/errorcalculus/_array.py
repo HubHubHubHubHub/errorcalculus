@@ -192,6 +192,8 @@ class QuantityArray:
             elif not (_is_number(q) or isinstance(q, np.bool_)):
                 raise InputError("an array of quantities may contain only quantities and numbers, got "
                                  + type(q).__name__ + " (rows of different lengths?)" * isinstance(q, (list, tuple)))
+        if not flat:
+            raise InputError("the sequence is empty: an array of quantities belongs to a model, and no quantity gives it")
         if model is None:
             raise InputError("no quantity in the sequence, only numbers, which belong to no model: keep them in a NumPy array, "
                              "np.array([...]), which combines with quantities as exact constants, or declare their errors, "
@@ -1958,8 +1960,11 @@ def array(seq) -> QuantityArray:
     try:
         src = np.array(seq, dtype=object)
     except UnsupportedOperationError:                       # an array of quantities does not convert: .values is not the way
-        raise UnsupportedOperationError("errorcalculus.array expects quantities and numbers, not arrays of quantities (use "
-                                        "np.stack or np.concatenate)") from None
+        shapes = {e.shape if isinstance(e, QuantityArray) else None for e in seq}
+        use = "unpack a one-dimensional array, ec.array([x, *a])" if None in shapes else (
+            "use np.concatenate" if len(shapes) > 1 else "use np.stack or np.concatenate")
+        raise UnsupportedOperationError("errorcalculus.array expects quantities and numbers, not arrays of quantities "
+                                        f"({use})") from None
     objs = np.empty(src.shape, dtype=object)
     for ix in np.ndindex(src.shape):
         e = src[ix]
