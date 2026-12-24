@@ -27,6 +27,7 @@ All names below are exported at the root of the package (`import errorcalculus a
 .. autofunction:: errorcalculus.covariance_matrix
 .. autofunction:: errorcalculus.correlation_matrix
 .. autofunction:: errorcalculus.contributions
+.. autofunction:: errorcalculus.budget
 ```
 
 ## Complex quantities
