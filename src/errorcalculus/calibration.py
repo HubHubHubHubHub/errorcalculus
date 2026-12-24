@@ -417,13 +417,21 @@ def _misfit(C, S, k):
     return tuple(np.where(np.isnan(p) | (np.eye(len(C)) > 0), 1.0, np.minimum(p, 1.0)) for p in (sizes, both))
 
 
+def _rounding(X):
+    """What the rounding of the readings hides in the sum of the squares of the residuals of each column: (n − 1)g²/12 if some readings are
+    equal, g the smallest gap between two that differ; 0 if none are, or if all are."""
+    gaps = np.diff(np.sort(X, axis=-2), axis=-2)
+    g = np.min(np.where(gaps > 0, gaps, np.inf), -2)
+    return np.where(np.any(gaps == 0, -2) & (g < np.inf), (X.shape[-2] - 1) * g**2 / 12, 0.0)
+
+
 def _improbable(C, S, n):
-    """The lower of the two bounds of :func:`_misfit`, but for what rounded readings give by themselves with few measurements: three
-    points on one line (the criterion of sphericity tells nothing else for n = 3), a coordinate that does not vary."""
+    """The lower of the two bounds of :func:`_misfit`; 1 for a coordinate that does not vary, on which nothing is judged. For n = 3, the
+    sizes only: the criterion of sphericity then sees three points on one line, which rounded readings often give."""
     sizes, both = _misfit(C, S, n - 1)
     v = np.diagonal(S, axis1=-2, axis2=-1)
     still = np.minimum(v[..., None], v[..., None, :]) == 0
-    return np.where(still & (n < 6), 1.0, np.minimum(sizes, both) if n > 3 else sizes)
+    return np.where(still, 1.0, np.minimum(sizes, both) if n > 3 else sizes)
 
 
 def _unstable(W, n):
@@ -440,7 +448,9 @@ class VarianceEstimate:
     """An estimate of the variance of F over one measurement (:meth:`Calibration.variance`).
 
     ``variance`` is the estimate, a number, or an array when F has several outputs; ``std`` is its square root, a standard
-    deviation, and NaN if the estimate is negative. ``evaluations`` counts the evaluations of F made by the call; ``guarantee`` gives the conditions under which the estimate is unbiased, which the program does not check;
+    deviation, and NaN if the estimate is negative. The variance is unbiased; its square root is too small on average: for ``"direct"`` and
+    ``|x|²`` in the example of the page, 0.80 times the standard deviation for n = 3 and 0.89 times for n = 6. ``evaluations`` counts the
+    evaluations of F made by the call; ``guarantee`` gives the conditions under which the estimate is unbiased, which the program does not check;
     ``target`` recalls what is estimated; ``outputs`` holds the values of F at the measurements, one per row of X (first
     axis; None if the call does not have them).
 
@@ -493,8 +503,8 @@ class VarianceEstimate:
     def __str__(self) -> str:
         def show(a):
             return f"{a:.6g}" if np.ndim(a) == 0 else "\n" + np.array2string(a, precision=6)
-        return (f"{self.target}: {show(self.variance)}\nstandard deviation {show(self.std)}\nmethod {self.method!r}, "
-                f"{self.evaluations} evaluations of F\n{self.guarantee}")
+        return (f"{self.target}: {show(self.variance)}\nstandard deviation (the square root, too small on average): {show(self.std)}\n"
+                f"method {self.method!r}, {self.evaluations} evaluations of F\n{self.guarantee}")
 
 
 @dataclass(frozen=True)
@@ -581,14 +591,18 @@ def _values(r, name) -> np.ndarray:
 class Calibration:
     """n measurements of the input of a function, one per row of ``X`` (n rows, d columns; a sequence of n numbers for a
     single coordinate, and F then receives a number). With one sequence per quantity, give ``np.column_stack([U, I])``, not
-    ``[U, I]``: a list of sequences with n ≤ d gives a :class:`~errorcalculus.CalibrationWarning`.
+    ``[U, I]``: a list of sequences with n ≤ d gives a :class:`~errorcalculus.CalibrationWarning`; an array gives no warning, and
+    only the words "n measurements of d quantities" in the result tell how it was read.
 
     They are taken as independent normal vectors with the same mean and the same covariance, both unknown. If the
     covariance is known up to a factor (equal and independent noises on every coordinate: ``shape=np.eye(d)``), give it as
-    ``shape``, a symmetric positive definite matrix (a number in dimension 1): only its factor is then estimated, with
-    d(n − 1) degrees of freedom instead of n − 1. A wrong shape makes the estimates of the methods that use it wrong, by any
+    ``shape``, a symmetric positive definite matrix of variances and covariances, not standard deviations (a number in
+    dimension 1): only its factor is then estimated, with d(n − 1) degrees of freedom instead of n − 1. A wrong shape makes the estimates of the methods that use it wrong, by any
     factor: ``np.eye(d)`` with two different units, for instance. A :class:`~errorcalculus.CalibrationWarning` comes when the variances
-    or the correlation of two coordinates of X would be so far from C less than once in 10 000 for normal measurements. No warning proves
+    or the correlation of two coordinates of X would be so far from C less than once in 10 000 for normal measurements. For readings
+    rounded to a step up to twice the error, false alarms stay below 1 in 200 in simulations (1 in 100 for four measurements of five
+    quantities, 5 in 100 if C has correlations of 0.8); for errors far from normal (exponential, Student), they can reach a few in 100.
+    Another warning names a quantity that does not vary in X. No warning proves
     nothing: for d = 2 and n = 6, ``np.eye(2)`` is seen in 37 % of the cases when one error is 10 times the other, and nearly always when it is 100 times.
     C must not be computed from these measurements: neither their covariance (a warning says
     it) nor the diagonal matrix of their variances (nothing says it). Without another source for C, give ``Calibration(X)``.
@@ -664,16 +678,21 @@ class Calibration:
                         "it is then taken as known, and the estimates that use it are too large on average (12.3 instead of 8 for |x|², 6 "
                         "measurements in dimension 4). Give Calibration(X), without shape", CalibrationWarning)
         elif self.d > 1:
-            p = _improbable(C, S, self.n)
+            if still := [f"x[{i}]" for i in np.flatnonzero(t == 0)]:
+                _scope.warn(f"{', '.join(still)} do{'es' * (len(still) == 1)} not vary in X: the variance in X is 0, though shape= gives an error. "
+                            "The display of the instrument may be too coarse to show it. The shape is not checked there. A quantity "
+                            "without error must not be in X", CalibrationWarning)
+            p = _improbable(C, S + np.diag(_rounding(self.X)), self.n)
             if self.d * (self.d - 1) * np.min(p) < _CONTRADICTED:                   # two bounds for each of d(d − 1)/2 pairs
                 i, j = np.unravel_index(np.argmin(p), p.shape)
                 i, j = (i, j) if S[i, i] / C[i, i] <= S[j, j] / C[j, j] else (j, i)
-                q = S[i, j] / (t[i] * t[j]) if t[i] > 0 else 0.0
+                q = S[i, j] / (t[i] * t[j])
                 _scope.warn(f"shape= does not match the measurements: in X, the variance of x[{i}] is {S[i, i] / S[j, j]:.3g} times that of "
                             f"x[{j}], and their correlation is {q:.3g}; with this C, {C[i, i] / C[j, j]:.3g} times and {C[i, j] / (s[i] * s[j]):.3g}. "
-                            "For independent normal measurements such a gap comes less than once in 10 000. The estimates that use C may be wrong by "
-                            "any factor. np.eye(d) says: the same unit and the same error for every quantity, and no correlation. Give the covariance "
-                            "of the errors up to a factor, from another source, or Calibration(X) without shape", CalibrationWarning)
+                            "For independent normal measurements such a gap comes less than once in 10 000; it is less rare for errors far from "
+                            "normal. The estimates that use C may be wrong by any factor. np.eye(d) says: the same unit and the same error for every quantity, "
+                            "and no correlation. Give the covariance of the errors up to a factor (variances, not standard deviations), from "
+                            "another source, or Calibration(X) without shape", CalibrationWarning)
 
     def __repr__(self) -> str:
         return (f"Calibration({self.n} measurements, dimension {self.d}, "

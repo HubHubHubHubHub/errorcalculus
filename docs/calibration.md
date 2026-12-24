@@ -27,30 +27,32 @@ print(c.variance(F))
 
 ```text
 variance of F over one measurement (not of the mean of the 6 measurements of 2 quantities): 1.00981
-standard deviation 1.00489
+standard deviation (the square root, too small on average): 1.00489
 method 'direct', 7 evaluations of F
 unbiased for independent measurements with the same distribution, whatever this distribution (if the variance of F is finite)
 ```
 
-This is the sample variance of the six values of F; the seventh evaluation is a check.
+This is the sample variance of the six values of F; the seventh evaluation is a check. The variance is unbiased. Its square root is too
+small on average: here 0.80 times the true one for n = 3 and 0.89 for n = 6.
 
 **One measurement per row.** If each quantity has its own list, U and I, give `Calibration(np.column_stack([U, I]))`. `[U, I]`, as for
-`np.cov`, would be read as two measurements; a warning says so for a list with n ≤ d. Quantities measured separately, not together, go in
-a {class}`~errorcalculus.Model`.
+`np.cov`, would be read as two measurements; a warning says so for a list with n ≤ d. `np.array([U, I])` gives none: read "n measurements
+of d quantities" in the result. Quantities measured separately, not together, go in a {class}`~errorcalculus.Model`.
 
-We drew the measurements ourselves, around q = (√½, 0), with independent normal errors of standard deviation σ = 1, so that we know
-the answer: 6. Since F is a polynomial of degree 2, a better estimate exists:
+We drew the measurements ourselves, around q = (√½, 0), with independent normal errors of standard deviation σ = 1: the answer is 6.
+Since F is a polynomial of degree 2, a better estimate exists:
 
 ```python
 v = c.variance(F, "interpolation", quadratic=True)
 print(round(v.variance, 2), v.evaluations)        # 1.16 7
 ```
 
-It is far from 6 too: these measurements are close to each other by chance. A better method makes a smaller error on average only: see
+It is far from 6 too: these measurements are close by chance. A better method makes a smaller error on average only: see
 [`plan`](#choose-before-measuring).
 
 **The shape.** If you know the covariance of the errors up to a factor, `shape=C` says that it is σ²C, σ unknown. For a temperature
-known to 1 K and a pressure to 100 Pa, independent, C is `np.diag([1, 100**2])`. Here we know that both errors have the same size:
+known to 1 K and a pressure to 100 Pa, independent, C is `np.diag([1, 100**2])`: variances, not standard deviations. Here
+both errors have the same size:
 
 ```python
 C = [[1, 0], [0, 1]]                              # only for the same unit, the same error, and no correlation
@@ -60,7 +62,7 @@ print(round(known.variance(F, "interpolation", quadratic=True).variance, 2))    
 
 The error is then smaller on average. But a wrong C makes the estimate wrong by any factor. C must not be computed from these measurements.
 A warning comes if it is proportional to their covariance, or if they contradict it clearly: different units, for example. No warning
-proves nothing. With this C and a second error in fact three times the first, `"interpolation"` gives here 0.7 times the variance on average, and the
+proves nothing. With this C and a second error three times the first, `"interpolation"` gives here 0.7 times the variance on average, and the
 warning comes less than once in 100 times. Without a reason to know C, give `Calibration(X)`.
 
 **The standard error.** `"direct"` also gives `stderr`, here 1.01 ± 0.41 for the variance. It is most often too small. For this F, the
@@ -117,8 +119,9 @@ a few extra blocks, the *pilot*.
 | `"control"` | a polynomial from values of F, a pilot, and blocks | (d + 1)(d + 2)/2 + (m + 5)·n | `shape`; F nearly quadratic to be useful |
 | `"gradient"` | the same, from the gradient of F | (d + 1)(1 + c) + (m + 5)·n | the gradient, of cost c; F nearly quadratic to be useful |
 
-Details: {meth}`~errorcalculus.calibration.Calibration.variance`. One to five more evaluations check F, and a warning gives any gap
-above 1 % of the standard deviation:
+Details: {meth}`~errorcalculus.calibration.Calibration.variance`. With `vectorized=True`, F receives k points, an array (d, k), and
+returns k values on the last axis. Several outputs are treated one by one. One to five more evaluations check F, and a warning gives any
+gap above 1 % of the standard deviation:
 
 - **F must have no noise of its own.** A random code, or the tolerance of an iterative solver, would count in the variance.
   A smaller noise passes. One point misses a large normal noise about 1 time in 100, discrete outputs (counts, rounded values) far more
@@ -163,7 +166,7 @@ free        interpolation             7       89 %
 ```
 
 If F is quadratic and the measurements normal, no unbiased estimate does better than `"interpolation"`. More measurements lower the
-error: with 50, and without `budget`, the table gives 38 % for `"direct"` and 27 % for `"interpolation"`.
+error: with 50, and without `budget`, the table gives 38 % for `"direct"` and 28 % for `"interpolation"`.
 For measurements already made, `c.options(budget=21)` lists the methods.
 
 **Choose the method without looking at the values of F at the measurements.** To keep the one that gives the smallest variance creates a
@@ -173,7 +176,7 @@ bias.
 - Any other F, evaluations cheap: `"blocks"`, with as many blocks as you can afford.
 - F expensive: `"triplet"`, three evaluations for a small gain; or `"direct"`.
 
-If you already have the values of F at the measurements, give them by `outputs=`, one per row of X, with all their digits. Only the last
+Known values of F at the measurements go in `outputs=`, one per row of X, with all their digits. Only the last
 row, or five, is checked: take care of the order. `c.variance(None, outputs=y)` needs no function, and checks nothing. `"simplex"` and
 `"reflection"` do not accept `outputs=`.
 
@@ -186,46 +189,50 @@ print(round(v.variance, 2), round(v.spread, 2), v.evaluations)      # 1.19 0.45 
 
 The result approaches that of `"interpolation"`, 1.16. `spread` is the standard deviation of the variances of the fresh blocks.
 
-For a function whose output is very spread, such as an exponential, thousands of blocks may be needed. A
+For a very spread output, such as an exponential, thousands of blocks may be needed. A
 {class}`~errorcalculus.CalibrationWarning` can say that the average is not stable: take more blocks and another seed. With few
 measurements it hardly ever comes, and its absence proves nothing: compare two seeds, or look at `spread`/√m.
 
-`"blocks"` needs F far from the measurements too. If F is not defined there, as a logarithm below 0, use `"direct"`: to try other seeds
+`"blocks"` needs F far from the measurements too. If F is not defined there, as a logarithm below 0, use `"direct"`: trying other seeds
 until one succeeds creates a bias.
 
 ## A function that is nearly quadratic
 
 `"control"` and `"gradient"` are unbiased even if the polynomial is a poor approximation, but then often *less* precise than `"direct"`.
-`residual_ratio` is the share of the variance of the blocks that the polynomial does not explain.
+`residual_ratio` is the share of the variance of the blocks that the polynomial leaves.
 
 ```python
 def wave(x):
-    return np.sin(0.5 * x[0]) + np.cos(0.4 * x[1])
+    return np.cos(x).sum()
 
 def slope(x):
-    return np.array([0.5 * np.cos(0.5 * x[0]), -0.4 * np.sin(0.4 * x[1])])
+    return -np.sin(x)
 
-v = c.variance(wave, "gradient", gradient=slope, gradient_cost=1, seed=1)
-print(round(v.variance, 3), round(v.residual_ratio, 3), v.evaluations)      # 0.048 0.205 43
+wide = Calibration(np.random.default_rng(1).normal(0, 0.3, (40, 20)))
+v = wide.variance(wave, "gradient", gradient=slope, gradient_cost=1, seed=1)
+print(round(v.variance, 3), round(v.residual_ratio, 3), v.evaluations)      # 0.068 0.011 287
 ```
 
-The polynomial is worth its cost when this ratio is below (m + 1)·n/evaluations: here 12/42. Above it, a warning
-advises `"blocks"`, with another seed. It is a rough judge, better with `pilot=16`. No warning is not a proof, above all if you give a `shape`:
+The true variance is 0.074. Over 4000 such series, 40 measurements of 20 quantities, its error was 11 %, against 14 %
+for `"blocks"` at the same cost and 25 % for `"direct"`. With six measurements, it gains little.
+
+The polynomial is worth its cost when this ratio is below (m + 1)·n/evaluations: here 80/282, without the 5 of the check. Above it, a warning
+advises `"blocks"`, with another seed. It is a rough judge, better with `pilot=16`. No warning proves nothing, above all with a `shape`:
 `"blocks"` uses it, `"gradient"` does not.
 
 **Give `"gradient"` coordinates whose errors have similar sizes**, as x/σ. It then takes the gradient about √(n − 1) standard deviations away
-from the mean, 2.2 for n = 6 and 7 for n = 50; with K and Pa, it can be hundreds. It is for errors that are small compared with the scale over
+from the mean, 2.2 for n = 6 and 7 for n = 50; with K and Pa, it can be hundreds. It is for errors small compared with the scale over
 which the curvature of F changes: on sin(1.3 x₁) + cos(x₂), in the example, its mean square error was about 2.5 times larger than that of
 `"direct"`, and the warning came four times out of five.
 
 ## When this brings nothing
 
 - **The measurements are not independent**: a time series, an instrument that drifts. With a correlation of 0.9 between successive
-  measurements, 0.81 at two steps, and so on, `"direct"` gives on average 32 % of the variance for n = 6 in the example, and 80 % for n = 50.
+  measurements (0.9ᵏ at k steps), `"direct"` gives on average 32 % of the variance for n = 6 in the example, and 80 % for n = 50.
   An error common to all the measurements, such as that of the certificate of the instrument, is not counted at all. Nothing detects either.
 - **The measurements are not normal**: only `"direct"` keeps its guarantee. In the example with six measurements, `"interpolation"` gives on average
   1.5 times the variance for uniform errors, and 0.47 times for exponential ones.
-- **More measurements are cheap.** In the example, `"direct"` with twelve measurements has an error of 79 %, against 82 % for
+- **More measurements are cheap.** In the example, `"direct"` with twelve measurements has an error of 79 %, against 89 % for
   `"interpolation"` with six.
 
 ## One measurement, or their mean
@@ -246,5 +253,5 @@ coordinate, {meth}`Model.readings <errorcalculus.Model.readings>` declares the m
 
 ## Sources
 
-Nothing here is new in its principle: Hoyle (1968), Cheng (1985), Angus (1993), Langsrud (2005) and others, whose references are in the
+Nothing here is new in its principle: Hoyle (1968), Cheng (1985), Angus (1993), Langsrud (2005) and others, referenced in the
 help of {mod}`errorcalculus.calibration`.

@@ -59,9 +59,9 @@ def test_the_errors_of_the_prose():
     for n, words in ((50, "with 50, and without `budget`, the table gives {} % for `\"direct\"` and {} % for `\"interpolation\"`"),
                      ):
         r = {(p.covariance, p.method): f"{100 * p.risk**0.5:.0f}" for p in cal.plan(n, 2, ratio=0.5).rows}
-        assert words.format(r["known", "direct"], r["known", "interpolation"]) in page
+        assert words.format(r["free", "direct"], r["free", "interpolation"]) in page
     more, six = ({(p.covariance, p.method): f"{100 * p.risk**0.5:.0f}" for p in cal.plan(n, 2, ratio=0.5).rows} for n in (12, 6))
-    assert f"twelve measurements has an error of {more['known', 'direct']} %, against {six['known', 'interpolation']} %" in page
+    assert f"twelve measurements has an error of {more['free', 'direct']} %, against {six['free', 'interpolation']} %" in page
     assert "13.5 in the example" in page and 6 / (4 * 0.5 / 6 + 4 / 6**2) == pytest.approx(13.5)     # 4|q|²σ²/n + 4σ⁴/n²
 
 
@@ -80,6 +80,7 @@ def test_the_simulations_of_the_prose():
         square(2 * q * np.sqrt((e**2).mean((0, 1)))) + 4 * q @ (e**3).mean((0, 1)) + ((e**4).mean((0, 1)) - (e**2).mean((0, 1))**2).sum())
     assert f"gives here {mean(rng.standard_normal((50_000, 6, 2)) * [1, 3], I):.1f} times the variance" in page
     R = 1.0 * (e := X * [1, 3]) - e.mean(1, keepdims=True)
+    assert "np.array([U, I])" in page and "variances, not standard deviations" in page and not np.any(cal._rounding(e))
     told = np.mean(cal._improbable(I, np.swapaxes(R, 1, 2) @ R, 6)[:, 0, 1] * 2 < cal._CONTRADICTED)
     assert 0 < told < 0.01 and "less than once in 100 times" in " ".join(page.split())
     assert f"{mean((rng.random((50_000, 6, 2)) - 0.5) * 12**0.5, None):.1f} times the variance for uniform" in page
@@ -93,6 +94,36 @@ def test_the_simulations_of_the_prose():
     assert "was about 2.5 times larger" in page and "four times out of five" in " ".join(page.split())
     assert a == pytest.approx(2.55, abs=0.15) and b == pytest.approx(2.35, abs=0.15)          # b: with the opposite axes
     assert np.mean(warned > 12 / 42) == pytest.approx(0.82, abs=0.03)
+
+
+def test_the_example_of_the_gradient():
+    # the sum of 20 cosines, errors of 0.3 around its maximum, 40 measurements; "blocks" for the same cost has 6 blocks
+    n, d, s, rng, page = 40, 20, 0.3, np.random.default_rng(73), " ".join(text(PAGE).split())
+    f, g, true = lambda x: np.cos(x).sum(-1), lambda x: -np.sin(x), d * (1 - np.exp(-s**2))**2 / 2
+    cost = cal._cost("gradient", n, d, False, d, 1, blocks=1, pilot=4)
+    assert cost == 282 and 7 * n == 280 and f"here {2 * n}/{cost}" in page and f"The true variance is {true:.3f}" in page
+    out = []
+    for _ in range(4):
+        X = s * rng.standard_normal((1000, n, d))
+        y = f(X)
+        v, ratio = cal._gradient(f, g, X, y, rng, d, 1, 4)
+        out.append([cal._s2(y), cal._blocks(f, X, y, None, rng, 6).mean(-1), v, ratio])
+    direct, blocks, v, ratio = np.concatenate(out, 1)
+    direct, blocks, e = (100 * np.sqrt(np.mean((a / true - 1)**2)) for a in (direct, blocks, v))
+    assert (e, blocks, direct) == (pytest.approx(11, abs=0.7), pytest.approx(14, abs=0.8), pytest.approx(25, abs=1.2))
+    assert "its error was 11 %, against 14 % for `\"blocks\"` at the same cost and 25 % for `\"direct\"`" in page
+    c = cal.Calibration(np.random.default_rng(1).normal(0, s, (n, d)))             # the case printed is an ordinary one
+    p = c.variance(lambda x: np.cos(x).sum(), "gradient", gradient=g, gradient_cost=1, seed=1)
+    low, high = np.quantile(ratio, [0.1, 0.9])
+    assert abs(p.variance / true - 1) < 0.11 and low < p.residual_ratio < high and p.evaluations == cost + 5
+
+
+def test_the_square_root_of_the_variance():
+    rng, page = np.random.default_rng(74), " ".join(text(PAGE).split())
+    for n, share in ((3, 0.80), (6, 0.89)):
+        s = np.sqrt(square(q + rng.standard_normal((200_000, n, 2))).var(-1, ddof=1) / 6)
+        assert s.mean() == pytest.approx(share, abs=0.006) and f"{share:.2f} " in page
+    assert "0.80 times the true one for n = 3 and 0.89 for n = 6" in page
 
 
 def test_the_standard_error_and_the_correlated_measurements():

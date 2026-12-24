@@ -1054,7 +1054,7 @@ def test_the_standard_deviation_and_the_standard_error():
         assert np.isnan(v.std) == (v.variance < 0)
         found += v.variance < 0
     assert found
-    assert f"standard deviation {c.variance(one(square)).std:.6g}" in str(c.variance(one(square)))
+    assert f"too small on average): {c.variance(one(square)).std:.6g}" in str(c.variance(one(square)))
 
 
 def quiet(f, *args, **kwargs):
@@ -1370,13 +1370,69 @@ def test_a_shape_that_the_measurements_contradict():
     with pytest.warns(ec.CalibrationWarning, match="does not match"):
         cal.Calibration(Z @ [[1, 0], [0, -1]], shape=[[1, 0.99], [0.99, 1]])
     quiet(cal.Calibration, Z, shape=[[1, 0.99], [0.99, 1]])
-    # a quantity that does not vary, though C gives it an error; and measurements all equal, which say nothing
-    with pytest.warns(ec.CalibrationWarning, match="is 0 times that of"):
-        cal.Calibration(np.column_stack([[12.7, *U], np.full(6, 0.1)]), shape=np.eye(2))
-    # rounded readings: with few measurements, equal values and points on a line are ordinary
-    quiet(cal.Calibration, np.column_stack([U, np.full(5, 0.1)]), shape=np.eye(2))
+    # rounded readings: three points on a line are ordinary
     quiet(cal.Calibration, np.array([[0.0, 0.0], [1.0, 2.0], [2.0, 4.0]]), shape=np.eye(2))
-    quiet(cal.Calibration, np.full((7, 2), [0.1, 0.3]), shape=np.eye(2))
+
+
+def test_a_quantity_that_does_not_vary():
+    # the shape is not judged on it: another message says that it does not vary
+    for X, names in ((np.column_stack([U, np.full(5, 0.1)]), r"x\[1\] does"), (np.column_stack([[12.7, *U], np.full(6, 0.1)]), r"x\[1\] does"),
+                     (np.full((7, 2), [0.1, 0.3]), r"x\[0\], x\[1\] do ")):
+        with pytest.warns(ec.CalibrationWarning, match=names) as w:
+            cal.Calibration(X, shape=np.eye(2))
+        assert len(w) == 1 and "variance in X is 0" in str(w[0].message) and "too coarse" in str(w[0].message)
+        assert "does not match" not in str(w[0].message)
+        quiet(cal.Calibration, X)
+    # and the others are still judged
+    X = np.column_stack([np.full(8, 0.1), data(8, 2, 66) * [1, 1e4]])
+    with pytest.warns(ec.CalibrationWarning) as w:
+        cal.Calibration(X, shape=np.eye(3))
+    assert len(w) == 2 and "x[0] does not vary" in str(w[0].message) and "x[1] is" in str(w[1].message) and "that of x[2]" in str(w[1].message)
+
+
+def test_rounded_readings_do_not_contradict_a_right_shape():
+    rng = np.random.default_rng(67)
+
+    def told(X, C):
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            cal.Calibration(X, shape=C)
+        return any("does not match" in str(m.message) for m in w)
+    for step, n, d in ((1, 4, 5), (2, 6, 2)):           # 24 % and 13 % of false alarms if the rounding is ignored
+        assert np.mean([told(step * np.round((rng.uniform(0, 50, d) + rng.standard_normal((n, d))) / step), np.eye(d)) for _ in range(500)]) < 0.02
+    X = np.array([[1.0, 2.0], [1.0, 3.0], [2.0, 3.0], [4.0, 5.0]])
+    np.testing.assert_allclose(cal._rounding(X), [3 / 12, 3 / 12])
+    np.testing.assert_allclose(cal._rounding(X * [0.1, 100] + [0, 0.5]), [3 * 0.01 / 12, 3 * 1e4 / 12])
+    np.testing.assert_array_equal(cal._rounding(np.column_stack([U, CURRENT, np.ones(5)])), 0)      # no reading repeated, or no other one
+
+    def rate(n, d, step, size=1.0, rho=0.0, many=20_000):
+        C = (1 - rho) * np.eye(d) + rho
+        X = rng.uniform(0, 50, (many, 1, d)) + rng.standard_normal((many, n, d)) @ np.linalg.cholesky(C).T
+        X = (step * np.round(X / step) if step else X) * np.where(np.arange(d) == 1, size, 1.0)
+        R = cal._centred(X)[1] * (np.ptp(X, axis=1, keepdims=True) > 0)
+        S = np.swapaxes(R, 1, 2) @ R + cal._rounding(X)[:, None] * np.eye(d)
+        return np.mean(d * (d - 1) * cal._improbable(C, S, n).min((1, 2)) < cal._CONTRADICTED)
+    for n, d, step in itertools.product((3, 4, 5, 6, 10), (2, 3, 5), (0, 0.5, 1, 2)):
+        assert rate(n, d, step) < (0.01 if (n, d, step) == (4, 5, 0.5) else 0.005), (n, d, step)
+    assert rate(4, 5, 1, rho=0.8) < 0.06                # the worst case that the help gives
+    for step, low in ((0, 0.96), (1, 0.96), (2, 0.85)):
+        assert rate(6, 2, step, 30) > low, step
+    text = " ".join(cal.Calibration.__doc__.split())
+    assert "1 in 100 for four measurements of five quantities" in text and "5 in 100 if C has correlations of 0.8" in text
+
+
+def test_the_words_on_the_shape_and_on_the_standard_deviation():
+    X = data(8, 2, 68)
+    with pytest.warns(ec.CalibrationWarning, match="does not match") as w:
+        cal.Calibration(X * [1, 1e4], shape=np.eye(2))
+    assert "far from normal" in str(w[0].message) and "variances, not standard deviations" in str(w[0].message)
+    text = " ".join(cal.Calibration.__doc__.split())
+    assert "variances and covariances, not standard deviations" in text and "an array gives no warning" in text
+    text = " ".join(cal.VarianceEstimate.__doc__.split())
+    assert "too small on average" in text and "0.80 times the standard deviation for n = 3 and 0.89 times for n = 6" in text
+    v = cal.Calibration(X).variance(square_and_sum := lambda x: [x[0], x[0]**2 + x[1]])
+    assert "standard deviation (the square root, too small on average): \n[" in str(v) and square_and_sum(X[0]) == list(v.outputs[0])
+    assert f"too small on average): {v.std[0]:.6g}\n" in str(cal.Calibration(X).variance(lambda x: x[0]))
 
 
 @pytest.mark.parametrize("n, d, rho", [(3, 2, 0.0), (3, 2, 0.9), (4, 5, 0.5), (6, 2, 0.8), (30, 3, 0.3)])
