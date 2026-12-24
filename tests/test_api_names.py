@@ -29,7 +29,7 @@ WARNINGS = 5                                            # the last five names of
 LIMITS_EXCEPTIONS = ["GermError", "LimitWarning"]      # layer 2, at the root too
 STRUCTURES_EXCEPTIONS = ["StructureError", "BoundaryError", "SymbolicTraceError", "StructureWarning"]   # layer 3
 CALIBRATION_EXCEPTIONS = ["CalibrationWarning"]
-LAYER_EXCEPTIONS = LIMITS_EXCEPTIONS + STRUCTURES_EXCEPTIONS + CALIBRATION_EXCEPTIONS
+LAYER_EXCEPTIONS = LIMITS_EXCEPTIONS + STRUCTURES_EXCEPTIONS + ["PacketWarning"] + CALIBRATION_EXCEPTIONS
 
 
 def test_names():
@@ -43,7 +43,8 @@ def test_names():
         assert getattr(errs, n) is getattr(ec, n)
     assert set(errs.__all__) == set(EXCEPTIONS + LAYER_EXCEPTIONS)
     assert set(ec.__all__) == set(calc.__all__) | set(LAYER_EXCEPTIONS) | {"linalg", "compare", "limits",
-                                                                           "structures", "calibration", "__version__"}
+                                                                           "structures", "packets", "calibration",
+                                                                           "__version__"}
     for n in LIMITS_EXCEPTIONS:
         assert getattr(ec.limits, n) is getattr(ec, n)
     for n in STRUCTURES_EXCEPTIONS[:2] + STRUCTURES_EXCEPTIONS[3:]:
@@ -122,7 +123,8 @@ def test_documentation_names_every_public_name():
     directives = set(re.findall(r"^\.\. auto\w+:: errorcalculus\.(\w+)", page, flags=re.MULTILINE))
     elementary = set(re.findall(r"`(\w+)`", page.split("## Elementary functions", 1)[1].split("Each accepts", 1)[0]))
     assert elementary == set(FUNCTIONS)
-    missing = set(ec.__all__) - directives - elementary - {"__version__", "compare", "limits", "structures", "calibration"}
+    missing = set(ec.__all__) - directives - elementary - {"__version__", "compare", "limits", "structures", "packets",
+                                                           "calibration"}
     assert not missing, missing
     for n in set(ec.limits.__all__) - set(LIMITS_EXCEPTIONS):
         assert re.search(rf"^\.\. auto\w+:: errorcalculus\.limits\.{n}$", page, flags=re.MULTILINE), n
@@ -130,6 +132,8 @@ def test_documentation_names_every_public_name():
         assert re.search(rf"^\.\. auto\w+:: errorcalculus\.structures\.{n}$", page, flags=re.MULTILINE), n
     for n in set(ec.calibration.__all__) - set(CALIBRATION_EXCEPTIONS):
         assert re.search(rf"^\.\. auto\w+:: errorcalculus\.calibration\.{n}$", page, flags=re.MULTILINE), n
+    for n in ec.packets.__all__:
+        assert re.search(rf"^\.\. auto\w+:: errorcalculus\.packets\.{n}$", page, flags=re.MULTILINE), n
     members = re.search(r"automodule:: errorcalculus\.linalg\n   :members: (.+)$", page, flags=re.MULTILINE).group(1)
     assert set(members.split(", ")) == set(ec.linalg.__all__)
     for n in cmp.__all__:

@@ -32,8 +32,10 @@ mean 0, as here. With `order=1`, only the standard deviations are computed.
 | a solver that runs outside Python, or has its own derivatives | {doc}`external-solver` |
 | a script written for `uncertainties` | {doc}`coming-from-uncertainties` |
 | amplitudes, impedances, complex numbers | {doc}`complex-quantities` |
+| the magnitude of a noisy complex signal, as in MRI | {doc}`examples-mri` |
 | a bias, and a doubt about its sign | [What the bias means](getting-started.md#what-the-bias-means-and-how-to-correct-by-it) |
 | a result, to check by a simulation | {doc}`comparison` |
+| an error too large for the first order | {doc}`packets`, then {doc}`bouleau-papers` |
 | another package, to compare | [Other libraries](comparison.md#other-libraries) |
 
 ## The calculus
@@ -60,7 +62,7 @@ The two others say where Γ and A come from:
 
 ```{note}
 This is an alpha release. Names and signatures may still change in the 0.x series; every change is listed in the
-{doc}`changelog`. The interfaces of `limits`, `structures`, `symbolic` and `applications` are provisional.
+{doc}`changelog`. The interfaces of `limits`, `packets`, `structures`, `symbolic` and `applications` are provisional.
 ```
 
 ```{toctree}
@@ -84,6 +86,7 @@ examples-metrology
 examples-differential-equation
 examples-carbon-dioxide
 examples-thermodynamics
+examples-mri
 ```
 
 ```{toctree}
@@ -102,6 +105,8 @@ notebook-day5
 :caption: Limits and error structures (layers 2 and 3)
 
 tutorial-limits
+packets
+bouleau-papers
 four-biases
 choosing-gamma-and-a
 three-biases

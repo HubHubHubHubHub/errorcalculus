@@ -6,18 +6,20 @@ Layer 2 (provisional API): :mod:`errorcalculus.limits`, from an error germ to (Î
 Layer 3 (provisional API): :mod:`errorcalculus.structures`, error structures (a law, Î“, the generator, its domain).
 Beside the layers (provisional API): :mod:`errorcalculus.calibration`, the variance of a function over one measurement
 from a few measurements of its input.
+At finite amplitude (provisional API): :mod:`errorcalculus.packets`, the variance and the bias of a function for an error of
+a given size, from pairs of its values.
 """
 
 from __future__ import annotations
 
-from . import calibration, compare, limits, linalg, structures
+from . import calibration, compare, limits, linalg, packets, structures
 from .calculus import *  # noqa: F401,F403
 from .calculus import __all__ as _calculus_all
-from .errors import (BoundaryError, CalibrationWarning, GermError, LimitWarning, StructureError, StructureWarning,
-                     SymbolicTraceError)
+from .errors import (BoundaryError, CalibrationWarning, GermError, LimitWarning, PacketWarning, StructureError,
+                     StructureWarning, SymbolicTraceError)
 
 __version__ = "0.7.1"
 
 __all__ = [*_calculus_all, "GermError", "LimitWarning", "StructureError", "BoundaryError", "SymbolicTraceError",
-           "StructureWarning", "CalibrationWarning", "linalg", "compare", "limits", "structures", "calibration",
-           "__version__"]
+           "StructureWarning", "PacketWarning", "CalibrationWarning", "linalg", "compare", "limits", "structures", "packets",
+           "calibration", "__version__"]

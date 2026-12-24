@@ -11,21 +11,48 @@
   § IV.2, p. 56–59 (finite products); § V.1.3, p. 72–73 (choice of Γ[X] and A[X]: the lemma of p. 73, whose proof
   needs the drift in L², see the page "Choosing Γ and A"); Remark V.1, p. 74 (no error on the constants);
   Example V.2 a), p. 75; § VI.1.1, p. 93–95 (the structure without border terms).
+- **Bouleau 2003b.** N. Bouleau, "Error calculus and path sensitivity in financial models", *Mathematical Finance* 13(1), 115–134, 2003
+  (preprint arXiv:math/0610489). Section 4.2, paragraph a2, eq. (4.3), p. 12 of the preprint: the error on the price of an option due to the
+  volatility, and the portfolio insensitive to it.
+- **Bouleau and Chorro 2004.** N. Bouleau, C. Chorro, "Error structures and parameter estimation", *Comptes Rendus de l'Académie des
+  Sciences*, Paris, Série I, 338, 305–310, 2004. Proposition 4.1, p. 309: the error variance as the limit of n times a mean square error. Longer
+  preprint with the same title, arXiv:math/0612258, 2006: Proposition 4.3.6, p. 18, and section 4.3.3, p. 19–20, eq. (11) (the square of a parameter).
+- **Bouleau 2005.** N. Bouleau, "Théorème de Donsker et formes de Dirichlet", *Bulletin des Sciences Mathématiques* 129, 369–380, 2005
+  (preprint arXiv:math/0610392). "Application", p. 10 of the preprint: the error on the maximum of a random walk.
+- **Bouleau 2007.** N. Bouleau, "On error operators related to the arbitrary functions principle", *Journal of Functional Analysis* 251,
+  325–345, 2007 (preprint arXiv:1301.6385). Theorem 4, p. 7–8 of the preprint, and remark 2, p. 9: the errors of a graduation.
 - **Bouleau 2021.** N. Bouleau, *The Mathematics of Errors*, Springer, Cham, 2021, doi:10.1007/978-3-030-88575-5
-  (translated from *Théorie des erreurs*, Cassini/Spartacus-IDH, 2019). Cited: chap. 4, § 4.1, p. 41–43 (weakly and
-  strongly random errors), Theorem 4.1, p. 44 (graduations), doi:10.1007/978-3-030-88575-5_4; chap. 10, section 10.1,
+  (translated from *Théorie des erreurs*, Cassini/Spartacus-IDH, 2019). Cited: exercise 2.2, p. 22 (the bias of an
+  angle of refraction); chap. 4, § 4.1, p. 41–43 (weakly and
+  strongly random errors), Theorem 4.1, p. 44 (graduations), doi:10.1007/978-3-030-88575-5_4; section 9.3.3, p. 186–187 (the
+  maximum of a random walk); chap. 10, section 10.1,
   p. 209–211 and 215–216 (hypotheses (H1)–(H3), Theorem 10.3, the theoretical, practical, symmetric and singular bias
   operators, Proposition 10.8; Remark 10.17, semigroups in duality), section 10.2, p. 221–222 (the empirical approximation of
   Glivenko–Cantelli), Propositions 10.18–10.20, p. 223–224, doi:10.1007/978-3-030-88575-5_10; section 11.1, "The Bias
   Simulated by Clusters", p. 249–251 (estimating the bias by drawing points in a neighbourhood of x),
-  doi:10.1007/978-3-030-88575-5_11; section 18.2.1, "The Cluster-Based Simulation Method", p. 406 (which distribution
+  doi:10.1007/978-3-030-88575-5_11; eq. (14.8) and (14.9), p. 320 (the error and the bias of the price of an option due to the
+  volatility); section 18.2.1, "The Cluster-Based Simulation Method", p. 406 (which distribution
   to take for the points, left open), doi:10.1007/978-3-030-88575-5_18.
+- **Owen.** A. B. Owen, *Monte Carlo Theory, Methods and Examples*, chapter 8, "Variance reduction", version of 2018,
+  <https://artowen.su.domains/mc/Ch-var-basic.pdf>. Section 8.2, p. 7: the even and odd parts of a function under a
+  symmetric distribution, and the split of its variance, eq. (8.4).
+- **Clements et al. 2024.** K. B. Clements, G. Geraci, A. J. Olson, T. S. Palmer, "A variance deconvolution estimator for efficient
+  uncertainty quantification in Monte Carlo radiation transport applications", preprint submitted to
+  *Journal of Quantitative Spectroscopy & Radiative Transfer*, SAND2024-06809J, 28 May 2024,
+  <https://www.osti.gov/servlets/purl/2369212>. Eq. (8)–(10) and Theorem 3.3, p. 7: the variance of the output of a
+  random solver, minus the mean of its internal variance, without bias.
 - **Landau and Lifshitz.** L. D. Landau, E. M. Lifshitz, *Statistical Physics*, Part 1, 3rd edition, Pergamon,
   Oxford, 1980, § 112 (fluctuations of the fundamental thermodynamic quantities).
 - **Paris 2016.** M. G. A. Paris, "Achieving the Landau bound to precision of quantum thermometry in systems with
   vanishing gap", *Journal of Physics A: Mathematical and Theoretical* 49(3), 03LT02, 2016,
   doi:10.1088/1751-8113/49/3/03LT02 (preprint arXiv:1510.08111). p. 1: the Landau bound ΔT² = T²/C; p. 2, eq. (1):
   the Cramér–Rao bound with the Fisher information F(T) = c_V(T)/T².
+- **Xie et al. 2026.** J. Xie, Z. Zhang, Y. Chen, Y. Feng, X. Zhang, "Unsupervised Denoising of Diffusion-Weighted Images with Bias and
+  Variance Corrected Noise Modeling", preprint arXiv:2602.22235, 2026. Section 2.4, eq. (4) to (7): the density, the mean, the variance and
+  the mean square of the magnitude of a signal with a normal noise (distribution of Rice).
+- **St-Jean et al. 2020.** S. St-Jean, A. De Luca, C. M. W. Tax, M. A. Viergever, A. Leemans, "Automated characterization of noise
+  distributions in diffusion MRI data", preprint arXiv:1906.12121v3, 2020. Section 2.1: the distribution of a magnitude image
+  with several coils; Appendix B, eq. (B.1) and (B.5): the signal from the mean of the magnitude, after C. G. Koay and P. J. Basser (2006).
 - **Li et al. 2024.** R. Li, H. Ye, D. Jiang, X. Wen, C. Wang, Z. Li, X. Li, D. He, J. Chen, W. Ren, L. Wang,
   "A computational framework for neural network-based variational Monte Carlo with Forward Laplacian",
   *Nature Machine Intelligence* 6(2), 209–219, 2024, doi:10.1038/s42256-024-00794-x (preprint arXiv:2307.08214, 2023,
