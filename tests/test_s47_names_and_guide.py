@@ -516,3 +516,10 @@ def test_no_warning_with_ten_more_inputs(recwarn):
         m.input(1.0, std=0.1, bias=0.0)
     (u ** 2 + v ** 2).summary()
     assert not recwarn.list
+
+
+def test_getting_started_says_what_a_tolerance_is_and_which_order_to_take():
+    """A reader who follows this page alone declared ± 0.2 °C of a data sheet as a standard deviation."""
+    text = (Path(__file__).parent.parent / "docs/getting-started.md").read_text(encoding="utf-8")
+    first = text[:text.index("## Second order")]
+    assert "`std=0.2 / 3**0.5`" in first and "Start there; take order 2 when" in first

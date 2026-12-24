@@ -13,7 +13,7 @@ Python 3.10 or later. NumPy is the only dependency; SciPy is used when it is ins
 ## First order: error variances
 
 A model holds the error sources and fixes the order of the calculus. At order 1, only error variances are propagated
-(the calculus of Gauss).
+(the calculus of Gauss). Start there; take order 2 when the function is curved over the errors, or when an input is biased.
 
 ```python
 import errorcalculus as ec
@@ -31,7 +31,8 @@ print(ec.contributions(f)) # {'x': 0.01822118800390509, 'y': 0.00291539008062481
 
 `std` is the standard deviation σ of the error on the number declared just before it, and "±" is one standard deviation of
 the result, not an interval that contains it: to the first order,
-√((∂f/∂x · 0.1)² + (∂f/∂y · 0.2)²) = 0.145. The contributions are variances: their sum is Γ[f] = `f.std ** 2`. The names are
+√((∂f/∂x · 0.1)² + (∂f/∂y · 0.2)²) = 0.145. A sheet or a ruler that says "± 0.2" most often gives limits, not σ: write
+`std=0.2 / 3**0.5`. Declared as it stands, it makes the error √3 times too large, with no message ({doc}`lab-work`). The contributions are variances: their sum is Γ[f] = `f.std ** 2`. The names are
 optional labels, without effect on the numbers: for independent inputs, they are the keys of `contributions` and of
 `sharp`, and an input without a name is called `x0`, `x1`, … (correlated inputs form one group, whose contribution is given
 as a whole, under the name of the group: `c0`, or the argument `group=`).
