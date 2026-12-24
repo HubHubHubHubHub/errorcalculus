@@ -39,6 +39,7 @@ from ._functions import _paired_form
 from ._real import refuse_complex as _no_complex
 from .errors import (
     ComparisonError,
+    ErrorCalculusError,
     InputError,
     ModelMismatchError,
     NonFiniteError,
@@ -346,7 +347,16 @@ def _eval_points_raw(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method
     if vectorized:
         for start in range(0, N, _CHUNK):
             stop = min(start + _CHUNK, N)
-            r = func(*inp.args_from_values(X[:, start:stop]))
+            args = inp.args_from_values(X[:, start:stop])
+            try:
+                r = func(*args)
+            except ErrorCalculusError:
+                raise
+            except (ValueError, TypeError, IndexError) as exc:      # those of a function that does not expect arrays
+                raise ComparisonError(f"{method}: with vectorized=True, func receives all the samples in one call, here "
+                                      f"arrays of shape {', '.join(str(a.shape) for a in args)}, the axis of samples last; "
+                                      f"func raised {type(exc).__name__}: {exc}. If it is written for one sample (it "
+                                      "contains an array of abscissae, a branch), pass vectorized=False") from exc
             if isinstance(r, (Quantity, QuantityArray)) or _is_complex_quantity_like(r):
                 raise ComparisonError(f"{method}: func returned a quantity on plain numbers (it must be written "
                                       "with the functions of errorcalculus, which return plain NumPy results on "
@@ -1063,6 +1073,10 @@ def compare_methods(func, inputs, *, methods=("calculus", "sigma_points", "monte
     (numerical methods), and returns a scalar. ``methods`` is an ordered subset of ``"calculus"``, ``"gauss"``,
     ``"sensitivity"``, ``"sigma_points"``, ``"monte_carlo"``, ``"taylor2"``. In a first-order model, ``"calculus"``
     gives no bias, and the bias given by the other methods is the curvature only (b = 0), which their notes say.
+
+    A function that contains an array of its own (abscissae, weights), or that is written for one set of values, does not
+    accept the arrays of samples: ``vectorized=False`` calls it for one sample at a time. This is slower: a smaller
+    ``n_samples`` then helps (10 000 samples give the standard deviation to about 1 %).
 
     ``complex_output=True``: func may return a complex scalar F = U + iV of the real inputs (written ``re + 1j*im``,
     which works on quantities and numbers alike; a real output is promoted, with imaginary part 0); every method

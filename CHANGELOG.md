@@ -46,6 +46,9 @@ signatures, and says so below.
     what to do when the noise grows with the signal or with a few readings per point, a decay from the readings to the
     half-life, the bias of the least-squares estimates and the direction of its correction, the matrices that `fitted`
     refuses, and those that it cannot tell from right ones;
+  - a page *Lab work* (`docs/lab-work.md`): five classic measurements, from the readings to the written result (Ohm's
+    law, with an error common to all the readings, a pendulum, a calibration line, the discharge of a capacitor, the top
+    of a peak), which mistakes give no message, and how often ± 2 standard deviations hold the true value;
   - `docs/examples-metrology.md` computes again two published uncertainty budgets, the gauge block of the GUM (H.1) and the
     comparison loss of its Supplement 1 (9.4), with what the first order does not see, the sign of the correction by the
     bias, the budget of correlated inputs and the part of the shape of the distributions;
@@ -63,6 +66,12 @@ signatures, and says so below.
 
 - A `TieWarning` met inside NumPy (`np.max` of a list of quantities, `np.less`), and the `DegenerateFirstOrderWarning` of
   the `summary` of an array or of a complex quantity, are attributed to the line of the user.
+- The refusals of `math.exp(q)`, `float(q)`, of the functions of SciPy and of the NumPy ufuncs without a rule name
+  `ec.exp` and `ec.wrap` first; they advised `.value`, which loses the error. For a step function (`np.floor`,
+  `np.sign`, …), they say that the result would have no error.
+- `compare_methods`: a function that fails on the arrays of samples (`ValueError`, `TypeError`, `IndexError`) gives a
+  `ComparisonError` with the original message, which names `vectorized=False`; the help explains the option.
+  `ComparisonError` is a `ValueError`: code that caught `TypeError` or `IndexError` there must be changed.
 - The field `corrected_value` of `ErrorSummary` and `ComplexErrorSummary` is now called `mean_value`: the same number,
   value + s·A, the mean of the results when the value is the true one. The former name suggested the value to report; to
   correct a result computed from measurements, subtract the bias, both read on the summary `s`: `s.value - s.bias`. The

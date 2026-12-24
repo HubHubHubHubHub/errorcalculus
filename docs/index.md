@@ -23,6 +23,7 @@ mean 0, as here. With `order=1`, only the standard deviations are computed.
 |---|---|
 | a series of measurements | [Repeated measurements](getting-started.md#repeated-measurements) |
 | the parameters of a fit | {doc}`from-a-fit` |
+| readings from a lab session: a line, a decay, a peak, a calibration | {doc}`lab-work` |
 | a formula, and an uncertainty budget to write | {doc}`getting-started`, then {doc}`examples-metrology` |
 | a code in Python that computes | [Your own functions](getting-started.md#your-own-functions), then {doc}`examples-differential-equation` |
 | a solver that runs outside Python, or has its own derivatives | {doc}`external-solver` |
@@ -64,6 +65,7 @@ This is an alpha release. Names and signatures may still change in the 0.x serie
 :caption: Use
 
 getting-started
+lab-work
 coming-from-uncertainties
 from-a-fit
 external-solver

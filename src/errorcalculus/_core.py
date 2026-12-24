@@ -1847,11 +1847,10 @@ def _tie(m: Model, v) -> None:
         _scope.warn(_tie_message(v), TieWarning)
 
 
-def _unsupported(what: str):
+def _unsupported(what: str, why: str = "it is not differentiable, or would lose the error silently (.value is the "
+                                       "nominal value, without its error)"):
     def method(self, *args, **kwargs):
-        raise UnsupportedOperationError(f"{what} is not supported on quantities with errors: it is not "
-                                        "differentiable, or would lose the error silently (use .value for the "
-                                        "nominal value)")
+        raise UnsupportedOperationError(f"{what} is not supported on quantities with errors: {why}")
     method.__name__ = what
     return method
 
@@ -2278,7 +2277,10 @@ class Quantity:
         return not (self._v == 0.0 and _is_exact(self))
 
     # --- refused conversions and non-differentiable operations --------------------------------------------------
-    __float__ = _unsupported("float()")
+    __float__ = _unsupported("float()", "it would lose the error silently. For a function of the module math, write that of "
+                             "errorcalculus, ec.exp(q) for math.exp(q); for another differentiable function f of numbers "
+                             "(SciPy, your own), ec.wrap(f)(q). To print, f'{q:.3f}'. q.value is the number without its "
+                             "error: what is computed from it has no error either")
     __int__ = _unsupported("int()")
     __index__ = _unsupported("index conversion")
     __complex__ = _unsupported("complex()")
