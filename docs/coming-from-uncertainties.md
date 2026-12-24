@@ -138,8 +138,8 @@ print(f"{f.value:12.3f} ± {f.std:8.3f} {f.bias:+10.3f}")   # 2.700 ± 0.145 +0.
   readings is refused, and the message says what to write: `1.23` alone (`uncertainties` takes one unit of the last digit,
   0.01), `1.23(4.5)`, an exponent on one of the two numbers only, `1.23 ± 0.04e-5` or `1.23 ± 4e-05` (is it that of both?),
   and a standard deviation written `0.00` or `0`: it may have been rounded to zero, and `uncertainties` writes `1234+/-0`
-  for 1234.5 ± 0.3 with `.0f`. For an exact constant, write `m.input(1234.0, std=0)`. A decimal comma, `×10⁻⁵`, LaTeX and a
-  unit are refused too.
+  for 1234.5 ± 0.3 with `.0f`. For an exact constant, write `m.input(1234.0, std=0)`. A comma, `×10⁻⁵`, LaTeX, a
+  unit, a percentage, two uncertainties and an asymmetric one are refused too, and the message says which it found.
 
 ```python
 m = ec.Model(order=2)

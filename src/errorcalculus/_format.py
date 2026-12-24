@@ -93,21 +93,28 @@ def _text(v, s, b, n, u, kind, short) -> str:
 
 
 _GAP = "[ \u00a0\u2009\u202f]"                                # between groups of three digits, counted from the point: 6.674 30
-_NUM = (rf"(?:(?:[0-9]+|[1-9][0-9]{{0,2}}(?:{_GAP}[0-9]{{3}})+)(?:\.(?:[0-9]*|(?:[0-9]{{3}}{_GAP})+[0-9]{{1,4}}))?"
-        r"|\.[0-9]+)")                                      # CODATA leaves a last group of four digits
+_DEC = rf"(?:(?:[0-9]{{3}}{_GAP})+[0-9]{{1,4}}|[0-9]*)"         # CODATA leaves a last group of four digits
+_NUM = rf"(?:(?:[1-9][0-9]{{0,2}}(?:{_GAP}[0-9]{{3}})+|[0-9]+)(?:\.{_DEC})?|\.(?=[0-9]){_DEC})"
 _EXP = r"([eE][+-]?[0-9]{1,3})?"
 _SHORT = re.compile(rf"([+-]?{_NUM})\(({_NUM})\){_EXP}")
 _PLUS_MINUS = re.compile(rf"([+-]?{_NUM}){_EXP}\s*±\s*({_NUM}){_EXP}")
 _COMMON = re.compile(rf"\(([+-]?{_NUM})\s*±\s*({_NUM})\){_EXP}")
 _BIAS = re.compile(rf"(.*\S)\s+\[bias ([+-]?{_NUM}){_EXP}\]", re.S)
-_CAUSES = (
-    (r"[0-9],[0-9]", "a comma is not read, the decimals follow a point"),
-    (r"([x×*·⋅]|\\times|\\cdot)\s*10", "use e-5 for a power of ten"),
+_CAUSES = (                                                 # the first one in the text is given; at one place, the first of this list
+    (r"^[-+]?[0-9.]+(?:e[-+]?[0-9]+)?$", "no standard deviation is written"),
+    (r"[0-9)]\s*(?:[%‰]|pp[mb])", "a percentage, or parts per million, is not read; for a standard deviation of 4 %, give "
+     "numbers, input(1.23, std=0.04 * 1.23)"),
+    (r"±[^±]*±|\([^()]*\)[^()]*[±(]\s*[0-9]", "only one standard deviation is read, and two are written"),
+    (r"[0-9)]\s*[(^{]*[-+]\s*[0-9.]+[^0-9]*[-+]", "an asymmetric uncertainty is not read"),
+    (r"[0-9],[0-9]", "a comma may mark the decimals or the thousands; write 1.234 or 1234"),
+    (r"[0-9)]\s*(?:[x×*·⋅]\s*1|\\times|\\cdot|10(?:\^|[⁻¹²³⁴-⁹])|d[-+]?[0-9]|e[⁻¹²³⁴-⁹])", "use e-5 for a power of ten"),
     (r"[\\$]", "LaTeX is not read"),
-    (r"\+-|-\+", "use ± or +/-, not +-"),
-    (r"[0-9)]\s*(?!e[-+]?[0-9]|e$|x\s*10)[a-zµμΩ°%‰]", "leave out the unit or the percent sign"),
-    (rf"[0-9)]{_GAP}+([0-9(]|e[-+]?[0-9])", "a space is read only between groups of three digits, counted from the decimal point"),
+    (r"[0-9)]\s*\(?(?!e[-+]?[0-9]|e$)[a-zµμΩ°]", "what follows the numbers is not read (a unit, a factor, a comment); write both "
+     "in one unit, with one standard deviation"),
+    (rf"[0-9)]{_GAP}+(?:[0-9]|\([0-9.]+\)|e[-+]?[0-9])", "a space is read only between groups of three digits, counted from the "
+     "decimal point"),
 )
+_CAUSE = re.compile("|".join(f"({cause})" for cause, _ in _CAUSES), re.I)
 
 
 def read_quantity(text: str) -> tuple[float, float, float | None]:
@@ -124,10 +131,9 @@ def read_quantity(text: str) -> tuple[float, float, float | None]:
     if m := _SHORT.fullmatch(main) or _COMMON.fullmatch(main) or _PLUS_MINUS.fullmatch(main):
         *numbers, last = (re.sub(_GAP, "", g) for g in m.groups(""))
     else:
-        refuse("".join(why + "; " for cause, why in _CAUSES if re.search(cause, main, re.I))
-               + "write the value and one standard deviation, as '1.23(4)', '1.23 ± 0.04' or '1.23+/-0.04', with a power of ten "
-               "for both as '1.23(4)e-5' or '(1.23 ± 0.04)e-5', with a bias as '1.23(4) [bias 0.01]'; or give "
-               "numbers, input(1.23, std=0.04)")
+        m = _CAUSE.search(re.sub(rf"{_NUM}(?![0-9])", lambda n: re.sub(_GAP, "", n[0]), main))        # the right spaces first
+        refuse((_CAUSES[m.lastindex - 1][1] + "; " if m else "") + "write the value and one standard deviation, as '1.23(4)', "
+               "'1.23 ± 0.04' or '1.23(4)e-5', or give numbers, input(1.23, std=0.04)")
     if m.re is _PLUS_MINUS:
         (v, ev, s), es, e = numbers, last, ""
     else:
@@ -136,13 +142,15 @@ def read_quantity(text: str) -> tuple[float, float, float | None]:
     if m.re is _SHORT and "." not in s:                     # in units of the last digit of the value
         es = f"e{int(e[1:] or 0) - decimals}"
     value, std = float(v + ev), float(s + es)
+    if max(abs(value), std) == float("inf"):
+        refuse("a number lies beyond the range of the floats (about 1.8e308)")
     if not std:
         refuse("the standard deviation is zero, or was rounded to zero; write more digits or, for an exact constant, give numbers, "
                "input(value, std=0)")
-    if bool(ev) != bool(es) and m.re is _PLUS_MINUS:
+    if bool(ev) != bool(es) and m.re is _PLUS_MINUS and int((ev or es)[1:]):
         refuse(f"is the power of ten that of both numbers? Write '({v} ± {s}){ev or es}' if it is, and "
                f"'{v}{ev or 'e0'} ± {s}{es or 'e0'}' if it is not" + "; the bias follows" * (b is not None))
-    if b is not None and e and not eb and float(b):
+    if b is not None and int(e[1:] or 0) and not eb and float(b):
         refuse(f"is the exponent {e} also that of the bias? Write '{main} [bias {b}{e}]' if it is, and "
                f"'{main} [bias {b}e0]' if it is not")
     if m.re is _SHORT and "." in s and len(s.partition(".")[2]) != decimals:

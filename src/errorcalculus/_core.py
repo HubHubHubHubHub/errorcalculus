@@ -213,7 +213,7 @@ def _float_array(o, what: str, error: type = InputError) -> np.ndarray:
     except OverflowError:
         raise error(f"{what}: {_beyond_floats()}") from None
     except ValueError as exc:                               # a text, rows of different lengths
-        raise error(f"{what}: {exc}") from None
+        raise error(f"{what.split(' must')[0]} must be an array of real numbers: {exc}") from None
 
 
 def _finite_real(x, what: str, *, complex_input=False) -> float:
@@ -499,9 +499,9 @@ class Model:
         ``value`` may also be a text that gives the standard deviation, which is then not given again: ``"1.23(4)"``,
         ``"1.23 ± 0.04"``, ``"1.23+/-0.04"``, ``"1.23(4)e-5"``, ``"(1.23 ± 0.04)e-5"``, ``"6.674 30(15)e-11"``. It is read as **one**
         standard deviation. A bias in brackets, ``"1.23(4) [bias 0.01]"``, as ``format(q, "S")`` writes it, declares ``bias``;
-        without it, the bias is not declared. ``[bias 0]`` declares a bias of zero, even when it was written for a bias
-        that was only assumed to be zero. A text with two possible readings is refused with :class:`InputError`: an
-        exponent on one of the two numbers only, ``"1.23 ± 0.04e-5"``, or a standard deviation written as zero, which may
+        without it, the bias is not declared. ``[bias 0]``, or ``[bias 0.00]``, declares a bias of zero, even when it was
+        written for a bias that was only assumed to be zero. A text with two possible readings is refused with
+        :class:`InputError`: an exponent on one of the two numbers only, ``"1.23 ± 0.04e-5"``, or a standard deviation written as zero, which may
         have been rounded to zero (an exact constant is ``input(value, std=0)``). So ``str(q)``, which can write
         ``1.23 ± 4e-05``, is not always read; ``format(q, "S")`` is, unless ``q`` has no standard deviation.
         """
@@ -689,7 +689,10 @@ class Model:
                 raise InputError(f"names must have {n} elements")
         r = L.shape[1]
         if group is None:                                   # c0, or the first that is free, of the names given here too
-            given, i = set(inames), 0
+            given, i = set(inames), vars(self).get("_next_c", 0)
+            while f"c{i}" in self._names:                   # a name is never freed: the search starts from the last one
+                i += 1
+            self._next_c = i
             while any(nm in self._names or nm in given for nm in (f"c{i}", *(f"c{i}[{j}]" for j in range(r)))):
                 i += 1
         gname = f"c{i}" if group is None else _check_name(group)
@@ -839,7 +842,7 @@ def _text_and_spread(text: str, std, variance) -> str:
         why, key = f"value must be a real number, got the text {text!r}", "variance" if std is None else "std"
     try:
         return f"{why}: write input({_finite_real(float(text), 'value')}, {key}={float(variance if std is None else std)})"
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return why
 
 
@@ -872,9 +875,11 @@ def _real_array(o, what: str, shape=None) -> np.ndarray:
             try:
                 raw.astype(float)
                 target = "; for numbers written as texts, give np.array(texts, dtype=float)"
-            except (TypeError, ValueError):
-                target = "; for texts such as '1.23(4)', write ec.array([m.input(t) for t in " + (
-                    "texts])" if raw.ndim == 1 else "np.ravel(texts)]).reshape(np.shape(texts))")
+            except (TypeError, ValueError) as bad:
+                bad = str(bad).replace("np.str_", "")
+                target = f": {bad}" if not any(c in str(e) for e in raw.flat for c in ("(", "±", "+/-")) else (
+                    "; for texts such as '1.23(4)', write ec.array([m.input(t) for t in " + (
+                        "texts])" if raw.ndim == 1 else "np.ravel(texts)]).reshape(np.shape(texts))"))
         raise InputError(f"{what} must be an array of real numbers{target}") from exc
 
 

@@ -40,6 +40,7 @@ def read(text, order=1, **options):
     ("1.2(34)", 1.2, 3.4),
     ("0.123(4)", 0.123, 0.004),
     (".23(4)", 0.23, 0.04),
+    (".509 296 7(3)", 0.5092967, 3e-7),
     ("12.(3)", 12.0, 3.0),
     ("-1.23(4)e-07", -1.23e-7, 4e-9),
     ("+1.23(4)", 1.23, 0.04),
@@ -163,7 +164,7 @@ def test_written_again_the_same():
     "1.23", "12", "1e-5", "", "abc", "nan", "1.23(nan)", "inf(1)", "1.23()", "(4)", "1.23 (4)", "1,23(4)", "1.23(4)(5)", "1.23(4", "1.23 4", "(1.23(4))",
     "1.23 ± 0.04 ± 0.05", "1.23 ± -0.04", "1.23(-4)", "1.23 ± 4%", "1.23 ±", "± 0.04", "1.23(4)e", "1.23(4) e-5", "1.23(4)e-5.0", "1.23(4)e1000",
     "1.23e-5(4)", "(1.23e-3 ± 0.04)e-5", "(1.23 ± 0.04e-3)e-5", "(1.23 ± 0.04", "1.23 ± 0.04)", "1.23 ± 0.04)e-5", "1_000(1)", "1.23(4) m", "1.23(4) [bias]", "1.23(4) [bias 0.1", "1.23(4)[bias 0.1]",
-    "1.23(4) [bias nan]", "2.0 ± inf", "\u0661(\u0662)", "1.23(4)\n1.23(4)", "1\n234(5)", "1.234\t56(7)",
+    "1.23(4) [bias nan]", "2.0 ± inf", "\u0661(\u0662)", "1.23(4)\n1.23(4)", "1\n234(5)", "1.234\t56(7)", ".(4)",
 ])
 def test_not_read(text):
     m = ec.Model(order=2)
@@ -254,28 +255,59 @@ def test_groups_of_three_digits():
                     read(wrong)
 
 
-@pytest.mark.parametrize("text, cause", [
-    ("1,23(4)", "comma"), ("1.23 ± 0,04", "comma"), ("1,234.5(3)", "comma"),
-    ("(1.230±0.040)×10⁻⁵", "e-5 for a power of ten"), ("1.23(4) x 10^-5", "e-5 for a power of ten"), ("1.23(4)·10⁻⁵", "e-5 for a power of ten"),
-    ("$1.23(4)$", "LaTeX"), (r"1.23 \pm 0.04", "LaTeX"), (r"1.23(4) \times 10^{-5}", "e-5 for a power of ten"),
-    ("1.23 +- 0.04", "not +-"),
-    ("172.57 ± 0.29 GeV", "unit"), ("1.23(4) m", "unit"), ("1.23(4)mm", "unit"), ("1.23(4)%", "unit"), ("1.23 ± 4%", "unit"), ("20.0(1) °C", "unit"),
-    ("1.23 (4)", "space"), ("1.23(4) e-5", "space"), ("(1.23 ± 0.04) e-5", "space"), ("1.23 456(7)", "space"), ("1.2345 678(9)", "space"), ("1234 567(8)", "space"),
-    ("172.57 ± 0.29 eV", "unit"), ("1.234 (5)", "space"), ("1.234 56789(1)", "space"),
+CAUSES = {
+    "relative": "input(1.23, std=0.04 * 1.23)",
+    "two": "only one standard deviation is read",
+    "asymmetric": "asymmetric uncertainty",
+    "none": "no standard deviation is written",
+    "comma": "write 1.234 or 1234",
+    "power": "use e-5 for a power of ten",
+    "LaTeX": "LaTeX is not read",
+    "after": "what follows the numbers is not read",
+    "space": "a space is read only between groups of three digits",
+}
+
+
+@pytest.mark.parametrize("cause, texts", [
+    ("relative", ["1.23 ± 4%", "50.0 ± 2 %", "1.23 ± 0.5 ppm", "1.23(4)%", "1.23 ± 5 ppb", "1.23 ± 4 ‰", "6.674 30 ± 22 ppm"]),
+    ("two", ["1.23 ± 0.04 ± 0.05", "1.23(4)(5)", "1.23(4)stat(5)syst", "1.23 ± 0.04 (stat) ± 0.05 (syst)", "1 234.5 ± 0.3 ± 0.1", "1.23(4) ± 0.05", "1.23(4) (5)"]),
+    ("asymmetric", ["1.23 +0.04 -0.05", "1.23(+4-5)", "1.23^{+0.04}_{-0.05}", "1.23 -0.05 +0.04", "1.23 (+0.04, -0.05)", "1.23 +0.04/-0.05", "10^{+0.4}_{-0.5}"]),
+    ("none", ["1.23", "299792458", "299 792 458", "6.674 30", "1.602 176 634e-19", "-1.5E+3"]),
+    ("comma", ["1,234(5)", "1,234,567(89)", "12,345 ± 67", "1,23(4)", "1.23 ± 0,04", "1,234.5(3)", "1,23 ± 0,04 GeV"]),
+    ("power", ["(1.230±0.040)×10⁻⁵", "1.23(4) x 10^-5", "1.23(4)·10⁻⁵", "1.23(4) \\times 10^{-5}", "1.23(4)D-5", "1.23(4)e⁻⁵", "1.23(4) 10^-5", "1.23(4)*1e-5",
+               "6.674 30(15) x 10^-11", "6.674 30(15)×10⁻¹¹", "1.23(4) 10⁻⁵"]),
+    ("LaTeX", ["$1.23(4)$", "1.23 \\pm 0.04"]),
+    ("after", ["172.57 ± 0.29 GeV", "172.57 ± 0.29 eV", "1.23(4) m", "1.23(4)mm", "20.0(1) °C", "0.510 998 950 69(16) MeV", "10 973 731.568 157(12) m^-1",
+               "1.602 176 634e-19 (exact)", "1.23(4) (k=2)", "1.23(4)k", "1.23 ± 0.04 (95 CL)"]),
+    ("space", ["1.23 (4)", "1.23(4) e-5", "(1.23 ± 0.04) e-5", "1.23 456(7)", "1.2345 678(9)", "1234 567(8)", "1.234 (5)", "1.234 56789(1)", "2.418 884 326509(47)", "12 3456(7)"]),
+    (None, ["abc", "nan", "1.23(4)e1000", "1.23(4) [bias]", "2.0 ± inf", "1.23(4)[bias 0.1]", "1.23 +- 0.04", "1.23(-4)", "1.23 ± -0.04"]),
 ])
-def test_the_cause_that_is_found_is_named(text, cause):
-    """And no other: the general message follows."""
-    causes = {"comma", "e-5 for a power of ten", "LaTeX", "not +-", "unit", "space"}
-    with pytest.raises(ec.InputError) as e:
-        read(text)
-    first = str(e.value).replace(repr(text), "").split("; write")[0]
-    assert cause in first
-    if "\\" not in text:
-        assert not any(c in first for c in causes - {cause})
-    for text in ("abc", "nan", "1.23", "1.23(4)(5)", "1.23(4)e1000", "1.23(4) [bias]", "2.0 ± inf"):       # none of these causes
+def test_the_first_cause_is_named(cause, texts):
+    """One cause, the first in the order of the text, and no other: groups of three digits are never blamed when they are right."""
+    for text in texts:
         with pytest.raises(ec.InputError) as e:
             read(text)
-        assert not any(c in str(e.value).split("write the value")[0] for c in causes)
+        message = str(e.value)
+        assert [c for c in CAUSES if CAUSES[c] in message] == [cause] * (cause is not None), text
+        assert "leave out" not in message and "remove" not in message
+
+
+def test_the_advice_for_a_relative_standard_deviation():
+    q = eval("ec.Model(order=1).input(1.23, std=0.04 * 1.23)", {"ec": ec})
+    assert q.std == pytest.approx(0.0492, rel=1e-14)
+
+
+def test_an_exponent_of_zero_changes_nothing():
+    assert read("1.23e0 ± 0.04") == read("1.23 ± 0.04e0") == (1.23, 0.04)
+    assert read("1.23(4)e+00 [bias 0.01]", order=2) == (1.23, 0.04, 0.01)
+
+
+def test_a_number_beyond_the_floats():
+    for text in ("1.23(4)e400", "1e400 ± 1e1", "-1e400 ± 1e1", "1e1 ± 1e400"):
+        with pytest.raises(ec.InputError, match=f"cannot read '{re.escape(text)}': .*range of the floats"):
+            read(text)
+    with pytest.raises(ec.InputError, match="got the text '1.5'$"):
+        ec.Model(order=1).input("1.5", std=10**400)
 
 
 def test_a_long_text_is_cut_in_the_message():
@@ -291,7 +323,7 @@ def test_a_bias_assumed_zero_is_read_as_declared():
     assert f"{q:S}" == "1.50(10) [bias 0]" and q.summary().assumed_zero_bias == ("x0",)
     assert m.input(f"{q:S}").summary().assumed_zero_bias == ()
     help = " ".join(ec.Model.input.__doc__.split())
-    assert "``[bias 0]`` declares a bias of zero, even when" in help and "exponent" in help
+    assert "``[bias 0]``, or ``[bias 0.00]``, declares a bias of zero, even when" in help and "exponent" in help
 
 
 def test_a_text_and_a_standard_deviation():
@@ -325,7 +357,10 @@ def test_an_array_of_texts_gives_the_loop():
         loop = re.search(r"ec\.array\(\[.*?\]\)", str(e.value)).group()
     a = eval(loop, {"ec": ec, "m": m, "texts": texts})
     assert a.values.tolist() == [1.23, 2.5] and a.std.tolist() == [0.04, 0.1]
-    for values in (np.array(texts, dtype=object), np.array([["1.23(4)"], ["2.5 ± 0.1"]])):
+    for texts in (["1.23 ± 0.04"], ["1.23+/-0.04"]):
+        with pytest.raises(ec.InputError, match="ec.array"):
+            m.input_array(texts)
+    for values in (np.array(["1.23(4)", "2.5 ± 0.1"], dtype=object), np.array([["1.23(4)"], ["2.5 ± 0.1"]])):
         with pytest.raises(ec.InputError) as e:
             m.input_array(values, std=0.1)
         a = eval(re.search(r"ec\.array\(\[.*?\]\)(\.reshape\(.*\))?", str(e.value)).group(), {"ec": ec, "m": m, "np": np, "texts": values})
@@ -339,8 +374,14 @@ def test_an_array_of_texts_gives_the_loop():
     for values in ([1.0, None], [[1.0, 2.0], [3.0]]):
         with pytest.raises(ec.InputError, match="values must be an array of real numbers$"):
             m.input_array(values, std=0.1)
-    with pytest.raises(ec.InputError, match="values must be finite: .*1.23"):
+    with pytest.raises(ec.InputError, match="values must be an array of real numbers: .*1.23"):
         m.correlated(texts, cov=np.eye(2))
+    with pytest.raises(ec.CovarianceError, match="the covariance matrix must be an array of real numbers: "):
+        m.correlated([1.0, 2.0], cov=[[1.0, 0.0], [1.0]])
+    for values, bad in ((["1.0", ""], "''"), (["abc"], "'abc'")):       # an empty cell, a word: the element is shown, no advice
+        with pytest.raises(ec.InputError, match="values must be an array of real numbers: .*" + bad) as e:
+            m.input_array(values, std=0.1)
+        assert not any(w in str(e.value) for w in ("ec.array", "np.array", "str_"))
 
 
 # --- against uncertainties -----------------------------------------------------------------------------------------------

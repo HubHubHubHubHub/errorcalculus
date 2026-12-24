@@ -111,3 +111,30 @@ def test_a_name_taken_by_an_input_does_not_speak_of_a_group():
     m.correlated(np.zeros(5), cov=np.eye(5))
     with pytest.raises(ec.DuplicateNameError, match=r"inputs x0, x1, x2, \.\.\.; group="):
         m.input(1.0, std=0.1, name="c0")
+
+
+class Names(set):
+    """The names of a model, which counts how many times a name in c is looked for."""
+
+    read = 0
+
+    def __contains__(self, name):
+        Names.read += name.startswith("c")
+        return super().__contains__(name)
+
+
+def test_the_default_name_is_found_without_a_search_from_zero():
+    """The first free index, as before; the names already taken are not read again at each declaration."""
+    m = ec.Model(order=1)
+    m._names = Names(m._names)
+    m.input(1.0, std=0.1, name="c7")
+    reads = []
+    for i in range(60):
+        before = Names.read
+        m.correlated([1.0, 2.0], cov=np.eye(2), names=[f"a{i}", f"b{i}"])
+        reads.append(Names.read - before)
+    assert list(m.members) == ["c7", *(f"c{i}" for i in range(61) if i != 7)]
+    assert max(reads) == max(reads[:10]) <= 16
+    other = pickle.loads(pickle.dumps(m))
+    other.correlated([1.0, 2.0], cov=np.eye(2))
+    assert list(other.members)[-1] == "c61" and "c61" not in m.members

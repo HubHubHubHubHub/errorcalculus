@@ -60,6 +60,6 @@ def test_the_element_that_is_refused_is_named(bad, found):
     for seq in (bad, [x, *bad]) if isinstance(bad, list) else (bad,):
         with pytest.raises(ec.InputError, match="only quantities and numbers, got .*" + found) as e:
             ec.array(seq)
-        assert ("lengths" in str(e.value)) == (found == "rows")
+        assert ("lengths" in str(e.value)) == (found == "rows") and ("m.input reads a text" in str(e.value)) == (found == "str")
     with pytest.raises(ec.InputError, match="got list .*different lengths"):
         ec.array([[x, 1.0], [2.0]])
