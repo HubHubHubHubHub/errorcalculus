@@ -132,14 +132,17 @@ print(f"{f.value:12.3f} ± {f.std:8.3f} {f.bias:+10.3f}")   # 2.700 ± 0.145 +0.
   `2.9(1)e+02` there.
 
 - **Reading.** `m.input` reads the forms that it writes: `1.23(4)`, `1.23 ± 0.04`, `1.23+/-0.04`, and `1.23(4)e-5` or
-  `(1.23 ± 0.04)e-5` for a power of ten common to both. The number in parentheses, or after ±, is taken as one standard
-  deviation: divide it first if the source gives two standard deviations, or a tolerance. A bias in brackets is
-  read too, by a model of order 2. The digits may be in groups of three, as in the tables of CODATA. A text with two possible
-  readings is refused, and the message says what to write: `1.23` alone (`uncertainties` takes one unit of the last digit,
-  0.01), `1.23(4.5)`, an exponent on one of the two numbers only, `1.23 ± 0.04e-5` or `1.23 ± 4e-05` (is it that of both?),
-  and a standard deviation written `0.00` or `0`: it may have been rounded to zero, and `uncertainties` writes `1234+/-0`
-  for 1234.5 ± 0.3 with `.0f`. For an exact constant, write `m.input(1234.0, std=0)`. A comma, `×10⁻⁵`, LaTeX, a
-  unit, a percentage, two uncertainties and an asymmetric one are refused too, and the message says which it found.
+  `(1.23 ± 0.04)e-5` for a power of ten common to both. The digits may be in groups of three, as in the tables of CODATA.
+  The number in parentheses, or after ±, is taken as one standard deviation: divide it first if the source gives two
+  standard deviations, or a tolerance. A bias in brackets is read too, by a model of order 2. These texts are refused:
+  - `1.23` alone (`uncertainties` takes one unit of the last digit, 0.01);
+  - an exponent on one of the two numbers only: `1.23 ± 0.04e-5`, or `1.23 ± 4e-05` as `print` can write it;
+  - a standard deviation written `0.00` or `0`, which may have been rounded to zero: for an exact constant, write
+    `m.input(1234.0, std=0)`;
+  - `1.23(4.5)`, where 4.5 may be the number itself or a number of units of the last digit;
+  - a comma, of the decimals or of the thousands;
+  - and what is not one value and one standard deviation in the same unit: a unit, a percentage, `×10⁻⁵`, LaTeX, two
+    uncertainties, an asymmetric one.
 
 ```python
 m = ec.Model(order=2)
@@ -156,10 +159,9 @@ readings = ec.array([m.input(s) for s in ["1.23(4)", "1.31(5)", "1.27(4)"]])
 print(readings.std)                             # [0.04 0.05 0.04]
 ```
 
-  What is written has lost digits, and its link with the inputs: `m.input(f"{depth:.2uS}")` is a new, independent input. It
-  has also lost the mark of a bias that was only assumed to be zero: both are written `[bias 0]`, which is read as declared.
-  To store a result as text, use `f"{q:S}"`, which is read unless `q` has no standard deviation. `str(q)` is not always read: it
-  writes each number as Python does, with an exponent on one of the two in `1.23 ± 4e-05`.
+  What is written has lost digits, and its link with the inputs: `m.input(f"{depth:.2uS}")` is a new, independent input. A
+  bias that was only assumed to be zero is written `[bias 0]` too, and is then read as declared. To store a result as text, use
+  `f"{q:S}"`.
 
 ## What is missing
 

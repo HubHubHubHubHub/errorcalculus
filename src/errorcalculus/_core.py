@@ -499,11 +499,9 @@ class Model:
         ``value`` may also be a text that gives the standard deviation, which is then not given again: ``"1.23(4)"``,
         ``"1.23 ± 0.04"``, ``"1.23+/-0.04"``, ``"1.23(4)e-5"``, ``"(1.23 ± 0.04)e-5"``, ``"6.674 30(15)e-11"``. It is read as **one**
         standard deviation. A bias in brackets, ``"1.23(4) [bias 0.01]"``, as ``format(q, "S")`` writes it, declares ``bias``;
-        without it, the bias is not declared. ``[bias 0]``, or ``[bias 0.00]``, declares a bias of zero, even when it was
-        written for a bias that was only assumed to be zero. A text with two possible readings is refused with
-        :class:`InputError`: an exponent on one of the two numbers only, ``"1.23 ± 0.04e-5"``, or a standard deviation written as zero, which may
-        have been rounded to zero (an exact constant is ``input(value, std=0)``). So ``str(q)``, which can write
-        ``1.23 ± 4e-05``, is not always read; ``format(q, "S")`` is, unless ``q`` has no standard deviation.
+        without it, the bias is not declared. A text with two possible readings, such as ``"1.23 ± 0.04e-5"``, or with a
+        standard deviation of zero, is refused, and the message says what to write. ``format(q, "S")`` writes a text that is
+        read again, unless the standard deviation of ``q`` is zero.
         """
         if isinstance(value, str):
             if std is not None or variance is not None:
@@ -876,7 +874,7 @@ def _real_array(o, what: str, shape=None) -> np.ndarray:
                 raw.astype(float)
                 target = "; for numbers written as texts, give np.array(texts, dtype=float)"
             except (TypeError, ValueError) as bad:
-                bad = str(bad).replace("np.str_", "")
+                bad = str(bad).replace("np.str_(", "").rstrip(")")
                 target = f": {bad}" if not any(c in str(e) for e in raw.flat for c in ("(", "±", "+/-")) else (
                     "; for texts such as '1.23(4)', write ec.array([m.input(t) for t in " + (
                         "texts])" if raw.ndim == 1 else "np.ravel(texts)]).reshape(np.shape(texts))"))

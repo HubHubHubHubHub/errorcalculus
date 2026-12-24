@@ -160,35 +160,45 @@ def test_written_again_the_same():
 
 
 # --- refused ---------------------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("text", [
-    "1.23", "12", "1e-5", "", "abc", "nan", "1.23(nan)", "inf(1)", "1.23()", "(4)", "1.23 (4)", "1,23(4)", "1.23(4)(5)", "1.23(4", "1.23 4", "(1.23(4))",
-    "1.23 ± 0.04 ± 0.05", "1.23 ± -0.04", "1.23(-4)", "1.23 ± 4%", "1.23 ±", "± 0.04", "1.23(4)e", "1.23(4) e-5", "1.23(4)e-5.0", "1.23(4)e1000",
-    "1.23e-5(4)", "(1.23e-3 ± 0.04)e-5", "(1.23 ± 0.04e-3)e-5", "(1.23 ± 0.04", "1.23 ± 0.04)", "1.23 ± 0.04)e-5", "1_000(1)", "1.23(4) m", "1.23(4) [bias]", "1.23(4) [bias 0.1", "1.23(4)[bias 0.1]",
-    "1.23(4) [bias nan]", "2.0 ± inf", "\u0661(\u0662)", "1.23(4)\n1.23(4)", "1\n234(5)", "1.234\t56(7)", ".(4)",
+GENERAL = ("write one value and one standard deviation, in the same unit, as '1.23(4)', '1.23 ± 0.04' or '1.23(4)e-5', or give numbers, "
+           "input(value, std=...)")
+
+
+@pytest.mark.parametrize("before, texts", [
+    ("", ["", "abc", "nan", "1.23(nan)", "inf(1)", "1.23()", "(4)", "(1.23(4))", "1.23(4", "1.23 ±", "± 0.04", "1.23 ± -0.04", "1.23(-4)", "2.0 ± inf", "1.23 +- 0.04",
+          "1.23 (4)", "1.23 4", "1.23(4) e-5", "1.23 456(7)", "1.2345 678(9)", "1234 567(8)", "1.234 (5)", "1.234 56789(1)", "12 3456(7)", "1\n234(5)", "1.234\t56(7)", ".(4)",
+          "1.23(4)e", "1.23(4)e-5.0", "1.23(4)e1000", "1.23e-5(4)", "(1.23e-3 ± 0.04)e-5", "(1.23 ± 0.04e-3)e-5", "(1.23 ± 0.04", "1.23 ± 0.04)", "1.23 ± 0.04)e-5",
+          "1.23(4) [bias]", "1.23(4) [bias 0.1", "1.23(4)[bias 0.1]", "1.23(4) [bias nan]", "1.23(4)\n1.23(4)", "1_000(1)", "\u0661(\u0662)", "1.23(4),", "1.23,0.04", "1.234,5(3)", "1 234,5(3)",
+          # what a person reads, in more than one way for some: the message is the same, and guesses nothing
+          "1.23 ± 4%", "45.2(3) %", "7.26(1) ppm", "172.57 ± 0.29 GeV", "5.4310(2) Å", "1.23(4)k", "1.23(4) (k=2)", "1.23(4) (2σ)", "1.23 ± 0.04 (95 %)", "1.602 176 634e-19 (exact)",
+          "1.23 ± 0.04 ± 0.05", "1.23(4)(5)", "1.23(4)stat(5)syst", "1.23 +0.04 -0.05", "1.23(+4-5)", "1.23^{+0.04}_{-0.05}", "$1.23(4)$", "1.23 \\pm 0.04",
+          "(1.230±0.040)×10⁻⁵", "6.674 30(15) x 10^-11", "1.23(4)D-5", "1,23 ± 0,04 GeV"]),
+    ("no standard deviation is written (for an exact constant, give input(value, std=0)); ", ["1.23", "12", "1e-5", "-1.5E+3", "299 792 458", "1.602 176 634e-19"]),
+    ("a comma is not read, for 1,234 write 1.234 or 1234; ", ["1,234(5)", "1,234,567(89)", "12,345 ± 67", "1,23(4)", "1.23 ± 0,04", "1,234.5(3)", "(1,23 ± 0,04)e-5"]),
 ])
-def test_not_read(text):
+def test_not_read(before, texts):
+    """The cause is given only when the text alone settles it."""
     m = ec.Model(order=2)
-    with pytest.raises(ec.InputError) as e:
-        m.input(text)
-    message = str(e.value)
-    assert repr(text) in message
-    for form in re.findall(r"'([^']*)'", message.replace(repr(text), "")):       # each form that the message gives is read
-        assert m.input(form).value in (1.23, 1.23e-5)
-    assert "std=0.04" in message
+    for text in texts:
+        with pytest.raises(ec.InputError) as e:
+            m.input(text)
+        assert str(e.value) == f"cannot read {text!r}: {before}{GENERAL}"
+    assert [m.input(form).std for form in re.findall(r"'([^']*)'", GENERAL)] == [0.04, 0.04, 4e-7]
 
 
 @pytest.mark.parametrize("text, reason, remedies", [
-    ("1.23(4.5)", "decimals", ["1.23 ± 4.5", "1.23(45)"]),
-    ("12(4.6)", "decimals", ["12 ± 4.6"]),
-    ("1.23(0.040)", "decimals", ["1.23 ± 0.040"]),
-    ("1.23(4.5)e-5", "decimals", ["(1.23 ± 4.5)e-5"]),
+    ("1.23(4.5)", "in full, after ±$", []),             # 4.5, 0.45 or 0.045
+    ("12(4.6)", "in full, after ±$", []),
+    ("1.23(0.040)e-5 [bias 0.3]", "in full, after ±$", []),
+    ("1.23(4.5)e-5 [bias 0.3e-5]", "in full, after ±$", []),
     ("1.23 ± 0.04e-5", "both", ["(1.23 ± 0.04)e-5"]),
     ("12.3 ± 1.5e-5", "both", ["(12.3 ± 1.5)e-5"]),
     ("1.23e-5 ± 0.04", "both", ["(1.23 ± 0.04)e-5"]),
     ("1.23e-05 ± 4.0", "both", ["(1.23 ± 4.0)e-05", "1.23e-05 ± 4.0e0"]),
     ("5.2 ± 1.3e-10", "both", ["(5.2 ± 1.3)e-10", "5.2e0 ± 1.3e-10"]),                   # whatever the exponent
     ("16.7+/-1.5e-27", "both", ["(16.7 ± 1.5)e-27", "16.7e0 ± 1.5e-27"]),
-    ("5.2 ± 1.3e-05 [bias 0.1]", "the bias follows", ["(5.2 ± 1.3)e-05", "5.2e0 ± 1.3e-05"]),
+    ("5.2 ± 1.3e-05 [bias 1e-06]", "both", ["(5.2 ± 1.3)e-05 [bias 1e-06]", "5.2e0 ± 1.3e-05 [bias 1e-06]"]),       # the bias is kept
+    ("5.2 ± 1.3e-05 [bias 0.1]", "both", ["5.2e0 ± 1.3e-05 [bias 0.1]"]),
     ("5.2 ± 1.3e-05", "both", ["(5.2 ± 1.3)e-05", "5.2e0 ± 1.3e-05"]),
     ("3.5 ± 1.2e+20", "both", ["(3.5 ± 1.2)e+20", "3.5e0 ± 1.2e+20"]),
     ("0 ± 1.5e-5", "both", ["(0 ± 1.5)e-5"]),
@@ -212,11 +222,10 @@ def test_two_readings(text, reason, remedies):
     with pytest.raises(ec.InputError, match=reason) as e:
         m.input(text)
     message = str(e.value)
-    assert ("the bias follows" in message) == (reason == "the bias follows")
     assert repr(text) in message and m.inputs == () and m.sources == ()
     for remedy in remedies:
         assert repr(remedy) in message
-        m.input(remedy)
+        assert m.input(remedy).bias == float(text[:-1].partition("[bias ")[2] or 0) or reason != "both"
 
 
 @pytest.mark.parametrize("text", ["1.23 ± 0.04e-5", "1.23e-5 ± 0.04"])
@@ -255,48 +264,6 @@ def test_groups_of_three_digits():
                     read(wrong)
 
 
-CAUSES = {
-    "relative": "input(1.23, std=0.04 * 1.23)",
-    "two": "only one standard deviation is read",
-    "asymmetric": "asymmetric uncertainty",
-    "none": "no standard deviation is written",
-    "comma": "write 1.234 or 1234",
-    "power": "use e-5 for a power of ten",
-    "LaTeX": "LaTeX is not read",
-    "after": "what follows the numbers is not read",
-    "space": "a space is read only between groups of three digits",
-}
-
-
-@pytest.mark.parametrize("cause, texts", [
-    ("relative", ["1.23 ± 4%", "50.0 ± 2 %", "1.23 ± 0.5 ppm", "1.23(4)%", "1.23 ± 5 ppb", "1.23 ± 4 ‰", "6.674 30 ± 22 ppm"]),
-    ("two", ["1.23 ± 0.04 ± 0.05", "1.23(4)(5)", "1.23(4)stat(5)syst", "1.23 ± 0.04 (stat) ± 0.05 (syst)", "1 234.5 ± 0.3 ± 0.1", "1.23(4) ± 0.05", "1.23(4) (5)"]),
-    ("asymmetric", ["1.23 +0.04 -0.05", "1.23(+4-5)", "1.23^{+0.04}_{-0.05}", "1.23 -0.05 +0.04", "1.23 (+0.04, -0.05)", "1.23 +0.04/-0.05", "10^{+0.4}_{-0.5}"]),
-    ("none", ["1.23", "299792458", "299 792 458", "6.674 30", "1.602 176 634e-19", "-1.5E+3"]),
-    ("comma", ["1,234(5)", "1,234,567(89)", "12,345 ± 67", "1,23(4)", "1.23 ± 0,04", "1,234.5(3)", "1,23 ± 0,04 GeV"]),
-    ("power", ["(1.230±0.040)×10⁻⁵", "1.23(4) x 10^-5", "1.23(4)·10⁻⁵", "1.23(4) \\times 10^{-5}", "1.23(4)D-5", "1.23(4)e⁻⁵", "1.23(4) 10^-5", "1.23(4)*1e-5",
-               "6.674 30(15) x 10^-11", "6.674 30(15)×10⁻¹¹", "1.23(4) 10⁻⁵"]),
-    ("LaTeX", ["$1.23(4)$", "1.23 \\pm 0.04"]),
-    ("after", ["172.57 ± 0.29 GeV", "172.57 ± 0.29 eV", "1.23(4) m", "1.23(4)mm", "20.0(1) °C", "0.510 998 950 69(16) MeV", "10 973 731.568 157(12) m^-1",
-               "1.602 176 634e-19 (exact)", "1.23(4) (k=2)", "1.23(4)k", "1.23 ± 0.04 (95 CL)"]),
-    ("space", ["1.23 (4)", "1.23(4) e-5", "(1.23 ± 0.04) e-5", "1.23 456(7)", "1.2345 678(9)", "1234 567(8)", "1.234 (5)", "1.234 56789(1)", "2.418 884 326509(47)", "12 3456(7)"]),
-    (None, ["abc", "nan", "1.23(4)e1000", "1.23(4) [bias]", "2.0 ± inf", "1.23(4)[bias 0.1]", "1.23 +- 0.04", "1.23(-4)", "1.23 ± -0.04"]),
-])
-def test_the_first_cause_is_named(cause, texts):
-    """One cause, the first in the order of the text, and no other: groups of three digits are never blamed when they are right."""
-    for text in texts:
-        with pytest.raises(ec.InputError) as e:
-            read(text)
-        message = str(e.value)
-        assert [c for c in CAUSES if CAUSES[c] in message] == [cause] * (cause is not None), text
-        assert "leave out" not in message and "remove" not in message
-
-
-def test_the_advice_for_a_relative_standard_deviation():
-    q = eval("ec.Model(order=1).input(1.23, std=0.04 * 1.23)", {"ec": ec})
-    assert q.std == pytest.approx(0.0492, rel=1e-14)
-
-
 def test_an_exponent_of_zero_changes_nothing():
     assert read("1.23e0 ± 0.04") == read("1.23 ± 0.04e0") == (1.23, 0.04)
     assert read("1.23(4)e+00 [bias 0.01]", order=2) == (1.23, 0.04, 0.01)
@@ -317,13 +284,11 @@ def test_a_long_text_is_cut_in_the_message():
 
 
 def test_a_bias_assumed_zero_is_read_as_declared():
-    """The help says it: [bias 0] is written for both."""
+    """[bias 0] is written for both."""
     m = ec.Model(order=2)
     q = m.input(1.5, std=0.1)
     assert f"{q:S}" == "1.50(10) [bias 0]" and q.summary().assumed_zero_bias == ("x0",)
     assert m.input(f"{q:S}").summary().assumed_zero_bias == ()
-    help = " ".join(ec.Model.input.__doc__.split())
-    assert "``[bias 0]``, or ``[bias 0.00]``, declares a bias of zero, even when" in help and "exponent" in help
 
 
 def test_a_text_and_a_standard_deviation():
@@ -381,7 +346,7 @@ def test_an_array_of_texts_gives_the_loop():
     for values, bad in ((["1.0", ""], "''"), (["abc"], "'abc'")):       # an empty cell, a word: the element is shown, no advice
         with pytest.raises(ec.InputError, match="values must be an array of real numbers: .*" + bad) as e:
             m.input_array(values, std=0.1)
-        assert not any(w in str(e.value) for w in ("ec.array", "np.array", "str_"))
+        assert not any(w in str(e.value) for w in ("ec.array", "np.array", "str_", "(", ")"))
 
 
 # --- against uncertainties -----------------------------------------------------------------------------------------------
