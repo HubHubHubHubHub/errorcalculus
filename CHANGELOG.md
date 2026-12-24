@@ -3,6 +3,17 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## Unreleased
+
+### Changed
+
+- **The symmetry of a covariance is judged on the correlations**, by `Model.correlated`, `limits.fit_order(covariance=)` and the diffusion
+  of `BiasOperator`: |C_ij − C_ji| is compared with 1e-12 √(C_ii C_jj). It was compared with the largest entry of the matrix: with
+  quantities in very different units, a wrong covariance was accepted without a message, and averaged with its opposite. In
+  `[[1e-12, 0.5], [0.05, 1e12]]` the two correlations are 0.5 and 0.05: this matrix is now refused with `CovarianceError`. A symmetric
+  matrix, rounded or not, is accepted as before. If the asymmetry comes from the rounding errors of a computation, give
+  `(C + C.T) / 2`.
+
 ## 0.8.0 — 2026-12-25
 
 ### Added

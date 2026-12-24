@@ -263,7 +263,7 @@ def test_one_triangle_in_three_dimensions():
 
 def test_the_tolerances_are_unchanged():
     by_cov([[1.0, 0.5], [0.5 + 5e-13, 1.0]])
-    assert "1e-12 of the largest entry" in refusal(lambda: by_cov([[1.0, 0.5], [0.5 + 2e-12, 1.0]]))
+    assert "tolerance 1e-12)" in refusal(lambda: by_cov([[1.0, 0.5], [0.5 + 2e-12, 1.0]]))
     by_fitted([[1.0, 0.5], [0.5 + 9e-5, 1.0]])
     assert "tolerance 1e-4)" in refusal(lambda: by_fitted([[1.0, 0.5], [0.5 + 2e-4, 1.0]]))
 

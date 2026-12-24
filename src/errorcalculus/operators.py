@@ -22,7 +22,7 @@ import numpy as np
 
 from . import _scope
 from ._real import refuse_complex as _no_complex
-from ._core import Model, Quantity, _factorize, _is_number, _symmetrise, covariance_matrix
+from ._core import Model, Quantity, _asymmetric, _factorize, _is_number, _symmetrise, covariance_matrix
 from ._core import gamma as _gamma
 from ._core import gamma_via_bias as _gamma_via_bias
 from .errors import (
@@ -43,9 +43,8 @@ def _symmetric_psd(D: np.ndarray, m: int) -> np.ndarray:
         raise CovarianceError(f"the diffusion must have shape ({m}, {m}), got {D.shape}")
     if not np.all(np.isfinite(D)):
         raise CovarianceError("the diffusion must be finite")
-    scale = float(np.max(np.abs(D), initial=0.0))
-    if float(np.max(np.abs(D - D.T), initial=0.0)) > 1e-12 * scale:
-        raise CovarianceError("the diffusion is not symmetric (tolerance 1e-12 relative)")
+    if _asymmetric(D):
+        raise CovarianceError("the diffusion is not symmetric (tolerance 1e-12 on the correlations)")
     return _symmetrise(D)
 
 

@@ -770,7 +770,7 @@ class Model:
         """Declare correlated inputs: one group, whose sources are the columns of a factor L, cov = L Lᵀ.
 
         Give either ``cov`` (n × n), or ``std`` (n) and ``corr`` (n × n). The matrix must be symmetric (to 1e-12
-        relative; for a rounded matrix C, give (C + C.T) / 2) and positive semidefinite; it is symmetrised, then
+        on the correlations; for a rounded matrix C, give (C + C.T) / 2) and positive semidefinite; it is symmetrised, then
         factorised on its correlation matrix: by Cholesky (the sparsest sharps) when every pivot² exceeds 1e-8, otherwise by the spectral decomposition, which
         decides the rank r ≤ n (the eigenvalues greater than m·1e-15 are kept, m inputs of non-zero variance; one below
         -m·1e-15 is refused with :class:`CovarianceError`). An eigenvalue between the two is taken as 0: a combination of the
@@ -827,9 +827,8 @@ class Model:
             C = sd[:, None] * R * sd[None, :]
         if not np.all(np.isfinite(C)):
             raise CovarianceError("the covariance matrix must be finite")
-        scale = np.max(np.abs(C)) if C.size else 0.0
-        if np.max(np.abs(C - C.T), initial=0.0) > 1e-12 * scale:
-            raise _not_symmetric(C, "corr" if cov is None else "cov", "1e-12 of the largest entry")
+        if _asymmetric(C):
+            raise _not_symmetric(C, "corr" if cov is None else "cov", "1e-12")
         C = _symmetrise(C)
         L = _factorize(C)
         bs, declared = self._bias_arg(bias, n)
@@ -1085,6 +1084,13 @@ def _real_array(o, what: str, shape=None) -> np.ndarray:
 
 
 _CHOL_MIN = 1e-8      # smallest Cholesky pivot² of the correlation matrix for the Cholesky factor to be kept
+
+
+def _asymmetric(C: np.ndarray) -> bool:
+    """Whether two opposite correlations of a covariance matrix differ by more than 1e-12: |Cᵢⱼ − Cⱼᵢ| is compared with √(Cᵢᵢ Cⱼⱼ), not
+    with the largest entry, beside which a covariance between quantities in small units would not be seen."""
+    u = np.sqrt(np.maximum(np.diag(C), 0))
+    return bool(np.any(np.abs(C - C.T) > 1e-12 * np.outer(u, u)))
 
 
 def _not_symmetric(C: np.ndarray, name: str, tolerance: str, fit: str = "") -> CovarianceError:
