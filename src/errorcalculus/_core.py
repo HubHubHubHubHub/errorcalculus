@@ -494,6 +494,30 @@ class Model:
         self._estimated([q], nu)
         return q
 
+    def readings(self, values, *, bias=None, name=None) -> Quantity:
+        """Declare the mean of n ≥ 2 repeated readings of one quantity: :meth:`input` with the mean, its standard deviation s/√n and
+        ``df`` = n − 1, s² = Σ (vᵢ − v̄)²/(n − 1).
+
+        The errors of the readings are supposed independent: a drift, or readings too close in time, make s/√n too small, and
+        nothing detects it. An error common to all the readings (calibration, resolution of the display) is not in s: add it as
+        another input. ``bias`` and ``name`` are those of :meth:`input`.
+        """
+        v = _real_array(_no_complex(values, "values"), "values")
+        n = v.size
+        if v.ndim > 1:
+            raise InputError("readings takes the readings of one quantity. For quantities read together, one row each, write "
+                             "`m.correlated(data.mean(axis=1), cov=np.cov(data) / data.shape[1], df=data.shape[1] - 1)`; for "
+                             "quantities read separately, `[m.readings(row) for row in data]`")
+        if n < 2:
+            raise InputError(f"at least two readings are needed to estimate a standard deviation, got {n}: for one reading, write "
+                             "input(value, std=...), with the standard deviation of a certificate or of earlier readings")
+        if not np.all(np.isfinite(v)):
+            raise InputError("the readings must be finite: remove the missing ones")
+        if np.all(v == v[0]):
+            raise InputError(f"the readings are all equal to {float(v[0])!r}: their scatter is hidden by the resolution of the display, "
+                             "not zero. For a display of step d, write input(value, std=d / 12 ** 0.5)")
+        return self.input(v.mean(), std=v.std(ddof=1) / math.sqrt(n), df=n - 1, bias=bias, name=name)
+
     def _make_input(self, v: float, sigma: float, b, declared: bool, name: str) -> Quantity:
         bb = {} if self._bb else None
         if sigma == 0.0 and not b:
