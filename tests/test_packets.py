@@ -214,6 +214,7 @@ def test_the_value_given_to_from_pairs():
 
 @pytest.mark.parametrize("plus,minus,message", [
     ([1, 2], [1, 2], "3 pairs"), ([1, 2, 3], [1, 2], "shape"), (1.0, 2.0, "shape"),
+    (np.empty((0, 3)), np.empty((0, 3)), "no output"), (np.empty((0, 2, 4)), np.empty((0, 2, 4)), "no output"),
     ([1, 2, 3j], [1, 2, 3], "complex"), (["a", "b", "c"], [1, 2, 3], "real numbers")])
 def test_from_pairs_refusals(plus, minus, message):
     with pytest.raises(ec.InputError, match=message):
@@ -380,6 +381,26 @@ def test_points_refused():
             packet(np.sum, at=at, std=1, pairs=10)
     with pytest.raises(ec.InputError, match="callable"):
         packet(3.0, at=1.0, std=1)
+
+
+def test_the_symmetry_of_the_covariance_is_judged_in_each_unit():
+    """|Cij − Cji| against √(Cii Cjj): the answer does not depend on the units."""
+    for unit in (1.0, 1e-7, 1e7):
+        u = np.array([1e3, unit, unit])
+        def with_correlations(a, b):
+            return np.array([[1, 0, 0], [0, 1, a], [0, b, 1]]) * np.outer(u, u)
+
+        kw = dict(at=np.zeros(3), pairs=100, seed=0, vectorized=True)
+        for a, b in ((1.0, 0.0), (0.5, 0.5 + 1e-11), (0.0, 1e-11)):
+            with pytest.raises(ec.CovarianceError, match="not symmetric"):
+                packet(lambda x: x[0], cov=with_correlations(a, b), **kw)
+        with pytest.raises(ec.CovarianceError, match="semidefinite"):
+            packet(lambda x: x[0], cov=with_correlations(1.1, 1.1), **kw)
+        p = packet(lambda x: (x[1] - x[2]) / unit, cov=with_correlations(0.5, 0.5 + 1e-13), gradient=[0, 1 / unit, -1 / unit], **kw)
+        assert p.first_order == pytest.approx(1, rel=1e-9) and p.noise.shape == (3, 100)
+        assert packet(lambda x: x[0], cov=with_correlations(1.0, 1.0), **kw).noise.shape == (2, 100)               # the rank
+    with pytest.raises(ec.CovarianceError, match="zero variance"):
+        packet(lambda x: x[0], at=[0.0, 0.0], cov=[[1, 0.1], [0.1, 0]])
 
 
 def test_a_variance_is_accepted_for_a_number():
@@ -549,6 +570,35 @@ def test_a_vectorised_simulator_that_shares_its_draws_between_the_points(estiman
 
 
 @pytest.mark.parametrize("estimand", ["mean", "path"])
+def test_shared_draws_too_small_to_matter(estimand):
+    f = RandomFunction(lambda x, rng: x + 1e-9 * rng.standard_normal(), estimand=estimand)
+    assert packet(f, at=1.0, std=0.2, pairs=400, seed=0, vectorized=True).variance == pytest.approx(0.04, rel=0.2)
+
+
+def test_a_small_noise_of_each_point_is_not_taken_for_shared_draws():
+    """Runs that change inside by 0.8 % of the standard deviation, 1, and between them by 1.6 %; then by 0.1 % and 1.6 %."""
+    from errorcalculus.packets import _check_shared
+
+    def runs(inside):
+        levels = itertools.count()
+        return lambda x, seed: np.linspace(0, inside, 10) + 0.002 * next(levels)
+
+    x, seed = np.zeros(1), np.random.SeedSequence(0)
+    _check_shared([np.linspace(0, 0.008, 10) + 0.002 * 8], runs(0.008), x, seed, np.array(1.0))
+    with pytest.raises(ec.InputError, match="same random numbers"):
+        _check_shared([np.linspace(0, 0.001, 10) + 0.002 * 8], runs(0.001), x, seed, np.array(1.0))
+
+
+def test_path_compares_with_the_change_and_not_with_the_noise():
+    """A large noise ω, the same in F(x + W, ω) and F(x, ω), must not hide a small one that does not come from the generator."""
+    own = np.random.default_rng(5)
+    f = RandomFunction(lambda x, rng: x + 100 * rng.standard_normal(x.shape) + 0.3 * own.standard_normal(x.shape), estimand="path")
+    for s in range(5):
+        with pytest.raises(ec.GermError, match="reproducible"):
+            packet(f, at=0.0, std=0.2, pairs=400, seed=s, vectorized=True)
+
+
+@pytest.mark.parametrize("estimand", ["mean", "path"])
 def test_a_discrete_output_is_not_taken_for_shared_draws(estimand):
     """The refusal needs 10 pairs; its probability is then below 1e-4 for points that are independent."""
     for n, q in ((3, 0.5), (10, 0.5), (20, 0.05), (20, 0.01)):
@@ -588,7 +638,7 @@ def test_a_noisy_code_given_as_a_function(vectorized):
     assert TWO in told and 'RandomFunction(F, estimand="mean")' in told and "smaller tolerance" in told and "is random" not in told
     assert "counted in the variance and in the bias" in told and p.variance == pytest.approx(0.04 + 0.25, rel=0.15)
     (told,), p = said_by(lambda x: np.stack([x, x + 0.5 * own.standard_normal(np.shape(x))]), **kw)
-    assert TWO + " (output [1])" in told and p.variance[0] == pytest.approx(0.04, rel=0.2)
+    assert TWO + ": for the output [1], they differ by" in told and p.variance[0] == pytest.approx(0.04, rel=0.2)
 
     def alternating(size):                    # the first call and the last ones differ by 2·size
         sign = itertools.cycle([1, -1])
@@ -600,8 +650,8 @@ def test_a_noisy_code_given_as_a_function(vectorized):
     assert f"they differ by 0.011, that is {1.1 / p.std:.1f} % of the standard deviation found" in told
     (told,), _ = said_by(alternating(0.0045), scan, scales=[1, 0.25], **kw)      # 1.8 % of that of the smallest scale, once for the scan
     assert "scale 0.25" in told and "they differ by 0.009, that is 1.8 %" in told
-    told = said_by(lambda x, sign=itertools.cycle([1, 1 + 1e-15]): 0 * x + next(sign), **kw)[0]        # rounding of a constant
-    assert not any(TWO in one for one in told)
+    told = said_by(lambda x, sign=itertools.cycle([1, 1 + 1e-15]): x + next(sign), **kw)[0]                   # rounding
+    assert told == []
     places = itertools.count()                                             # every value 0, then 1
     (told,), _ = said_by(lambda x: 0.0 * x + (next(places) >= (3 if vectorized else 4001)), **kw)
     assert "they differ by 1, and the standard deviation found is 0" in told
@@ -672,7 +722,36 @@ def test_sums_in_any_order():
         packet(RandomFunction(lambda x, rng: total(np.exp(-x * rng.random(400))), estimand="path"), at=1.0, std=0.2, pairs=10, seed=s)
         assert said_by(lambda x: total(np.exp(-x * a)), at=1.0, std=0.2, pairs=100, seed=s)[0] == []
     with pytest.raises(ec.GermError, match="reproducible"):
-        packet(RandomFunction(lambda x, rng: x + 1e-9 * own.random(), estimand="path"), at=1.0, std=0.2)
+        packet(RandomFunction(lambda x, rng: x + 0.05 * own.random(), estimand="path"), at=1.0, std=0.2, seed=0)
+    told, p = said_by(RandomFunction(lambda x, rng: x + 1e-9 * own.random(), estimand="path"), at=1.0, std=0.2, seed=0)      # too small to matter
+    assert told == [] and p.variance == pytest.approx(0.04, rel=0.2)
+
+
+@pytest.mark.parametrize("offset", [0.0, 1e9, -1e9])
+def test_a_constant_added_to_f_hides_nothing(offset):
+    """The differences are judged against the dispersion of F(x + W), not against |F|: a noise 1e-4 on an effect 1e-5."""
+    kw = dict(at=0.0, std=1e-5, pairs=1000, vectorized=True)
+    own = np.random.default_rng(31)
+    for s in range(5):
+        told, p = said_by(lambda x: offset + x + 1e-4 * own.normal(size=x.shape), seed=s, **kw)
+        assert TWO in told[0] and "subtract" in told[0] and p.variance > 1e-9
+        with pytest.raises(ec.GermError, match="not reproducible.*they differ by .* % of the standard deviation"):
+            packet(RandomFunction(lambda x, rng: offset + x + 1e-4 * own.normal(size=x.shape), estimand="path"), seed=s, **kw)
+        frozen = RandomFunction(lambda x, rng: offset + x + 1e-4 * np.random.default_rng(0).normal(size=x.shape), estimand="mean")
+        assert SAME in said_by(frozen, seed=s, **kw)[0][0]
+        for estimand in ("mean", "path"):
+            with pytest.raises(ec.InputError, match="same random numbers for all the points"):
+                packet(RandomFunction(lambda x, rng: offset + x + 1e-4 * rng.normal(), estimand=estimand), seed=s, **kw)
+            told, _ = said_by(RandomFunction(lambda x, rng: offset + x + 1e-7 * rng.normal(size=x.shape), estimand=estimand), seed=s, **kw)
+            assert not any(TWO in t or SAME in t for t in told)                      # a small noise, separate for each point: neither
+        assert said_by(lambda x: offset + x, seed=s, **{**kw, "std": 1e-3})[0] == []
+
+
+def test_the_rounding_of_f_is_seen_when_it_matters():
+    """1e9 + x, with an effect of the size of the last digit of 1e9: a sum in another order moves F by as much."""
+    signs = itertools.cycle([1.0, -1.0])
+    told, _ = said_by(lambda x: 1e9 + (x + 1.2e-7 * next(signs)), at=0.0, std=1e-6, pairs=1000, seed=0, vectorized=True)
+    assert TWO in told[0] and "if it is the rounding of a large F, subtract from F a constant close to F(x)" in told[0]
 
 
 def test_a_noisy_code_with_few_possible_values():
@@ -908,6 +987,21 @@ def test_the_variance_of_1_over_x_without_a_warning():
             packet(lambda x: 1 / x, at=1.0, std=0.2, seed=s, vectorized=True)
         silent += not seen
     assert abs(silent / 1000 - 0.98) < 0.02 and "98 % of the packets of 1000 pairs give no warning" in text(PAGE)
+
+
+def test_a_scan_does_not_converge_to_the_first_order():
+    """Its draws are the same at every scale: for a linear F, each rate is the same estimate of Γ, wrong by the same amount."""
+    s = scan(lambda x: x, at=0.0, std=1.0, scales=[1, 0.25, 0.0625], pairs=1000, seed=0, vectorized=True, gradient=1.0)
+    assert abs(s.odd_rate[0] - 1) > 0.05 and np.ptp(s.odd_rate) < 1e-12 and np.ptp(s.stderr["odd"]) < 1e-12
+    assert "which does not decrease with s" in text(PAGE) and "which does not decrease with the scale" in " ".join(scan.__doc__.split())
+
+
+def test_what_is_said_of_the_moments_and_of_the_interval():
+    """The interval contains the exact value for every seed with x and a noise ±1: "less often than 95 %" holds for the examples only."""
+    p = packet(lambda x: x, at=0.0, std=1.0, noise=Law.signs(), pairs=3, seed=0)
+    assert (p.variance, p.stderr["variance"]) == (1, 0)
+    said, help_ = text(PAGE), " ".join(Packet.__doc__.split())
+    assert "fourth moment" in said and "fourth moment" in help_ and "can contain the exact value less often than 95 %" in said and "for instance" in help_
 
 
 def test_few_pairs():

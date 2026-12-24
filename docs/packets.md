@@ -95,16 +95,16 @@ The optional `gradient=` only gives the line "first order".
 
 For independent errors, `std=[1, 1]` or `std=1` can replace `cov=`. F receives one point at a time, an array of 2 numbers
 here, or a number if `at` is a number. With `vectorized=True` it receives all the points at once, on the last axis, and returns one value per point, which is
-much faster. If F returns an array, each output has its own estimates.
+faster. If F returns an array, each output has its own estimates.
 
 ## Size of the error, and number of pairs
 
-**The size** is that of your error, not a setting of the method.
+**The size** is that of your error, not a setting.
 
-**The number of pairs** sets the standard errors, which decrease as 1/√N. For a normal error and a function close to
+**The number of pairs** sets the standard errors. They decrease as 1/√N if F(x + W) has a finite fourth moment. For a normal error and a function close to
 linear, the standard error of the variance, divided by the variance, is about √(2/N): 4.5 % for 1000 pairs, the default, and 1.4 % for 10 000.
-It can be much larger for a very curved function: a `PacketWarning` says when
-it exceeds 30 % of the variance. The standard errors do not count the error of a badly known covariance.
+It can be much larger for a very curved function; a `PacketWarning` says when
+it exceeds 30 % of the variance. It does not include the error of a badly known covariance.
 
 The default distribution is normal. Another symmetric one, given by `noise=`, can change the result:
 
@@ -143,7 +143,7 @@ first order: 2
 ```
 
 Here even/s is 4s and odd/s does not move: at s = 0.0625, the first order misses about a ninth of the
-variance. For a smooth F, odd/s and variance/s tend to Γ, and even/s to 0. For the limits themselves, use
+variance. For a smooth F, odd/s and variance/s tend to Γ up to the standard error, which does not decrease with s, and even/s to 0. For the limits, see
 {func}`~errorcalculus.limits.emergence` ({doc}`tutorial-limits`).
 
 ## An even part of zero does not mean that F is linear
@@ -239,7 +239,7 @@ std                 2.49081          0.085
 bias                1.99723          0.064
 ```
 
-Every result holds these values, in `plus` and `minus`. They give the covariance of two outputs, split in the same way:
+Every result holds these values, in `plus` and `minus`. They give the covariance of two outputs, split likewise:
 
 ```python
 def two(x):
@@ -259,11 +259,11 @@ and the same for E.
 
 ## Common mistakes
 
-- **Few pairs.** Below 1000 pairs, the interval of ± 2 standard errors contains the exact value less often than 95 %.
+- **Few pairs.** Below 1000 pairs, ± 2 standard errors can contain the exact value less often than 95 %.
 - **No warning taken for a proof.** The variance of 1/x does not exist for a normal error. With a standard deviation of 20 %, 98 % of the packets of 1000 pairs give no warning.
 - **A random code given as a function.** Its noise is counted in the variance. F is evaluated twice at 5 points (at x only below 100 pairs), and
-  a `PacketWarning` says if the values differ by more than 1 % of the standard deviation found.
-- **A seed fixed inside the code.** The noise is then frozen. A `PacketWarning` says so with `vectorized=True`, but nothing can detect it with one point at a time. Draw from the `rng` that F receives.
+  a `PacketWarning` says if they differ by more than 1 % of the standard deviation found.
+- **A seed fixed inside the code.** The noise is then frozen. With one point at a time, nothing can detect it. Draw from the `rng` that F receives.
 - **The same draws for all the points.** With `vectorized=True`, draw separate numbers for each point: `rng.random((50, x.shape[-1]))`, not
   `rng.random(50)[:, None]`.
 - **An event that is too rare.** If no change of F is seen, the answer is 0 ± 0, with a `PacketWarning`: a threshold may never have been reached.

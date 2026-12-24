@@ -60,7 +60,7 @@ _DECLARED_DRAWS = 10_000     # draws (no evaluation of F) that check the declare
 _SHOWN = 10                  # outputs printed
 _REPEATS = 10                # points at the same x that show whether a vectorised simulator shares its draws, or uses its generator
 _TWICE, _FROM = 5, 100       # points where a function is evaluated twice, from this number of pairs on; below, x only
-_SEEN = 0.01                 # two values at one point that differ by more than this fraction of the standard deviation are warned
+_SEEN = 0.01                 # two values that should be equal are different beyond this fraction of the standard deviation of F(x + W) − F(x)
 _CONSTANT = "A constant output must be extended to all the points, for example np.full(x.shape[-1], 20.0)"
 _DOMAIN = "give a bounded noise, or, for a positive quantity, write F as a function of log x"
 
@@ -87,7 +87,8 @@ class Packet:
     ``stderr`` holds the standard errors, under the same names: those of a mean for ``odd`` and ``bias``, and the
     delete-one jackknife over the pairs for the others. That of ``std`` is that of the variance, divided by 2·std (first order).
 
-    With few pairs, a standard error is itself badly known, and ± 2 standard errors contain the exact value less often than 95 %. For
+    The standard error of the variance needs a finite fourth moment of F(x + W); that of the bias, a finite variance. With few pairs, a standard
+    error is itself badly known, and ± 2 standard errors often contain the exact value less often than 95 %: for instance, for
     the variance of x₁·exp(x₂) at (1, 0), with standard deviations 0.1 and 0.3: 81 % of the packets of 10 pairs, 88 % for 30, 92 % for 100, 95 % for 1000. This is worst for
     ``even`` when F is nearly linear: it is then most often too small, and its standard error too. For exp(x) at 0, with a standard deviation 0.2:
     59 % of the packets of 10 pairs, 84 % for 100, 93 % for 1000.
@@ -146,7 +147,7 @@ class Scan:
     ``odd_rate``, ``even_rate``, ``variance_rate`` and ``bias_rate`` are the estimates divided by the scale, the scales on
     the first axis, and ``stderr`` (names ``"odd"``, ``"even"``, ``"variance"``, ``"bias"``) their standard errors, divided
     by the scale too. ``first_order`` is Γ = ∇Fᵀ C ∇F at the scale 1, if ``gradient`` was given: what ``odd_rate`` and
-    ``variance_rate`` tend to when F is smooth. ``evaluations`` counts all the calls of F: what is computed at x serves at
+    ``variance_rate`` tend to when F is smooth, up to their standard errors. ``evaluations`` counts all the calls of F: what is computed at x serves at
     every scale, and is counted once here, and in each of ``packets``.
 
     The draws are the same at every scale: the estimates of two scales are strongly correlated, and the standard error of
@@ -265,7 +266,7 @@ def _estimates(O, E, z) -> tuple[dict, dict]:
 
 
 def _packet(plus, minus, at_x, z, *, scale, value, first_order, evaluations, estimand=None, twice="") -> Packet:
-    """``at_x``: what the bias is counted from, broadcast against ``plus`` (None: no bias). ``twice``: the text of :func:`_two_values` or :func:`_same_runs`."""
+    """``at_x``: what the bias is counted from, broadcast against ``plus`` (None: no bias). ``twice``: the text on two values that should be equal, or different."""
     with np.errstate(over="ignore", invalid="ignore"):
         ref = 0.0 if at_x is None else at_x
         O, E = (_runs(a, estimand) for a in (0.5 * (plus - minus), 0.5 * ((plus - ref) + (minus - ref))))
@@ -396,56 +397,59 @@ def _not_finite(x) -> NonFiniteError:
                           "If the error carries x out of the domain of F, the variance of F(x + W) does not exist for this distribution: " + _DOMAIN)
 
 
-def _check_shared(runs, call, x, seed) -> None:
-    """Refuses a vectorised simulator that uses the same draws for all its points (internal). At the same x, repeated, the values of
-    each run are then all equal, and those of some runs differ, if the noise changes F at the point x. ``runs``: the values already known, one array per run.
-
-    Eight runs of 10 points are added only if every run known is constant. If the points are independent, with values of probabilities
-    p₁, p₂, … (the values of all the outputs together), two given runs of at least n points are constant and different with probability at
-    most Σ_{i≠j} (pᵢ pⱼ)ⁿ ≤ 4^(1 − n), since pᵢ pⱼ ≤ 1/4 and Σ pᵢ pⱼ ≤ 1. For n = 10 and the at most 17 pairs of runs that hold a known
-    one, a wrong refusal has a probability below 1e-4."""
-    def constant(a):
-        return np.all(np.ptp(a, axis=-1) <= 1e-12 * np.max(np.abs(a), axis=-1))
-
-    if runs[0].shape[-1] < _REPEATS or not all(map(constant, runs)):
-        return
-    runs = [*runs, *(call(np.repeat(x, _REPEATS, axis=-1), s) for s in seed.spawn(8))]
-    if all(map(constant, runs)) and not constant(np.stack([a[..., 0] for a in runs], axis=-1)):
-        raise InputError("the simulator uses the same random numbers for all the points of a call, and the pairs would not be independent. With "
-                         "vectorized=True, x holds one point per element of its last axis: draw for each of them, for example "
-                         "rng.random((50, x.shape[-1])) instead of rng.random(50)[:, None]")
-
-
-def _gap(first, second) -> np.ndarray:
-    """The gap between two values, 0 within the rounding (internal)."""
-    gap = np.abs(first - second)
-    return np.where(gap > 1e-12 * np.abs(first), gap, 0)
-
-
-def _two_values(first, second, plus, minus) -> str:
-    """The warning for a function whose two values at one point differ by more than 1 % of the standard deviation of F(x + W), or "" (internal).
-    For an array, the numbers are those of the output where this fraction is the largest."""
+def _apart(gap, std) -> np.ndarray:
+    """``gap`` as a fraction of the standard deviation of the effect, and 0 for no gap (internal). |F| plays no part: a constant added to F
+    changes nothing."""
     with np.errstate(all="ignore"):
-        gap, std = np.max(_gap(first, second), axis=-1), np.std(np.concatenate([plus, minus], axis=-1), axis=-1)
-        part = np.where(gap > 0, gap / std, 0.0)
+        return np.where(gap > 0, gap / std, 0.0)
+
+
+def _difference(first, second, std) -> str:
+    """The difference between two evaluations at the same points, on the last axis, if it exceeds 1 % of ``std``, or "" (internal). For an
+    array, the numbers are those of the output where this fraction is the largest."""
+    with np.errstate(all="ignore"):
+        gap = np.max(np.abs(first - second), axis=-1)
+    part = _apart(gap, std)
     i = np.unravel_index(np.argmax(part), part.shape)
     if not part[i] > _SEEN:
         return ""
-    where = f" (output [{', '.join(map(str, i))}])" if i else ""
+    where = f"for the output [{', '.join(map(str, i))}], " if i else ""
     found = f"that is {100 * part[i]:.1f} % of the standard deviation found" if std[i] > 0 else "and the standard deviation found is 0"
-    return (f"F gave two different values at the same point{where}: they differ by {gap[i]:.3g}, {found}. This noise is counted in the variance and "
-            "in the bias. For a random code, use limits.RandomFunction(F, estimand=\"mean\"); for an iterative solver, a smaller tolerance")
+    return f"{where}they differ by {gap[i]:.3g}, {found}"
 
 
-def _same_runs(ref) -> str:
+def _same_runs(ref, std) -> str:
     """The warning for a simulator whose two runs at x, on the first axis, are equal though the values change from one point to another, or "" (internal).
     At least 3 values must differ from the median: two equal runs of N independent values, 1 with probability p and else 0, then have a
     probability Σ C(N, m) p^2m (1 − p)^2(N − m), 3 ≤ m ≤ N − 3, below 1e-3 at N = 10 and 1e-6 at N = 100, whatever p."""
-    same = np.all(ref[0] == ref[1], axis=-1) & (np.sum(_gap(ref[0], np.median(ref[0], axis=-1, keepdims=True)) > 0, axis=-1) >= 3)
+    changes = _apart(np.abs(ref[0] - np.median(ref[0], axis=-1, keepdims=True)), std[..., None]) > _SEEN
+    same = np.all(ref[0] == ref[1], axis=-1) & (np.sum(changes, axis=-1) >= 3)
     if not np.any(same):
         return ""
     return (f"the two runs of the simulator gave the same values at x{_some(np.asarray(same))}, and these values change from one point to another: F does not use "
             "the generator that it receives, for example because a seed is fixed inside it. Its internal noise is then counted in the variance and in the bias")
+
+
+def _check_shared(runs, call, x, seed, std) -> None:
+    """Refuses a vectorised simulator that uses the same draws for all its points (internal). At the same x, repeated, the values of
+    each run are then all equal, and those of some runs differ, if the noise changes F at the point x. ``runs``: the values already known, one array per run.
+
+    Eight runs of 10 points are added only if every run known is constant, within 1 % of ``std``; the refusal asks that some runs differ by
+    more than that, and by more than 10 times what changes inside each. If the points are independent, with values of probabilities
+    p₁, p₂, … (the values of all the outputs together), two given runs of at least n points are constant and different with probability at
+    most Σ_{i≠j} (pᵢ pⱼ)ⁿ ≤ 4^(1 − n), since pᵢ pⱼ ≤ 1/4 and Σ pᵢ pⱼ ≤ 1. For n = 10 and the at most 17 pairs of runs that hold a known
+    one, a wrong refusal has a probability below 1e-4."""
+    def inside(runs):
+        return np.max([np.ptp(a, axis=-1) for a in runs], axis=0)
+
+    if runs[0].shape[-1] < _REPEATS or np.any(_apart(inside(runs), std) > _SEEN):
+        return
+    runs = [*runs, *(call(np.repeat(x, _REPEATS, axis=-1), s) for s in seed.spawn(8))]
+    between = np.ptp([a[..., 0] for a in runs], axis=0)
+    if np.all(_apart(inside(runs), std) <= _SEEN) and np.any((_apart(between, std) > _SEEN) & (between > 10 * inside(runs))):
+        raise InputError("the simulator uses the same random numbers for all the points of a call, and the pairs would not be independent. With "
+                         "vectorized=True, x holds one point per element of its last axis: draw for each of them, for example "
+                         "rng.random((50, x.shape[-1])) instead of rng.random(50)[:, None]")
 
 
 def _spread(cov, std, d) -> np.ndarray:
@@ -465,8 +469,9 @@ def _spread(cov, std, d) -> np.ndarray:
                                   "deviations, std=")
         if not np.all(np.isfinite(C)):
             raise CovarianceError("cov must be finite")
-        if np.max(np.abs(C - C.T)) > 1e-12 * np.max(np.abs(C)):
-            raise _not_symmetric(C, "cov", "1e-12 of the largest entry")
+        u = np.sqrt(np.maximum(np.diag(C), 0))
+        if np.any(np.abs(C - C.T) > 1e-12 * np.outer(u, u)):                # on the correlations: the units play no part
+            raise _not_symmetric(C, "cov", "1e-12")
         L = _factorize(_symmetrise(C))
     if not np.any(L):
         raise InputError("x has no error: every variance is 0")
@@ -548,25 +553,36 @@ def _packets(F, at, cov, std, noise, scales, pairs, gradient, seed, vectorized):
     x0 = x[:, None]
     if estimand == "path":
         one, again = (values(x0) for _ in range(2))
-        if np.any(_gap(one, again) > 0):
-            raise GermError("the simulator is not reproducible: two runs at the same point, with generators of the same seed, differ. "
-                            "With estimand='path', it must draw all its randomness from the generator that it receives; "
-                            "estimand='mean' does not need it")
     if estimand is not None:
         x0 = np.repeat(x0, n, axis=1)
     ref = values(x0)
-    if vectorized and estimand is not None:
-        _check_shared(list(ref) if estimand == "mean" else [ref], calls, x if number else x[:, None], other)
     value = np.mean(ref, axis=(0, -1) if estimand == "mean" else -1)
     g = None if gradient is None else _first_order(gradient, x, number, L, calls.shape)
-    twice = 0 if estimand is not None else _TWICE if n >= _FROM else 1
-    at_x = calls.count + twice
+    at_x = calls.count
     sides = [(values(x[:, None] + D), values(x[:, None] - D)) for D in (math.sqrt(s) * W for s in scales)]
-    text = _same_runs(ref) if estimand == "mean" and n >= _REPEATS else ""
-    if twice:       # x and the first points x + W of the smallest scale. Last, for a function that has a memory, and in the reverse order, for a
-        plus, minus = sides[-1]                                         # value that depends on the place of the point in a vectorised call
-        points = np.concatenate([x0, (x0 + math.sqrt(scales[-1]) * W)[:, :twice - 1]], axis=-1)
-        text = _two_values(np.concatenate([ref, plus[..., :twice - 1]], axis=-1), values(points[:, ::-1])[..., ::-1], plus, minus)
+    # Checks of F at the smallest scale, against the standard deviation of F(x + W) − F(x) and not against |F|, which a constant changes
+    done, (plus, minus), text = calls.count, sides[-1], ""
+    with np.errstate(over="ignore", invalid="ignore"):
+        std = np.asarray(np.std(np.concatenate([plus - ref, minus - ref], axis=-1), axis=(0, -1) if estimand == "mean" else -1))
+    if estimand is None:            # x and the first points x + W. Last, for a function that has a memory, and in the reverse order, for a
+        k = _TWICE - 1 if n >= _FROM else 0                             # value that depends on the place of the point in a vectorised call
+        points = np.concatenate([x0, (x0 + math.sqrt(scales[-1]) * W)[:, :k]], axis=-1)
+        gap = _difference(np.concatenate([ref, plus[..., :k]], axis=-1), values(points[:, ::-1])[..., ::-1], std)
+        if gap:
+            text = (f"F gave two different values at the same point: {gap}. This noise is counted in the variance and in the bias. For a random "
+                    "code, use limits.RandomFunction(F, estimand=\"mean\"); for an iterative solver, a smaller tolerance; if it is the rounding of a "
+                    "large F, subtract from F a constant close to F(x)")
+    elif estimand == "path":
+        gap = _difference(one, again, std)
+        if gap:
+            raise GermError(f"the simulator is not reproducible: two runs at the same point, with generators of the same seed, give two values: {gap}. "
+                            "With estimand='path', it must draw all its randomness from the generator that it receives; "
+                            "estimand='mean' does not need it")
+    elif n >= _REPEATS:
+        text = _same_runs(ref, std)
+    if vectorized and estimand is not None:
+        _check_shared(list(ref) if estimand == "mean" else [ref], calls, x if number else x[:, None], other, std)
+    at_x += calls.count - done
     out = [_packet(plus, minus, ref, z, scale=s, value=value, first_order=None if g is None else s * g,
                    evaluations=at_x + 2 * n * len(streams), estimand=estimand, twice=text if s == scales[-1] else "")
            for s, (plus, minus) in zip(scales, sides)]
@@ -596,7 +612,7 @@ def packet(F, *, at, cov=None, std=None, noise=None, scale=1.0, pairs=1000, grad
     2·pairs + 6 evaluations: F is evaluated at x, and evaluated again at x and at four of the points x + W (at x only below 100 pairs, hence
     2·pairs + 2). If two values at one point differ by more than 1 % of the standard deviation found (that of the smallest scale in a
     scan), a :class:`~errorcalculus.PacketWarning` gives the difference: this noise is counted in the variance and in the bias. It comes from a
-    random code, or from an iterative solver with a coarse tolerance. A smaller noise gives no warning, nor one that rarely changes the output. The four points
+    random code, from an iterative solver with a coarse tolerance, or from the rounding of an F much larger than its changes. A smaller noise gives no warning, nor one that rarely changes the output. The four points
     are taken in another order: a noise with a fixed seed is seen with ``vectorized=True``, where it depends on the place of the point, and not with one point at a time.
 
     ``gradient``, the gradient of F at x (an array, or a function of x; for an output of shape q, the shape is q, then d),
@@ -613,7 +629,7 @@ def packet(F, *, at, cov=None, std=None, noise=None, scale=1.0, pairs=1000, grad
     at least 3 values differ from their median: the simulator then ignores the generator, for example because a seed is fixed inside it, and its noise is
     counted. For an output with two possible values, this happens by chance with a probability below 1e-3 at 10 pairs, and 1e-6 at 100.
     ``"path"``: the variance of F(x + W, ω) − F(x, ω), with the same ω in both. The result and its table say which was asked. Two runs at x with
-    generators of the same seed must give the same value, or the simulator is refused. Two values equal by chance, as is common for a discrete output, escape this check.
+    generators of the same seed must give the same value, within 1 % of the standard deviation of the result, or the simulator is refused. Two values equal by chance, as is common for a discrete output, escape this check.
 
     F is run at x too, once per run, so that the standard error of the bias counts the noise on F(x): the cost is 6·pairs
     evaluations, or 3·pairs + 2 for ``"path"``. The three points of a run receive generators of the same seed. If the simulator draws the same
@@ -623,7 +639,7 @@ def packet(F, *, at, cov=None, std=None, noise=None, scale=1.0, pairs=1000, grad
 
     With ``vectorized=True`` one generator serves for all the points of a call, and F must draw separate numbers for each: ``rng.random((50, x.shape[-1]))``,
     not ``rng.random(50)[:, None]``. From 10 pairs on, a simulator that uses the same numbers for all the points is refused,
-    if its noise changes F at the point x itself (80 more evaluations, made only if all the values at x are equal). One that shares
+    if its noise changes F at the point x itself (80 more evaluations, made only if all the values at x are equal, within 1 % of the standard deviation found). One that shares
     only a part of them is not detected, and its standard errors are wrong. If the number of draws depends on x, the values at x + W, x − W and x of
     different pairs can share draws too, and the standard errors are only approximate. One point at a time has none of these defects.
 
@@ -640,7 +656,8 @@ def scan(F, *, at, scales, cov=None, std=None, noise=None, pairs=1000, gradient=
     """:func:`packet` for the error W made smaller, at each of the ``scales`` (at least two, decreasing: [1, 0.25, 0.0625] divides W by 1, 2
     and 4), with the same draws. The other arguments are those of :func:`packet`.
 
-    Divided by the scale, the odd part and the variance of a smooth F tend to Γ, the even part to 0 and the bias to ½ tr(C ∇²F). A
+    Divided by the scale, the odd part and the variance of a smooth F tend to Γ, the even part to 0 and the bias to ½ tr(C ∇²F). For the odd
+    part, the variance and the bias, this holds up to the standard error, which does not decrease with the scale: only more pairs reduce it. A
     scale at which the variance divided by the scale is already Γ, within the standard errors, is one where the first order is enough
     for the variance. This describes the scales asked for; :func:`errorcalculus.limits.emergence` estimates the limits themselves."""
     s = _check_scales(scales, least=2, geometric=False).tolist()
@@ -664,6 +681,8 @@ def from_pairs(plus, minus, value=None, scale=1.0) -> Packet:
     if p.shape[-1] < 3:
         raise InputError(f"at least 3 pairs are needed, got {p.shape[-1]} on the last axis")
     bad = ~np.all(np.isfinite(np.stack([p, m]).reshape(-1, p.shape[-1])), axis=0)
+    if p.size == 0:
+        raise InputError(f"plus and minus hold no output: got the shape {p.shape}")
     if np.any(bad):
         raise NonFiniteError(f"the values of pair {np.argmax(bad)} are not finite")
     if value is not None:
