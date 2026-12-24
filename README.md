@@ -20,7 +20,7 @@ external solver, and writes an uncertainty budget. To start:
 [Lab work](https://errorcalculus.readthedocs.io/en/latest/lab-work.html),
 [Coming from uncertainties](https://errorcalculus.readthedocs.io/en/latest/coming-from-uncertainties.html).
 
-> **Status: 0.7.0, alpha.** Three layers: the calculus in finite dimension, with a certified mode; the limits
+> **Status: 0.7.1, alpha.** Three layers: the calculus in finite dimension, with a certified mode; the limits
 > (`errorcalculus.limits`, from a model of the error to Γ and A); the error structures (`errorcalculus.structures`, a
 > distribution with its Γ, and the generator it determines), with an optional formal layer (`errorcalculus.symbolic`). A
 > first application is `errorcalculus.applications.thermo`. The APIs of layers 2 and 3 and of the applications are

@@ -373,3 +373,46 @@ def test_the_constants_given_as_arrays_may_change_afterwards():
         before = pieces(f(*pair()))
         step[0], step[1] = 0.1, 0.2
         assert pieces(f(*pair())) == before
+
+
+def test_the_differences_of_a_sequence_reuse_the_values_kept():
+    """along(pairs="all") reads u_n − u_m at the nodes: each u_n is computed once for the rule, and once for its check."""
+    calls = []
+
+    def member(n):
+        def u(x):
+            calls.append(n)
+            return np.sin(n * x)
+        return u
+
+    F = st.FormEvaluation(st.Measure.density(lambda x: 1 + 0 * x, support=(0, 1)), lambda f, g, x: f(x) * g(x), core="C¹",
+                          quadrature=24)
+    F.along(member, ns=(1, 2, 4), pairs="all")
+    assert [calls.count(n) for n in (1, 2, 4)] == [2, 2, 2]
+
+
+def test_perturb_keeps_the_order_in_memory():
+    """The function receives a copy laid out as the array of the user."""
+    seen = []
+
+    def f(x, z, s):
+        seen.append((x.flags["F_CONTIGUOUS"], x.flags["C_CONTIGUOUS"]))
+        return x + math.sqrt(s) * z
+
+    g = lim.Germ(f, noise=lim.Law.normal(dim=2), dim=2, expansion="scale")
+    x, z = np.arange(6.0).reshape(2, 3), np.ones((2, 3))
+    g.perturb(np.asfortranarray(x), z, 0.01)
+    g.perturb(x, z, 0.01)
+    assert seen == [(True, False), (False, True)]
+
+
+def test_an_ordinary_call_gives_the_array_itself():
+    """wrap(array_input=True) and points_function on numbers: a direct call, as the register says."""
+    def twice(x):
+        x *= 2.0
+        return x[0] if x.ndim else x
+
+    for f in (ec.wrap(twice, array_input=True), quartic(ordinary).points_function(twice)):
+        x = np.array([1.0, 3.0])
+        f(x)
+        assert x.tolist() == [2.0, 6.0]

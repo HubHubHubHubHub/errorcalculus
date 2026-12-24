@@ -228,6 +228,9 @@ The edge cases found by reviews are kept as tests: `tests/test_review_replays.py
   without a warning with values rounded to 10 decimals as well. Conversely, the median or a percentile of values much closer to
   each other than their errors still gives a warning often, on a right result: other corners are within 1.24 standard deviation,
   and the plateau is not recognised.
+- **Functions that write in their argument** (`x *= 2`, `out=x`): in the computations of the library, the results are those of the same
+  function that does not write, on the cases of `tests/test_functions_that_write_in_their_argument.py`. Called on an ordinary array,
+  `wrap(f, array_input=True)(x)` and `points_function(f)(x)` give f the array x itself, as the direct call f(x) does: f then changes x.
 - **`check_derivatives`** compares supplied derivatives with differences of the function at one point, along a few
   directions: an agreement is not a proof (a wrong component among many can be small along every direction drawn, a gap below
   the tolerances is accepted, directions along the axes do not read the cross terms of the Hessian, and a derivative that is small against the other

@@ -54,8 +54,7 @@ Not assigned to a version yet.
 - `check_derivatives(..., directional=(D, c))` compares second derivatives given along directions, as `from_derivatives` takes
   them, with differences of the function: two evaluations by direction. `map=pool.map` runs the evaluations of a step in parallel.
 - The format code `L` writes the same digits for the math mode of LaTeX: `f"{q:SL}"` gives `1.23(4) \times 10^{3}`. An interval takes
-  it too, as in `f"{i:.2uL}"`. The version 0.7.0 refuses it.
-
+  it too, as in `f"{i:.2uL}"`. Earlier versions refuse it.
 - *From a fit to a result* has a section on data that already carry an error: logarithms of readings, uncertain abscissae, an error
   common to several points. The refusals met when quantities are given to `curve_fit`, `least_squares` or `np.polyfit` say what to write.
 
@@ -65,7 +64,6 @@ Not assigned to a version yet.
   `2.70 ± 0.15 [bias 0.01]` instead of `2.6997176151520064 ± 0.1453842429031768 [bias 0.014038531598790434]`. Nothing changes in this
   version. A program that stores or reads the printed text would lose digits without a message: write `q.value`, `q.std` and `q.bias`
   instead. To keep the present text, write `f"{q.value!r} ± {q.std!r}"`, followed at the second order by `f" [bias {q.bias!r}]"`.
-
 - `corrected_value`, the former name of `mean_value` in a summary, will be removed in 0.9.0. The version 0.7.0 announced this for 0.8:
   the name still works here, with its `DeprecationWarning`.
 
@@ -111,6 +109,11 @@ Not assigned to a version yet.
 
 - `Model.correlated(..., names=["c0", "c1"])` without `group=` raised `DuplicateNameError` in a new model: the default name of the
   group now leaves the names given.
+
+## 0.7.1 — 2026-12-24
+
+### Fixed
+
 - A function that **writes in its argument** (`x *= 2`, `out=x`) changed an array that the library read again afterwards, and the result
   could be wrong **without a warning**. With a drift written `w *= -0.5; return w` and the diffusion 1 + w²,
   `BiasOperator.coefficients(at=[0.7])` gave the diffusion 1.1225 instead of 1.49, and changed the array given as `at`; with a function
@@ -121,7 +124,7 @@ Not assigned to a version yet.
   `FormEvaluation` (the points, and the arrays returned by `u(x)` and `u.grad(x)`). **If one of your functions changes the array it
   receives, compute the results again.** For the other functions the results are the same.
 - The arrays given as constants to `limits.additive` (`std=`, `sharp=`, `bias=`) and `limits.mehler` (`mean=`, `std=`), and the steps
-  given to `wrap(step=)`, are copied: changing them afterwards no longer changes the germ or the function.
+  given to `wrap(step=)` as an array or a list, are copied: changing them afterwards no longer changes the germ or the function.
 
 ## 0.7.0 — 2026-12-24
 
