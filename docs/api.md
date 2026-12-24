@@ -2,7 +2,7 @@
 
 The names of the first sections are exported at the root of the package (`import errorcalculus as ec`). Those of
 `errorcalculus.linalg`, `limits`, `structures`, `symbolic` and `applications`, and the functions `sigma_points`,
-`monte_carlo` and `taylor2_variance` of `errorcalculus.compare`, stay in their module.
+`monte_carlo` and `taylor2_variance` and the class `SimulatedInterval` of `errorcalculus.compare`, stay in their module.
 
 ## Models and quantities
 
