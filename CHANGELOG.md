@@ -9,6 +9,13 @@ Not assigned to a version yet.
 
 ### Added
 
+- `max` and `min` of an array of quantities give a `TieWarning` when another value is so close to the one chosen that the errors move
+  the mean of the largest (or smallest) by more than a tenth of its standard deviation. For 1.00, 1.01 and 0.99 ± 0.2, the bias returned is 0
+  and the mean of the largest is 0.16 above 1.01. The message gives the simulation to run. The numbers returned are unchanged; `max` of
+  Python, on a list, still warns of equal values only. A program run with `-W error` can now stop there:
+  `warnings.filterwarnings("ignore", "(max|min) of close values")` silences this warning alone, and `"once"` shows it once.
+- `print(q.summary())` at order 1 says so when the standard deviation is 0 although the inputs have errors: they cancel (x - x), or their
+  effect starts beyond the first order (x ** 2 at 0). `ErrorSummary` has a field `first_order_zero` for this.
 - `IntervalWarning`: an interval that does not count declared degrees of freedom says so, and says what to declare. The interval of
   a simulation takes a standard deviation given with `df=` as known (88 % instead of 95 % for the mean of 5 readings): read
   `q.interval(0.95)`, or declare `std=ec.student(s, df)`. `q.interval` and `ec.budget` do not count the degrees of freedom of
