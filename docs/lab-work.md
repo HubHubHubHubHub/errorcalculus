@@ -91,6 +91,9 @@ total                             0.0227   11            100.0 %
 help more than a better ruler. Only the errors that were declared are counted: swings of ± 10°, for which the formula is not
 exact, lengthen the period by 0.19 % and lower g by 0.037 m/s², more than the standard deviation.
 
+**A coarse display.** If the readings take only a few different values, the step d of the display counts too: write
+`m.readings(values, resolution=d)`, which adds the variance d²/12. Without it, the interval can be much too narrow, with no message.
+
 **Comparing.** The difference d is 0.2 standard deviations from 0: below 2, the two values agree. Compare two results in the same way,
 with `d = g1 - g2`, not with `==`, which is `False` for any two measurements.
 

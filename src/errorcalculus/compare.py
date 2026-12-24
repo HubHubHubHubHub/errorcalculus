@@ -128,7 +128,7 @@ class MethodResult:
 
         A standard deviation declared with ``df=`` (or by ``readings``) is simulated as if it were known. The interval is then too
         narrow, 88 % instead of 95 % for the mean of 5 readings, and an :class:`~errorcalculus.IntervalWarning` says so. Read
-        :meth:`Quantity.interval`, or declare the input with ``std=student(s, df)`` and simulate again."""
+        :meth:`Quantity.interval`, or, for the mean of normal readings, declare ``std=student(s, df)`` and simulate again."""
         if self._values is None:
             raise ComparisonError(f"no interval in this result ({self.method}): only 'monte_carlo' simulates the values, and only "
                                   "when an input has an error")
@@ -136,8 +136,9 @@ class MethodResult:
         if self._estimated:
             _scope.warn(f"the standard deviation of {self._estimated} is an estimate, which the simulation takes as known: this "
                         f"interval is too narrow. For Student's interval at first order, write q.interval({found.level:g}), q being the "
-                        "result computed on the inputs; to simulate, declare std=student(s, df) in the place of std=s, df=df "
-                        "(independent inputs, four readings at least)", IntervalWarning)
+                        "result computed on the inputs; to simulate the mean of normal readings, declare std=student(s, df) in the "
+                        "place of std=s, df=df (independent inputs, four readings at least); any other input keeps its "
+                        "distribution, and the simulation does not count its df", IntervalWarning)
         return found
 
 
