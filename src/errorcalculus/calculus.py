@@ -8,6 +8,7 @@ the Forward Laplacian recursion (Li et al. 2024).
 from __future__ import annotations
 
 from ._array import QuantityArray
+from ._budget import budget
 from ._core import (
     ErrorSummary,
     Model,
@@ -95,7 +96,7 @@ __all__ = [
     "ComplexMethodResult",
     "ComplexQuantity", "ComplexQuantityArray", "ComplexErrorSummary",
     # readings and tools
-    "gamma", "gamma_via_bias", "covariance_matrix", "correlation_matrix", "contributions", "sensitivities", "array",
+    "gamma", "gamma_via_bias", "covariance_matrix", "correlation_matrix", "contributions", "budget", "sensitivities", "array",
     # complex quantities: construction and readings
     "complex_quantity", "hermitian_gamma", "pseudo_gamma", "hermitian_covariance", "pseudo_covariance", "abs2", "angle",
     # elementary functions (23)

@@ -30,6 +30,7 @@ The names of the first sections are exported at the root of the package (`import
 .. autofunction:: errorcalculus.covariance_matrix
 .. autofunction:: errorcalculus.correlation_matrix
 .. autofunction:: errorcalculus.contributions
+.. autofunction:: errorcalculus.budget
 ```
 
 ## Complex quantities
