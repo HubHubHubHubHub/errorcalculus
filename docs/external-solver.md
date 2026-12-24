@@ -58,27 +58,29 @@ print(check.verdict)                             # agreement
 print(check.evaluations)                         # 25
 ```
 
-The verdict is `"agreement"` (no incompatibility seen at this point, along these directions), `"incompatible"`, with a
-{class}`~errorcalculus.SuppliedDerivativeWarning`, or `"undetermined"`, when the differences do not decide; `notes` then
-say why. Here is a gradient with the wrong sign:
+`converged=True` declares that the function is computed accurately: a formula, a direct linear solver as here, or an
+iterative solver of tight tolerance (as an order of magnitude, values accurate to 1e-6 of the variation of the function
+over the scale of its arguments, 1e-8 for the second order). The verdict is `"agreement"` (no incompatibility seen at this point, along these
+directions), `"incompatible"`, with a {class}`~errorcalculus.SuppliedDerivativeWarning`, or `"undetermined"`, when
+neither is established; `notes` then say why. Here is a gradient with the wrong sign:
 
 ```python
 import warnings
 
 with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always")
-    wrong = ec.check_derivatives(temperature, lambda k: -gradient(k), at=k0, array_input=True)
+    wrong = ec.check_derivatives(temperature, lambda k: -gradient(k), at=k0, array_input=True, converged=True)
 print(wrong.verdict, len(caught))                # incompatible 1
 ```
 
 An incompatibility is confirmed at other steps before it is declared: up to 20 more evaluations per direction (85 in all
 here). `order=1` checks the gradient only, at half the cost.
 
-`converged=True` declares that the function is computed accurately (a formula, a direct linear solver as here, an
-iterative solver of tight tolerance): a gap above 1 % is then `"incompatible"` (5 % at the second order). Without it, a
-gap below 45 % of the largest derivative, and any gap at the second order, is `"undetermined"`, without a warning, because
-a loose tolerance of the solver can explain it: a factor 1.5 stays in this case, and so can a wrong sign in a small component. Tighten the tolerance for the
-check, give `converged=True`, and read the verdict.
+A gap that exceeds 1 % (5 % at the second order) by more than the uncertainty of the differences is `"incompatible"`. Without `converged=True`, a gap is `"undetermined"`
+whatever its size, even for a wrong sign: no warning is issued, and a note gives the gap. The reason is that a loose
+tolerance can explain it: with `solve_ivp` of SciPy at its default relative tolerance, 1e-3, the slopes of the computed
+solution can differ by more than 100 % from those of the exact solution. Tighten the tolerance for the check, give
+`converged=True`, and read the verdict.
 
 A random direction sees a wrong component only in proportion to its size. `directions=np.eye(n)` looks along the axes, one
 by one, at 8 evaluations each; the gaps are still relative to the largest component, so that a component that is small
