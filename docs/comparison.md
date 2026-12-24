@@ -11,7 +11,7 @@ scale and z a vector of independent components of mean 0 and variance 1.
 | `"gauss"` | Γ, in a first-order clone of the model | one pass |
 | `"sensitivity"` | the gradient (`sensitivities`) | one pass |
 | `"sigma_points"` | estimates of Γ and A at scale s, error O(s) | 2k + 1 evaluations |
-| `"monte_carlo"` | mean and centred variance at scale s, with standard errors | 2⌊n_samples/2⌋ + 1 evaluations (the nominal point included) |
+| `"monte_carlo"` | mean and centred variance at scale s, with standard errors, and an interval on request | 2⌊n_samples/2⌋ + 1 evaluations (the nominal point included) |
 | `"taylor2"` | exact mean and variance of the quadratic Taylor polynomial under normal inputs | 1 + p(p+1)/2 passes |
 
 Here k is the number of error sources and p the number of directions (k, or k + 1 when b ≠ 0).
@@ -54,6 +54,9 @@ come with their standard errors: over 300 seeds with 10 000 samples, the scatter
 output takes separate values, as a rounded reading does, the end is one of them; a standard error that is not 0, even smaller than the step, then
 says that another seed may give the next value.
 
+A standard deviation declared with `df=` is simulated as if it were known: the interval is then too narrow, and an `IntervalWarning` says so
+({doc}`examples-metrology`, "Which interval").
+
 The shortest interval has no standard errors, because its ends are badly determined where the density is flat. For a rectangular output on
 [−1, 1], every interval of the level 95 % has the same length, and the ends move by 0.03 from one seed to another, with 4000 samples as with
 200 000. For a normal output, they move twice as much as those of the symmetric interval with 10 000 samples, 3.5 times as much with 1 000 000. For
@@ -69,7 +72,7 @@ With b = 0 this is the "second-order variance" s Γ + ½ s² tr((HC)²) computed
 the s² term of the true variance, which also needs third derivatives ([GUM](references.md), 5.1.2, note). Distributions
 other than normal raise {class}`~errorcalculus.UnsupportedDistributionError`.
 
-## Readings
+## Reading the results
 
 {class}`~errorcalculus.Comparison` holds one {class}`~errorcalculus.MethodResult` per method; `table()` prints them
 and `discrepancy(reference="calculus")` gives the relative gaps on Γ and A.
@@ -129,7 +132,7 @@ rest.
 | scinum 2.2.2 | first-order uncertainties by named source | asymmetric uncertainties; a correlation set for each source |
 | soerp 1.0.1 | mean, variance, skewness and kurtosis at second order | the third and fourth moments; the second-order variance for inputs that are not normal |
 | folx 0.2.31 | Jacobian and Laplacian of a JAX function, hence Γ and A | derivatives of whole functions compiled by JAX |
-| OpenTURNS 1.28 | Taylor moments (mean at second order), Monte Carlo | a library of distributions and copulas; quantiles of the output; Sobol indices, reliability methods (FORM, SORM), surrogate models |
+| OpenTURNS 1.28 | Taylor moments (mean at second order), Monte Carlo | a library of distributions and copulas; the distribution of the output; Sobol indices, reliability methods (FORM, SORM), surrogate models |
 | suncal 1.7.1 | GUM uncertainty and Monte Carlo side by side, complex quantities | units; a check of the GUM result by the simulation; a symbolic expression of the uncertainty from the same model as the numbers (here, `errorcalculus.symbolic` gives Γ and A as expressions, for an operator declared apart) |
 | punpy 1.1.0 | first-order and Monte Carlo propagation through a function | correlation structures of measured arrays, given by a keyword; samples of the output |
 | jacobi 1.0.0 | first-order covariance of the output of a function | numerical derivatives with an adaptive step |

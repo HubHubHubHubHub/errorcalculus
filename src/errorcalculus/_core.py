@@ -516,11 +516,12 @@ class Model:
 
         ``df``: the degrees of freedom of ``std``, a number ≥ 1, when it is itself an estimate: n − 1 for the mean of n
         readings and ``std`` = s/√n (:meth:`readings` computes the three). By default ``std`` is known. Only :attr:`Quantity.df` and
-        :meth:`Quantity.interval` read it. One call is one estimate: if the same s is given to several calls, nothing shows it and
-        the result has too many degrees of freedom. Use :meth:`input_array` with one number ``std``, or :meth:`correlated`.
+        :meth:`Quantity.interval` read it: a simulation takes ``std`` as known, and its interval warns. One call is one
+        estimate: if the same s is given to several calls, nothing shows it and the result has too many degrees of freedom. Use :meth:`input_array` with one number ``std``, or :meth:`correlated`.
 
         ``std`` may be a distribution, :func:`rectangular`, :func:`triangular`, :func:`u_shaped` or :func:`student`: its
-        standard deviation is taken, and :func:`compare_methods` simulates the input with it, instead of a normal one.
+        standard deviation is taken, and :func:`compare_methods` simulates the input with it, instead of a normal one. For readings,
+        ``std=student(s/√n, n − 1)`` serves the interval of a simulation, ``std=s/√n, df=n − 1`` that of :meth:`Quantity.interval`.
         """
         if isinstance(value, str):
             if std is not None or variance is not None:
@@ -550,10 +551,10 @@ class Model:
 
         ``resolution``: the step d of the display. Give it when the readings take only a few different values; equal
         readings are refused without it. The known variance d²/12 of a rounding is added to s²/n. For normal readings, the
-        interval at 95 % then holds the true value in at least 91 % of cases from three readings on (81 % for two), and is too
-        wide for many readings: 98 % for 20 readings on a step of half their scatter. Without it, 20 readings on a step of 5
-        times their scatter, when they are not all equal, give an interval that holds the true value in as few as 35 % of cases,
-        according to its place in the step.
+        interval at 95 % then holds the true value in at least 91 % of cases for 3 to 100 readings (81 % for two), on the steps
+        tried, of 0.1 to 8 times their scatter. It is too wide for many readings: 98 % for 20 readings on a step of half their
+        scatter. Without it, 20 readings on a step of 5 times their scatter, when they are not all equal, give an interval that
+        holds the true value in as few as 35 % of cases, according to its place in the step.
 
         ``bias`` and ``name`` are those of :meth:`input`.
         """
@@ -2184,7 +2185,8 @@ class Quantity:
         """The effective degrees of freedom of :attr:`std` (Welch–Satterthwaite formula: GUM, G.4.1), from the ``df`` declared
         with the inputs; ``math.inf`` if every standard deviation is known. The variances estimated must be independent of
         each other, except in one declaration, which counts as one estimate: ``correlated``, ``fitted``, or ``input_array`` with
-        one number ``std``. :class:`~errorcalculus.UnsupportedOperationError` where the first order gives no error to a quantity
+        one number ``std``. Those of a distribution ``std=student(s, df)`` are not counted.
+        :class:`~errorcalculus.UnsupportedOperationError` where the first order gives no error to a quantity
         that depends on inputs with errors (x² at 0, but also x - x: the first order does not tell them apart)."""
         from ._intervals import effective_df
 
@@ -2205,7 +2207,8 @@ class Quantity:
 
         When the function is curved at the scale of the error, the interval is wrong: simulate. Near a point where the
         derivative is 0 (x² near 0), a model of ``order=2`` gives the warning of :meth:`summary`; at order 1, nothing shows it.
-        At the point itself, the interval is refused as in :attr:`df`.
+        At the point itself, the interval is refused as in :attr:`df`. For an input declared with ``std=student(s, df)``, whose degrees
+        of freedom only the simulations read, an :class:`~errorcalculus.IntervalWarning` says what to declare.
 
         Returns a :class:`CoverageInterval`, which prints as ``10.2 ± 1.1 (95 %, k = 2.78, df = 4)``. ``k`` is not an
         argument (it is refused): the expanded uncertainty at k = 2 is ``2 * q.std``."""

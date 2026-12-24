@@ -35,14 +35,18 @@ from typing import Mapping
 
 import numpy as np
 
+from . import _scope
 from ._array import QuantityArray
 from ._core import Model, Quantity, _is_number
+from ._distributions import first_three
+from ._format import format_quantity
 from ._functions import _paired_form
 from ._real import refuse_complex as _no_complex, unmasked as _unmasked
 from .errors import (
     ComparisonError,
     ErrorCalculusError,
     InputError,
+    IntervalWarning,
     ModelMismatchError,
     NonFiniteError,
     NotAnInputError,
@@ -65,15 +69,25 @@ _CHUNK = 1 << 18  # samples per vectorised call of func (bounds the memory of th
 @dataclass(frozen=True)
 class SimulatedInterval:
     """An interval that holds a given part of the simulated values: ``low, high = interval``. ``low_stderr`` and ``high_stderr`` are
-    the standard errors of its ends, the scatter that another seed would show; ``None`` for the shortest interval."""
+    the standard errors of its ends, the scatter that another seed would show; ``None`` for the shortest interval.
+
+    It prints as ``[2498.37, 2500.40] (95 %)``, with two digits of half its length; the codes of a quantity apply, as ``f"{i:.3f}"`` or
+    ``f"{i:.2uL}"`` for LaTeX, except the short form ``S``."""
 
     low: float
     high: float
     low_stderr: float | None
     high_stderr: float | None
+    level: float
 
     def __iter__(self):
         return iter((self.low, self.high))
+
+    def __str__(self) -> str:
+        return format(self, ".2u")
+
+    def __format__(self, spec: str) -> str:
+        return format_quantity(self, spec, [self.low, self.high], f" ({100 * self.level:g} %)")
 
 
 @dataclass(frozen=True)
@@ -94,6 +108,8 @@ class MethodResult:
     notes: tuple = ()
     # Monte Carlo only: the values of F, in two halves (the members of the antithetic pairs), for interval
     _values: tuple | None = field(default=None, repr=False, compare=False)
+    # the inputs whose standard deviation is an estimate (df=), which the simulation takes as known
+    _estimated: str = field(default="", repr=False, compare=False)
 
     def interval(self, level: float = 0.95, *, shortest: bool = False) -> SimulatedInterval:
         """The coverage interval of the simulated values F(x̃) (``"monte_carlo"`` only), at the scale of the result: the
@@ -107,11 +123,22 @@ class MethodResult:
         does, an end is one of them, and its standard error counts the chance that another seed gives the next one. The ends of the
         shortest interval have none: where the density is flat they are badly determined, and for a rectangular output every
         interval of the level has the same length. Try other seeds to see them move, or take the symmetric interval. At
-        least 200 values must lie outside the interval, 100 on each side of the symmetric one: 4000 samples at 95 %, 20 000 at 99 %."""
+        least 200 values must lie outside the interval, 100 on each side of the symmetric one: 4000 samples at 95 %, 20 000 at 99 %.
+        The result keeps the simulated values for it: 8 MB for a million samples, also in a pickle.
+
+        A standard deviation declared with ``df=`` (or by ``readings``) is simulated as if it were known. The interval is then too
+        narrow, 88 % instead of 95 % for the mean of 5 readings, and an :class:`~errorcalculus.IntervalWarning` says so. Read
+        :meth:`Quantity.interval`, or declare the input with ``std=student(s, df)`` and simulate again."""
         if self._values is None:
             raise ComparisonError(f"no interval in this result ({self.method}): only 'monte_carlo' simulates the values, and only "
                                   "when an input has an error")
-        return _interval(*self._values, level, shortest)
+        found = _interval(*self._values, level, shortest)
+        if self._estimated:
+            _scope.warn(f"the standard deviation of {self._estimated} is an estimate, which the simulation takes as known: this "
+                        f"interval is too narrow. For Student's interval at first order, write q.interval({found.level:g}), q being the "
+                        "result computed on the inputs; to simulate, declare std=student(s, df) in the place of std=s, df=df "
+                        "(independent inputs, four readings at least)", IntervalWarning)
+        return found
 
 
 @dataclass(frozen=True, eq=False)
@@ -256,7 +283,7 @@ def _interval(Fp: np.ndarray, Fm: np.ndarray, level, shortest: bool) -> Simulate
         # The sign of the first pair chooses between them, so that neither side is favoured from one seed to another.
         lengths = y[q:] - y[:-q]
         i = int(np.flatnonzero(lengths == lengths.min())[0 if Fp[0] > Fm[0] else -1])
-        return SimulatedInterval(float(y[i]), float(y[i + q]), None, None)
+        return SimulatedInterval(float(y[i]), float(y[i + q]), None, None, p)
     i = (M - q + 1) // 2 - 1
     # An end is an empirical quantile. The number of values below the true one fluctuates, about normally, with the standard deviation h,
     # taken over the pairs, whose members may be correlated. The standard error is the standard deviation of the sorted values met at the
@@ -269,7 +296,7 @@ def _interval(Fp: np.ndarray, Fm: np.ndarray, level, shortest: bool) -> Simulate
         below = np.less if e - np.searchsorted(y, y[e]) < np.searchsorted(y, y[e], "right") - e else np.less_equal
         h = M * float(np.std(0.5 * below(Fp, y[e]) + 0.5 * below(Fm, y[e]))) / math.sqrt(Fp.size)
         se.append(float(np.std(y[np.clip(np.rint(e + h * z).astype(int), 0, M - 1)] - y[e])))      # - y[e]: exactly 0 if they are all equal
-    return SimulatedInterval(float(y[i]), float(y[i + q]), *se)
+    return SimulatedInterval(float(y[i]), float(y[i + q]), *se, p)
 
 
 def _ratio(num: float, den: float) -> float:
@@ -342,6 +369,8 @@ class _Inputs:
         self.L = L
         self.k = len(support)
         self.distributions = _Declared((model._src_names[s], model._distributions.get(s)) for s in support)
+        self.estimated = first_three([f"{model._grp_names[g]} (df = {round(model._df[g][1], 1):g})"
+                                      for g in sorted({model._src_group[s] for s in support} & set(model._df))])
         groups = sorted(set().union(*[q._z for q in uniq]))
         self.assumed = tuple(model._grp_names[g] for g in groups)
 
@@ -377,10 +406,8 @@ class _Declared(tuple):
     """The pairs (name, distribution declared with it, or None: normal) of the sources of the inputs."""
 
     def __str__(self) -> str:
-        """The first three inputs declared with a distribution, for the notes and the messages; "" if there is none."""
-        said = [f"{name} {d!r}" for name, d in self if d is not None]
-        text = ", ".join(said[:3]) if len(said) != 4 else ", ".join(said)
-        return text + (f" and {len(said) - 3} more" if len(said) > 4 else "")
+        """The first inputs declared with a distribution, for the notes and the messages; "" if there is none."""
+        return first_three([f"{name} {d!r}" for name, d in self if d is not None])
 
 
 def _all_normal(inp: _Inputs) -> _Inputs:
@@ -494,7 +521,7 @@ def _eval_points_raw(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method
 _FLOAT_FIELDS = ("value", "variance", "bias", "gamma_estimate", "bias_estimate", "variance_stderr", "bias_stderr")
 
 
-def _checked(method, s, *, notes=(), n_eval=1, gradient=None, values=None, **fields) -> MethodResult:
+def _checked(method, s, *, notes=(), n_eval=1, gradient=None, values=None, estimated="", **fields) -> MethodResult:
     """A MethodResult whose numbers are Python floats, all finite: an overflow raises NonFiniteError, never an inf
     returned silently (G17). ``s`` = scale."""
     out = {}
@@ -509,7 +536,7 @@ def _checked(method, s, *, notes=(), n_eval=1, gradient=None, values=None, **fie
     if gradient is not None and not np.all(np.isfinite(gradient)):
         raise NonFiniteError(f"{method}: the gradient is not finite (overflow)")
     return MethodResult(method=method, scale=s, gradient=gradient, n_evaluations=int(n_eval), notes=tuple(notes),
-                        _values=values, **out)
+                        _values=values, _estimated=estimated, **out)
 
 
 def _result(method, s, value, gamma=None, a=None, *, var_se=None, bias_se=None, gradient=None, n_eval=1, notes=()):
@@ -620,6 +647,10 @@ def _draw(rng, distribution, shape) -> np.ndarray:
                                        "distribution given in its declaration, std=rectangular(a)")
 
 
+def _taken_as_known(inp: _Inputs) -> tuple:
+    return (f"standard deviation taken as known, although estimated: {inp.estimated}",) if inp.estimated else ()
+
+
 def _check_variance(var: float, stderr: float, real: bool) -> None:
     """A warning when the standard error of a simulated variance exceeds 30 % of it: ordinary functions stay below from 10 000
     samples on, and a variance that does not exist gives a few values that make up all of it."""
@@ -709,7 +740,7 @@ def _monte_carlo(func, inp: _Inputs, s: float, distribution, n_samples, seed, ve
                  f"{' (correlation within pairs accounted for)' if antithetic else ''}")
     return _checked("monte_carlo", s, value=F0, variance=var, bias=bias, gamma_estimate=var / s,
                     bias_estimate=bias / s, variance_stderr=var_se, bias_stderr=bias_se, n_eval=2 * P + 1,
-                    notes=notes, values=(Fp, Fm))
+                    notes=(*notes, *_taken_as_known(inp)), values=(Fp, Fm), estimated=inp.estimated)
 
 
 def _taylor2(func, inp: _Inputs, s: float) -> MethodResult:
@@ -1060,7 +1091,7 @@ def _c_monte_carlo(func, inp: _Inputs, s: float, distribution, n_samples, seed, 
                  f"of G, Re P, Im P from {_BATCHES} batches, of the bias from the "
                  f"{'pair means' if antithetic else 'draws'}")
     return _cresult("monte_carlo", s, F0, C, B, se=(se_v[0], se_v[1], se_v[2], se_br, se_bi), n_eval=2 * P + 1,
-                    notes=notes)
+                    notes=(*notes, *_taken_as_known(inp)))
 
 
 def _paired_forms(call, x: np.ndarray, D: np.ndarray, method: str):
@@ -1200,7 +1231,8 @@ def compare_methods(func, inputs, *, methods=("calculus", "sigma_points", "monte
 
     ``distribution`` is that of the simulation (see :func:`errorcalculus.compare.monte_carlo`): by default, each input has the
     distribution given in its declaration, and is normal without one. The interval that holds 95 % of the simulated values is
-    ``results["monte_carlo"].interval(0.95)``. ``"taylor2"`` supposes normal inputs.
+    ``results["monte_carlo"].interval(0.95)`` (there is no interval for a complex output). ``"taylor2"`` supposes normal inputs. The
+    simulation takes a standard deviation given with ``df=`` as known: see :meth:`MethodResult.interval`.
 
     A function that contains an array of its own (abscissae, weights), or that is written for one set of values, does not
     accept the arrays of samples: ``vectorized=False`` calls it for one sample at a time. This is slower: a smaller

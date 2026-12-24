@@ -37,6 +37,7 @@ __all__ = [
     "SuppliedDerivativeWarning",
     "TieWarning",
     "DegenerateFirstOrderWarning",
+    "IntervalWarning",
     "LimitWarning",
     "StructureWarning",
 ]
@@ -163,6 +164,12 @@ class DegenerateFirstOrderWarning(UserWarning):
     part of the bias, n the number of error sources), a lower bound of the standard deviation of the second-order term
     that the first order leaves out, for Gaussian input errors: a critical point, or an error that is not small against
     the curvature. The values are unchanged."""
+
+
+class IntervalWarning(UserWarning):
+    """An interval that does not count declared degrees of freedom, and is not at its level: that of a simulation, for an input declared
+    with ``std=s, df=df``, whose standard deviation is taken as known; or :meth:`Quantity.interval`, for ``std=student(s, df)``.
+    Each interval has its own declaration, which the message gives. The numbers are unchanged."""
 
 
 class LimitWarning(UserWarning):

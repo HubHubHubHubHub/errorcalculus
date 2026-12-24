@@ -1,0 +1,215 @@
+"""The two intervals used together: that of Student's t (``Quantity.interval``, ``df=``) and that of a simulation
+(``MethodResult.interval``, ``std=student(s, df)``). Each reads its own declaration; the other one gives an ``IntervalWarning``.
+
+Oracles: SciPy (distribution of Student's t), closed forms, simulated series of readings."""
+
+import math
+import pickle
+import re
+import warnings
+
+import numpy as np
+import pytest
+
+import errorcalculus as ec
+
+READINGS = np.array([10.3, 9.8, 10.6, 10.1, 10.2])
+U = READINGS.std(ddof=1) / math.sqrt(5)
+
+
+def simulate(f, x, **kw):
+    return ec.compare.monte_carlo(f, x, **{"seed": 1, "n_samples": 20_000, **kw})
+
+
+def said(read):
+    """(the result, the texts of the IntervalWarning given), any other warning being an error."""
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        result = read()
+    assert all(w.category is ec.IntervalWarning and w.filename == __file__ for w in seen), [str(w.message) for w in seen]
+    return result, [str(w.message) for w in seen]
+
+
+# --- a simulation takes for known a standard deviation given with df ----------------------------------------------------------
+def test_the_interval_of_a_simulation_warns_of_df():
+    m = ec.Model(order=1)
+    x = m.readings(READINGS, name="v")
+    r, none = said(lambda: simulate(lambda t: t, [x]))
+    assert none == [] and any("taken as known, although estimated: v (df = 4)" in n for n in r.notes)            # nothing false before the interval
+    for level, shortest in ((0.95, False), (0.9, True)):
+        i, (text,) = said(lambda: r.interval(level, shortest=shortest))
+        assert re.search(rf"v \(df = 4\).*too narrow.*q\.interval\({level}\).*std=student\(s, df\) in the place of std=s, df=df", text)
+        assert i == said(lambda: r.interval(level, shortest=shortest))[0]
+    # the draws are those of a known standard deviation, and one note more
+    k = ec.Model(order=1)
+    known = simulate(lambda t: t, [k.input(READINGS.mean(), std=x.std)])
+    assert r.notes[:-1] == known.notes
+    assert (known.variance, known.interval()) == (r.variance, said(r.interval)[0])
+    assert said(pickle.loads(pickle.dumps(r)).interval)[1] == said(r.interval)[1] != [] and "_estimated" not in repr(r)
+    # whatever the distribution asked for, and the type of the level
+    assert "q.interval(0.95)" in said(lambda: simulate(lambda t: t, [x], distribution="normal").interval(np.float64(0.95)))[1][0]
+    with pytest.raises(ec.InputError, match="level"):
+        r.interval(95)
+
+
+def test_the_advices_of_the_warning_are_the_right_ones():
+    """q.interval(0.95), and the simulation of student(s, 4): the same interval, ± t(4) u."""
+    t = pytest.importorskip("scipy.stats").t.ppf(0.975, 4)
+    m = ec.Model(order=1)
+    x, drawn = m.readings(READINGS), m.input(READINGS.mean(), std=ec.student(U, 4))
+    i, none = said(lambda: x.interval(0.95))
+    assert none == [] and i.half_width == pytest.approx(t * U)
+    s, none = said(lambda: simulate(lambda v: v, [drawn], n_samples=400_000).interval(0.95))
+    assert none == [] and abs(s.low - i.low) < 5 * s.low_stderr and abs(s.high - i.high) < 5 * s.high_stderr
+
+
+def test_which_inputs_are_named():
+    """Those given to the function whose standard deviation has a finite df, one name per group; the first three beyond four."""
+    m = ec.Model(order=1)
+    x, y, known = m.input(1.0, std=0.1, df=4, name="x"), m.input(1.0, std=0.1, df=2.5, name="y"), m.input(1.0, std=0.1, name="z")
+    a, b = m.correlated([1.0, 2.0], std=[0.1, 0.2], corr=[[1, 0.5], [0.5, 1]], df=3, group="pair")
+    v = m.input_array(np.ones(6), std=0.1, df=7, name="v")
+    exact = m.input(1.0, std=0.0, df=3, name="exact")
+    r = lambda *q: simulate(lambda *q: q[0] if np.ndim(q[0]) < 2 else q[0][0], list(q)).interval  # noqa: E731
+    assert said(r(known, exact))[1] == [] and said(r(m.input(1.0, std=ec.rectangular(1))))[1] == []
+    for q, names in (((known, x), "x (df = 4)"), ((y, x), "x (df = 4), y (df = 2.5)"), ((a, b), "pair (df = 3)"),
+                     ((v[:4],), "v[0] (df = 7), v[1] (df = 7), v[2] (df = 7), v[3] (df = 7)"),
+                     ((v,), "v[0] (df = 7), v[1] (df = 7), v[2] (df = 7) and 3 more")):
+        assert f"the standard deviation of {names} is an estimate" in said(r(*q))[1][0]
+    # a rectangular distribution whose limits are known with 50 degrees of freedom (GUM, H.1.3.4): taken as known too
+    assert "(df = 50)" in said(r(m.input(1.0, std=ec.rectangular(1), df=50, name="w")))[1][0]
+
+
+def test_an_input_without_effect_at_first_order_still_warns():
+    """x² at 0: the derivative is 0 and the interval depends on df all the same, its high end by the factor (t(4)/1.96)² = 2."""
+    m = ec.Model(order=2)
+    x, drawn = m.input(0.0, std=1.0, df=4, bias=0.0), m.input(0.0, std=ec.student(1.0, 4), bias=0.0)
+    square = lambda x: x ** 2  # noqa: E731
+    results = ec.compare_methods(square, [x], methods=("calculus", "monte_carlo"), seed=1, n_samples=200_000).results
+    assert results["calculus"].variance == 0
+    narrow, texts = said(results["monte_carlo"].interval)
+    assert len(texts) == 1
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)                                     # the variance does not exist
+        wide = simulate(square, [drawn], n_samples=200_000)
+    assert said(wide.interval)[0].high / narrow.high > 2
+
+
+def test_a_complex_output_says_it_in_its_notes():
+    x = ec.Model(order=1).input(1.0, std=0.1, df=4, name="x")
+    r, texts = said(lambda: simulate(lambda x: x + 1j * x, [x], complex_output=True))
+    assert texts == [] and any("although estimated: x (df = 4)" in n for n in r.notes) and not hasattr(r, "interval")
+    assert "no interval for a complex output" in " ".join(ec.compare_methods.__doc__.split())
+
+
+# --- Student's interval does not count the degrees of freedom of a distribution -----------------------------------------------
+def test_the_interval_of_a_quantity_warns_of_student():
+    m = ec.Model(order=1)
+    s, x = m.input(1.0, std=ec.student(0.1, 5), name="s"), m.input(1.0, std=0.1, df=5, name="x")
+    for q in (s, 2 * s + x, ec.exp(s) * m.input(2.0, std=0.1)):
+        _, (text,) = said(lambda: q.interval(0.99))
+        assert re.search(r"s student\(0\.1, 5\.0\).*not counted.*simulations.*for s, std=0\.1, df=5\b", text)
+    other = m.input(1.0, std=ec.rectangular(1.0))
+    assert said(lambda: (x + other + (s - s) + 0 * s).interval())[1] == []                          # s does not contribute
+    many = sum(m.input(1.0, std=ec.student(0.1, 5 + k), name=f"y{k}") for k in range(5))
+    assert "y0 student(0.1, 5.0), y1 student(0.1, 6.0), y2 student(0.1, 7.0) and 2 more" in said(many.interval)[1][0]
+    with pytest.raises(ec.InputError):
+        s.interval(2)
+
+
+def test_what_the_mirror_costs():
+    """P(|T₅| < 2.576 √(5/3)) = 97.9 %, where the interval says 99 %; the declaration advised holds 99 %."""
+    t = pytest.importorskip("scipy.stats").t
+    m = ec.Model(order=1)
+    s, x = m.input(1.0, std=ec.student(0.1, 5)), m.input(1.0, std=0.1, df=5)
+    held = [2 * t.cdf(said(lambda: q.interval(0.99))[0].half_width / 0.1, 5) - 1 for q in (s, x)]
+    assert held == pytest.approx([0.979, 0.99], abs=5e-4)
+
+
+def test_the_budget_warns_where_it_has_a_column_df():
+    m = ec.Model(order=1)
+    s, x = m.input(1.0, std=ec.student(0.1, 5), name="s"), m.input(1.0, std=0.1, df=4, name="x")
+    table, (text,) = said(lambda: ec.budget(s + x))
+    assert "s student(0.1, 5.0)" in text and " df " in str(table)
+    for q in (s, x, s + m.input(1.0, std=0.1)):                                                 # no column df, or no student
+        table, texts = said(lambda: ec.budget(q))
+        assert texts == [] and (" df " in str(table)) == (q is x)
+
+
+def test_the_class_of_the_warning():
+    assert issubclass(ec.IntervalWarning, UserWarning) and ec.IntervalWarning.__module__ == "errorcalculus"
+    m = ec.Model(order=1)
+    with pytest.raises(ec.InputError, match="given twice"):
+        m.input(1.0, std=ec.student(0.1, 5), df=5)
+
+
+# --- the coverage -----------------------------------------------------------------------------------------------------------
+def test_the_coverage_of_the_four_combinations():
+    """2000 series of 5 normal readings. P(|T₄| < 1.96) = 87.8 %, P(|T₄| < 2.576 √2) = 97.8 %."""
+    rng, N, held, warned = np.random.default_rng(21), 2000, np.zeros(4), np.zeros(4)
+    for k in range(N):
+        v = rng.normal(10.0, 0.3, 5)
+        m = ec.Model(order=1)
+        x, s = m.readings(v), m.input(v.mean(), std=ec.student(v.std(ddof=1) / math.sqrt(5), 4))
+        reads = (lambda: x.interval(0.95), lambda: simulate(lambda t: t, [s], n_samples=4000, seed=k).interval(0.95),
+                 lambda: simulate(lambda t: t, [x], n_samples=4000, seed=k).interval(0.95), lambda: s.interval(0.99))
+        for j, read in enumerate(reads):
+            with warnings.catch_warnings(record=True) as seen:
+                warnings.simplefilter("always")
+                low, high = read()
+            held[j] += low <= 10.0 <= high
+            warned[j] += any(w.category is ec.IntervalWarning for w in seen)
+    assert 100 * held / N == pytest.approx([95, 95, 87.8, 97.8], abs=2) and list(warned) == [0, 0, N, N]
+
+
+# --- the two objects ----------------------------------------------------------------------------------------------------------
+def test_the_two_intervals_are_read_in_the_same_way():
+    m = ec.Model(order=1)
+    x = m.input(2500.0, std=0.3)
+    i, r = x.interval(0.95), simulate(lambda x: x, [x], n_samples=400_000).interval(0.95)
+    for j in (i, r):
+        low, high = j
+        assert (low, high) == (j.low, j.high) and j.level == 0.95 and str(j) == f"{j}" == f"{j:.2u}"
+        for short in (".2uS", ".2uSL", "S"):
+            with pytest.raises(ec.InputError, match=r"standard deviation: write an interval with '\.2u'"):
+                format(j, short)
+        with pytest.raises(ec.InputError, match="invalid format"):
+            format(j, ".2")
+    assert str(i) == "2500.00 ± 0.59 (95 %, k = 1.96, df = inf)" and str(r) == "[2499.41, 2500.59] (95 %)"
+    assert f"{r:.1f}" == "[2499.4, 2500.6] (95 %)" and f"{r:>30.1f}" == f"{r:.1f}".rjust(30)
+    assert f"{r:.1fL}" == r"[2499.4,\ 2500.6]\ (95\,\%)"
+
+
+def test_the_text_of_a_simulated_interval():
+    """Two digits of half its length by default, one power of ten for both ends; an end is written 0 only if it is 0."""
+    make = ec.compare.SimulatedInterval
+    for (low, high), spec, text in (((1.26e-6, 1.8444e-4), "", "[0.000001, 0.000184]"), ((-0.123456, 0.2), ".3f", "[-0.123, 0.200]"),
+                                    ((-0.123456, 0.2), ".1e", "[-1.2e-01, 2.0e-01]"), ((0.0, 1.0), "", "[0, 1.00]"), ((2e-9, 1.0), "", "[2e-09, 1.00]"),
+                                    ((2.0, 2.0), "", "[2.0, 2.0]"), ((-1500.0, 25_000.0), "", "[-0.2e+04, 2.5e+04]"), ((-25_000.0, 1500.0), "", "[-2.5e+04, 0.2e+04]"),
+                                    ((-3.0, 3.0), "", "[-3.0, 3.0]"), ((-3.0, -1.0), ".1f", "[-3.0, -1.0]"), ((-6.29, -0.0488), "", "[-6.3, -0.05]"),
+                                    ((0.0488, 6.29), "", "[0.05, 6.3]")):
+        assert format(make(low, high, None, None, 0.99), spec) == text + " (99 %)"
+    assert f"{make(-1.5e-4, 2e-4, None, None, 0.95):.1eL}" == r"[-1.5 \times 10^{-4},\ 2.0 \times 10^{-4}]\ (95\,\%)"
+
+
+def test_the_ends_printed_are_those_of_the_interval():
+    """Read again, each end is the one given, to half a unit of the second digit of half the length."""
+    rng = np.random.default_rng(3)
+    for _ in range(3000):
+        low, high = np.sort(rng.normal(size=2) * 10.0 ** rng.integers(-12, 12, 2) * rng.choice([1, 0], 2, p=[0.95, 0.05]))
+        half, i = (high - low) / 2, ec.compare.SimulatedInterval(float(low), float(high), None, None, 0.95)
+        for spec in ("", ".1u", ".4u", ".3e"):
+            a, b = map(float, re.fullmatch(r"\[(\S+), (\S+)\] \(95 %\)", format(i, spec)).groups())
+            digit = max(abs(low), abs(high)) * 1e-3 if spec == ".3e" else half * {"": 0.05, ".1u": 0.5, ".4u": 5e-4}[spec]
+            for read, end in ((a, low), (b, high)):                      # an end below the last digit keeps one digit of its own
+                assert abs(read - end) <= max(digit, abs(end) * 1e-12) * 1.001 or abs(read - end) <= 0.5 * abs(end), (low, high, spec)
+        assert format(i, "L").count(r",\ ") == 1
+
+
+def test_a_format_code_for_a_budget():
+    b = ec.budget(ec.Model(order=1).input(10.2, std=0.4, df=4, name="x"))
+    assert f"{b}" == str(b)
+    with pytest.raises(ec.UnsupportedOperationError, match=r"a budget.*b\.quantity.*b\.lines"):
+        f"{b:L}"
+    assert f"{b.quantity:.2uL}" == r"10.20 \pm 0.40"
+    assert "8 MB for a million samples, also in a pickle" in " ".join(ec.compare.MethodResult.interval.__doc__.split())

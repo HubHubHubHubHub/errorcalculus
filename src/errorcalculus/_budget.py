@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from ._core import Quantity, contributions
-from .errors import InputError
+from ._intervals import warn_of_student
+from .errors import InputError, UnsupportedOperationError
 
 _ADVICE = {"QuantityArray": ": take one of its elements, a[0]", "ComplexQuantity": ": take z.real or z.imag"}
 
@@ -37,6 +38,13 @@ class Budget:
 
     quantity: Quantity
     lines: tuple
+
+    def __format__(self, spec: str) -> str:
+        if spec:
+            raise UnsupportedOperationError(f"a format code applies to a quantity, not to a budget: for a budget b, write "
+                                            f'f"{{b.quantity:{spec}}}" for the result, and a loop over b.lines for a table with your own '
+                                            "columns (group, component, share...)")
+        return str(self)
 
     def __str__(self) -> str:
         q, m = self.quantity, self.quantity._m
@@ -72,6 +80,8 @@ def budget(q) -> Budget:
     If one of these inputs was declared with ``df=``, a column gives the degrees of freedom of each (``inf``: the standard deviation
     is known), and the total has the effective number, :attr:`Quantity.df`. Inputs that share one estimate (``input_array`` with one
     ``std``) show the same ``df``, counted once. For an interval, print ``q.interval()``.
+    The degrees of freedom of ``std=student(s, df)`` are not counted: ``inf`` in this column, with an
+    :class:`~errorcalculus.IntervalWarning`.
 
     In a model built with ``bias_breakdown=True``, the last column is the bias, line by line; the value of the result is not
     corrected for it.
@@ -96,4 +106,6 @@ def budget(q) -> Budget:
         lines.append(BudgetLine(name, () if names == (name,) else names, std, slope, part, m._df.get(g, (g, math.inf))[1],
                                 (part / total) ** 2 if total else None,
                                 biases.get(name, 0.0) + biases.get(f"{name}:bias", 0.0) if m._bb else None))
+    if any(r.df < math.inf for r in lines):                              # the column df is shown
+        warn_of_student(q)
     return Budget(q, tuple(lines))
