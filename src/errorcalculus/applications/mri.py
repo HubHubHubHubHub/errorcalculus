@@ -82,10 +82,12 @@ def _numbers(x, sigma, what="signal") -> tuple:
         raise UnsupportedOperationError("numbers are expected here, not quantities (take .value)")
     x, sigma = real_array(x, what), real_array(sigma, "sigma")
     for v, name, valid, rule, sign in ((x, what, x >= 0, "non-negative", ">="), (sigma, "sigma", sigma > 0, "positive", ">")):
-        wrong = np.count_nonzero(~(np.isfinite(v) & valid))
+        finite = np.isfinite(v)
+        wrong = np.count_nonzero(~(finite & valid))
         if wrong:
+            ok = f"{name} {sign} 0" if np.all(finite) else f"np.isfinite({name}) & ({name} {sign} 0)"
             raise InputError(f"{name} must be finite and {rule}" + (f", got {float(v)!r}" if v.ndim == 0 else
-                             f": {wrong} of {v.size} values are not. Leave them out with a mask, ok = {name} {sign} 0"))
+                             f": {wrong} of {v.size} values are not. Leave them out with a mask, ok = {ok}"))
     try:
         np.broadcast_shapes(x.shape, sigma.shape)
     except ValueError:
@@ -94,13 +96,14 @@ def _numbers(x, sigma, what="signal") -> tuple:
 
 
 def _arguments(x, sigma, what="signal") -> tuple:
-    """The two arguments, a sequence of quantities being made an array of quantities; their values, checked; is one a quantity?"""
+    """The two arguments, a sequence of quantities being made an array of quantities and numbers being converted to float64 (the
+    square of a short integer overflows); their values, checked; is one a quantity?"""
     def ready(v):
         o = v.tolist() if isinstance(v, np.ndarray) and v.dtype == object else v
         return array(o) if isinstance(o, (list, tuple)) and _contains_quantity(o) else v
     pair = [ready(v) for v in (x, sigma)]
     values = _numbers(*(v.value if isinstance(v, Quantity) else v.values if isinstance(v, QuantityArray) else v for v in pair), what)
-    pair = [w if isinstance(v, (list, tuple)) else v for v, w in zip(pair, values)]
+    pair = [v if isinstance(v, (Quantity, QuantityArray)) else _plain(w) for v, w in zip(pair, values)]
     return *pair, values, any(isinstance(v, (Quantity, QuantityArray)) for v in pair)
 
 
@@ -126,7 +129,10 @@ def rice_mean(signal, sigma):
     """The mean of the magnitude of a signal of magnitude ``signal``, σ being the standard deviation of the noise of each part.
 
     Numbers, quantities, or arrays of them that broadcast. The errors of the signal and of σ are propagated, with their
-    correlations: an image with one uncertain σ gives an array of quantities whose errors have a common part."""
+    correlations: an image with one uncertain σ gives an array of quantities whose errors have a common part.
+
+    N quantities with independent errors take at least 8 N² bytes, 34 GB for 256 × 256 pixels: take the mean of a region, or
+    declare and treat the image row by row."""
     signal, sigma, (x, s), quantities = _arguments(signal, sigma)
     if quantities:
         return _propagated(rice_mean, _mean, signal, sigma, (x, s))

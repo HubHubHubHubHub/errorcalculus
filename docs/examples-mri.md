@@ -43,6 +43,7 @@ third derivatives, whose contribution is of the same order (see [Second-order Ta
 ## The signal of a region, corrected
 
 A region of 400 pixels with the same signal, and a background of 2000 pixels without signal. The data are simulated: signal 60, σ = 40.
+Convert a real image, often stored as short integers, with `image.astype(float)`: the squares taken below would overflow without a message.
 
 ```python
 rng = np.random.default_rng(3)
@@ -71,7 +72,8 @@ The average of the region is 16 above the signal, 9 times its standard error. `s
 average, and propagates the errors of the average and of σ: 61.1 ± 2.4, for a true value of 60. The second line gives the parts of the variance
 of the result: here σ is known well enough. The error bar is larger than that of the average, because at a weak signal the mean magnitude
 changes little when the signal changes. Over 4000 simulated images, the signals found have a mean of 60.0 and a standard deviation of 2.4.
-A whole image can take the place of `mean`: with the same `sigma`, the errors of its pixels have a common part, and it is propagated.
+For the error of each pixel of an image, give quantities, `m.input_array(means, std=errors, bias=0.0)`: the mean of the scans in each pixel, and
+its standard error. In place of quantities, numbers would carry the error of σ only.
 
 You can also estimate σ from another statistic of a background without signal (one channel). Divide it by:
 
@@ -82,8 +84,7 @@ You can also estimate σ from another statistic of a background without signal (
 | the standard deviation of the complex noise, √(mean of its squared modulus) | √2 = 1.414 |
 
 **The 400 pixels are independent here; those of a real image often are not**, after an interpolation or a filter: the error announced is then
-too small. If you have repeated scans, use them. Leave out one group of scans at a time, with all its pixels, and do the whole computation again
-(a jackknife):
+too small. If you have repeated scans, use them. Leave out one group of scans at a time, with all its pixels, and compute again (a jackknife):
 
 ```python
 def corrected(groups):                              # one result, from all the scans and all the pixels of the region and the background
@@ -96,15 +97,15 @@ error = 9 / 10**0.5 * np.std(left_out, ddof=1)                 # for g groups, (
 print(f"{corrected(groups):.1f} ± {error:.1f}")                 # 61.1 ± 1.7
 ```
 
-The pixels need not be independent, nor the region and the background. The groups must be independent of each other: no drift, and groups long
-enough if successive scans are correlated. Over 4000 such series, the results have a standard deviation of 1.16, and this error is 1.15 (root
-mean square). It scatters by 24 % from one series to the other, with 10 groups: the one above is large. With all the pixels taken as independent,
-it would be 0.6. For a plain mean, this error is that of `readings` for the averages of the groups, if they have the same size. The jackknife
-serves when the result is not a mean: a corrected signal, a ratio, a fit.
+The pixels need not be independent, nor the region and the background. The groups must have the same size and be independent of each other: a
+drift makes this error too large, and a correlation between scans of different groups makes it too small (take longer groups). Over 4000 such
+series, the results have a standard deviation of 1.16, and this error is 1.15 (root mean square). It scatters by 24 % from one series to the
+other, with 10 groups: the one above is large. With all the pixels taken as independent, it would be 0.6. For a plain mean, this error is that of
+`readings` for the averages of the groups. The jackknife serves for another result, if it varies smoothly with the data: a corrected signal, a
+ratio, a fit, but not a median.
 
 With a single image, multiply each standard error by √(pixels/independent pixels). This number can differ between the region and the background.
-For 400 pixels interpolated by zero filling, by 2 in each direction, the error found is 2.3, and the true one 4.5: they count for about 100
-independent pixels.
+For 400 pixels and zero filling by 2 in each direction, the error found is 2.3, and the true one 4.5: they count for about 100 independent pixels.
 
 Two other corrections are common. The mean of the squares is signal² + 2σ², exactly:
 
@@ -115,7 +116,7 @@ print(f"{ec.sqrt(square - 2 * sigma**2):.1f}")                  # 61.1 ± 2.5 [b
 
 (Here `square` and `mean` come from the same pixels: do not combine them as independent quantities.) And if the complex images are available,
 average n scans before taking the magnitude: σ is then divided by √n, and the bias σ²/(2 signal) by n. This needs the same phase in all scans:
-normal phases of standard deviation d, in radians, independent from one scan to the next, multiply the signal by exp(−d²/2).
+normal phases of standard deviation d, in radians, independent from one scan to the next, multiply the signal by exp(−d²/2), for many scans.
 
 Limits of this correction:
 
@@ -124,8 +125,8 @@ Limits of this correction:
   mean of the signals is σ.
 - σ must be the same in the region and in the background. With parallel imaging it can vary over the image, and with several channels the
   magnitude need not have the distribution of Rice ([St-Jean et al. 2020](references.md)).
-- An average below 1.25 σ, which happens by chance when the signal is weak, has no solution: `signal_from_mean` raises a `DomainError`. For an
-  array of numbers, `below="nan"` gives NaN there instead, and a mean that ignores these NaN is biased, upwards if they are many.
+- An average below 1.25 σ, which happens by chance when the signal is weak, has no solution: `signal_from_mean` raises a `DomainError`. If
+  the mean and σ are both numbers, `below="nan"` gives NaN there instead, and a mean that ignores these NaN is biased, upwards if they are many.
 
 ## A noise model fitted to a few scans
 
@@ -168,5 +169,4 @@ What these numbers are worth:
   and fewer than one in 1000 with 8.
 - They are checked against simulations of the channels, not against measurements on a scanner.
 
-With one channel, the sample variance of the magnitudes of n independent scans (divisor n − 1) is unbiased, whatever the signal, and needs no
-model.
+With one channel, the sample variance of the magnitudes of n independent scans (divisor n − 1) is unbiased, whatever the signal, without a model.

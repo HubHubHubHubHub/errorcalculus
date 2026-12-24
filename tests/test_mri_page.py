@@ -65,6 +65,10 @@ def test_the_corrected_signal(page):
     assert "Over 4000 simulated images, the signals found have a mean of 60.0 and a standard deviation of 2.4." in text(PAGE)
 
 
+def test_the_squares_of_short_integers_overflow():
+    assert (np.array([200], dtype=np.int16) ** 2)[0] < 0 and "the squares taken below would overflow without a message" in text(PAGE)
+
+
 def test_the_pixels_of_an_interpolated_image():
     """Zero filling by 2 in each direction: the noise fills the centred quarter of the Fourier plane."""
     rng, found, said = np.random.default_rng(8), [], []
@@ -114,7 +118,35 @@ def test_the_jackknife_of_a_mean_is_that_of_readings(page):
     groups = page[0]["groups"][..., :400]
     left_out = [np.delete(groups, i, axis=0).mean() for i in range(10)]
     assert 9 / 10 ** 0.5 * np.std(left_out, ddof=1) == pytest.approx(ec.Model(order=1).readings(groups.mean(axis=(1, 2))).std, rel=1e-12)
-    assert "For a plain mean, this error is that of `readings` for the averages of the groups, if they have the same size." in text(PAGE)
+    assert "For a plain mean, this error is that of `readings` for the averages of the groups." in text(PAGE)
+
+
+def test_the_jackknife_when_the_scans_are_not_independent():
+    """20 scans, 10 groups, a mean: the error (root mean square) against the scatter of the results. And a median, 10 groups of one."""
+    rng, t = np.random.default_rng(14), text(PAGE)
+
+    def compare(x, f=np.mean):
+        left_out = np.stack([f(np.delete(x, slice(i, i + x.shape[1] // 10), axis=1), axis=1) for i in range(0, x.shape[1], x.shape[1] // 10)])
+        return 9 / 10 ** 0.5 * left_out.var(axis=0, ddof=1).mean() ** 0.5 / f(x, axis=1).std()
+    e = rng.standard_normal((20_000, 20))
+    ar = e.copy()
+    for i in range(1, 20):
+        ar[:, i] = 0.8 * ar[:, i - 1] + 0.6 * e[:, i]
+    assert compare(e) == pytest.approx(1, abs=0.02)
+    assert compare(e + np.linspace(-1, 1, 20)) > 1.1 and compare(ar) < 0.8
+    assert compare(e[:, :10], np.median) > 1.2
+    assert "a drift makes this error too large, and a correlation between scans of different groups makes it too small" in t
+    assert "varies smoothly with the data: a corrected signal, a ratio, a fit, but not a median" in t
+
+
+def test_the_error_of_each_pixel_of_an_image(page):
+    """Numbers carry the error of σ only; the means of the scans as quantities give the error of each pixel."""
+    rng, s, m = np.random.default_rng(15), page[0]["sigma"], page[0]["m"]
+    scans = np.hypot(200 + 40 * rng.standard_normal((20, 20, 20)), 40 * rng.standard_normal((20, 20, 20)))
+    numbers = mri.signal_from_mean(scans.mean(axis=0), s)
+    pixels = mri.signal_from_mean(m.input_array(scans.mean(axis=0), std=scans.std(axis=0, ddof=1) / 20 ** 0.5, bias=0.0), s)
+    assert pixels.std.mean() == pytest.approx(pixels.values.std(), rel=0.1) and numbers.std.max() < numbers.values.std() / 50
+    assert "`m.input_array(means, std=errors, bias=0.0)`" in text(PAGE) and "numbers would carry the error of σ only" in text(PAGE)
 
 
 def test_the_other_ways_to_get_sigma():
@@ -165,7 +197,8 @@ def test_the_mean_of_complex_scans():
 
 def test_a_phase_that_drifts():
     d = np.random.default_rng(6).normal(0, 0.5, 400_000)
-    assert abs(np.exp(1j * d).mean()) == pytest.approx(np.exp(-0.5 ** 2 / 2), abs=0.003) and "exp(−d²/2)" in text(PAGE)
+    assert abs(np.exp(1j * d).mean()) == pytest.approx(np.exp(-0.5 ** 2 / 2), abs=0.003) and "by exp(−d²/2), for many scans" in text(PAGE)
+    assert abs(np.exp(1j * d.reshape(-1, 2)).mean(axis=1)).mean() == pytest.approx(0.94, abs=0.003)            # two scans: not 0.88
     assert "normal phases of standard deviation d, in radians, independent from one scan to the next" in text(PAGE)
 
 
@@ -210,7 +243,7 @@ def test_the_mean_of_the_solutions_that_exist_is_too_large():
     r = np.hypot(2 + rng.standard_normal((400_000, 4)), rng.standard_normal((400_000, 4))).mean(axis=1)
     few = mri.signal_from_mean(r, 1.0, below="nan")                      # 1 % of NaN: another bias is larger
     assert 0 < np.mean(np.isnan(few)) < 0.02 and np.nanmean(few) < 2 - 0.01
-    assert "a mean that ignores these NaN is biased, upwards if they are many" in text(PAGE)
+    assert "If the mean and σ are both numbers, `below=\"nan\"` gives NaN there instead, and a mean that ignores these NaN is biased, upwards if they are many" in text(PAGE)
 
 
 def test_what_the_page_says_of_its_limits():

@@ -239,6 +239,48 @@ def test_arrays_with_quantities_against_the_same_one_by_one(f, order):
         f(q, ec.Model(order=order).input(1.0, std=0.05, **b))
 
 
+@pytest.mark.parametrize("f", [mri.rice_mean, mri.rice_second_moment, mri.rice_variance, mri.signal_from_mean])
+@pytest.mark.parametrize("dtype", ["int8", "uint8", "int16", "uint16", "float32"])
+def test_every_real_dtype_gives_the_result_of_float64(f, dtype):
+    """Images are stored as short integers: their squares must not overflow. The same bits as after a conversion by hand."""
+    top = {"int8": 127, "uint8": 255, "int16": 32000, "uint16": 65000, "float32": 30000.1}[dtype]
+    x, s = np.array([[top, 100], [90, 60]], dtype=dtype), np.array([40, 30], dtype=dtype)
+
+    def bits(r):
+        parts = (r.values, r.std, r.bias) if isinstance(r, ec.QuantityArray) else (r.value, r.std, r.bias) if isinstance(r, ec.Quantity) else (r,)
+        assert np.asarray(parts[0]).dtype == np.float64
+        return [np.asarray(p).tobytes() for p in parts]
+    wide = lambda v: v.astype(np.float64)  # noqa: E731
+    for a, b in ((x, s), (x, 40.0), (x[0, 0], s), (x[0, 0], s[0])):
+        assert bits(f(a, b)) == bits(f(wide(a), wide(b) if isinstance(b, (np.ndarray, np.generic)) else b))
+    if f is mri.rice_variance:
+        return
+    m = ec.Model(order=2)
+    q, t = m.input(120.0, std=1.0, bias=0.01), m.input_array([120.0, 90.0], std=1.0, bias=0.01)
+    u, v = m.input(40.0, std=0.5, bias=0.01), m.input_array([40.0, 30.0], std=0.5, bias=0.01)
+    for a, b in ((x, u), (x, v), (x[0, 0], u), (x[0, 0], v)):
+        assert bits(f(a, b)) == bits(f(wide(a), b))
+    for a, b in ((q, s), (t, s), (q, s[0]), (t, s[0])):
+        assert bits(f(a, b)) == bits(f(a, wide(b)))
+
+
+@pytest.mark.parametrize("dtype", ["int8", "uint8", "int16", "uint16", "float32"])
+def test_the_fitted_variance_for_every_real_dtype(dtype):
+    x = np.array([100, 40], dtype=dtype)
+    assert mri.fitted_variance(x[0], x[1], np.uint8(5), coils=np.int8(100)) == mri.fitted_variance(100.0, 40.0, 5, coils=100)
+
+
+def test_an_image_row_by_row():
+    """The errors of independent pixels take 8 N² bytes; row by row, the same results."""
+    mean = np.linspace(3.0, 9.0, 12).reshape(3, 4)
+    m = ec.Model(order=2)
+    s = m.input(1.0, std=0.05, bias=0.0)
+    whole = mri.signal_from_mean(m.input_array(mean, std=0.1, bias=0.0), s)
+    rows = [mri.signal_from_mean(m.input_array(row, std=0.1, bias=0.0), s) for row in mean]
+    assert np.array_equal(whole.std, [r.std for r in rows]) and np.array_equal(whole.bias, [r.bias for r in rows])
+    assert f"{(256 * 256) ** 2 * 8 / 1e9:.0f} GB for 256 × 256 pixels" in " ".join(mri.rice_mean.__doc__.split())
+
+
 def test_a_certified_model():
     s = ec.Model(order=2, certified=True).input(1.0, std=0.05, bias=0.0)
     assert mri.rice_mean(2.0, s).std == pytest.approx(mri.rice_mean(2.0, ec.Model(order=1).input(1.0, std=0.05)).std, rel=1e-15)
@@ -343,8 +385,13 @@ def test_the_message_names_the_argument_and_counts_the_values():
         what = "mean" if f is mri.signal_from_mean else "signal"
         with pytest.raises(ec.InputError, match=r"^sigma must be finite and positive: 4 of 16 values are not.* mask, ok = sigma > 0"):
             f(image, sigma)
-        with pytest.raises(ec.InputError, match=rf"^{what} must be finite and non-negative: 1 of 3 values are not.* mask, ok = {what} >= 0"):
-            f([1.5, math.nan, 2.0], 1.0)
+        with pytest.raises(ec.InputError, match=rf"^{what} must be finite and non-negative: 1 of 3 values are not.* mask, ok = {what} >= 0$"):
+            f([1.5, -1.0, 2.0], 1.0)
+        for bad in (math.nan, math.inf):
+            with pytest.raises(ec.InputError, match=rf"2 of 3 values are not.* mask, ok = np.isfinite\({what}\) & \({what} >= 0\)$"):
+                f([bad, -1.0, 2.0], 1.0)
+            with pytest.raises(ec.InputError, match=r"^sigma .*1 of 2 values are not.* mask, ok = np.isfinite\(sigma\) & \(sigma > 0\)$"):
+                f(3.0, [bad, 1.0])
         with pytest.raises(ec.InputError, match=r"^sigma must be finite and positive, got 0.0$"):
             f(3.0, 0.0)
         with pytest.raises(ec.InputError, match="^sigma must be finite and positive: 1 of 1 values"):
