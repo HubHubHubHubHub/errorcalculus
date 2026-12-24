@@ -197,6 +197,16 @@ class Comparison:
     def results(self) -> Mapping[str, MethodResult | ComplexMethodResult]:
         return MappingProxyType(self._results)
 
+    def __getitem__(self, name: str) -> MethodResult | ComplexMethodResult:
+        """The result of one method: ``results["monte_carlo"]`` is ``results.results["monte_carlo"]``."""
+        try:
+            return self._results[name]
+        except KeyError:
+            raise KeyError(f"no result {name!r}: this comparison has the methods {', '.join(self._results)}") from None
+
+    def __iter__(self):
+        return iter(self._results)
+
     def __repr__(self) -> str:
         return f"Comparison({', '.join(self._results)})"
 
@@ -470,16 +480,17 @@ def _scalar_output(F, method: str, model: Model | None = None):
     raise ComparisonError(f"{method}: func must return a scalar, got {type(F).__name__}")
 
 
-def _eval_points(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method: str, cplx: bool = False) -> np.ndarray:
+def _eval_points(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method: str, cplx: bool = False,
+                 advice: str = "") -> np.ndarray:
     """F at the points X (n, N): one vectorised call per chunk, or a Python loop. NumPy's floating-point warnings
     are silenced: a non-finite value raises NonFiniteError below, with an explicit message. With ``cplx`` (the flag
     ``complex_output``) the values are complex (a real one promoted)."""
     with np.errstate(all="ignore"):
-        return _eval_points_raw(func, inp, X, vectorized, method, cplx)
+        return _eval_points_raw(func, inp, X, vectorized, method, cplx, advice)
 
 
 def _eval_points_raw(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method: str,
-                     cplx: bool = False) -> np.ndarray:
+                     cplx: bool = False, advice: str = "") -> np.ndarray:
     N = X.shape[1]
     out = np.empty(N, dtype=complex if cplx else float)
     if vectorized:
@@ -536,7 +547,7 @@ def _eval_points_raw(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method
             out[t] = float(r)
     if not np.all(np.isfinite(out)):
         raise NonFiniteError(f"{method}: func is not finite at some of the perturbed inputs (they may leave its "
-                             "domain): reduce the scale")
+                             f"domain): {advice}reduce the scale")
     return out
 
 
@@ -612,6 +623,17 @@ def _sensitivity(func, inp: _Inputs, s: float) -> MethodResult:
                    notes=("gradient with respect to the distinct inputs, in the order of the arguments",))
 
 
+def _far(k: int, s: float) -> tuple[list[str], str]:
+    """The note and the advice when the sigma points are more than √10 standard deviations from the nominal point."""
+    if k * s < 10:
+        return [], ""
+    d = math.sqrt(k * s)
+    d = f"{round(d, 1 if d < 10 else 0):g} standard deviations"
+    return ([f"with {k} sources, each point is {d} away from the nominal point, where the errors seldom go: the estimates can be far "
+             "from Γ and A if F is curved there"],
+            f'with {k} sources, each point moves one of them by {d}; leave out "sigma_points" (methods=("calculus", "monte_carlo")), or ')
+
+
 def _sigma_points(func, inp: _Inputs, s: float, vectorized: bool) -> MethodResult:
     x, b, L, k = inp.x, inp.b, inp.L, inp.k
     c = x + s * b
@@ -620,7 +642,7 @@ def _sigma_points(func, inp: _Inputs, s: float, vectorized: bool) -> MethodResul
     else:
         D = math.sqrt(k * s) * L                         # x_j^± = x + s·b ± √(k s)·L e_j
         X = np.concatenate([x[:, None], c[:, None] + D, c[:, None] - D], axis=1)
-    Fv = _eval_points(func, inp, X, vectorized, "sigma_points")
+    Fv = _eval_points(func, inp, X, vectorized, "sigma_points", advice=_far(k, s)[1])
     F0 = Fv[0]
     notes = list(inp.notes())
     if k == 0:
@@ -631,6 +653,7 @@ def _sigma_points(func, inp: _Inputs, s: float, vectorized: bool) -> MethodResul
         g_hat = _fsum((0.5 * (Fp - Fm)) ** 2) / k / s
     notes.append("deterministic sigma points x + s·b ± √(k s)·L e_j: estimates of Γ and A, error O(s), exact for a "
                  "quadratic F only if b = 0; the variance of the second-order term is not in them")
+    notes += _far(k, s)[0]
     return _result("sigma_points", s, F0, g_hat, a_hat, n_eval=2 * k + 1, notes=notes)
 
 
@@ -1077,7 +1100,7 @@ def _c_sigma_points(func, inp: _Inputs, s: float, vectorized: bool) -> ComplexMe
     else:
         D = math.sqrt(k * s) * L
         X = np.concatenate([x[:, None], c[:, None] + D, c[:, None] - D], axis=1)
-    Y = _eval_points(func, inp, X, vectorized, "sigma_points", cplx=True)
+    Y = _eval_points(func, inp, X, vectorized, "sigma_points", cplx=True, advice=_far(inp.k, s)[1])
     Y0 = Y[0]
     notes = list(inp.notes())
     if k == 0:
@@ -1092,6 +1115,7 @@ def _c_sigma_points(func, inp: _Inputs, s: float, vectorized: bool) -> ComplexMe
         B = complex(_fsum(0.5 * (Yp.real + Ym.real) - Y0.real) / k, _fsum(0.5 * (Yp.imag + Ym.imag) - Y0.imag) / k)
     notes.append("deterministic sigma points x + s·b ± √(k s)·L e_j: C = mean_j d_j d_jᵀ, d_j the half difference of "
                  "(Re F, Im F) at a pair of points, not the centred covariance of the 2k + 1 outputs; error O(s)")
+    notes += _far(inp.k, s)[0]
     return _cresult("sigma_points", s, Y0, C, B, n_eval=2 * k + 1, notes=notes)
 
 
@@ -1238,7 +1262,8 @@ def sigma_points(func, inputs, *, scale=1.0, vectorized=True, complex_output=Fal
 
     Â = mean_j[(F(x_j⁺) + F(x_j⁻))/2 − F(x)] / s and Γ̂ = mean_j[((F(x_j⁺) − F(x_j⁻))/2)²] / s. For a quadratic F of
     Hessian H: Â − A = ½ s bᵀHb and Γ̂ − Γ = 2s ∇FᵀCHb + s² bᵀHCHb, so the estimates are exact only if b = 0; for a
-    general F the error is O(s). A relative of the unscented transform
+    general F the error is O(s), and it can grow with k: each point moves one source by √k standard deviations at scale s, 22 for 500
+    sources. A relative of the unscented transform
     (Julier and Uhlmann 2004), without a weight on the central point. With ``complex_output=True`` (a complex
     output, see :func:`~errorcalculus.compare_methods`): C = mean_j d_j d_jᵀ with d_j = (Y(x_j⁺) − Y(x_j⁻))/2,
     Y = (Re F, Im F), and the bias mean_j[(Y(x_j⁺) + Y(x_j⁻))/2] − Y(x); not the centred covariance of the 2k + 1

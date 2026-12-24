@@ -47,6 +47,8 @@ Not assigned to a version yet.
 - `MethodResult.interval`: `results["monte_carlo"].interval(0.95)` gives the coverage interval of the simulated values (JCGM 101,
   7.7), a `compare.SimulatedInterval`, symmetric in probability, with the standard errors of its ends, or the shortest with
   `shortest=True`. It takes at least 4000 samples at 95 %, 20 000 at 99 %. For real outputs only.
+- The result of `compare_methods` is read by the name of a method: `results["monte_carlo"]`, for `results.results["monte_carlo"]`, which
+  still works.
 - `from_derivatives` accepts several outputs: m values, a gradient (m, n) and second derivatives (m, n, n), or (m, r) along r
   directions, give an array of quantities.
 - `check_derivatives(..., directional=(D, c))` compares second derivatives given along directions, as `from_derivatives` takes
@@ -69,6 +71,9 @@ Not assigned to a version yet.
 
 ### Changed
 
+- `compare_methods` with many sources of error: the message of `"sigma_points"` out of the domain of the function, and a note of its result,
+  say that each point moves one source by √k standard deviations (22 for 500 readings), and to leave this method out. The numbers are
+  unchanged.
 - `print(q.summary())` writes `[bias 0.25, value + bias = 4.25]` instead of `[bias 0.25, mean 4.25]`, for real and complex quantities:
   the number is not a corrected result (to correct a result computed from measurements, subtract the bias). The field `mean_value`
   and every number are unchanged. The message of `DegenerateFirstOrderWarning` says "the bias is s·A = …" instead of "the mean

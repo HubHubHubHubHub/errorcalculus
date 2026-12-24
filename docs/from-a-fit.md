@@ -193,7 +193,7 @@ print(round(independent.value, 2), round(independent.std, 2))     # 20.02 0.12
 
 With `curve_fit`, write `sigma=ln_U.std, absolute_sigma=True`. The tool takes these errors as independent. An error common to all
 the points must not be in them: with a gain known to 5 % left in `ln_U`, the standard deviation of the slope comes out more than
-five times too large, that of the intercept 22 % too small. And the parameters are new inputs: what they share with the other
+five times that of the right fit, and that of the intercept 22 % too small. And the parameters are new inputs: what they share with the other
 quantities of the model is lost.
 
 **Errors on x, or errors common to several points.** Compute the fit on the quantities. For a line, least squares are a linear
@@ -214,8 +214,12 @@ errors of x do not change the weights, and they flatten the line on average, by 
 x. A model of order 2 counts it in the bias of the slope.
 
 If the model is not linear in its parameters, write a function `fit` that takes x and y joined in one array and returns the k
-parameters, then `ec.wrap(fit, array_input=True, n_outputs=k)(np.concatenate([x, y]))`. The derivatives are numerical: a
-fit whose iterations stop early makes them less accurate, with a {class}`~errorcalculus.NumericalDerivativeWarning`.
+parameters, then `ec.wrap(fit, array_input=True, n_outputs=k)(np.concatenate([x, y]))`. The derivatives are numerical, and a
+{class}`~errorcalculus.NumericalDerivativeWarning` says when the iterations of the fit stop too early for them. With `curve_fit` or
+`least_squares`, the standard deviations are hardly affected, but **at order 2 the bias then means nothing**, and a smaller tolerance
+does not repair it. Give a step of one standard deviation, `step=np.concatenate([x.std, y.std])`: on the examples that we tried,
+the bias is then right to 5 %, although a warning can remain. A step must be positive: if x is exact, write `fit` as a function of y alone, with
+`step=y.std`. A fit iterated until it no longer moves, as the one at the top of this page, does not need this.
 
 ## The bias of the result
 

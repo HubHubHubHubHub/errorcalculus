@@ -10,7 +10,7 @@ scale and z a vector of independent components of mean 0 and variance 1.
 | `"calculus"` | Γ and A of the model (A at order 2) | one pass |
 | `"gauss"` | Γ, in a first-order clone of the model | one pass |
 | `"sensitivity"` | the gradient (`sensitivities`) | one pass |
-| `"sigma_points"` | estimates of Γ and A at scale s, error O(s) | 2k + 1 evaluations |
+| `"sigma_points"` | estimates of Γ and A at scale s, error O(s), which can grow with k | 2k + 1 evaluations |
 | `"monte_carlo"` | mean and centred variance at scale s, with standard errors, and an interval on request | 2⌊n_samples/2⌋ + 1 evaluations (the nominal point included) |
 | `"taylor2"` | exact mean and variance of the quadratic Taylor polynomial under normal inputs | 1 + p(p+1)/2 passes |
 
@@ -27,6 +27,10 @@ quadratic F only when b = 0, and O(s) in general (guarantee G12). Like Γ, Γ̂ 
 term, ½ s² tr((HC)²): near a point where the gradient is zero, the two agree and are both too small
 ({doc}`external-solver` has an example). The method is a relative of the unscented transform
 ([Julier and Uhlmann 2004](references.md)), without a weight on the central point.
+
+Each point moves a single source, by √k standard deviations: 1.4 for two sources, but 22 for the 500 readings of an array. A function that
+is curved so far, or not defined there, gives an estimate far from Γ, or an error. A note of the result says so when ks reaches 10; for
+many sources, write `methods=("calculus", "monte_carlo")`.
 
 ## Monte Carlo
 

@@ -74,7 +74,7 @@ def test_errors_on_the_abscissae_and_an_error_common_to_them(page):
 
 def test_a_common_error_left_in_the_first_way():
     """The two numbers of the page, for a gain known to 5 %: the slope does not depend on it, the intercept takes it whole."""
-    assert ("the standard deviation of the slope comes out more than five times too large, that of the intercept 22 % too "
+    assert ("the standard deviation of the slope comes out more than five times that of the right fit, and that of the intercept 22 % too "
             "small") in text("from-a-fit.md")
     m = ec.Model(order=1)
     y = ec.log(m.input_array(READ, std=0.02) * m.input(1.0, std=0.05))
@@ -120,6 +120,89 @@ def test_a_curve_through_wrap():
         A, B, D, p, q = (np.sum(z, axis=1) for z in (E * E, E * d, d * d, E * r, d * r))
         a, k = a + (D * p - B * q) / (A * D - B * B), k + (A * q - B * p) / (A * D - B * B)
     assert [g.std for g in got] == pytest.approx([a.std(), k.std()], rel=0.01)
+
+
+def test_the_bias_of_a_curve_through_wrap(page):
+    """The step that the page advises, at order 2, on its first example: the bias is that of a Gauss-Newton iterated until it no longer moves; with
+    the default step it is not."""
+    optimize = pytest.importorskip("scipy.optimize")
+    said = text("from-a-fit.md")
+    assert "`step=np.concatenate([x.std, y.std])`" in said and "`step=y.std`" in said
+    t = np.arange(8.0)
+    read = np.array([10.31, 5.81, 4.02, 2.05, 1.62, 0.93, 0.20, 0.61])
+
+    def fit(y):
+        return optimize.curve_fit(lambda t, a, k: a * np.exp(-k * t), t, y, p0=[10, 0.5])[0]
+
+    y = ec.Model(order=2).input_array(read, std=0.5, bias=0.0)
+    a, k = fit(read)
+    e = np.exp(-k * t)
+    J = np.stack([e, -a * t * e], axis=1)
+    C = np.linalg.inv(J.T @ J) * 0.25
+
+    def newton(y):
+        p = np.array([a, k])
+        for _ in range(60):
+            e = np.exp(-p[1] * t)
+            J = np.stack([e, -p[0] * t * e], axis=1)
+            p = p + np.linalg.lstsq(J, y - p[0] * e, rcond=None)[0]
+        return p
+
+    exact = [q.bias for q in ec.wrap(newton, array_input=True, n_outputs=2)(y)]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ec.NumericalDerivativeWarning)
+        advised = ec.wrap(fit, array_input=True, n_outputs=2, step=y.std)(y)
+        default = ec.wrap(fit, array_input=True, n_outputs=2)(y)
+    assert [q.bias for q in advised] == pytest.approx(exact, rel=0.05)
+    assert [q.std for q in advised] == pytest.approx(np.sqrt(np.diag(C)), rel=0.1)
+    assert abs(default[0].bias / exact[0] - 1) > 1
+    with warnings.catch_warnings():                                                      # the fit at the top of the page needs no step
+        warnings.simplefilter("error")
+        assert [q.bias for q in ec.wrap(page["fit"], array_input=True, n_outputs=2)(y)] == pytest.approx(exact, rel=0.01)
+
+
+# --- many sources of error ----------------------------------------------------------------------------------------------
+def test_sigma_points_with_many_sources():
+    """500 readings at 2.5 to 5 %: each point moves one of them by √500 = 22 standard deviations, out of the domain of log."""
+    x = ec.Model(order=1).input_array(np.linspace(1.0, 2.0, 500), std=0.05)
+
+    def f(x):
+        return np.mean(np.log(x), axis=0) if isinstance(x, np.ndarray) else ec.log(x).mean()
+
+    said = message(lambda: ec.compare_methods(f, [x], n_samples=4000, seed=1), ec.NonFiniteError)
+    assert "sigma_points" in said and "leave out \"sigma_points\"" in said and "22 standard deviations" in said and "500 sources" in said
+    ok = ec.compare_methods(f, [x], methods=("calculus", "monte_carlo"), n_samples=4000, seed=1)
+    assert ok["monte_carlo"].variance == pytest.approx(ok["calculus"].variance, rel=0.15)
+
+
+def test_the_note_on_many_sources():
+    """Present from 10 sources on; below, the notes are those of 0.7."""
+    def f(x):
+        return (x * x).sum(axis=0) if isinstance(x, np.ndarray) else (x * x).sum()
+
+    for k, there in ((9, False), (10, True), (100, True)):
+        x = ec.Model(order=1).input_array(np.full(k, 2.0), std=0.05)
+        notes = " ".join(ec.compare.sigma_points(f, [x]).notes)
+        assert ("standard deviations" in notes) is there, k
+    assert "with 100 sources, each point is 10 standard deviations away" in notes
+    # the scale counts, and the complex outputs have the note and the advice too
+    assert "is 5 standard deviations away" in " ".join(ec.compare.sigma_points(f, [x], scale=0.25).notes)
+    assert not any("standard deviations" in n for n in ec.compare.sigma_points(f, [x], scale=0.05).notes)
+    assert any("is 10 standard deviations away" in n for n in ec.compare.sigma_points(f, [x], complex_output=True).notes)
+    said = message(lambda: ec.compare.sigma_points(lambda x: np.log(x - 1.8).sum(axis=0), [x], complex_output=True), ec.NonFiniteError)
+    assert "with 100 sources, each point moves one of them by 10 standard deviations; leave out" in said
+
+
+def test_a_comparison_is_read_by_the_name_of_the_method():
+    """``results["monte_carlo"]``, as the README, the help and two pages write it."""
+    x = ec.Model(order=1).input(2.0, std=0.1)
+    results = ec.compare_methods(lambda x: x * x, [x], methods=("monte_carlo", "calculus"), n_samples=4000, seed=1)
+    assert results["monte_carlo"] is results.results["monte_carlo"] and results["monte_carlo"].interval(0.95).level == 0.95
+    assert list(results) == ["monte_carlo", "calculus"] and "calculus" in results and "taylor2" not in results
+    for name in ("taylor2", 0):
+        with pytest.raises(KeyError, match="has the methods monte_carlo, calculus"):
+            results[name]
+    assert 'results["monte_carlo"].interval(0.95)' in (ROOT / "README.md").read_text(encoding="utf-8")
 
 
 # --- the refusals -------------------------------------------------------------------------------------------------------
