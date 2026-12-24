@@ -356,7 +356,7 @@ def _eval_points_raw(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method
                 raise ComparisonError(f"{method}: with vectorized=True, func receives all the samples in one call, here "
                                       f"arrays of shape {', '.join(str(a.shape) for a in args)}, the axis of samples last; "
                                       f"func raised {type(exc).__name__}: {exc}. If it is written for one sample (it "
-                                      "contains an array of abscissae, a loop, a branch), pass vectorized=False") from exc
+                                      "contains an array of abscissae, a branch), pass vectorized=False") from exc
             if isinstance(r, (Quantity, QuantityArray)) or _is_complex_quantity_like(r):
                 raise ComparisonError(f"{method}: func returned a quantity on plain numbers (it must be written "
                                       "with the functions of errorcalculus, which return plain NumPy results on "
