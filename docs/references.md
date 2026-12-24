@@ -11,14 +11,27 @@
   § IV.2, p. 56–59 (finite products); § V.1.3, p. 72–73 (choice of Γ[X] and A[X]: the lemma of p. 73, whose proof
   needs the drift in L², see the page "Choosing Γ and A"); Remark V.1, p. 74 (no error on the constants);
   Example V.2 a), p. 75; § VI.1.1, p. 93–95 (the structure without border terms).
+- **Bouleau 2003b.** N. Bouleau, "Error calculus and path sensitivity in financial models", *Mathematical Finance* 13(1), 115–134, 2003
+  (preprint arXiv:math/0610489). Section 4.2, paragraph a2, eq. (4.3), p. 12 of the preprint: the error on the price of an option due to the
+  volatility, and the portfolio insensitive to it.
+- **Bouleau and Chorro 2004.** N. Bouleau, C. Chorro, "Error structures and parameter estimation", *Comptes Rendus de l'Académie des
+  Sciences*, Paris, Série I, 338, 305–310, 2004. Proposition 4.1, p. 309: the error variance as the limit of n times a mean square error. Longer
+  preprint with the same title, arXiv:math/0612258, 2006: Proposition 4.3.6, p. 18, and section 4.3.3, p. 19–20, eq. (11) (the square of a parameter).
+- **Bouleau 2005.** N. Bouleau, "Théorème de Donsker et formes de Dirichlet", *Bulletin des Sciences Mathématiques* 129, 369–380, 2005
+  (preprint arXiv:math/0610392). "Application", p. 10 of the preprint: the error on the maximum of a random walk.
+- **Bouleau 2007.** N. Bouleau, "On error operators related to the arbitrary functions principle", *Journal of Functional Analysis* 251,
+  325–345, 2007 (preprint arXiv:1301.6385). Theorem 4, p. 7–8 of the preprint, and remark 2, p. 9: the errors of a graduation.
 - **Bouleau 2021.** N. Bouleau, *The Mathematics of Errors*, Springer, Cham, 2021, doi:10.1007/978-3-030-88575-5
-  (translated from *Théorie des erreurs*, Cassini/Spartacus-IDH, 2019). Cited: chap. 4, § 4.1, p. 41–43 (weakly and
-  strongly random errors), Theorem 4.1, p. 44 (graduations), doi:10.1007/978-3-030-88575-5_4; chap. 10, section 10.1,
+  (translated from *Théorie des erreurs*, Cassini/Spartacus-IDH, 2019). Cited: exercise 2.2, p. 22 (the bias of an
+  angle of refraction); chap. 4, § 4.1, p. 41–43 (weakly and
+  strongly random errors), Theorem 4.1, p. 44 (graduations), doi:10.1007/978-3-030-88575-5_4; section 9.3.3, p. 186–187 (the
+  maximum of a random walk); chap. 10, section 10.1,
   p. 209–211 and 215–216 (hypotheses (H1)–(H3), Theorem 10.3, the theoretical, practical, symmetric and singular bias
   operators, Proposition 10.8; Remark 10.17, semigroups in duality), section 10.2, p. 221–222 (the empirical approximation of
   Glivenko–Cantelli), Propositions 10.18–10.20, p. 223–224, doi:10.1007/978-3-030-88575-5_10; section 11.1, "The Bias
   Simulated by Clusters", p. 249–251 (estimating the bias by drawing points in a neighbourhood of x),
-  doi:10.1007/978-3-030-88575-5_11; section 18.2.1, "The Cluster-Based Simulation Method", p. 406 (which distribution
+  doi:10.1007/978-3-030-88575-5_11; eq. (14.8) and (14.9), p. 320 (the error and the bias of the price of an option due to the
+  volatility); section 18.2.1, "The Cluster-Based Simulation Method", p. 406 (which distribution
   to take for the points, left open), doi:10.1007/978-3-030-88575-5_18.
 - **Owen.** A. B. Owen, *Monte Carlo Theory, Methods and Examples*, chapter 8, "Variance reduction", version of 2018,
   <https://artowen.su.domains/mc/Ch-var-basic.pdf>. Section 8.2, p. 7: the even and odd parts of a function under a
