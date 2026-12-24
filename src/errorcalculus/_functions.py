@@ -220,7 +220,7 @@ def _report(what: str, D1: np.ndarray, D2: np.ndarray, floor: float, rtol: float
     scale = float(np.max(np.abs(D1), initial=0.0))
     plateau = ""
     if not gap <= rtol * max(scale, floor):
-        seen = f"the step-halving check gives a {_above(gap / max(scale, 1e-300), rtol)}"
+        seen = f"the step-halving check gives a {_above(gap / (scale or min(gap, 1e-300)), rtol)}"
     elif np.any(gaps):
         at = ", ".join(str(i + 1) for i in np.flatnonzero(np.any(gaps, axis=tuple(range(gaps.ndim - 1)))))
         seen = f"along the argument(s) number {at}, the differences at several steps disagree, or are lost in the " \
@@ -366,7 +366,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
             if not _is_number(r):
                 raise InputError("the wrapped function must return a number (or give n_outputs=)")
             return np.array([float(r)])
-        out = np.asarray(r, dtype=float)
+        out = np.asarray(r, dtype=float).copy("K")  # a copy: func may return the same array at each call
         if out.shape != (n_outputs,):
             raise InputError(f"the wrapped function must return {n_outputs} numbers")
         return out
@@ -500,7 +500,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
             return two_parts(r, "gradient", (len(x),))
         if type(r) is not list or any(type(v) is not float for v in r):        # the usual case needs no search
             r = _no_complex(r, "gradient")
-        g = np.asarray(r, dtype=float)
+        g = np.asarray(r, dtype=float).copy("K")  # a copy, as for the values
         if g.shape == (len(x),) and mo_in == 1:
             g = g[None, :]
         if g.shape != (mo_in, len(x)):
@@ -602,7 +602,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
             """The relative doubts on the derivatives that can move a result: by more than ``tol`` standard deviations
             and ``rtol`` times its largest term or (for a derivative that is not 0) the value, w being the products of
             standard deviations that multiply D, the gradient or the Hessian. 0 for the others."""
-            if not doubt.any():                  # the usual case: 0 everywhere, unless a term of the limit overflows
+            if not doubt.any():                  # the usual case: 0 everywhere, if largest·(1 + Σσ)² does not overflow
                 largest = fscale + sum(map(abs, G.ravel().tolist())) + sum(map(abs, D.ravel().tolist()))
                 if math.isfinite(largest * (1.0 + sum(sds.tolist())) * (1.0 + sum(sds.tolist()))):
                     return doubt

@@ -12,7 +12,7 @@ F♯   = Σᵢ ∂ᵢF · xᵢ♯                                    (the "sharp
 A[F] = Σᵢ ∂ᵢF A[xᵢ] + ½ Σᵢⱼ ∂ᵢⱼF Γ[xᵢ, xⱼ]
 ```
 
-> **Status: 0.6.0, alpha.** Three layers: the calculus in finite dimension, with a certified mode; the limits
+> **Status: 0.7.0, alpha.** Three layers: the calculus in finite dimension, with a certified mode; the limits
 > (`errorcalculus.limits`, from a model of the error to Γ and A); the error structures (`errorcalculus.structures`, a
 > distribution with its Γ, and the generator it determines), with an optional formal layer (`errorcalculus.symbolic`). A
 > first application is `errorcalculus.applications.thermo`. The APIs of layers 2 and 3 and of the applications are
@@ -89,7 +89,7 @@ The interior expression of the identity is ½ u″ = 0, but its weak bias is car
 1 there): `bias` refuses rather than return the interior value, and `check_generator` gives the weak form with its
 boundary part.
 
-## What is in 0.6
+## What is in 0.7
 
 Layer 1, the calculus in finite dimension:
 

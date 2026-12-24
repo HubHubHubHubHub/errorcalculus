@@ -77,7 +77,7 @@ Not assigned to a version yet.
 - `Model.correlated(..., names=["c0", "c1"])` without `group=` raised `DuplicateNameError` in a new model: the default name of the
   group now leaves the names given.
 
-## 0.7.0 — unreleased
+## 0.7.0 — 2026-12-24
 
 ### Added
 
@@ -185,19 +185,18 @@ Not assigned to a version yet.
   the step of the numerical derivatives, proportional to max(|x|, 1), exceeded the scale of the function. The bias of
   `tanh(d/5e-8)` at d = 5e-8 with a standard deviation of 5 % and its exact gradient was 0, and is now −7.996e-4.
   Without the gradient the standard deviation was wrong as well, with a warning in nearly all cases, and functions
-  such as `log` or `sqrt` failed outside their domain. Two smaller steps are now tried for an argument below 1, where
-  the former step (6e-6 for the gradient, 1.2e-4 for the Hessian) is larger than the standard deviation of the
-  argument, or than 1/1000 of max(|x|, σ). The former step is kept as long as the smallest one gives the same
+  such as `log` or `sqrt` failed outside their domain. Two smaller steps are now tried for an argument below 0.0061
+  (first derivatives) or 0.13 (second derivatives) in modulus, and for one below 1 whose standard deviation is below
+  6.1e-6 or 1.3e-4 (thresholds rounded up). The former step is kept as long as the smallest one gives the same
   derivative; if not, the small steps replace it when they confirm each other and halving the former step moves its
-  result; a `NumericalDerivativeWarning` (an error with `strict=True`) is given when they disagree and the former
-  step is kept all the same, or when the slope between x − σ and x + σ does not confirm the small step. **If you have
-  used `wrap` without `step=` and with an argument below 0.12 (below 0.006 for the gradient), or below 1 with a
-  standard deviation below 1.2e-4, compute the biases again, and, if you gave no gradient and went on after a
-  warning, the standard deviations as well.** Calls that were silent can now give a warning, and raise an error with
-  `strict=True`, on a right result as well (rounded values, solvers of loose tolerance, a corner within one standard
-  deviation, a line much narrower than the former step). In one case a right result becomes wrong: with a small
-  argument, a function that rounds its output can be constant over the small steps where the former one crossed many
-  roundings, and the standard deviation is then 0, with a warning, or **without one with `check=False`**:
+  result; a `NumericalDerivativeWarning` (an error with `strict=True`) is given when they disagree and the former step
+  is kept all the same, or when the slope between x − σ and x + σ does not confirm the small step. **If you have used
+  `wrap` without `step=` and with an argument below 1 in modulus, compute the results again, the standard deviations
+  as well as the biases, whether there was a warning or not.** Calls that were silent can now give a warning, and
+  raise an error with `strict=True`, on a right result as well (rounded values, solvers of loose tolerance, a corner
+  within one standard deviation, a line much narrower than the former step). In one case a right result becomes wrong:
+  with a small argument, a function that rounds its output can be constant over the small steps where the former one
+  crossed many roundings, and the standard deviation is then 0, with a warning, or **without one with `check=False`**:
   `round(2.633 + 1.172e-4 * t, 10)` at t = 4.103e-5 ± 1.07e-5 gave 1.24e-9 and gives 0 (`step=1e-4` gives 1.25e-9).
   The cost is 4 to 10 evaluations for each derivative along such an argument instead of 4 (of 2 with `check=False`).
 - `wrap` without the gradient: the standard deviation could be **0 without a warning, for an argument of any size**,
@@ -211,6 +210,15 @@ Not assigned to a version yet.
   not recognised (often the median or a percentile of values much closer to each other than their errors), the warning
   can be given as well, and says so. `sensitivities` does not make these calls. Otherwise, arguments of modulus 1 and
   above, and `step=`, give the same results and calls as before.
+- A function that returns **the same array at each call**, filled again (a buffer allocated once, `out=`), was read
+  without a copy, and the next call overwrote the values already read. The result could be wrong **without a
+  warning**: with `wrap(f, n_outputs=2)`, for f(a, b) = (ab, sin a + b) at a = 2 ± 0.1 and b = 3 ± 0.2, the first
+  output was, at order 1, 5.99998 ± 0 instead of 6 ± 0.5; with a `gradient=` of this kind at order 2, the bias was 0.
+  The arrays of numbers returned by the functions of the user are now copied. The same defect is corrected in
+  `limits.emergence` and `limits.weak_limits` (a germ or a noise given by a function), `Germ.sample`, `Germ.perturb`
+  and `Law.sample`, `ErrorStructure.from_drift` and `check_drift`, `FormEvaluation`, `hamza_report` and
+  `BiasOperator`. **If one of your functions returns such an array of float64, compute the results again.** Functions
+  that return numbers, lists or new arrays are not concerned.
 - The warnings of `wrap` named one cause only. They now list the possible causes, one by line, with the remedy of
   each: for a solver, a tolerance of about 1e-12 (1e-9 may do at order 1) or `gradient=`, computed with a tight
   tolerance as well; for a rounded result, the value before the rounding, or a step of one standard deviation if this
@@ -222,9 +230,10 @@ Not assigned to a version yet.
   means a bias far below the standard deviation, or a need for the gradient.
 - `wrap`: when the function raises an error at a displaced point outside its domain, a note gives this point and the
   remedy, `step=0.01*std` (`math.log(x - 5)` at 5.00001; Python 3.11 and later).
-- `wrap`: the fixed cost of a call, without that of the function, is slightly higher than in 0.6.0: for two arguments
-  above 1 and no gradient, 70 µs instead of 53 at order 1 and 181 instead of 156 at order 2 (measured on a laptop).
-  Where the smaller steps are tried, it is up to 3 times that of 0.6.0, the additional calls included.
+- `wrap`: the fixed cost of a call, without that of the function, is higher than in 0.6.0: for two arguments above 1,
+  no gradient and one output, 70 µs instead of 53 at order 1 and 181 instead of 156 at order 2 (measured on a laptop);
+  for two outputs, 1.6 to 1.9 times that of 0.6.0. Where the smaller steps are tried, it is up to 4 times that of
+  0.6.0 for one output and 5 times for two, the additional calls included.
 - Documentation: the help of `wrap` starts with an example and four rules; the cost, the choice of the steps and the
   list of what the checks can miss are in a new section of the page on external solvers. The list now says that a
   small term added to a much larger one can give, without a warning, a bias larger than the standard deviation, made
