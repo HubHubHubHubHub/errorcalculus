@@ -80,15 +80,16 @@ gap below 45 % of the largest derivative, and any gap at the second order, is `"
 a loose tolerance of the solver can explain it: a factor 1.5 stays in this case, and so can a wrong sign in a small component. Tighten the tolerance for the
 check, give `converged=True`, and read the verdict.
 
-**An agreement has an accuracy**: 1 % of the largest derivative for the gradient, 5 % for the second derivatives. An error of
-3 % in the second derivatives therefore passes. Read the gaps themselves, `gradient_gap` and `hessian_gap`: for right
-derivatives of a function computed accurately, they are far below these limits.
+**An agreement has an accuracy**: 1 % of the largest derivative for the gradient, 5 % for the second derivatives, and up to
+twice as much when the differences are uncertain by nearly that limit. An error of 3 % in the second derivatives therefore
+passes, and one of 8 % can. Read the gaps themselves, `gradient_gap` and `hessian_gap`: for right derivatives of a function
+computed accurately, they are far below these limits.
 
 ```python
 print(check.gradient_gap < 1e-4, check.hessian_gap < 1e-3)       # True True
 ```
 
-If a gap is just below its limit, something is probably wrong. `gradient_rtol=` and `hessian_rtol=` make the comparison
+If a gap is near its limit, or above it, something is probably wrong. `gradient_rtol=` and `hessian_rtol=` make the comparison
 stricter.
 
 A random direction sees a wrong component only in proportion to its size. `directions=np.eye(n)` looks along the axes, one
@@ -107,8 +108,10 @@ with ThreadPoolExecutor(4) as pool:
 print(same.verdict, same.evaluations)            # agreement 25
 ```
 
-Threads are enough for a solver that runs as another program. For a solver written in Python, take a `ProcessPoolExecutor`,
-with functions defined at the level of a module.
+Threads are enough for a solver that runs as another program, provided that each run has its own files:
+`with tempfile.TemporaryDirectory() as folder:` in the function gives a folder to each call. Runs that write the same file mix
+their results, and the check then sees a noise. For a solver written in Python, take a `ProcessPoolExecutor`, with functions
+defined at the level of a module, and start it under `if __name__ == "__main__":`.
 
 ## Propagate the errors
 
@@ -178,9 +181,9 @@ print(both.verdict, both.evaluations)            # agreement 21
 ```
 
 Every column given is checked. With many sources of error, some of them already show an error common to all, such as a
-factor 2: `directional=(D[:, :5], second[:5])`. An error in one column is seen if it exceeds 5 % of the largest second
-derivative of the output. `notes` then give the number of the
-column, counted from 0.
+factor 2: `directional=(D[:, :5], second[:5])`. With `converged=True`, an error in one column is seen if it exceeds 5 % to
+10 % of the largest second derivative of the output, and `notes` give the number of the column, counted from 0; it can pass when
+all of them are small against the first derivatives along D: the bias of curvature is then negligible.
 
 **From the gradient alone.** Without a tangent solution, the difference of two gradients along d gives dᵀH d:
 
@@ -238,8 +241,9 @@ description is enough. A gap comparable with the accuracy that you need means th
 **With many sources, the sigma points are far from the nominal point.** Each of them moves a single source, by √r standard
 deviations for r sources: 2 here, but 8 for 64 sources. The solver is then read far outside the region that the errors
 explore, and a gap does not say that the local description fails. `scale=1/r` brings the displacement back to one standard
-deviation; the two methods are then compared for errors √r times smaller. `"monte_carlo"` displaces all the sources at
-once, each by its own error.
+deviation; the two methods are then compared for errors √r times smaller (`gamma_estimate` and `bias_estimate` bring the
+results back to the errors given; `variance` and `bias` are those of the smaller errors). `"monte_carlo"` displaces
+all the sources at once, each by its own error.
 
 **Near a minimum or a zero, the sigma points are not enough.** Each of them compares f at two opposite points, and what
 f gains on both sides disappears from the difference. Where the gradient is small, the calculus and the sigma points can
@@ -282,6 +286,8 @@ print(round(gain.value, 6), round(gain.std, 6))  # 0.707107 0.007906
 ```
 
 The displacements of the check are small fractions of `scale`, by default |x| for each argument. Give `scale` when the
-function varies over another size: around a nominal value that is accidentally close to 0, for instance. For a value exactly
-0 (a defect, a misalignment), give the quantities themselves as `at`, as here: the scale is then 10 standard deviations
-instead of 1.
+function varies over another size: around a nominal value that is accidentally close to 0, for instance. For a defect or a
+misalignment, of value 0, give the quantities themselves as `at`, as here: where a value is 0, or below a tenth of its standard
+deviation, the scale is then 10 standard deviations. If these are small, the curvature over them is small against the slope,
+and hardly checked: for a cos δ at δ = 0 ± 0.001 and a = 2, a Hessian of the wrong sign, or null, agrees, with a note. A larger
+`scale=` checks it.

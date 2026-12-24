@@ -213,16 +213,25 @@ def test_wrong_second_derivatives_along_directions(wrong):
     k = int(np.argmax(np.abs(C1)))
     c = {"twice": 2 * C1, "half": C1 / 2, "sign": -C1, "hessian": C1 / np.sum(D1 ** 2, axis=0), "permuted": np.roll(C1, 1),
          "one": np.where(np.arange(R) == k, 1.2, 1.0) * C1}[wrong]
-    with pytest.warns(ec.SuppliedDerivativeWarning, match="second order: direction"):
+    with pytest.warns(ec.SuppliedDerivativeWarning, match="second order: column"):
         r = check(c)
     assert (r.first_order, r.second_order) == ("agreement", "incompatible")
     if wrong == "one":
-        assert f"direction {k}: " in r.notes[0] and r.hessian_gap == pytest.approx(1 / 6, rel=1e-3) and " 0.17 " in r.notes[0]
+        assert f"column {k} of D: " in r.notes[0] and r.hessian_gap == pytest.approx(1 / 6, rel=1e-3) and " 0.17 " in r.notes[0]
     assert r.evaluations <= 13 + 2 * R + 84                      # one direction is enough
     with pytest.raises(ec.SuppliedDerivativeError):
         check(c, strict=True)
     r = silent(lambda: check(c, converged=False))                # a loose tolerance could explain it
-    assert r.second_order == "undetermined" and "converged=True" in r.notes[0] and "direction" in r.notes[0]
+    assert r.second_order == "undetermined" and "converged=True" in r.notes[0] and "column" in r.notes[0]
+
+
+def test_the_column_at_fault_is_numbered_among_those_given():
+    """A null column before it counts."""
+    D, c = np.column_stack([np.zeros(N), D1, np.zeros(N)]), np.append(0.0, np.append(C1, 0.0))
+    k = int(np.argmax(np.abs(c)))
+    c[k] *= 2
+    r = quiet(lambda: check(c, D))
+    assert r.second_order == "incompatible" and f"column {k} of D: " in r.notes[0]
 
 
 def test_the_evaluations_before_an_incompatibility():
@@ -240,9 +249,9 @@ def test_a_corner_along_one_direction_and_an_error_in_another():
     f, g = (lambda x, y: x + 5 * x * abs(x) + y * y), (lambda x, y: [1 + 10 * abs(x), 2 * y])
     kw = dict(at=[0.0, 1.0], scale=1.0, directional=(0.1 * np.eye(2), [0.1, 0.04]))
     r = quiet(lambda: ec.check_derivatives(f, g, converged=True, **kw))
-    assert r.second_order == "incompatible" and "direction 1:" in r.notes[-1]
+    assert r.second_order == "incompatible" and "column 1 of D:" in r.notes[-1]
     r = silent(lambda: ec.check_derivatives(f, g, **kw))
-    assert r.second_order == "undetermined" and "direction 0:" in r.notes[-1] and r.evaluations == 13 + 4 + 84
+    assert r.second_order == "undetermined" and "column 0 of D:" in r.notes[-1] and r.evaluations == 13 + 4 + 84
 
 
 def test_second_derivatives_below_the_rounding_of_the_values():
@@ -290,7 +299,7 @@ def test_the_differences_do_not_decide():
     corner = lambda x: x + x * abs(x)                                                                      # noqa: E731
     kw = dict(converged=True, directional=([[0.1]], [0.02]))
     r = silent(lambda: ec.check_derivatives(corner, lambda x: [1 + 2 * abs(x)], at=[0.0], scale=1.0, **kw))
-    assert (r.first_order, r.second_order) == ("agreement", "undetermined") and "direction 0" in r.notes[0]
+    assert (r.first_order, r.second_order) == ("agreement", "undetermined") and "column 0 of D" in r.notes[0]
     r = silent(lambda: ec.check_derivatives(lambda x: math.sqrt(1.005 - x), lambda x: [-0.5 / math.sqrt(1.005 - x)], at=[1.0],
                                             **kw))
     assert r.second_order == "undetermined" and math.isnan(r.hessian_gap) and "not defined" in r.notes[-1]
@@ -311,6 +320,24 @@ def test_a_note_when_the_second_derivatives_are_small():
     f, g = (lambda x: x + 1e-6 * x * x), (lambda x: [1 + 2e-6 * x])
     r = silent(lambda: ec.check_derivatives(f, g, at=[1.0], directional=([[0.1]], [-2e-8]), converged=True))
     assert r.verdict == "agreement" and "not seen" in r.notes[0]
+
+
+def test_a_note_when_a_second_derivative_given_as_0_is_not_checked():
+    """a cos δ at δ = 0 ± 0.001: the curvature is small against the slope in a over the scale; its omission passes, with a
+    note. A Hessian that is rightly 0 has none, even with some noise."""
+    m = ec.Model(order=2)
+    at = [m.input(0.0, std=1e-3, bias=0.0), m.input(2.0, std=0.02, bias=0.0)]
+    f, g = (lambda d, a: a * math.cos(d)), (lambda d, a: [-a * math.sin(d), math.cos(d)])
+    r = silent(lambda: ec.check_derivatives(f, g, lambda d, a: np.zeros((2, 2)), at=at, converged=True))
+    assert r.verdict == "agreement" and "the second derivative is small" in r.notes[-1]
+    assert quiet(lambda: ec.check_derivatives(f, g, lambda d, a: np.zeros((2, 2)), at=at, converged=True, scale=1.0)).verdict == (
+        "incompatible")
+    rng = np.random.default_rng(5)
+    for noise in (0.0, 1e-14, 1e-12, 1e-10):
+        f, g = (lambda x: (1.0 + W[0] @ x) * (1 + noise * rng.uniform(-1, 1))), (lambda x: W[0])
+        seen = [silent(lambda: ec.check_derivatives(f, g, lambda x: np.zeros((N, N)), **KW, converged=True, seed=t))
+                for t in range(50)]
+        assert sum(r.verdict == "agreement" and not r.notes for r in seen) >= 49
 
 
 def test_refusals_of_directional():
@@ -346,6 +373,20 @@ def test_the_scale_of_a_null_quantity_is_ten_standard_deviations(form):
     assert (r.gradient_gap, r.hessian_gap) == (e.gradient_gap, e.hessian_gap)
     r = ec.check_derivatives(f, g, h, at=at, converged=True, scale=[2 * s, 3.0])               # a scale given is kept
     assert r.gradient_gap != e.gradient_gap
+
+
+def test_the_scale_of_a_value_far_below_its_standard_deviation():
+    """A zero that is computed is treated as a zero; from a tenth of a standard deviation on, the scale is |x|: a positive
+    quantity known within a factor 2 or 3 is not displaced to negative values."""
+    m = ec.Model(order=1)
+    for x, s in ((0.1 + 0.2 - 0.3, 0.1), (-9e-4, 0.1), (1.1e-3, 1.1e-3), (-0.01, 0.01), (0.02, 0.02)):
+        seen = []
+        ec.check_derivatives(lambda y: seen.append(y) or math.exp(y), lambda y: [math.exp(y)], at=[m.input(x, std=0.01)],
+                             directions=np.eye(1), order=1)
+        assert max(abs(y - x) for y in seen) == pytest.approx(2e-3 * s, rel=1e-9)
+    r = silent(lambda: ec.check_derivatives(math.log, lambda y: [1 / y], lambda y: [[-1 / y ** 2]], at=[m.input(0.8, std=2.0)],
+                                            converged=True))
+    assert r.verdict == "agreement"
 
 
 def test_the_scale_without_an_error_at_0_is_1():
@@ -424,6 +465,15 @@ def test_failures_in_a_pool():
         ec.check_derivatives(f, g, at=[1.0], map=4)
 
 
+@pytest.mark.parametrize("order", [1, 2])
+def test_a_map_that_loses_a_result(order):
+    f, g = (lambda x: x * x), (lambda x: [2 * x])
+    for wrong in (lambda fn, points: [fn(p) for p in points][:-1], lambda fn, points: [],
+                  lambda fn, points: [fn(p) for p in points][:max(1, len(points) - 1)]):
+        with pytest.raises(ec.InputError, match="one result for each point"):
+            ec.check_derivatives(f, g, at=[1.0], order=order, map=wrong)
+
+
 def test_a_gradient_that_refuses_a_displaced_point():
     """An InputError of the user's gradient, or a wrong shape, is raised as it is, not taken for an undefined point."""
     def g(x):
@@ -490,6 +540,7 @@ def test_the_sigma_points_are_at_the_root_of_the_number_of_sources():
     small = ec.compare_methods(f_of(f), xs, methods=("calculus", "sigma_points"), vectorized=False, scale=1 / 9).results
     assert max(max(x) - min(x) for x in seen) == pytest.approx(1.0)
     for name, rtol in (("calculus", 1e-14), ("sigma_points", 0.1)):
+        assert small[name].gamma_estimate == pytest.approx(one[name].variance, rel=rtol)
         assert small[name].variance == pytest.approx(one[name].variance / 9, rel=rtol)
         assert small[name].bias == pytest.approx(one[name].bias / 9, rel=rtol)
 

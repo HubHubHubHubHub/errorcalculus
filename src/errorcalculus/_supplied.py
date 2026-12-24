@@ -335,21 +335,22 @@ def _judge(F: _Sampler, S: np.ndarray, order: int, rtol: float, converged: bool,
     if np.any(U > rtol * size):
         return UNDETERMINED, relative, ("the differences are too uncertain (a noise of the function, or a scale= that "
                                         "is not that of its variations)",)
-    return AGREEMENT, relative, _small(size, D1, S, order)
+    return AGREEMENT, relative, _small(size, D1, S, order, U)
 
 
-def _small(size, D1, S, order: int) -> tuple:
-    """The note of an agreement on derivatives that are far below the size on which they are judged."""
-    if not (np.any(size > 10 * np.maximum(_by_output(D1), _by_output(S))) and np.any(S)):
+def _small(size, D1, S, order: int, U=np.inf) -> tuple:
+    """The note of an agreement on derivatives that are far below the size on which they are judged. When they are all given
+    as 0, it needs differences beyond their uncertainty U."""
+    if not (np.any(size > 10 * np.maximum(_by_output(D1), _by_output(S))) and (np.any(S) or np.any(_by_output(D1) > U))):
         return ()
     return (f"the {'gradient' if order == 1 else 'second derivative'} is small against "
             f"{'the curvature' if order == 1 else 'the gradient'} over the scale, or against the rounding of the "
             "values: it is judged on that size, and an error of a factor or of a sign in it is not seen",)
 
 
-def _judge_along(run, x, D, S, scale, y0, parts: int, rtol: float, converged: bool) -> tuple:
+def _judge_along(run, x, D, S, columns, scale, y0, parts: int, rtol: float, converged: bool) -> tuple:
     """(verdict, relative gap, notes, evaluations) for the second derivatives S (r, outputs, parts) along the columns of
-    D (n, r).
+    D (n, r), of numbers ``columns`` for the caller.
 
     The displacements have the length of the step in units of ``scale``, whatever the length of the column. The second
     derivatives are those of D, though, so that a gap is relative to the largest of an output: ½ Σ_k S_k is its bias.
@@ -379,7 +380,7 @@ def _judge_along(run, x, D, S, scale, y0, parts: int, rtol: float, converged: bo
         count += one.count - 1
         if verdict == INCOMPATIBLE:
             notes = (f"the second derivative given differs from the differences by {gap:.2g} of the larger of the two",)
-        seen.append((verdict, tuple(f"direction {k}: {t}" for t in notes)))
+        seen.append((verdict, tuple(f"column {columns[k]} of D: {t}" for t in notes)))
     verdict, notes = next(s for v in (INCOMPATIBLE, UNDETERMINED, AGREEMENT) for s in seen if s[0] == v)
     return verdict, float(np.max(gaps)), notes, count
 
@@ -434,18 +435,22 @@ def check_derivatives(func, gradient, hessian=None, *, at, directional=None, ord
     ``directions`` is the number of random directions (at least 2, drawn from ``seed``; with one variable, as many
     lengths from 1 to 0.5), or an array (k, n): an error in one component among many is seen by a random direction only
     in proportion to its size, and ``np.eye(n)`` checks every component of the gradient, against the largest (but only
-    the diagonal of the Hessian). ``scale`` (a number or n numbers, by default ``abs(x_i)``; where x_i = 0, 10 standard
-    deviations if ``at`` holds a quantity that has one, else 1) is the size of the displacements over which the function
-    varies (give it for an argument that is small by accident: moved by a fraction of itself, it would hardly be
-    checked): the steps are 1e-3 and 2e-3 of it for the gradient, 1e-2 and 2e-2 for the Hessian and, before an
-    incompatibility is declared, from 1e-6 to 0.1 of it. A displaced point where
-    the function raises an ArithmeticError, a ValueError or a RuntimeError, or is not finite, decides nothing; another
-    exception is raised as it is. ``gradient_rtol`` and ``hessian_rtol`` are the gaps accepted, for each output,
-    relative to the largest derivative along the directions or, where it is larger (near a minimum, or a linear
-    function), to one hundredth of the derivative of the other order over the scale, or to the rounding of the values:
-    a note says so when a derivative far below that size agrees. An agreement therefore means: to 1 % for the gradient,
-    to 5 % for the second derivatives. Read ``gradient_gap`` and ``hessian_gap``: for derivatives that are right and a
-    function computed accurately, they are far smaller.
+    the diagonal of the Hessian). ``scale`` (a number or n numbers) is the size of the displacements over which the
+    function varies: the steps are 1e-3 and 2e-3 of it for the gradient, 1e-2 and 2e-2 for the Hessian and, before an
+    incompatibility is declared, from 1e-6 to 0.1 of it. By default, it is ``abs(x_i)``; 10 standard deviations where
+    ``at`` holds a quantity that is 0 against its error (``abs(x_i)`` below a tenth of the standard deviation); 1 for
+    another x_i = 0. Give it for a value that is small by accident: moved by a fraction of itself, it would hardly be
+    checked. A displaced point where the function raises an ArithmeticError, a ValueError or a RuntimeError, or is not
+    finite, decides nothing; another exception is raised as it is.
+
+    ``gradient_rtol`` and ``hessian_rtol`` are the gaps accepted, for each output, relative to the largest derivative along
+    the directions or, where it is larger (near a minimum, or a linear function), to one hundredth of the derivative of the
+    other order over the scale, or to the rounding of the values. A gap is accused beyond this limit plus the uncertainty
+    of the differences, itself below the limit in an agreement: an agreement therefore means 1 % to 2 % for the gradient,
+    5 % to 10 % for the second derivatives, of that size. Read ``gradient_gap`` and ``hessian_gap``: for derivatives that
+    are right and a function computed accurately, they are far smaller. Second derivatives that are small against the slope
+    over the scale, as over 10 small standard deviations around 0, are hardly checked: a wrong sign or a forgotten term can
+    agree there, usually with a note. With ``hessian``, a larger ``scale`` checks them.
 
     Cost: 1 + 8k evaluations of ``func`` (1 + 4k with ``order=1``), one of each derivative given, 2k more of the
     gradient without ``hessian``; before an incompatibility is declared, up to 20k more evaluations of ``func``, and 2k
@@ -485,7 +490,7 @@ def check_derivatives(func, gradient, hessian=None, *, at, directional=None, ord
     n = len(x)
     if scale is None:
         std = np.array([q.std if isinstance(q, Quantity) else 0.0 for q in at])
-        s = np.where(x == 0, np.where(std > 0, 10 * std, 1.0), np.abs(x))
+        s = np.where(np.abs(x) < std / 10, 10 * std, np.where(x == 0, 1.0, np.abs(x)))
     else:
         s = _numbers([scale] if _is_number(scale) else scale, "scale")
         if s.shape not in ((1,), (n,)) or np.any(s <= 0):
@@ -497,10 +502,18 @@ def check_derivatives(func, gradient, hessian=None, *, at, directional=None, ord
     def call(fn, p):
         return fn(np.array(p, dtype=float)) if array_input else fn(*[float(t) for t in p])
 
+    def each(fn, points):
+        """The results of :func:`_attempt` at the points, by ``map``."""
+        count = 0
+        for count, r in enumerate(map(partial(_attempt, fn, array_input), points), 1):
+            yield r
+        if count != len(points):
+            raise InputError("map must return one result for each point, in order")
+
     def slopes(h):
         """The second derivatives along the directions, by differences of the gradient; None where it is not defined."""
         g = []
-        for done, r in map(partial(_attempt, gradient, array_input), [x + e * h * d for e in (1, -1) for d in D]):
+        for done, r in each(gradient, [x + e * h * d for e in (1, -1) for d in D]):
             if not done and r:
                 raise InputError(r)
             try:
@@ -513,7 +526,7 @@ def check_derivatives(func, gradient, hessian=None, *, at, directional=None, ord
 
     def run(points):
         """The outputs of the function at the points, complex; None where it is not defined."""
-        for done, r in map(partial(_attempt, func, array_input), points):
+        for done, r in each(func, points):
             yield _outputs(r) if done else None
 
     y0 = _outputs(call(func, x))
@@ -530,10 +543,10 @@ def check_derivatives(func, gradient, hessian=None, *, at, directional=None, ord
         E, c = _direction_matrix(E, n), _complex_values(c, _ALONG)
         re, im = _finite_parts(c, _ALONG, E.shape[1:] if m == 1 and c.ndim == 1 else (m, E.shape[1]), True)
         along = (re + 1j * im).reshape(m, -1).T                  # (r, outputs)
-        moved = _no_error_along(E, along.T)
-        if not np.any(moved):
+        columns = np.flatnonzero(_no_error_along(E, along.T))
+        if not len(columns):
             raise InputError("directional must hold at least one direction that is not zero")
-        E, along = E[:, moved], along[moved]
+        E, along = E[:, columns], along[columns]
     if order == 2 and directional is not None:
         second = along
     elif order == 2 and hessian is not None:
@@ -552,7 +565,8 @@ def check_derivatives(func, gradient, hessian=None, *, at, directional=None, ord
         v2, gap2, notes = UNDETERMINED, math.nan, (*notes, "second order: the gradient is not defined, or not finite, at a "
                                                            "displaced point: give a smaller scale=")
     elif order == 2 and directional is not None:
-        v2, gap2, more, evaluations = _judge_along(run, x, E, _split(second, parts), s, F.y0, parts, hrtol, converged)
+        v2, gap2, more, evaluations = _judge_along(run, x, E, _split(second, parts), columns, s, F.y0, parts, hrtol,
+                                                   converged)
         notes += tuple(f"second order: {t}" for t in more)
     elif order == 2:
         what = "gradient (its differences give the second derivatives)" if hessian is None else "second derivatives"
