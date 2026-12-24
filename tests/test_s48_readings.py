@@ -2,6 +2,7 @@
 
 Oracles: the formulas with Python's ``statistics``, the example that GTC gives for ``type_a.estimate``, GTC itself, a simulation."""
 
+import itertools
 import math
 import re
 import statistics
@@ -147,29 +148,48 @@ def test_a_masked_reading_is_refused():
     assert m.readings(v.compressed()).value == pytest.approx(30.7 / 3) and m.readings(np.ma.array(DATA)).df == pytest.approx(4)
 
 
+def _rates(n, d, places):
+    """The exact rate at 95 % for n normal readings (σ = 1) rounded to the step d, the true value at each place f of the step: a sum over
+    all the multisets of steps, with their multinomial probabilities. First with resolution=d, then without it (the series of equal
+    readings, which are refused, being excluded)."""
+    special = pytest.importorskip("scipy.special")
+    J = np.arange(-math.ceil(6 / d), math.ceil(6 / d) + 2)
+    c = np.array(list(itertools.combinations_with_replacement(range(len(J)), n)))
+    counts = np.stack([(c == j).sum(axis=1) for j in range(len(J))], axis=1)
+    coef = special.gammaln(n + 1) - special.gammaln(counts + 1).sum(axis=1)
+    mean, equal = J[c].mean(axis=1), c[:, 0] == c[:, -1]
+    s2 = np.where(equal, 0, J[c].var(axis=1, ddof=1) / n)
+    u2 = s2 + 1 / 12
+    nu = np.where(equal, 1e12, (n - 1) * u2 ** 2 / np.where(equal, 1, s2) ** 2)
+    U, U0 = special.stdtrit(nu, 0.975) * np.sqrt(u2), special.stdtrit(n - 1, 0.975) * np.sqrt(s2)
+    rates = []
+    for f in places:
+        p = special.ndtr((J - f + 0.5) * d) - special.ndtr((J - f - 0.5) * d)
+        P = np.exp(coef + counts @ np.log(np.maximum(p, 1e-300)))
+        assert P.sum() == pytest.approx(1, abs=1e-6)
+        rates.append((100 * P[np.abs(mean - f) <= U].sum(), 100 * P[(np.abs(mean - f) <= U0) & ~equal].sum() / P[~equal].sum()))
+    return np.array(rates).T
+
+
 def test_the_coverage_with_a_coarse_display():
-    """Normal readings (σ = 1) rounded to the step d, the true value at the worst place in the step. With resolution=d, u² = s²/n + d²/12: at
-    least 92 % from 3 readings on, 83 % for two. Without it, 20 readings and d = 5σ: 52 %."""
-    stdtrit = pytest.importorskip("scipy.special").stdtrit
-    rng, N = np.random.default_rng(11), 40_000
-
-    def held(n, d, with_step):
-        z, rates = rng.standard_normal((N, n)), []
-        for place in np.linspace(0, 0.5, 6):
-            v = d * np.round(z / d + place)
-            s2 = v.var(axis=1, ddof=1) / n
-            u2 = s2 + with_step * d * d / 12
-            nu = (n - 1) * u2 ** 2 / np.maximum(s2 ** 2, 1e-12 * u2 ** 2 + 1e-300) if with_step else n - 1
-            kept = s2 > (-1 if with_step else 1e-12)
-            rates.append(100 * np.mean((np.abs(v.mean(axis=1) - d * place) <= stdtrit(nu, 0.975) * np.sqrt(u2))[kept]))
-        return min(rates)
-
-    assert min(held(n, d, True) for n in (4, 5, 10, 20) for d in (0.2, 0.5, 1, 2, 5)) > 92.7
-    assert min(held(3, d, True) for d in (0.2, 0.5, 1, 2)) == pytest.approx(92, abs=0.7)
-    assert min(held(2, d, True) for d in (1, 1.5, 2, 3)) == pytest.approx(83, abs=0.9)
-    assert held(20, 5, False) == pytest.approx(52, abs=1.5)
+    """The rates of the docstring, rounded down, at the worst place of the true value in the step."""
+    places = [*np.linspace(0, 0.5, 41), 0.155, 0.434]                                                     # 0.25 is one of them
+    lowest = {(n, d): _rates(n, d, places)[0].min() for n, d in ((2, 1), (2, 2.25), (2, 4), (3, 0.5), (3, 0.9), (3, 2), (4, 0.9), (5, 0.75), (20, 5))}
+    assert lowest[2, 2.25] == pytest.approx(81.2, abs=0.1) == min(lowest.values())
+    assert lowest[3, 0.9] == pytest.approx(91.65, abs=0.1) == min(v for (n, _), v in lowest.items() if n > 2)
+    without = _rates(20, 5, [0.2, 0.25, 0.155])[1]
+    assert without == pytest.approx([52.0, 39.8, 35.4], abs=0.1)
     doc = " ".join(ec.Model.readings.__doc__.split())
-    assert "at least 92 % of cases from three readings on, but 83 % for two" in doc and "52 % for 20 readings" in doc
+    assert "For normal readings, the interval at 95 % then holds the true value in at least 91 % of cases from three readings on (81 % for two)" in doc
+    assert "in as few as 35 % of cases" in doc and "equal readings are refused without it" in doc
+
+
+def test_a_column_or_a_row_of_readings():
+    m = ec.Model(order=1)
+    for values in (np.array(DATA).reshape(-1, 1), np.array([DATA])):
+        with pytest.raises(ec.InputError, match="give values.ravel()") as refusal:
+            m.readings(values)
+        assert str(values.shape) in str(refusal.value) and m.readings(values.ravel()).df == pytest.approx(4)
 
 
 def test_the_docstring_says_independent():

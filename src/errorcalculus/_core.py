@@ -480,7 +480,7 @@ class Model:
         source (a purely systematic error), which is not a constant at a singular point (G17).
 
         ``df``: the degrees of freedom of ``std``, a number ≥ 1, when it is itself an estimate: n − 1 for the mean of n
-        readings and ``std`` = s/√n. By default ``std`` is known. Only :attr:`Quantity.df` and
+        readings and ``std`` = s/√n (:meth:`readings` computes the three). By default ``std`` is known. Only :attr:`Quantity.df` and
         :meth:`Quantity.interval` read it. One call is one estimate: if the same s is given to several calls, nothing shows it and
         the result has too many degrees of freedom. Use :meth:`input_array` with one number ``std``, or :meth:`correlated`.
         """
@@ -501,10 +501,11 @@ class Model:
         The errors of the readings are supposed independent: a drift, or readings too close in time, make s/√n too small, and
         nothing detects it. An error common to all the readings (calibration) is not in s: add it as another input.
 
-        ``resolution``: the step d of the display, to give when the readings take only a few different values. The variance
-        d²/12 of a rounding, which is known, is added to s²/n, and ``df`` is that of the sum. At the worst place of the true
-        value between two steps, the interval at 95 % then holds it in at least 92 % of cases from three readings on, but 83 %
-        for two; it is too wide for many readings on a coarse display. Without ``resolution``, a step of 5 standard deviations leaves 52 % for 20 readings.
+        ``resolution``: the step d of the display. Give it when the readings take only a few different values; equal
+        readings are refused without it. The known variance d²/12 of a rounding is added to s²/n. For normal readings, the
+        interval at 95 % then holds the true value in at least 91 % of cases from three readings on (81 % for two), and is too
+        wide for many readings on a coarse display. Without it, 20 readings on a step of 5 times their scatter, when they are
+        not all equal, give an interval that holds the true value in as few as 35 % of cases, according to its place in the step.
 
         ``bias`` and ``name`` are those of :meth:`input`.
         """
@@ -512,6 +513,8 @@ class Model:
             raise InputError("some readings are masked, and a model does not read masks: give values.compressed()")
         v = _real_array(_no_complex(values, "values"), "values")
         n = v.size
+        if v.ndim > 1 and n == max(v.shape):
+            raise InputError(f"the readings are in an array of shape {v.shape}: give values.ravel()")
         if v.ndim > 1:
             raise InputError("readings takes the readings of one quantity. For quantities read together, one row each, write "
                              "`m.correlated(data.mean(axis=1), cov=np.cov(data) / data.shape[1], df=data.shape[1] - 1)`; for "
