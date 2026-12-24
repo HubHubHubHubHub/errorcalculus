@@ -80,10 +80,35 @@ gap below 45 % of the largest derivative, and any gap at the second order, is `"
 a loose tolerance of the solver can explain it: a factor 1.5 stays in this case, and so can a wrong sign in a small component. Tighten the tolerance for the
 check, give `converged=True`, and read the verdict.
 
+**An agreement has an accuracy**: 1 % of the largest derivative for the gradient, 5 % for the second derivatives. An error of
+3 % in the second derivatives therefore passes. Read the gaps themselves, `gradient_gap` and `hessian_gap`: for right
+derivatives of a function computed accurately, they are far below these limits.
+
+```python
+print(check.gradient_gap < 1e-4, check.hessian_gap < 1e-3)       # True True
+```
+
+If a gap is just below its limit, something is probably wrong. `gradient_rtol=` and `hessian_rtol=` make the comparison
+stricter.
+
 A random direction sees a wrong component only in proportion to its size. `directions=np.eye(n)` looks along the axes, one
 by one, at 8 evaluations each; the gaps are still relative to the largest component, so that a component that is small
 against the others is checked by its own direction alone (`directions=[[0, 1, 0, 0]]`). For the second order, the axes read the diagonal of
 the Hessian only: keep the random directions.
+
+**Several evaluations at a time.** The displaced points are known in advance. Give the `map` of a pool, and those of
+one step are computed together:
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+with ThreadPoolExecutor(4) as pool:
+    same = ec.check_derivatives(temperature, gradient, at=k0, array_input=True, converged=True, map=pool.map)
+print(same.verdict, same.evaluations)            # agreement 25
+```
+
+Threads are enough for a solver that runs as another program. For a solver written in Python, take a `ProcessPoolExecutor`,
+with functions defined at the level of a module.
 
 ## Propagate the errors
 
@@ -144,15 +169,54 @@ the directions D do not rebuild the covariance matrix of the inputs
 
 The second derivatives themselves are trusted, as the gradient is. They must be dᵀH d for each column d of D, **not the
 diagonal of the Hessian**, which is not enough when the inputs are correlated; for independent inputs, D = diag(σ₁, …, σₙ)
-and they are σᵢ² Hᵢᵢ, the diagonal multiplied by the variances. Compare them once with second differences of the solver:
+and they are σᵢ² Hᵢᵢ, the diagonal multiplied by the variances. Check them once, at a cost of two evaluations of the
+solver by column of D, after the 13 of the gradient:
 
 ```python
-t = 1e-2 / np.max(std / k0)                      # displacements of about 1 % of the parameters
-differences = [(temperature(k0 + t * d) - 2 * temperature(k0) + temperature(k0 - t * d)) / t ** 2 for d in D.T]
-print(np.allclose(second, differences, rtol=1e-3, atol=0))   # True
+both = ec.check_derivatives(temperature, gradient, at=k, directional=(D, second), array_input=True, converged=True)
+print(both.verdict, both.evaluations)            # agreement 21
 ```
 
-(`atol=0`, because these numbers can be very small, and `np.allclose` accepts any gap below 1e-8 by default.)
+Every column given is checked. With many sources of error, some of them already show an error common to all, such as a
+factor 2: `directional=(D[:, :5], second[:5])`. An error in one column is seen if it exceeds 5 % of the largest second
+derivative of the output. `notes` then give the number of the column.
+
+**From the gradient alone.** Without a tangent solution, the difference of two gradients along d gives dᵀH d:
+
+```python
+t = 0.01                                         # displacements of 0.01 d
+points = [k0 + e * t * d for d in D.T for e in (1, -1)]
+g = [gradient(p) for p in points]                # or list(pool.map(gradient, points))
+along = np.array([(g[2 * i] - g[2 * i + 1]) @ d / (2 * t) for i, d in enumerate(D.T)]).T
+print(np.allclose(along, second, rtol=1e-5, atol=0))         # True
+```
+
+This takes two gradients by source of error, 8 here. `wrap` takes four by parameter, half of them to check its step (two with
+`check=False`): the gain is real when a few sources move many parameters, or when the gradients are computed in
+parallel. The step follows the errors, which suits small parameters too. It is not checked here: give `along` to
+`check_derivatives`, as above. The same lines hold for several outputs, with a gradient (m, n).
+
+## Several outputs of one solution
+
+The temperatures at several points come from the same solution u. `from_derivatives` takes them together: m values, a
+gradient (m, n), and second derivatives (m, r). The solutions along the directions of the errors do not depend on the output, and are
+computed once:
+
+```python
+read = np.eye(M)[[19, 39, 59]]                   # reads the temperature at x = 1/4, 1/2 and 3/4
+adjoints = np.linalg.solve(A.T, read.T).T        # one row by output
+jacobian = np.array([[-a @ Ai @ u for Ai in pieces] for a in adjoints])                     # (3, 4)
+tangents = [matrix(d) @ np.linalg.solve(A, -matrix(d) @ u) for d in D.T]
+curvature = np.array([[-2 * a @ v for v in tangents] for a in adjoints])                     # (3, 4)
+
+profile = ec.from_derivatives(k, read @ u, jacobian, directional=(D, curvature))
+print(profile.std.round(6))                      # [0.046792 0.052871 0.048103]
+print(round((profile[2] - profile[0]).std, 6))   # 0.016871
+```
+
+The result is a {class}`~errorcalculus.QuantityArray` (a {class}`~errorcalculus.ComplexQuantityArray` with
+`complex_output=True`), whose elements keep their correlations: here is the standard deviation of a difference of two
+temperatures. It is computed at once, not output by output.
 
 ## Is this local description enough?
 
@@ -169,6 +233,12 @@ print(round(points.variance ** 0.5, 6), round(points.bias, 6))   # 0.053188 0.00
 The standard deviations, 0.0529 and 0.0532, differ by 0.6 %, and so do the biases: with errors of this size, the local
 description is enough. A gap comparable with the accuracy that you need means that the errors are too large for it.
 (`vectorized=False` calls the solver point by point; `[k]` is the list of its arguments, here one array.)
+
+**With many sources, the sigma points are far from the nominal point.** Each of them moves a single source, by √r standard
+deviations for r sources: 2 here, but 8 for 64 sources. The solver is then read far outside the region that the errors
+explore, and a gap does not say that the local description fails. `scale=1/r` brings the displacement back to one standard
+deviation; the two methods are then compared for errors √r times smaller. `"monte_carlo"` displaces all the sources at
+once, each by its own error.
 
 **Near a minimum or a zero, the sigma points are not enough.** Each of them compares f at two opposite points, and what
 f gains on both sides disappears from the difference. Where the gradient is small, the calculus and the sigma points can
@@ -211,4 +281,6 @@ print(round(gain.value, 6), round(gain.std, 6))  # 0.707107 0.007906
 ```
 
 The displacements of the check are small fractions of `scale`, by default |x| for each argument. Give `scale` when the
-function varies over another size: around a nominal value that is accidentally close to 0, for instance.
+function varies over another size: around a nominal value that is accidentally close to 0, for instance. For a value exactly
+0 (a defect, a misalignment), give the quantities themselves as `at`, as here: the scale is then 10 standard deviations
+instead of 1.
