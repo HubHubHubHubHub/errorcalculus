@@ -19,7 +19,7 @@ from statistics import NormalDist
 import numpy as np
 
 from ._core import _finite_real
-from ._format import _text
+from ._format import format_quantity
 from .errors import InputError, UnsupportedOperationError
 
 
@@ -56,6 +56,9 @@ class CoverageInterval:
     ``half_width`` = ``k``·``std`` (the expanded uncertainty U of the GUM), k being the factor of Student's t for ``level``
     and ``df`` degrees of freedom; ``low`` and ``high`` are its ends. ``bias`` is that of the quantity (``None`` at order 1): it
     is in none of the other fields.
+
+    It prints with two digits of ``half_width``; ``f"{i:.3f}"`` and the other codes of a quantity apply to ``half_width``, except
+    the short form ``S``.
     """
 
     value: float
@@ -69,9 +72,14 @@ class CoverageInterval:
     bias: float | None
 
     def __str__(self) -> str:
-        df = "" if self.df == math.inf else f", df = {round(self.df, 1):g}"
-        return (f"{_text(self.value, self.half_width, self.bias, 2, 'u', None, None)} "
-                f"({100 * self.level:g} %, k = {self.k:.2f}{df})")
+        return format(self, ".2u")
+
+    def __format__(self, spec: str) -> str:
+        if spec.endswith("S"):
+            raise InputError("the number in parentheses of the short form 10.20(13) is a standard deviation: write an interval "
+                             "with '.2u' or '.2f'")
+        return format_quantity(self, spec, (self.value, self.half_width, self.bias),
+                               f" ({100 * self.level:g} %, k = {self.k:.2f}, df = {round(self.df, 1):g})")
 
 
 def effective_df(q) -> float:
@@ -94,7 +102,10 @@ def effective_df(q) -> float:
     return 1.0 / total if total else math.inf
 
 
-def interval(q, level) -> CoverageInterval:
+def interval(q, level, k) -> CoverageInterval:
+    if k is not None:
+        raise UnsupportedOperationError(f"interval computes k from the level: for the expanded uncertainty at k = {k}, write "
+                                        f"{k} * q.std")
     level = _finite_real(level, "level")
     if not 0.0 < level <= 0.999999:                                     # beyond, the factor for ν = 1 loses its digits
         raise InputError(f"level must be positive and at most 0.999999 (0.95 for 95 %), got {level!r}")

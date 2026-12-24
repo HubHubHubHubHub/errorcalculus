@@ -2003,7 +2003,7 @@ class Quantity:
 
         return effective_df(self)
 
-    def interval(self, level: float = 0.95) -> CoverageInterval:
+    def interval(self, level: float = 0.95, *, k=None) -> CoverageInterval:
         """The interval ``value`` ± k·``std`` that holds the true value with the probability ``level``, approximately: k is the
         factor of Student's t for :attr:`df` degrees of freedom, 1.96 at 95 % if every standard deviation is known.
 
@@ -2020,10 +2020,11 @@ class Quantity:
         derivative is 0 (x² near 0), a model of ``order=2`` gives the warning of :meth:`summary`; at order 1, nothing shows it.
         At the point itself, the interval is refused as in :attr:`df`.
 
-        Returns a :class:`CoverageInterval`, which prints as ``10.2 ± 1.1 (95 %, k = 2.78, df = 4)``."""
+        Returns a :class:`CoverageInterval`, which prints as ``10.2 ± 1.1 (95 %, k = 2.78, df = 4)``. ``k`` is not an
+        argument (it is refused): the expanded uncertainty at k = 2 is ``2 * q.std``."""
         from ._intervals import interval
 
-        return interval(self, level)
+        return interval(self, level, k)
 
     def summary(self, *, scale: float = 1.0) -> ErrorSummary:
         """The error at scale s = ε² (Bouleau's gauge): variance s·Γ, std √(s·Γ), bias s·A, value + s·A."""

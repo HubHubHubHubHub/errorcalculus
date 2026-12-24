@@ -20,16 +20,19 @@ the bias of an instrument: a known systematic error is corrected before the budg
 
 `std` is always one standard deviation. Data sheets and certificates give other numbers:
 
-| The information | `std` | Source |
-|---|---|---|
-| n repeated readings of standard deviation s, their mean being used | s/√n | GUM 4.2.3 |
-| the same, s being known from other, more numerous readings | s/√n | GUM 4.2.4 |
-| an uncertainty U equal to k standard deviations | U/k | GUM 4.3.3 |
-| limits ±U said to hold at 95 %, for normal errors | U/1.96 | GUM 4.3.4 |
-| the same, U being computed from n readings only | U/t₉₅(n − 1) | GUM G.3.2, Table G.2 |
-| limits ±a, all values between them equally probable (rectangular distribution) | a/√3 | GUM 4.3.7 |
-| limits ±a, values near the centre more probable (triangular distribution) | a/√6 | GUM 4.3.9 |
-| a sinusoidal cycle of amplitude a (arcsine, or U-shaped, distribution) | a/√2 | JCGM 101, 6.4.6 |
+| The information | `std` | `df` | Source |
+|---|---|---|---|
+| n repeated readings of standard deviation s, their mean being used | s/√n | n − 1 | GUM 4.2.3 |
+| the same, s being known from other, more numerous readings | s/√n | that of s: N − 1 for N readings | GUM 4.2.4 |
+| an uncertainty U equal to k standard deviations | U/k | ν, if the certificate gives it | GUM 4.3.3 |
+| limits ±U said to hold at 95 %, for normal errors | U/1.96 | | GUM 4.3.4 |
+| the same, U being computed from n readings only | U/t₉₅(n − 1) | n − 1 | GUM G.3.2, Table G.2 |
+| limits ±a, all values between them equally probable (rectangular distribution) | a/√3 | | GUM 4.3.7 |
+| limits ±a, values near the centre more probable (triangular distribution) | a/√6 | | GUM 4.3.9 |
+| a sinusoidal cycle of amplitude a (arcsine, or U-shaped, distribution) | a/√2 | | JCGM 101, 6.4.6 |
+
+`df` is the number of degrees of freedom of `std`. It serves only for an interval ("An interval at 95 %" below); where the column is
+empty, leave it out. A certificate that gives U = 0.06 at k = 2 with ν = 30 is declared by `std=0.06 / 2, df=30`.
 
 ## The calibration of a gauge block
 
@@ -253,7 +256,11 @@ print(x.interval(0.95))                              # 10.20 ± 0.36 (95 %, k = 
 ```
 
 The interval is value ± k·`std`; k is the factor of Student's t for ν degrees of freedom, 1.96 at 95 % when every standard deviation is
-known. `x.interval(0.95)` has the fields `k`, `half_width`, `low`, `high`. The gauge block again, with the numbers of Table H.1:
+known. `x.interval(0.95)` has the fields `k`, `half_width`, `low`, `high`. `df = inf` in the printed text means that every
+standard deviation was declared as known: check that no `df` was forgotten. `f"{x.interval():.3f}"` sets the number of decimals. An
+interval is asked by its level: for U at k = 2, take `2 * y.std`; it holds about 95 % only when `df` is large.
+
+The gauge block again, with the numbers of Table H.1:
 
 ```python
 degrees = {"ls": 18, "d_mean": 24, "d1": 5, "d2": 8, "d_alpha": 50, "d_theta": 2}
@@ -282,23 +289,28 @@ shared = m.input_array(readings, std=s, df=4)
 print(shared.mean().interval())                      # 10.20 ± 0.36 (95 %, k = 2.78, df = 4)
 ```
 
-The same holds for a calibration line and a new reading whose scatter is that of the fit: one estimate, so one group, whose
-matrix holds that of the fit and the variance s² of the reading. Here x is read on a line fitted to five points; `np.polyfit`
-multiplies its matrix by s², which has 5 − 2 = 3 degrees of freedom:
+The same holds for a calibration line and new readings whose scatter is that of the fit: one estimate s², so one group, whose
+matrix holds that of the fit and the variance s²/r of the mean of the r new readings. Here a line is fitted to five points, and x
+is read on it from r = 3 readings; `np.polyfit` multiplies its matrix by s², which has 5 − 2 = 3 degrees of freedom:
 
 ```python
 at, seen = np.arange(5.0), np.array([1.02, 2.97, 5.04, 7.01, 8.93])
+new = np.array([6.42, 6.37, 6.41])
 line, pcov = np.polyfit(at, seen, 1, cov=True)
+s2 = np.sum((seen - np.polyval(line, at)) ** 2) / 3
 cov = np.zeros((3, 3))
-cov[:2, :2], cov[2, 2] = pcov, np.sum((seen - np.polyval(line, at)) ** 2) / 3
-slope, start, reading = m.correlated([*line, 6.40], cov=cov, df=3)
-print(((reading - start) / slope).interval())        # 2.708 ± 0.079 (95 %, k = 3.18, df = 3)
+cov[:2, :2], cov[2, 2] = pcov, s2 / len(new)
+slope, start, reading = m.correlated([*line, new.mean()], cov=cov, df=3)
+print(((reading - start) / slope).interval())        # 2.708 ± 0.054 (95 %, k = 3.18, df = 3)
 ```
 
-With `m.fitted` for the line and `m.input` for the reading, s would count as two estimates: the interval at 95 % holds the true
-value in 92.5 % of cases.
+With `m.fitted` for the line and `m.input` for the new mean, this s would count as two estimates, and the interval at 95 % would hold
+the true value in 91 % of cases. These two calls are right when the new readings give their own standard deviation, with its
+own `df`, here 3 − 1 = 2: there are then two estimates.
 
 Nothing shows that the same s was given to two calls of `m.input`: the result would then have too many degrees of freedom.
+One cause of error is declared once: a standard used for two means is one input, added to both, and its error cancels in their
+difference. Declared twice, it would count as two independent errors.
 
 **What the interval supposes.** The errors are normal, or several contributions of comparable size add up; the function is nearly
 linear over the errors. Here is how often `interval(0.95)` holds the true value, in simulations:
@@ -325,8 +337,8 @@ its sign). To subtract it is not enough: the rate would be 86 %. Simulate. Close
 of `summary`. At order 1, nothing shows it: take `order=2` when you doubt. At x = 0, where the first order gives no error
 to x², the interval is refused.
 
-**A declared bias.** The interval is centred on the value, not on the value corrected: an unsubtracted bias
-of three standard deviations leaves 38 % instead of 95. Subtract a bias that you know before you read the interval.
+**A declared bias.** The interval is centred on the value, not on the value corrected: an unsubtracted bias of three standard
+deviations leaves 38 % instead of 95 for the mean of five readings. Subtract a bias that you know before you read the interval.
 
 ## What the library does not do
 

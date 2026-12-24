@@ -58,7 +58,7 @@ def test_the_comparison_of_this_file():
 
 
 @pytest.mark.parametrize("page,least", [("external-solver.md", 9), ("coming-from-uncertainties.md", 10),
-                                        ("getting-started.md", 14)])
+                                        ("getting-started.md", 22)])
 def test_every_printed_value_is_the_one_written(page, least):
     with warnings.catch_warnings():
         warnings.simplefilter("error")

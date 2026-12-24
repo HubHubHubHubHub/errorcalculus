@@ -77,6 +77,7 @@ RULES = (
     "Nothing shows that the same s was given to two calls of `m.input`: the result would then have too many degrees of freedom.",
     "The loss comes from the formula of Welch and Satterthwaite, which is an approximation, bad when an estimate with 1 or 2 degrees of "
     "freedom is neither dominant nor negligible.",
+    "One cause of error is declared once",
     "The interval is centred on the value, not on the value corrected",
     "Subtract a bias that you know before you read the interval.",
     "it is printed beside the interval, `[bias …]`, and is neither added nor subtracted")
@@ -237,22 +238,22 @@ def test_the_standard_deviations_of_the_table():
     variances = {"rectangular": sp.integrate(x ** 2 / (2 * a), (x, -a, a)),
                  "triangular": 2 * sp.integrate(x ** 2 * (a - x) / a ** 2, (x, 0, a)),
                  "U-shaped": sp.integrate((a * sp.sin(phi)) ** 2, (phi, 0, 2 * sp.pi)) / (2 * sp.pi)}
-    rows = [r.split("|") for r in (DOCS / PAGE).read_text(encoding="utf-8").splitlines() if r.startswith("|")]
+    rows = [r.replace("\\|", "").split("|") for r in (DOCS / PAGE).read_text(encoding="utf-8").splitlines() if r.startswith("|")]
     for word, variance in variances.items():
         divisor = sp.simplify(a ** 2 / variance)
-        assert [r[2].strip() for r in rows if word in r[1] and len(r) == 5] == [f"a/√{divisor}"]
+        assert [r[2].strip() for r in rows if word in r[1] and len(r) == 6] == [f"a/√{divisor}"]
     assert [r[2].strip() for r in rows if "95 %" in r[1]] == [f"U/{NormalDist().inv_cdf(0.975):.2f}"]
     # the other rows, and the paragraph of each: read in the two documents
-    table = {r[1].strip(): (r[2].strip(), r[3].strip()) for r in rows if len(r) == 5 and "/" in r[2] and "ec." not in r[2]}
+    table = {r[1].strip(): tuple(c.strip() for c in r[2:5]) for r in rows if len(r) == 6 and "/" in r[2]}
     assert table == {
-        "n repeated readings of standard deviation s, their mean being used": ("s/√n", "GUM 4.2.3"),
-        "the same, s being known from other, more numerous readings": ("s/√n", "GUM 4.2.4"),
-        "an uncertainty U equal to k standard deviations": ("U/k", "GUM 4.3.3"),
-        "limits ±U said to hold at 95 %, for normal errors": ("U/1.96", "GUM 4.3.4"),
-        "the same, U being computed from n readings only": ("U/t₉₅(n − 1)", "GUM G.3.2, Table G.2"),
-        "limits ±a, all values between them equally probable (rectangular distribution)": ("a/√3", "GUM 4.3.7"),
-        "limits ±a, values near the centre more probable (triangular distribution)": ("a/√6", "GUM 4.3.9"),
-        "a sinusoidal cycle of amplitude a (arcsine, or U-shaped, distribution)": ("a/√2", "JCGM 101, 6.4.6")}
+        "n repeated readings of standard deviation s, their mean being used": ("s/√n", "n − 1", "GUM 4.2.3"),
+        "the same, s being known from other, more numerous readings": ("s/√n", "that of s: N − 1 for N readings", "GUM 4.2.4"),
+        "an uncertainty U equal to k standard deviations": ("U/k", "ν, if the certificate gives it", "GUM 4.3.3"),
+        "limits ±U said to hold at 95 %, for normal errors": ("U/1.96", "", "GUM 4.3.4"),
+        "the same, U being computed from n readings only": ("U/t₉₅(n − 1)", "n − 1", "GUM G.3.2, Table G.2"),
+        "limits ±a, all values between them equally probable (rectangular distribution)": ("a/√3", "", "GUM 4.3.7"),
+        "limits ±a, values near the centre more probable (triangular distribution)": ("a/√6", "", "GUM 4.3.9"),
+        "a sinusoidal cycle of amplitude a (arcsine, or U-shaped, distribution)": ("a/√2", "", "JCGM 101, 6.4.6")}
 
 
 def test_the_paragraphs_cited():

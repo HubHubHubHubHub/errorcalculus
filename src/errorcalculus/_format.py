@@ -31,7 +31,8 @@ _SPEC = re.compile(r"(?:(.)?([<>^]))?([1-9][0-9]*)?(?:\.([0-9]{1,3}))?(u)?([fe])
 _EXACT = decimal.Context(prec=2000, rounding=decimal.ROUND_HALF_EVEN, Emin=-9999, Emax=9999)     # 309 + 999 digits at most
 
 
-def format_quantity(q, spec: str) -> str:
+def format_quantity(q, spec: str, numbers=None, end: str = "") -> str:
+    """``numbers``: the value, the uncertainty and the bias, if they are not those of a quantity; ``end`` follows the text."""
     m = _SPEC.fullmatch(spec)
     fill, align, width, prec, u, kind, short = m.groups() if m else (None,) * 7
     n = None if prec is None else int(prec)
@@ -40,7 +41,7 @@ def format_quantity(q, spec: str) -> str:
                          "(digits of the standard deviation) or 'u' (their number chosen by the rule of the Particle "
                          "Data Group), then 'S' for the short form 2.70(15); an alignment and a width come first, as in "
                          "'>12.2uS'")
-    text = _text(q._v, q.std, q._a, n, u, kind, short) if u or kind or short else str(q)
+    text = _text(*(numbers or (q._v, q.std, q._a)), n, u, kind, short) + end if u or kind or short else str(q)
     return format(text, f"{fill or ''}{align or '>'}{width or ''}")
 
 
