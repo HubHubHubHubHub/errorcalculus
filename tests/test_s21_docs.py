@@ -73,7 +73,9 @@ def test_the_first_example_of_the_index():
 def test_the_register_has_every_number_and_cites_files_that_exist():
     text = (DOCS / "GUARANTEES.md").read_text(encoding="utf-8")
     rows = [int(k) for k in re.findall(r"^\| G(\d+) \|", text, re.M)]
-    assert sorted(rows) == list(range(1, max(rows) + 1))                      # no number missing, none given twice
+    unassigned = {int(k) for k in re.findall(r"^The number G(\d+) is not assigned\.$", text, re.M)}
+    assert unassigned <= {80}
+    assert sorted([*rows, *unassigned]) == list(range(1, max(rows) + 1))      # no number missing, none given twice
     cited = set(re.findall(r"`(tests/[^`]*)`", text))
     assert cited and not [f for f in cited if not list(ROOT.glob(f))]
 

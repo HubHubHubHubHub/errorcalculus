@@ -564,6 +564,8 @@ Examples: {doc}`examples-thermodynamics`.
 .. autoexception:: errorcalculus.SuppliedDerivativeWarning
 .. autoclass:: errorcalculus.TieWarning
 .. autoclass:: errorcalculus.DegenerateFirstOrderWarning
+
+.. autoclass:: errorcalculus.IntervalWarning
 .. autoclass:: errorcalculus.LimitWarning
 .. autoclass:: errorcalculus.StructureWarning
 ```

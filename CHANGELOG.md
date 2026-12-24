@@ -9,6 +9,14 @@ Not assigned to a version yet.
 
 ### Added
 
+- `IntervalWarning`: an interval that does not count declared degrees of freedom says so, and says what to declare. The interval of
+  a simulation takes a standard deviation given with `df=` as known (88 % instead of 95 % for the mean of 5 readings): read
+  `q.interval(0.95)`, or declare `std=ec.student(s, df)`. `q.interval` and `ec.budget` do not count the degrees of freedom of
+  `ec.student`: declare `std=s, df=df`. The numbers are unchanged; the notes of the simulation name the inputs.
+- The two kinds of interval are read in the same way: `low, high = i`, `print(i)`, `f"{i:.3f}"`, `f"{i:.2uL}"`. A simulated interval
+  prints as `[9.84, 10.56] (95 %)` and has a field `level`.
+- A format code on a `Budget` is refused with what to write (`f"{b.quantity:.2uL}"`, a loop over `b.lines`).
+- *Examples: uncertainty budgets* has a section "Which interval", and the gauge block simulated with the distributions of the Supplement.
 - Degrees of freedom and coverage intervals. `df=` in `Model.input`, `input_array`, `correlated` and `fitted` gives the
   degrees of freedom of a standard deviation that is itself an estimate; without it, the standard deviation is known, and no
   result changes. `Quantity.df` is the effective number of the GUM (G.4.1), where one declaration counts as one estimate,
