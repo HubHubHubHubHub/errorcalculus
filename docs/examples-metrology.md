@@ -346,8 +346,9 @@ print(x.interval(0.95))                              # 10.20 ± 0.36 (95 %, k = 
 
 The interval is value ± k·`std`; k is the factor of Student's t for ν degrees of freedom, 1.96 at 95 % when every standard deviation is
 known. `x.interval(0.95)` has the fields `k`, `half_width`, `low`, `high`. `df = inf` in the printed text means that every
-standard deviation counts as known: check that no `df` was forgotten. (An input declared by `ec.student` counts as known here too, and a
-warning says what to declare instead: see "Which interval".) `f"{x.interval():.3f}"` sets the number of decimals. An
+standard deviation counts as known: check that no `df` was forgotten. (An input declared by `ec.student` counts as known here too.
+A warning says what to declare instead when the interval is too narrow by more than 1 %; it can also be too wide, by 45 % at the level 68 %
+for `ec.student(s, 3)`, without a warning: see "Which interval".) `f"{x.interval():.3f}"` sets the number of decimals. An
 interval is asked by its level: for U at k = 2, take `2 * y.std`; it holds about 95 % only when `df` is large.
 
 The gauge block again:

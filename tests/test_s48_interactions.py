@@ -143,6 +143,72 @@ def test_the_warning_is_given_when_the_df_count():
     assert loud > 20 and silent > 20
 
 
+@pytest.mark.parametrize("law, nodes", [(ec.rectangular, lambda u: 2 * u - 1), (ec.u_shaped, lambda u: np.cos(np.pi * u))])
+def test_the_rule_at_each_level_beside_another_error(law, nodes):
+    """x estimated with ν degrees of freedom, of standard deviation 1, plus an error e known, of half-width a. The rate of the interval by
+    quadrature: the end q(s) that a simulation gives for the estimate s, P(|s z + e| < q) = level, then the mean over s² ~ χ²(ν)/ν of
+    P(|z + e| < q(s)). At 68 %, an e that dominates makes the interval too wide, not too narrow, and Student's interval is worse."""
+    stats = pytest.importorskip("scipy.stats")
+    cdf, loud, silent = stats.norm.cdf, 0, 0
+    unit = nodes((np.arange(200) + 0.5) / 200)
+    for a in (0.5, 1.5, 3.0, 5.0):
+        held = lambda q, s: np.mean(cdf((q[:, None] - a * unit) / s) - cdf((-q[:, None] - a * unit) / s), axis=1)  # noqa: B023, E731
+        for nu in (2, 4, 20, 100):
+            s = np.sqrt(stats.chi2.ppf((np.arange(100) + 0.5) / 100, nu) / nu)
+            m = ec.Model(order=1)
+            x, e = m.input(0.0, std=1.0, df=nu), m.input(0.0, std=law(a))
+            r = simulate(lambda x, e: x + e, [x, e], n_samples=40_000)
+            for level in (0.68, 0.9, 0.95, 0.99):
+                low, high = np.zeros(100), np.full(100, 60.0)
+                for _ in range(30):                                                                        # bisection, for every s
+                    q = (low + high) / 2
+                    under = held(q, s[:, None]) < level
+                    low, high = np.where(under, q, low), np.where(under, high, q)
+                loss = level - float(np.mean(held(q, 1.0)))
+                warned = said(lambda: r.interval(level))[1] != []
+                assert warned or loss < 0.006, (a, nu, level, loss)
+                assert not warned or loss > 0.0005, (a, nu, level, loss)
+                loud, silent = loud + warned, silent + (not warned)
+    assert loud > 15 and silent > 15
+
+
+def test_an_estimate_that_narrows_the_output():
+    """y·exp(−x²), y known: a larger error of x makes the output smaller. With the estimate s for x, the end q(s) is such that
+    P(|y| exp(−s²z²) < q) = 95 %; the interval holds 95 % or more on average, and nothing is said."""
+    stats = pytest.importorskip("scipy.stats")
+    z2 = stats.norm.ppf((np.arange(400) + 0.5) / 400) ** 2
+    for nu in (1, 3):
+        s2 = stats.chi2.ppf((np.arange(200) + 0.5) / 200, nu)[:, None] / nu
+        held = lambda q, s2: np.mean(2 * stats.norm.cdf(np.minimum(q[:, None] * np.exp(np.minimum(s2 * z2, 50.0)), 40.0)) - 1, axis=1)  # noqa: E731
+        low, high = np.zeros(200), np.full(200, 5.0)
+        for _ in range(30):
+            q = (low + high) / 2
+            under = held(q, s2) < 0.95
+            low, high = np.where(under, q, low), np.where(under, high, q)
+        assert np.mean(held(q, 1.0)) > 0.949, nu
+        m = ec.Model(order=1)
+        x, y = m.input(0.0, std=1.0, df=nu), m.input(0.0, std=1.0)
+        assert said(simulate(lambda x, y: y * np.exp(-x * x), [x, y], n_samples=40_000).interval)[1] == [], nu
+
+
+def test_a_rounded_output():
+    """The values at the ends are in the interval: where the rounding makes it hold more than its level whatever the estimate, nothing is said."""
+    x = {nu: ec.Model(order=1).input(0.0, std=1.0, df=nu) for nu in (3, 9, 20, 200)}
+    for step, nu, there in ((2.5, 9, 0), (3.0, 20, 0), (1.0, 200, 0), (0.2, 9, 1), (1 / 3, 3, 1)):
+        for seed in range(3):
+            r = simulate(lambda x: step * np.round(x / step), [x[nu]], n_samples=40_000, seed=seed)
+            assert len(said(r.interval)[1]) == there, (step, nu)
+
+
+def test_what_a_result_keeps_for_the_warning():
+    """Nothing without a declared df; else the draws of the inputs that have one, in single precision."""
+    m = ec.Model(order=1)
+    known, x = m.input(0.0, std=1.0), m.input(0.0, std=1.0, df=4)
+    alone, both = simulate(lambda y: y, [known]), simulate(lambda x, y: x + y, [x, known])
+    assert len(pickle.dumps(alone)) < 8.2 * 20_000 and len(pickle.dumps(both)) < 10.4 * 20_000
+    assert said(both.interval)[1] == said(pickle.loads(pickle.dumps(both)).interval)[1] != []
+
+
 def test_an_input_that_has_no_effect_does_not_warn():
     m = ec.Model(order=1)
     z, y, known = m.input(0.0, std=1.0, df=2, name="z"), m.input(1.0, std=0.1, df=1000, name="y"), m.input(1.0, std=0.1)
@@ -159,15 +225,15 @@ def test_an_input_that_has_no_effect_does_not_warn():
     assert said(lambda: r.interval(0.95))[1] == [] and len(said(lambda: r.interval(0.999))[1]) == 1
 
 
-@pytest.mark.parametrize("n, nu, size", [(100, 9, 4000), (200, 9, 10_000), (60, 9, 4000), (150, 2, 4000), (300, 1, 20_000)])
+@pytest.mark.parametrize("n, nu, size", [(100, 9, 4000), (200, 9, 10_000), (60, 9, 4000), (150, 2, 4000), (300, 1, 20_000), (40, 4, 4000)])
 def test_many_estimates_in_few_samples_do_not_warn(n, nu, size):
     """The noise of the parts read in the simulation does not add up to a warning: with 1/ν = 1/(n nu), the factor k grows by less than 1 %."""
     k = pytest.importorskip("scipy.stats").t.ppf(0.975, n * nu)
     assert k < 1.96 * 1.01
     m = ec.Model(order=1)
     x = m.input_array(np.zeros(n), std=np.full(n, 0.1), df=nu)
-    warned = [said(simulate(lambda v: v.sum(axis=0), [x], n_samples=size, seed=s).interval)[1] != [] for s in range(10)]
-    assert sum(warned) == 0
+    warned = [said(simulate(lambda v: v.sum(axis=0), [x], n_samples=size, seed=s).interval)[1] != [] for s in range(40)]
+    assert sum(warned) <= 4                                          # 1 to 4 % of the seeds near the limit of 1 %
 
 
 @pytest.mark.parametrize("nu", [1, 3, 9])
@@ -181,17 +247,18 @@ def test_few_samples_still_warn(nu):
 
 
 def test_the_noise_of_the_parts():
-    """The parts of 1/ν against 400 seeds: an input that makes all the variance (part 1/4), half of it (1/16), none (0). The variance announced is
-    not below the scatter, nor above 4 times it, but for an input that makes all (its part is then 1/4 for every seed); it is never 0."""
+    """The shares squared, against 400 seeds: an input that makes all the variance (1), half of it (1/4), none (0). The variance announced is
+    not below the scatter, nor above 6 times it, but for an input that makes all (its share is then 1 for every seed); it is never 0."""
     m = ec.Model(order=1)
     x, y, z = (m.input(0.0, std=1.0, df=4) for _ in range(3))
-    for f, exact in ((lambda x, y, z: x + 0 * y + 0 * z, (1 / 4, 0, 0)), (lambda x, y, z: x + y + 0 * z, (1 / 16, 1 / 16, 0))):
-        runs = [simulate(f, [x, y, z], n_samples=4000, seed=s)._estimated for s in range(400)]
-        parts, noise = (np.array([[e[k] for e in r] for r in runs]) for k in (1, 2))                       # seeds, inputs, ends
-        assert np.all(np.abs(parts.mean(axis=0) - np.array(exact)[:, None]) < 0.05 * max(exact))
-        ratio = noise.mean(axis=0) / parts.var(axis=0)
-        assert np.all(ratio > 1) and np.all(ratio[np.array(exact) < 0.2] < 4)
-        assert noise.min() > (0.5 * 3.8 / 4000 / 4) ** 2                                                   # 3.8/N: the variance of a share that is 0
+    for f, exact in ((lambda x, y, z: x + 0 * y + 0 * z, (1, 0, 0)), (lambda x, y, z: x + y + 0 * z, (1 / 4, 1 / 4, 0))):
+        for level in (0.68, 0.95):
+            runs = [simulate(f, [x, y, z], n_samples=4000, seed=s)._shares(level) for s in range(400)]
+            shares, noise = np.array([r[0] for r in runs]), np.array([r[1] for r in runs])                     # seeds, inputs, ends
+            assert np.all(np.abs(shares.mean(axis=0) - np.array(exact)[:, None]) < 0.05 * max(exact))
+            ratio = noise.mean(axis=0) / shares.var(axis=0)
+            assert np.all(ratio > 1) and np.all(ratio[np.array(exact) < 0.9] < 6)
+            assert noise.min() > (0.2 * 3.8 / 4000) ** 2                                      # 3.8/N: the variance, at 95 %, of a share that is 0
 
 
 def test_an_effect_that_the_first_order_does_not_see_warns():
@@ -248,6 +315,20 @@ def test_the_width_that_the_message_gives():
             i, (text,) = said(lambda: (s + add).interval(level))
             wider = 100 * ((x + add).interval(level).half_width / i.half_width - 1)
             assert wider > 1 and f"Student's interval at {100 * level:g} % is {wider:.1f} % wider" in text
+
+
+def test_the_advice_for_an_array():
+    """One std in input_array is one estimate shared by the elements: the message asks for one std for each, and gives the width of that."""
+    for nu, level in ((5, 0.99), (4, 0.99), (8, 0.999)):
+        m, n = ec.Model(order=1), 3
+        v = m.input_array(np.ones(n), std=ec.student(0.1, nu), name="v")
+        i, (text,) = said(lambda: (5 * v[0] + v[1]).interval(level))
+        assert "in input_array, one std for each element: std=np.full(n, 0.1)" in text
+        w = m.input_array(np.ones(n), std=np.full(n, 0.1), df=nu)
+        wider = 100 * ((5 * w[0] + w[1]).interval(level).half_width / i.half_width - 1)
+        assert f" is {wider:.1f} % wider" in text
+    s = ec.Model(order=1).input(1.0, std=ec.student(0.1, 5))
+    assert "input_array" not in said(lambda: s.interval(0.99))[1][0]
 
 
 def test_the_rule_of_one_per_cent():

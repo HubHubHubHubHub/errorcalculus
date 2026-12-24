@@ -60,7 +60,7 @@ come with their standard errors: over 300 seeds with 10 000 samples, the scatter
 output takes separate values, as a rounded reading does, the end is one of them; a standard error that is not 0, even smaller than the step, then
 says that another seed may give the next value.
 
-A standard deviation declared with `df=` is simulated as if it were known: the interval is then too narrow, and an `IntervalWarning` says so
+A standard deviation declared with `df=` is simulated as if it were known: the interval is then too narrow, and an `IntervalWarning` says so when it matters
 ({doc}`examples-metrology`, "Which interval").
 
 The shortest interval has no standard errors, because its ends are badly determined where the density is flat. For a rectangular output on
