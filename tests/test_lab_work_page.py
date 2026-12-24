@@ -142,6 +142,10 @@ def test_the_pendulum(pendulum):
     t10, g = pendulum["t10"], pendulum["g"]
     s = math.sqrt(np.sum((t10 - t10.mean()) ** 2) / 9) / math.sqrt(10)
     assert g.std == pytest.approx(g.value * math.hypot(2 * s / t10.mean(), 0.001 / math.sqrt(3) / 0.801), rel=1e-12)
+    # ν = u⁴/Σ(uᵢ⁴/νᵢ), the ruler being known; the factor and the shares that the page prints
+    timing = 2 * s / t10.mean() * g.value
+    assert g.df == pytest.approx(9 * (g.std / timing) ** 4, rel=1e-9) and "Timing makes 90 % of the variance" in T
+    assert round(100 * (timing / g.std) ** 2) == 90 and "`interval` computes it, as for the pendulum below" in T
     # the period of a swing of 10°: 1/M(1, cos(θ/2)), M the arithmetic-geometric mean
     a, b = 1.0, math.cos(math.radians(10) / 2)
     for _ in range(5):
@@ -342,7 +346,7 @@ def test_the_results_in_words_are_those_printed():
     """Every number with its ± in a sentence is printed by the code of the same section."""
     results = 0
     for section in SECTIONS.values():
-        code = "".join(FENCE.findall(section)[0])
+        code = "".join(b for _, b in FENCE.findall(section))
         words = re.sub(r"\s+", " ", re.search(r"(?:\*\*Result:\*\*|R = ).*?(?:\n\n|\. )", section, re.S).group())
         for number in re.findall(r"[\d.]+ ± [\d.]+\d", words):
             assert number in code

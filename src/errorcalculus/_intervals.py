@@ -115,14 +115,14 @@ def interval(q, level, k) -> CoverageInterval:
     return CoverageInterval(s.value, s.std, df, level, k, U, s.value - U, s.value + U, s.bias)
 
 
-class _NotAReading(UnsupportedOperationError, AttributeError):
+class _NotForThisClass(UnsupportedOperationError, AttributeError):
     """So that ``hasattr(a, "df")`` is False."""
 
 
 def refused(what: str, advice: str) -> tuple:
-    """``df`` and ``interval`` of a class of which they are not readings."""
+    """``df`` and ``interval`` of a class that does not have them."""
     def refuse(self, *args, **kwargs):
-        """Refused, as a reading of a real scalar quantity only."""
-        raise _NotAReading(f"df and interval are readings of a real scalar quantity, not of {what}: {advice}")
+        """Refused, as it exists for one real quantity only."""
+        raise _NotForThisClass(f"df and interval exist for one real quantity, not for {what}: {advice}")
 
     return property(refuse), refuse

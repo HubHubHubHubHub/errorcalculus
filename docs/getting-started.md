@@ -131,11 +131,12 @@ import numpy as np
 
 v = np.array([5.007, 4.994, 5.005, 4.990, 4.999])
 m = ec.Model(order=2)
-volt = m.input(v.mean(), std=v.std(ddof=1) / np.sqrt(len(v)), df=len(v) - 1, bias=0.0, name="volt")
+volt = m.readings(v, bias=0.0, name="volt")
 print(round(volt.value, 6), round(volt.std, 6))   # 4.999 0.003209
 print(volt.interval(0.95))                        # 4.9990 ± 0.0089 [bias 0] (95 %, k = 2.78, df = 4)
 ```
 
+`m.readings(v)` stands for `m.input(v.mean(), std=v.std(ddof=1) / np.sqrt(len(v)), df=len(v) - 1)`, where
 `v.std(ddof=1)` is s (without `ddof=1`, NumPy divides by n). `df` is its number of degrees of freedom, n − 1. Only the
 interval and `volt.df` read it: without `df`, s would count as known, and the interval at 95 %, too short, would hold the true value in 88 % of cases
 ({doc}`examples-metrology`, "An interval at 95 %"). The same holds for quantities measured *together*, at each

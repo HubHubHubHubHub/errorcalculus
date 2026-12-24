@@ -21,7 +21,7 @@ known. Computed from a few readings, it is not well known, and the intervals hol
 | known | 68 % | 95 % | 2.0 |
 
 **With 3 to 5 readings, write their number next to the result.** The last column (Student's t) is for a mean alone; for a result
-computed from it and other inputs, the right factor is smaller, but not below 2.
+computed from it and other inputs, the right factor is smaller, but not below 2: `interval` computes it, as for the pendulum below.
 
 ## What to declare
 
@@ -70,13 +70,21 @@ import errorcalculus as ec
 
 t10 = np.array([17.97, 18.05, 17.88, 17.93, 18.02, 17.91, 17.99, 17.86, 18.01, 17.96])          # s
 m = ec.Model(order=1)
-time = m.input(t10.mean(), std=t10.std(ddof=1) / np.sqrt(len(t10)), name="timing")
+time = m.readings(t10, name="timing")                                     # the mean, with its standard deviation
 length = m.input(0.801, std=0.001 / np.sqrt(3), name="ruler")             # m
 g = 4 * np.pi**2 * length / (time / 10) ** 2
-print(f"{g:.2u}")                                 # 9.806 ± 0.023
-print({name: round(v / g.gamma, 2) for name, v in ec.contributions(g).items()})       # {'timing': 0.9, 'ruler': 0.1}
 d = g - 9.81
 print(round(d.value / d.std, 1))                  # -0.2
+print(g.interval(0.95))                           # 9.806 ± 0.050 (95 %, k = 2.20, df = 11)
+print(ec.budget(g))
+```
+
+```text
+result: 9.806 ± 0.023
+input        std  sensitivity  component   df  share of variance
+timing    0.0197        -1.09     0.0215    9             90.3 %
+ruler   0.000577         12.2    0.00707  inf              9.7 %
+total                             0.0227   11            100.0 %
 ```
 
 **Result:** g = 9.806 ± 0.023 m/s² (one standard deviation, ten readings). Timing makes 90 % of the variance: more oscillations would

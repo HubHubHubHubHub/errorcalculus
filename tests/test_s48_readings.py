@@ -76,6 +76,32 @@ def test_what_is_refused(data, text):
     assert m.inputs == () and m.readings(DATA).value == pytest.approx(10.2)                          # nothing was registered
 
 
+@pytest.mark.parametrize("data", ["1.23(4)", ["1.23(4)", "1.31(5)"], np.array(["1.23 ± 0.04"])])
+def test_a_text_with_a_standard_deviation_is_not_a_reading(data):
+    """The advice of ``input_array`` would give an array of inputs, not the mean of readings."""
+    m = ec.Model(order=1)
+    with pytest.raises(ec.InputError, match=r"^the readings must be an array of real numbers; '1\.23.*already gives a standard deviation: m\.input\('1\.23") as refusal:
+        m.readings(data)
+    assert "ec.array" not in str(refusal.value) and "np.shape" not in str(refusal.value)
+    assert eval(re.search(r"m\.input\('.*?'\)", str(refusal.value)).group(), {"m": m}).std == 0.04
+    with pytest.raises(ec.InputError, match=r"np\.array\(texts, dtype=float\)"):
+        m.readings(["10.3", "9.8"])
+
+
+def test_the_docstring_on_a_fine_display():
+    """20 normal readings on a step of half their scatter: the mean is right to s/√n, and d²/12, which their mean divides by n, is counted whole."""
+    special = pytest.importorskip("scipy.special")
+    rng, n, d = np.random.default_rng(8), 20, 0.5
+    true = rng.uniform(0, d, (100_000, 1))
+    r = np.round((true + rng.standard_normal((100_000, n))) / d) * d
+    s2 = r.var(axis=1, ddof=1) / n
+    u2 = s2 + d * d / 12
+    rate = 100 * np.mean(np.abs(r.mean(axis=1) - true[:, 0]) <= special.stdtrit((n - 1) * (u2 / s2) ** 2, 0.975) * np.sqrt(u2))
+    assert rate == pytest.approx(98, abs=0.4)
+    doc = " ".join(ec.Model.readings.__doc__.split())
+    assert "too wide for many readings: 98 % for 20 readings on a step of half their scatter" in doc
+
+
 def test_two_dimensions_are_refused_with_what_to_write():
     """The two expressions of the message are run: read together, one group; read separately, one input per row."""
     data = np.array([DATA, [0.31, 0.29, 0.33, 0.30, 0.32]])

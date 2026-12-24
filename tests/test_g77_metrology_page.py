@@ -39,7 +39,7 @@ RULES = (
     "d = l (1 + (α_s + δα) θ) − l_s (1 + α_s (θ − δθ)). The length l at 20 °C follows.",
     "An effect whose best estimate is 0 is an input of value 0.",
     "take their square roots to read them in nm, and add their squares, not the roots.",
-    "Three lines are 0, that of α_s and the two parts of θ, although these inputs have an uncertainty.",
+    "Three lines have a share of 0, that of α_s and the two parts of θ, although these inputs have an uncertainty.",
     "it sees neither a product of two of them nor the effect of a square on the variance, so its agreement proves nothing.",
     "`\"taylor2\"` gives the standard deviation, exactly: the function is quadratic and the errors are normal.",
     "The columns `value+bias` and `taylor2` are the analytical results of Tables 8 and 9 of the Supplement; `value` and `std` are those of the GUM "
@@ -65,7 +65,7 @@ RULES = (
     "1. Write the function on ordinary numbers and test it, with consistent units.",
     "2. Declare one input per independent effect, including those estimated at 0, with the table of the second section; inputs that share a cause "
     "(the same instrument, the same standard) are correlated: use `m.correlated`, or write the common effect as an input of its own.",
-    "3. Read `ec.contributions`, input by input as above: the largest line says what to improve; correlated inputs share one.",
+    "3. Print `ec.budget`: the largest line says what to improve; correlated inputs share one.",
     "4. In every case, run `compare_methods` with `\"taylor2\"` and `\"monte_carlo\"`. A gap that matters between `\"calculus\"` and `\"taylor2\"` "
     "means that the first order is not enough. `\"taylor2\"` and the simulation suppose normal errors: if there is a gap and an input is not "
     "normal, simulate with the true distributions (see \"Distributions\" above). Where the simulation differs from `\"taylor2\"` by more than its "
@@ -96,7 +96,7 @@ def _block(start):
 
 
 def test_every_printed_value_is_the_one_written(page):
-    assert page[1] == 15
+    assert page[1] == 14
 
 
 @pytest.mark.parametrize("rule", RULES)
@@ -175,36 +175,44 @@ def test_the_budget_does_not_show_what_the_first_order_leaves_out(page):
         m = ec.Model(order=2)
         x = [m.input(moved.get(k, v), std=STD[k], bias=0.0, name=k) for k, v in VALUES.items()]
         q = f(*x)
-        printed.clear()                                                          # the loop of the page, on this budget
-        exec(loop, {"ec": ec, "length": q, "inputs": x, "print": printed.append})
-        return q, ec.contributions(q), ec.compare_methods(f, x, methods=("taylor2",)).results["taylor2"].variance ** 0.5
+        return q, ec.budget(q), ec.compare_methods(f, x, methods=("taylor2",)).results["taylor2"].variance ** 0.5
 
-    loop, printed = next(b for kind, b in FENCE.findall((DOCS / PAGE).read_text(encoding="utf-8")) if "in inputs " in b), []
-    q, parts, second = budget(_simplified)
-    assert {k: float(v) for k, v in map(str.split, printed)} == TABLE_H1
+    q, table, second = budget(_simplified)
+    parts = {r.group: r.component for r in table.lines}
+    assert {k: round(parts.get(k, 0.0), 1) for k in STD} == TABLE_H1
     assert set(STD) - set(parts) == {"alpha_s", "theta_mean", "cycle"}
-    assert "`alpha_s`, `theta_mean` and `cycle` are missing, which is why the code above goes through the declared inputs" in t
+    assert "`alpha_s`, `theta_mean` and `cycle` are missing. Look for the inputs that you declared and that the table does not show." in t
     products = [VALUES["ls"] * STD["d_alpha"] * math.hypot(STD["theta_mean"], STD["cycle"]), VALUES["ls"] * STD["alpha_s"] * STD["d_theta"]]
     assert (round(q.std, 1), round(second, 1)) == (31.7, 33.8) and second == pytest.approx(math.hypot(q.std, *products), rel=1e-6)
-    q, parts, second = budget(page[0]["gauge"], d_alpha=0.05e-6, d_theta=0.002)
-    lines = [math.sqrt(parts[k]) for k in ("alpha_s", "theta_mean", "cycle")]
+    q, table, second = budget(page[0]["gauge"], d_alpha=0.05e-6, d_theta=0.002)
+    lines = [r.component for r in table.lines if r.group in ("alpha_s", "theta_mean", "cycle")]
     ls = VALUES["ls"]
     assert lines == pytest.approx([ls * 0.002 * STD["alpha_s"], ls * 0.05e-6 * STD["theta_mean"], ls * 0.05e-6 * STD["cycle"]], rel=1e-2)
     assert ("with the estimates δα = 0.05·10⁻⁶ and δθ = 0.002, the three lines are {:.1f}, {:.1f} and {:.1f} nm, and `std` is still {:.1f} nm "
             "where `\"taylor2\"` gives {:.1f}").format(*lines, q.std, second) in t
 
 
-def test_the_loop_of_the_budget_with_correlated_and_exact_inputs():
-    """A resistance V/I (1 + a T): V and I, correlated, give one line, printed once; the squares of the lines add up to the variance."""
+def test_the_budget_with_correlated_and_exact_inputs():
+    """A resistance V/I (1 + a T): V and I, correlated, give one line; the squares of the components add up to the variance."""
     m = ec.Model(order=1)
     V, I = m.correlated([5.0, 0.02], std=[0.005, 4e-5], corr=[[1, 0.6], [0.6, 1]], names=["V", "I"])
     T, a = m.input(1.5, std=0.1, name="T"), m.input(4e-3, std=0.0, name="a")
     q = V / I * (1 + a * T)
-    loop, printed = next(b for kind, b in FENCE.findall((DOCS / PAGE).read_text(encoding="utf-8")) if "in inputs " in b), []
-    exec(loop.replace(":5.1f", ":25.17f"), {"ec": ec, "length": q, "inputs": [V, I, T, a], "print": printed.append})
-    lines = [s.split() for s in printed]
-    assert [name for name, _ in lines] == ["c0", "T"]
-    assert math.hypot(*(float(v) for _, v in lines)) == pytest.approx(q.std, rel=1e-12)
+    lines = ec.budget(q).lines
+    assert [r.group for r in lines] == ["c0", "T"]
+    assert math.hypot(*(r.component for r in lines)) == pytest.approx(q.std, rel=1e-12)
+
+
+def test_the_printed_budget_against_table_h1(page):
+    """The columns of the page: the published components and degrees of freedom, and 16.7 for the total (H.1.6)."""
+    _, _, *lines, total = _block("result:").splitlines()
+    rows = {s.split()[0]: s.split() for s in lines}
+    assert list(rows) == list(TABLE_H1)
+    for k, (_, std, slope, component, df, share, _) in rows.items():
+        assert float(std) == pytest.approx(STD[k], rel=5e-3) and round(float(component), 1) == TABLE_H1[k]
+        assert float(df) == DEGREES.get(k, math.inf) and float(share) == pytest.approx(100 * (TABLE_H1[k] / 31.7) ** 2, abs=0.4)
+        assert abs(float(slope)) * float(std) == pytest.approx(float(component), rel=1e-2)
+    assert total.split() == ["total", "31.7", "16.7", "100.0", "%"]
 
 
 def test_taylor2_is_not_the_whole_second_order():
@@ -396,9 +404,8 @@ def test_the_coverage_factor_and_the_degrees_of_freedom(page):
     c = [1, 1, 1, 1, 50e6 * 0.1, 50e6 * 11.5e-6]                                 # |∂f/∂x| of (H.5)
     parts = [(k * STD[name]) ** 2 for k, name in zip(c, DEGREES)]
     nu = sum(parts) ** 2 / sum(p ** 2 / n for p, n in zip(parts, DEGREES.values()))
-    assert round(nu, 1) == round(page[0]["block"].df, 1) == 16.7                   # published in H.1.6
-    assert page[0]["block"].df == pytest.approx(nu, rel=1e-4) and page[0]["block"].std == page[0]["length"].std
-    assert page[0]["degrees"] == DEGREES and round(2.92 * 32) == 93              # t99(16) = 2.92, U99 = 93 nm in H.1.6
+    assert round(nu, 1) == round(page[0]["length"].df, 1) == 16.7                  # published in H.1.6
+    assert page[0]["length"].df == pytest.approx(nu, rel=1e-4) and round(2.92 * 32) == 93      # t99(16) = 2.92, U99 = 93 nm in H.1.6
     assert "finds 16.7 as well, truncates it to 16, reads t₉₉(16) = 2.92 in its Table G.2, and gives U₉₉ = 93 nm, from u_c = 32 nm" in text(PAGE)
 
 

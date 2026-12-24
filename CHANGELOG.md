@@ -3,6 +3,35 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## Unreleased
+
+Not assigned to a version yet.
+
+### Added
+
+- Degrees of freedom and coverage intervals. `df=` in `Model.input`, `input_array`, `correlated` and `fitted` gives the
+  degrees of freedom of a standard deviation that is itself an estimate; without it, the standard deviation is known, and no
+  result changes. `Quantity.df` is the effective number of the GUM (G.4.1), where one declaration counts as one estimate,
+  and `q.interval(0.95)` gives a `CoverageInterval`, value ± k·std with the factor k of Student's t:
+  `10.20 ± 0.36 (95 %, k = 2.78, df = 4)`. The bias is given beside, neither added nor subtracted. For real scalar
+  quantities only.
+- `Model.readings(values)` declares the mean of repeated readings, with s/√n and n − 1 degrees of freedom; `resolution=`
+  adds the rounding of the display.
+- `budget(q)` gives a `Budget`, which prints as the table of an uncertainty budget: for each input, its standard deviation,
+  the sensitivity, the component of the standard deviation of q, the share of the variance, the degrees of freedom when one
+  was declared, and the bias in a model with `bias_breakdown=True`. The numbers are in its `lines` (`BudgetLine`).
+- `Model.input` reads a text that gives the standard deviation, as `format` writes it: `m.input("1.23(4)")`,
+  `"1.23 ± 0.04"`, `"1.23(4)e-5"`, `"1.23(4) [bias 0.01]"`. A text with two possible readings, or with a standard deviation of
+  zero, is refused, and the message says what to write.
+- `Model.members` gives the names of the inputs of each group, such as `{'c0': ('a', 'b')}`.
+
+### Changed
+
+- More refusals say what to write: `ec.array` of numbers alone, of arrays or of texts, a covariance matrix rounded to a few
+  digits, a name taken by a default name such as `c0`, texts given to `input_array`.
+- *Comparing methods, and other packages*: degrees of freedom and coverage intervals are no longer among what
+  errorcalculus does not do, except for complex quantities.
+
 ## 0.7.0 — unreleased
 
 ### Added

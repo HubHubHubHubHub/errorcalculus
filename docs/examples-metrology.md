@@ -11,6 +11,7 @@ The words correspond as follows, for a result y = f(x₁, …, xₙ):
 | estimate xᵢ, standard uncertainty u(xᵢ) | `m.input(x, std=u)` |
 | combined standard uncertainty u_c(y), first order (5.1.2, equation (10)) | `y.std` |
 | the square uᵢ²(y) of the component uᵢ(y) = \|∂f/∂xᵢ\| u(xᵢ), for independent inputs | an entry of `ec.contributions(y)` |
+| uncertainty budget, as Table H.1 | `print(ec.budget(y))` |
 | covariance u(xᵢ, xⱼ) | `m.correlated([x1, x2], std=…, corr=…)`, or `cov=…` |
 
 The *bias* that the library computes here is the mean shift that the curvature of f creates (defined below). It is not
@@ -51,7 +52,7 @@ def gauge(ls, d_mean, d1, d2, alpha_s, theta_mean, cycle, d_alpha, d_theta):
 
 Each input is declared from what H.1.3 says of it, in nm and °C. An effect whose best estimate is 0 is an input of value
 0. `order=2` propagates the bias as well as the standard deviation, and `bias=0.0` states that the errors of the input
-have mean 0:
+have mean 0. The degrees of freedom are those of Table H.1:
 
 ```python
 import math
@@ -59,48 +60,48 @@ import errorcalculus as ec
 
 m = ec.Model(order=2)
 inputs = [
-    m.input(50_000_623.0, std=75 / 3, bias=0.0, name="ls"),                    # certificate: U = 75 nm, k = 3
-    m.input(215.0, std=13 / math.sqrt(5), bias=0.0, name="d_mean"),            # 5 readings; s = 13 nm, from 25 others
-    m.input(0.0, std=10 / 2.57, bias=0.0, name="d1"),                          # 10 nm at 95 %, t-factor of 6 readings
-    m.input(0.0, std=20 / 3, bias=0.0, name="d2"),                             # 20 nm at three standard deviations
+    m.input(50_000_623.0, std=75 / 3, df=18, bias=0.0, name="ls"),             # certificate: U = 75 nm, k = 3
+    m.input(215.0, std=13 / math.sqrt(5), df=24, bias=0.0, name="d_mean"),     # 5 readings; s = 13 nm, from 25 others
+    m.input(0.0, std=10 / 2.57, df=5, bias=0.0, name="d1"),                    # 10 nm at 95 %, t-factor of 6 readings
+    m.input(0.0, std=20 / 3, df=8, bias=0.0, name="d2"),                       # 20 nm at three standard deviations
     m.input(11.5e-6, std=2e-6 / math.sqrt(3), bias=0.0, name="alpha_s"),       # rectangular, ± 2e-6 per °C
     m.input(-0.1, std=0.2, bias=0.0, name="theta_mean"),                       # 19.9 °C, standard uncertainty 0.2 °C
     m.input(0.0, std=0.5 / math.sqrt(2), bias=0.0, name="cycle"),              # U-shaped, amplitude 0.5 °C
-    m.input(0.0, std=1e-6 / math.sqrt(3), bias=0.0, name="d_alpha"),           # rectangular, ± 1e-6 per °C
-    m.input(0.0, std=0.05 / math.sqrt(3), bias=0.0, name="d_theta"),           # rectangular, ± 0.05 °C
+    m.input(0.0, std=1e-6 / math.sqrt(3), df=50, bias=0.0, name="d_alpha"),    # rectangular, ± 1e-6 per °C
+    m.input(0.0, std=0.05 / math.sqrt(3), df=2, bias=0.0, name="d_theta"),     # rectangular, ± 0.05 °C
 ]
 length = gauge(*inputs)
 print(round(length.value), round(length.std, 1))     # 50000838 31.7
 ```
 
-The GUM gives l = 50.000 838 mm and u_c(l) = 32 nm (H.1.5). The budget, line by line, in nm:
+The GUM gives l = 50.000 838 mm and u_c(l) = 32 nm (H.1.5). The budget, in nm (`inf` marks a standard deviation declared without `df`):
 
 ```python
-parts = ec.contributions(length)
-names = dict.fromkeys(name for q in inputs for name in ec.contributions(q))      # the names of the inputs, each once
-for name in names:
-    print(f"{name:<11}{parts.get(name, 0.0) ** 0.5:5.1f}")
+print(ec.budget(length))
 ```
 
 ```text
-ls          25.0
-d_mean       5.8
-d1           3.9
-d2           6.7
-alpha_s      0.0
-theta_mean   0.0
-cycle        0.0
-d_alpha      2.9
-d_theta     16.6
+result: 50000838 ± 32 [bias 2e-07]
+input            std  sensitivity  component    df  share of variance
+ls                25            1         25    18             62.4 %
+d_mean          5.81            1       5.81    24              3.4 %
+d1              3.89            1       3.89     5              1.5 %
+d2              6.67            1       6.67     8              4.4 %
+alpha_s     1.15e-06         21.5   2.48e-05   inf              0.0 %
+theta_mean       0.2     -0.00247   0.000495   inf              0.0 %
+cycle          0.354     -0.00247   0.000874   inf              0.0 %
+d_alpha     5.77e-07        5e+06       2.89    50              0.8 %
+d_theta       0.0289         -575       16.6     2             27.5 %
+total                                   31.7  16.7            100.0 %
 ```
 
-These are the numbers of Table H.1 of the GUM: 25, 5.8, 3.9, 6.7, 0, 0, 2.9 and 16.6 nm. (The table also gathers the
-three parts of d in one component, 9.7 nm, and `theta_mean` and `cycle` in one line θ.) The contributions are variances,
-whose sum is `length.std ** 2`: take their square roots to read them in nm, and add their squares, not the roots.
+The components are the numbers of Table H.1 of the GUM: 25, 5.8, 3.9, 6.7, 0, 0, 2.9 and 16.6 nm. (The table also gathers the
+three parts of d in one component, 9.7 nm, and `theta_mean` and `cycle` in one line θ.) The entries of
+`ec.contributions(length)` are variances, whose sum is `length.std ** 2`: take their square roots to read them in nm, and add their squares, not the roots.
 
 ### What the first order does not see
 
-Three lines are 0, that of α_s and the two parts of θ, although these inputs have an uncertainty. The length depends on
+Three lines have a share of 0, that of α_s and the two parts of θ, although these inputs have an uncertainty. The length depends on
 them through the products δα·θ and α_s·δθ, and the estimates of δα and δθ are 0: the sensitivity coefficients vanish at
 this point, or nearly so. The product of the two errors is a term of the second order, which `std` leaves out.
 {func}`~errorcalculus.compare_methods` computes the same function of the same inputs by other methods
@@ -125,8 +126,8 @@ u(θ) = 11.7 nm and l_s u(α_s) u(δθ) = 1.7 nm (H.1.7). `"sigma_points"` moves
 neither a product of two of them nor the effect of a square on the variance, so its agreement proves nothing.
 
 **No warning announces this case, and the budget does not show it reliably. Run this comparison for every budget.** An
-input whose sensitivity is exactly 0 has no line at all in `ec.contributions`: with the simplified equation (H.3) of the
-GUM, `alpha_s`, `theta_mean` and `cycle` are missing, which is why the code above goes through the declared inputs. An
+input whose sensitivity is exactly 0 has no line at all: with the simplified equation (H.3) of the
+GUM, `alpha_s`, `theta_mean` and `cycle` are missing. Look for the inputs that you declared and that the table does not show. An
 input whose sensitivity is only small has a line that looks negligible: with the estimates δα = 0.05·10⁻⁶ and δθ =
 0.002, the three lines are 0.1, 0.5 and 0.9 nm, and `std` is still 31.7 nm where `"taylor2"` gives 33.8.
 
@@ -246,13 +247,12 @@ each. The standard deviation is the same, and `balance` has no line: its error c
 A standard deviation estimated from a few readings is itself uncertain. Its number of degrees of freedom ν says how well it is
 known: n − 1 for n readings, n − p for a fit of p parameters to n points. For one that you judge right to within a fraction r of
 itself, the GUM takes ν = 1/(2r²) (G.4.2), that is 8 for 25 %. Give ν by `df=`; without it, the standard deviation counts as
-known. Five readings and their mean:
+known. For repeated readings, `m.readings` computes the mean, s/√n and n − 1:
 
 ```python
 readings = np.array([10.3, 9.8, 10.6, 10.1, 10.2])
-s = readings.std(ddof=1)
 m = ec.Model(order=1)
-x = m.input(readings.mean(), std=s / math.sqrt(5), df=4)
+x = m.readings(readings)
 print(x.interval(0.95))                              # 10.20 ± 0.36 (95 %, k = 2.78, df = 4)
 ```
 
@@ -261,19 +261,14 @@ known. `x.interval(0.95)` has the fields `k`, `half_width`, `low`, `high`. `df =
 standard deviation was declared as known: check that no `df` was forgotten. `f"{x.interval():.3f}"` sets the number of decimals. An
 interval is asked by its level: for U at k = 2, take `2 * y.std`; it holds about 95 % only when `df` is large.
 
-The gauge block again, with the numbers of Table H.1:
+The gauge block again:
 
 ```python
-degrees = {"ls": 18, "d_mean": 24, "d1": 5, "d2": 8, "d_alpha": 50, "d_theta": 2}
-m = ec.Model(order=1)
-again = [m.input(q.value, std=q.std, df=degrees.get(name, math.inf), name=name) for name, q in zip(names, inputs)]
-block = gauge(*again)
-print(round(block.df, 1))                            # 16.7
-print(block.interval(0.99))                          # 50000838 ± 92 (99 %, k = 2.90, df = 16.7)
+print(length.interval(0.99))                         # 50000838 ± 92 [bias 2e-07] (99 %, k = 2.90, df = 16.7)
 ```
 
-`block.df` is the effective number of degrees of freedom of the GUM (G.4.1), by the formula of Welch and Satterthwaite,
-ν = u⁴ / Σ (uᵢ⁴/νᵢ), uᵢ² being the contributions to the variance u². The GUM finds 16.7 as well, truncates it to 16, reads
+`length.df`, on the last line of the budget above, is the effective number of degrees of freedom of the GUM (G.4.1), by the
+formula of Welch and Satterthwaite, ν = u⁴ / Σ (uᵢ⁴/νᵢ), uᵢ² being the contributions to the variance u². The GUM finds 16.7 as well, truncates it to 16, reads
 t₉₉(16) = 2.92 in its Table G.2, and gives U₉₉ = 93 nm, from u_c = 32 nm (H.1.6).
 
 **One estimate counts once.** The formula supposes that the standard deviations were estimated independently of each other. When
@@ -286,7 +281,7 @@ one estimate serves for several inputs, declare them together, with one `df`:
 - the parameters of a fit whose matrix was multiplied by χ²/ν: `m.fitted(popt, pcov, df=nu)` ({doc}`from-a-fit`).
 
 ```python
-shared = m.input_array(readings, std=s, df=4)
+shared = m.input_array(readings, std=readings.std(ddof=1), df=4)
 print(shared.mean().interval())                      # 10.20 ± 0.36 (95 %, k = 2.78, df = 4)
 ```
 
@@ -338,7 +333,8 @@ intervals. Take more readings: for the first of these sums, with 10 readings ins
 the sign to look for: at order 2, it is printed beside the interval, `[bias …]`, and is neither added nor subtracted (see above for
 its sign). To subtract it is not enough: the rate would be 86 %. Simulate. Closer to x = 0, `interval` gives at order 2 the warning
 of `summary`. At order 1, nothing shows it: take `order=2` when you doubt. At x = 0, where the first order gives no error
-to x², the interval is refused.
+to x², the interval is refused. An interval can also hold at 95 % and miss mostly on one side: for the quotient of two means of 5
+readings, each with a standard deviation of 10 % of its value, three misses in four are intervals that lie too low.
 
 **A declared bias.** The interval is centred on the value, not on the value corrected: an unsubtracted bias of three standard
 deviations leaves 38 % instead of 95 for the mean of five readings. Subtract a bias that you know before you read the interval.
@@ -381,7 +377,7 @@ degrees of freedom, and widens two rectangular ones. To follow it, declare these
 2. Declare one input per independent effect, including those estimated at 0, with the table of the second section;
    inputs that share a cause (the same instrument, the same standard) are correlated: use `m.correlated`, or write the
    common effect as an input of its own.
-3. Read `ec.contributions`, input by input as above: the largest line says what to improve; correlated inputs share one.
+3. Print `ec.budget`: the largest line says what to improve; correlated inputs share one.
 4. In every case, run `compare_methods` with `"taylor2"` and `"monte_carlo"`. A gap that matters between `"calculus"`
    and `"taylor2"` means that the first order is not enough. `"taylor2"` and the simulation suppose normal errors: if
    there is a gap and an input is not normal, simulate with the true distributions (see "Distributions" above). Where

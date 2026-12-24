@@ -109,7 +109,9 @@ Layer 1, the calculus in finite dimension:
 - external solvers: `check_derivatives` compares the derivatives that you supply (an adjoint gradient) with differences
   of the function, and `from_derivatives` builds a quantity from a value, a gradient and second derivatives already
   computed, optionally along the directions of the errors (`error_directions`);
-- readings: `gamma`, `covariance_matrix`, `correlation_matrix`, `contributions` (of the error variance, and of the
+- measurements: `Model.readings` (the mean of repeated readings), `m.input("1.23(4)")`, degrees of freedom (`df=`),
+  `Quantity.interval` (Student's t) and `budget`, the table of an uncertainty budget;
+- results: `gamma`, `covariance_matrix`, `correlation_matrix`, `contributions` (of the error variance, and of the
   bias by source), `summary(scale=s)` with s = ε², where ε is Bouleau's gauge;
 - printing: `f"{q:.3f}"`, `f"{q:.3e}"`, `f"{q:.2u}"`, `f"{q:.2uS}"`, that is the codes `f`, `e`, `u` and `S` of
   `uncertainties`, with the bias in brackets (`L`, `P`, `p`, `g` and `%` are refused);
@@ -153,8 +155,9 @@ The propagation engine is the forward recursion of value, gradient and Laplacian
 
 On the quantities compared in the test suite (value, standard deviation, covariances, components), the first-order
 part gives the results of `uncertainties` and GTC, and the second-order mean and variance under normal inputs are
-those of soerp; Γ and A agree with folx (guarantee G15). The library has neither the degrees of freedom of GTC nor the
-higher moments of soerp: [Comparing methods, and other packages](https://errorcalculus.readthedocs.io/en/latest/comparison.html) says what
+those of soerp; Γ and A agree with folx (guarantee G15). The library has neither the degrees of freedom of complex
+quantities of GTC nor the higher moments of soerp:
+[Comparing methods, and other packages](https://errorcalculus.readthedocs.io/en/latest/comparison.html) says what
 fourteen other packages offer.
 
 ## Documentation

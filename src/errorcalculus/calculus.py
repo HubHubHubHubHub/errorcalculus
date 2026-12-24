@@ -8,7 +8,7 @@ the Forward Laplacian recursion (Li et al. 2024).
 from __future__ import annotations
 
 from ._array import QuantityArray
-from ._budget import budget
+from ._budget import Budget, BudgetLine, budget
 from ._core import (
     ErrorSummary,
     Model,
@@ -92,8 +92,8 @@ from .operators import BiasOperator
 
 __all__ = [
     # classes
-    "Model", "Quantity", "QuantityArray", "ErrorSummary", "CoverageInterval", "BiasOperator", "Comparison", "MethodResult",
-    "ComplexMethodResult",
+    "Model", "Quantity", "QuantityArray", "ErrorSummary", "CoverageInterval", "Budget", "BudgetLine", "BiasOperator", "Comparison",
+    "MethodResult", "ComplexMethodResult",
     "ComplexQuantity", "ComplexQuantityArray", "ComplexErrorSummary",
     # readings and tools
     "gamma", "gamma_via_bias", "covariance_matrix", "correlation_matrix", "contributions", "budget", "sensitivities", "array",

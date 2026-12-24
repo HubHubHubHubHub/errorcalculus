@@ -99,7 +99,7 @@ The packages below were installed, each in its own environment, and run in Decem
 table says what each one returns and some of what it offers that errorcalculus does not; see their documentation for the
 rest.
 
-| Package (version run) | What it returns | Some of what it offers and errorcalculus 0.7 does not |
+| Package (version run) | What it returns | Some of what it offers and errorcalculus does not |
 |---|---|---|
 | `uncertainties` 3.2.3 | first-order standard deviations and covariances | output in LaTeX |
 | GTC 1.5.2 | first-order uncertainties, complex quantities; a product with its second-order term (`mul2`) | degrees of freedom of complex quantities; straight-line fits; output in LaTeX |
@@ -124,14 +124,14 @@ samples, with a sampling error. A comparison `x < y` between two equal values wh
 {func}`~errorcalculus.check_derivatives` compares the derivatives you supply with your function, and
 {func}`~errorcalculus.compare_methods` sets up to six methods in one table.
 
-**What errorcalculus 0.7 does not do.** It has no distribution of the output of a `Model`, hence no interval other than that of
+**What errorcalculus does not do.** It has no distribution of the output of a `Model`, hence no interval other than that of
 Student's t, for real scalar quantities:
 `"monte_carlo"` returns a mean and a variance with their standard errors. It has no
 units of its own, but its quantities can be the magnitudes of `pint` quantities. It does not compute skewness or kurtosis,
 `"taylor2"` accepts normal inputs only, and the adaptive Monte Carlo procedure of JCGM 101 is not implemented.
 
-For the degrees of freedom of complex quantities, use GTC. If you need the distribution
-of the output, use a package that samples it: mcerp, `astropy.uncertainty`, metrolopy, suncal, punpy or OpenTURNS.
+For the degrees of freedom of complex quantities, use GTC ({func}`~errorcalculus.budget` gives those of real
+quantities, line by line). If you need the distribution of the output, use a package that samples it: mcerp, `astropy.uncertainty`, metrolopy, suncal, punpy or OpenTURNS.
 
 ## Error structures (layer 3)
 
