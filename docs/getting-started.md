@@ -44,6 +44,9 @@ f.bias   # FirstOrderError: a first-order model does not propagate biases: decla
 
 ## Second order: error variances and biases
 
+The *bias* of a result is the mean of its error. At order 2, a model propagates it too; `bias=` declares the mean of the
+error of an input, measured value minus true value.
+
 ```python
 m = ec.Model(order=2)
 x = m.input(2.0, std=0.1, bias=0.01, name="x")
@@ -52,12 +55,70 @@ y = m.input(3.0, std=0.2, name="y")        # bias not declared
 f = x * ec.exp(y / 10)
 print(f)                     # 2.6997176151520064 ± 0.1453842429031768 [bias 0.014038531598790434]
 s = f.summary(scale=1.0)
-print(s.corrected_value)     # 2.713756146750797, value + s·A
+print(s.mean_value)          # 2.713756146750797, value + bias: not a correction, see below
 print(s.assumed_zero_bias)   # ('y',)
+print(f"{f:.3f}")            # 2.700 ± 0.145 [bias 0.014]
+print(f"{f:S}")              # 2.70(15) [bias 0.01]
 ```
 
-The bias of `y` was not declared: it is taken as zero, and every result that depends on `y` says so. With
-`Model(order=2, require_bias=True)`, an undeclared bias raises {class}`~errorcalculus.MissingBiasError` instead.
+`print(f)` gives all the digits. A format code rounds: `.3f` gives three decimals, and `S` the short form, where the number in
+parentheses is the standard deviation in units of the last digits (2.70(15) is 2.70 ± 0.15). `help(ec.Quantity.__format__)` lists the
+codes.
+
+The bias of `y` was not declared: it is taken as zero, and `summary().assumed_zero_bias` names `y` for every result that
+depends on it (`print` does not show it). With `Model(order=2, require_bias=True)`, an undeclared bias raises {class}`~errorcalculus.MissingBiasError` instead.
+
+**An input can have no effect at the first order.** Where the derivative vanishes at the nominal value (cos β at 0, x² at
+0), the first order gives this input no share of the variance, however large its error, and a model of order 1 says nothing:
+
+```python
+m = ec.Model(order=1)
+length, beta = m.input(100.0, std=0.01, name="length"), m.input(0.0, std=0.05, name="beta")
+projection = length * ec.cos(beta)
+print(projection.std, ec.contributions(projection))    # 0.01 {'length': 0.0001}
+```
+
+For normal errors, the exact standard deviation is 0.177, almost all of it from `beta`. At order 2, the bias is −0.125, more than
+twelve times the standard deviation, and `summary()` warns: if a nominal value sits at such a point, use a model of order 2.
+
+### What the bias means, and how to correct by it
+
+Let x be the true value of an input and x + h a measurement of it. The bias of f is the mean of f(x + h) − f(x) over the
+errors h. A curved function creates one, even if h has mean 0. Take a square of side 2, whose measured side is 1.5 or
+2.5, each half of the time: the error has mean 0 and standard deviation 0.5. The areas computed are 2.25 and 6.25. Their
+mean is 4.25, too large by 0.25. The model finds this bias from the standard deviation:
+
+```python
+m = ec.Model(order=2)
+side = m.input(2.0, std=0.5, bias=0.0, name="side")     # the true side
+area = side ** 2
+print(area.value, area.bias)               # 4.0 0.25
+print(area.summary().mean_value)           # 4.25
+```
+
+**If the value declared is the true one**, value + bias is the mean of the results computed from measurements:
+`mean_value`, in a summary, is this number.
+
+**If the value declared is a measurement**, as is usual, the result computed from it exceeds the true one by the bias, on average (it is
+too small if the bias is negative): to correct it, **subtract** the bias. For the two measurements of the example:
+
+```python
+corrected = []
+for measured in (1.5, 2.5):
+    area = ec.Model(order=2).input(measured, std=0.5, bias=0.0) ** 2
+    corrected.append(area.value - area.bias)
+print(corrected, sum(corrected) / 2)       # [2.0, 6.0] 4.0
+```
+
+The mean of the corrected results is the true area. Adding the bias would give 2.5 and 6.5, of mean 4.5: the error would be
+doubled instead of removed. The same rule holds for the bias of an input: an instrument that reads 0.01 too high on average
+has `bias=0.01`, to be subtracted. The correction is exact here because the function is quadratic; in general it leaves
+errors of higher order.
+
+Correcting a single result changes little when the bias is small against the standard deviation. It matters when many
+results are averaged: the standard deviation of their mean decreases, the bias stays. An uncertainty budget that follows
+Supplement 1 to the GUM asks another question, and adds the bias: see
+[Add the bias, or subtract it?](examples-metrology.md#add-the-bias-or-subtract-it)
 
 ## Repeated measurements
 
@@ -74,7 +135,9 @@ volt = m.input(v.mean(), std=v.std(ddof=1) / np.sqrt(len(v)), bias=0.0, name="vo
 print(round(volt.value, 6), round(volt.std, 6))   # 4.999 0.003209
 ```
 
-`v.std(ddof=1)` is s (without `ddof=1`, NumPy divides by n). The same holds for quantities measured *together*, at each
+`v.std(ddof=1)` is s (without `ddof=1`, NumPy divides by n). With few readings, s is itself uncertain, by about 35 % for
+five readings with normal errors (1/√(2(n − 1))), and a 95 % interval takes the quantiles of Student's t with n − 1 degrees
+of freedom: see {doc}`from-a-fit`. The same holds for quantities measured *together*, at each
 repetition: declare their means, with the covariance matrix of the means, which is that of the measurements divided by n.
 
 ```python
@@ -99,6 +162,11 @@ print(ec.covariance_matrix([a, b]))    # [[0.01 0.01] [0.01 0.04]]
 print(g.bias)                          # 0.010000000000000002 = Γ[a, b]
 ```
 
+The parameters of a fit are correlated inputs: `m.fitted(*curve_fit(...))` declares them, see {doc}`from-a-fit`.
+`correlated` and `fitted` return a list. To apply NumPy functions to it, declare the inputs with `as_array=True`, or write
+`np.exp(ec.array(p))`, `np.cumsum(ec.array(p))` for a list `p`: on the list itself, `np.exp` raises a `TypeError`, and
+`np.cumsum` gives a plain NumPy array of objects.
+
 ## Arrays and linear algebra
 
 ```python
@@ -113,6 +181,24 @@ A = m.input_array([[2.0, 1.0], [1.0, 3.0]], std=0.01, bias=0.0, name="A")
 x = ec.linalg.solve(A, np.array([1.0, 2.0]))
 print(x.values, x.std, x.bias)         # [0.2 0.6] [0.004 0.00282843] [-4.e-06  8.e-06]
 ```
+
+Arrays also have `sum`, `mean`, `cumsum`, `max` and `min`, along an axis or over all the elements (for `max` and `min`
+of close values, see {doc}`concepts`). For example, the energy used since the start, from the mean power of each hour.
+Each reading has its own error, and all share the error of one calibration factor:
+
+```python
+power = np.array([120.0, 135.0, 128.0, 140.0])        # W, one value per hour
+m = ec.Model(order=1)
+factor = m.input(1.0, std=0.02, name="factor")        # calibration: 2 %, the same error at every hour
+P = factor * m.input_array(power, std=3.0, name="P")  # reading errors: 3 W, independent
+energy = np.cumsum(P)                                 # Wh, after 1, 2, 3 and 4 hours
+print(energy.values)                                  # [120. 255. 383. 523.]
+print(np.round(energy.std, 2))                        # [ 3.84  6.63  9.26 12.06]
+print(round(np.sqrt(np.sum(P.std ** 2)), 2))          # 7.97
+```
+
+The last line adds the variances of the four hours as if their errors were independent: 7.97 Wh instead of 12.06 Wh,
+since the calibration error does not average out.
 
 ## Your own functions
 
@@ -130,6 +216,36 @@ u = m.input(1.5, std=0.05, bias=0.0, name="u")
 t = m.input(0.3, std=0.01, bias=0.0, name="t")
 print(h(u, t))                # 0.4432803099920093 ± 0.02058350645646124 [bias -2.21640150894018e-05]
 ```
+
+The steps of these differences are 6e-6 · max(|x|, 1) for the first derivatives and 1.2e-4 · max(|x|, 1) for the second
+ones. For an argument much smaller than 1, such as a capacitance in farads, steps on its own scale are tried as well, and
+nothing has to be given ({doc}`external-solver` says how the steps are chosen, and when a `step=` is useful). For the gain of an RC
+filter at 200 Hz:
+
+```python
+def gain(R, C):
+    return 1 / np.sqrt(1 + (2 * np.pi * 200 * R * C) ** 2)
+
+m = ec.Model(order=2)
+R = m.input(1e3, std=10.0, bias=0.0, name="R")          # ohms
+C = m.input(1e-6, std=2e-8, bias=0.0, name="C")         # farads
+print(f"{ec.wrap(gain)(R, C):.5f}")   # 0.62268 ± 0.00852 [bias 0.00008]
+```
+
+A {class}`~errorcalculus.NumericalDerivativeWarning` says that a derivative is in doubt. The result can be right or wrong: do
+not use it before you have followed the advice of the message (the tolerance of a solver, the step), or given the derivatives.
+
+With `array_input=True`, the function receives one array. This gives the NumPy functions that arrays of quantities do
+not support, for example the median of the powers above:
+
+```python
+middle = ec.wrap(np.median, array_input=True)(P)
+print(middle.value, round(middle.std, 2))         # 131.5 3.38
+```
+
+At order 2, give the Hessian of a function that is piecewise linear, such as a median or a percentile: it is zero, and
+finite differences between close values do not find it. For one output,
+`ec.wrap(np.median, array_input=True, hessian=lambda v: np.zeros((v.size, v.size)))`.
 
 The gradient and the Hessian of a function are available exactly:
 

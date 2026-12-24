@@ -9,7 +9,7 @@ import warnings
 import numpy as np
 
 from . import _rules
-from ._real import refuse_complex as _no_complex
+from ._real import refuse_complex as _no_complex, unmasked as _unmasked
 from ._array import QuantityArray, _as_qa, _binary_fn_array, _contains_quantity, _model_of, _unary_array, array
 from ._core import (
     Model,
@@ -256,6 +256,7 @@ def _corner(J1: np.ndarray, J2: np.ndarray, scale, strict: bool) -> None:
 
 def _complex_values(r, what: str) -> np.ndarray:
     """The numbers returned by the user's code, as a complex array (real ones have a zero imaginary part)."""
+    _unmasked(r)
     try:
         raw = np.asarray(r)
         if raw.dtype.kind not in "biufcO" or (raw.dtype == object and any(e is None for e in raw.reshape(-1))):
@@ -293,7 +294,8 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
     with the details of what follows.
 
     The derivatives given are trusted: they are never compared with ``func``, and a wrong gradient gives a wrong Γ, and
-    a wrong bias, without a message. Compare them once, at a point or two, with :func:`check_derivatives`.
+    a wrong bias, without a message. Compare them once, at a point or two, with :func:`check_derivatives`
+    (``converged=True``).
     ``gradient(*floats)`` returns (n,) or (m, n), ``hessian(*floats)`` (n, n) or (m, n, n); at order 1 the Hessian is
     neither requested nor computed.
 
@@ -324,7 +326,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
 
     def call(fn, x):
         """``fn`` (func, gradient or hessian) at the floats x, in the form of the user's functions."""
-        return fn(np.array(x, dtype=float)) if array_input else fn(*[float(t) for t in x])
+        return _unmasked(fn(np.array(x, dtype=float)) if array_input else fn(*[float(t) for t in x]))
 
     mo_in = 1 if n_outputs is None else n_outputs          # outputs of func
 
@@ -337,7 +339,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
             c = c[None]
         if c.shape != (mo_in, *shape):
             raise InputError(f"{what} must return " + (f"{mo_in} number(s)" if not shape else
-                                                       f"an array of shape {shape} or {(mo_in, *shape)}"))
+                                                       f"an array of shape {shape if mo_in == 1 else (mo_in, *shape)}"))
         return np.concatenate([c.real, c.imag])
 
     def values(x: np.ndarray) -> np.ndarray:
@@ -444,7 +446,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         if g.shape == (len(x),) and mo_in == 1:
             g = g[None, :]
         if g.shape != (mo_in, len(x)):
-            raise InputError(f"gradient must return an array of shape ({len(x)},) or ({mo_in}, {len(x)})")
+            raise InputError(f"gradient must return an array of shape {(len(x),) if mo_in == 1 else (mo_in, len(x))}")
         return g
 
     def elements(args):
@@ -453,7 +455,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         wanted = "with array_input=True, the wrapped function takes one argument, a one-dimensional array or list"
         if len(args) != 1:
             raise InputError(wanted)
-        a = args[0]
+        a = _unmasked(args[0])
         if type(a) is np.ndarray and a.dtype != object:
             return a
         if isinstance(a, (list, tuple)) or (isinstance(a, np.ndarray) and a.ndim):
@@ -473,7 +475,31 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
             raise InputError(wanted)
         return tuple(a.tolist())
 
-    def wrapped(*args):
+    def advice(n, options):
+        """For a call with n arguments and options: the expression to write. A quantity must be an argument of the wrapped
+        function, or an element of its array; the other options go inside."""
+        for k, v in options.items():
+            if _is_complex_quantity(v) or (_contains_quantity(v) and not isinstance(v, Quantity)):
+                return f"{k}= holds a complex quantity or several quantities: give it by position"
+        qs = [k for k, v in options.items() if isinstance(v, Quantity)]
+        x = "arg" if any(k.startswith("x") for k in options) else "x"
+        if array_input:
+            inside = {k: f"{x}[{i - len(qs)}]" for i, k in enumerate(qs)}
+            first, takes = [f"{x}[:-{len(qs)}]" if qs else x], x
+            given = f"[*{x}, {', '.join(qs)}]" if qs else x
+        else:
+            inside, first = {k: k for k in qs}, [x] if n == 1 else [f"{x}{i + 1}" for i in range(n)]
+            takes = given = ", ".join(first + qs)
+        call = ", ".join(first + [f"{k}={inside.get(k, '...')}" for k in options])
+        kept = "".join([f", {k}={v}" for k, v in (("array_input", array_input), ("n_outputs", n_outputs),
+                                                  ("complex_output", complex_output)) if v]
+                       + [f", {k}=..." for k, v in (("gradient", gradient), ("hessian", hessian), ("step", step))
+                          if v is not None])
+        return f"write ec.wrap(lambda {takes}: f({call}){kept})({given})"
+
+    def wrapped(*args, **options):
+        if options:
+            raise TypeError(f"a wrapped function takes positional arguments only: {advice(len(args), options)}")
         if array_input:
             xs = elements(args)
             if isinstance(xs, np.ndarray):
@@ -562,7 +588,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
                 if H.shape == (n, n) and mo == 1:
                     H = H[None]
                 if H.shape != (mo, n, n):
-                    raise InputError(f"hessian must return an array of shape ({n}, {n}) or ({mo_in}, {n}, {n})")
+                    raise InputError(f"hessian must return an array of shape {(n, n) if mo_in == 1 else (mo_in, n, n)}")
                 if _relative_gap(H, np.swapaxes(H, 1, 2)) > hessian_rtol:
                     raise InputError("the Hessian given is not symmetric")
                 H = 0.5 * (H + np.swapaxes(H, 1, 2))

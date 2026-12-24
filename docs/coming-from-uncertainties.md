@@ -37,7 +37,10 @@ print(f.value, f.std)                 # 2.6997176151520064 0.1453842429031768
 | `ufloat(2.0, 0.1)` | `m.input(2.0, std=0.1)`, with `m = ec.Model(order=1)` |
 | `ufloat(2.0, 0.1, "x")` (a tag) | `m.input(2.0, std=0.1, name="x")` (a name, unique in the model) |
 | `f.n`, `f.s` | `f.value`, `f.std` |
+| `print(x)`, which rounds | `print(f"{x:u}")`; `print(x)` gives every digit |
+| `f"{f:.3f}"`, `f"{f:.1uS}"` | the same codes, with the bias at the second order (see *What differs*) |
 | `umath.sin(x)` | `ec.sin(x)`, or `np.sin(x)` |
+| `umath.gamma(x)` (the function Γ) | `ec.wrap(math.gamma)(x)`; `ec.gamma(x)` is the variance of the error of x |
 | `f.error_components()` (standard deviations) | `ec.contributions(f)` (variances: their sum is `f.std**2`; one term for a group of correlated inputs) |
 | `f.derivatives[x]` | `ec.sensitivities(func, at=[2.0, 3.0])`, the gradient of a function |
 | `correlated_values(values, cov)` | `m.correlated(values, cov=cov)` |
@@ -46,7 +49,12 @@ print(f.value, f.std)                 # 2.6997176151520064 0.1453842429031768
 | `unumpy.uarray(values, stds)` | `m.input_array(values, std=stds)` |
 | `unumpy.nominal_values(a)`, `unumpy.std_devs(a)` | `a.values`, `a.std` |
 | `unumpy.ulinalg.inv(a)` | `ec.linalg.inv(a)`, and `ec.linalg.solve(a, b)` |
+| `unumpy.umatrix(values, stds)`, `a * b`, `a.I` | `m.input_array(values, std=stds)`, `a @ b`, `ec.linalg.inv(a)`; `a * b` is the product element by element |
 | `uncertainties.wrap(f)` | `ec.wrap(f)`, with `gradient=` if it is known ({doc}`external-solver`) |
+| `uncertainties.wrap(f)(x, table, mode="b")` | `ec.wrap(lambda x: f(x, table, mode="b"))(x)`: arrays, options and integers go inside |
+| `uncertainties.wrap(f)(x, gain=g)`, g a quantity | `ec.wrap(lambda x, g: f(x, gain=g))(x, g)`: a quantity stays an argument |
+| `ufloat_fromstr(repr(x))`, without loss | write `f"{x.value!r} {x.std!r}"` (and `x.bias!r` at the second order); read `v, s = map(float, text.split())`, then `m.input(v, std=s)`, a new independent input |
+| `plt.errorbar(x, unumpy.nominal_values(y), unumpy.std_devs(y))` | `plt.errorbar(x, y.values, yerr=y.std, fmt="o")`; `plt.plot(x, y)` draws the values alone, without a message |
 
 ## Correlated values: the result of a fit
 
@@ -59,18 +67,20 @@ a, b = correlated_values([1.2, 0.7], [[0.04, -0.018], [-0.018, 0.01]])
 print(round((a + 2 * b).s, 9))        # 0.089442719
 ```
 
-With `errorcalculus`, {meth}`Model.correlated <errorcalculus.Model.correlated>` takes the same two objects (for
-SciPy, `popt, pcov = curve_fit(...)`):
+With `errorcalculus`, {meth}`Model.fitted <errorcalculus.Model.fitted>` takes the same two objects (for SciPy,
+`m.fitted(*curve_fit(...))`), or the result of a fit by lmfit:
 
 ```python
 m = ec.Model(order=1)
-a, b = m.correlated([1.2, 0.7], cov=[[0.04, -0.018], [-0.018, 0.01]], names=["a", "b"])
+a, b = m.fitted([1.2, 0.7], [[0.04, -0.018], [-0.018, 0.01]], names=["a", "b"])
 print(round((a + 2 * b).std, 9))      # 0.089442719
 print(round(ec.covariance_matrix([a, b])[0, 1], 9))   # -0.018
 ```
 
 The two errors nearly cancel in a + 2b. Declared independent, the same parameters would give 0.283, three times too
-much: never copy the standard deviations of a fit without its covariance matrix.
+much: never copy the standard deviations of a fit without its covariance matrix. Whether this matrix has the right scale
+depends on the options of the fit: see {doc}`from-a-fit`. Copy a printed matrix with all its digits, and both triangles:
+rounded to three decimals, it can be refused, or give a wrong standard deviation without a message.
 
 ## What the second order adds
 
@@ -85,7 +95,8 @@ print(area.value, area.std, area.bias)   # 100.0 20.0 1.0
 ```
 
 The bias is the mean of f(x + h) − f(x), at the nominal value x: if x is the true value, and the results are computed from
-measurements x + h, their mean is too large by this bias. It goes as the variance: it is small against the standard deviation when
+measurements x + h, their mean is too large by this bias; to correct such a
+result, subtract the bias ({doc}`getting-started`). It goes as the variance: it is small against the standard deviation when
 the errors are small, but averaging many results reduces the standard deviation and not the bias. An input can have a bias of its own (`bias=0.01`); one that is not declared is taken as 0,
 and the summary says so:
 
@@ -95,6 +106,9 @@ print(g.summary().assumed_zero_bias)     # ('r',)
 ```
 
 See {doc}`concepts` for the rules, and {doc}`comparison` to set the results against a Monte Carlo simulation.
+The simulation draws normal errors unless you say otherwise. The first-order standard deviation and the bias depend only
+on the standard deviations and the correlations of the inputs; the variance beyond the first order also depends on the
+shape of their distributions, as the example with a rectangular tilt in {doc}`examples-metrology` shows.
 
 ## What differs
 
@@ -104,9 +118,40 @@ See {doc}`concepts` for the rules, and {doc}`comparison` to set the results agai
   does not apply there. `uncertainties` returns nan for the standard deviation.
 - **Comparisons.** `x < y` compares the values; at a tie between two errors that differ, a
   {class}`~errorcalculus.TieWarning` says that the branch chosen may not carry the error of the result.
+  `x == y` is true only if x − y is exactly 0, without error and without bias, and gives no warning: two independent
+  inputs 2.0 ± 0.1 are not equal, as in `uncertainties`. But a quantity is not hashable: it cannot be a key of a dictionary
+  or an element of a set.
+- **NumPy functions.** An array of quantities `a` refuses some of them, such as `np.average`, `np.prod`, `np.median` and
+  `np.where`, and the assignment `a[0] = x`. They work on `o = np.array(a.tolist())`, an array of objects like those of
+  `unumpy`. There `np.exp`, `np.std`, `np.percentile` and `np.linalg` fail: `ec.array(o)` brings it back.
+- **Printing.** `print(f)` gives every digit. The format codes `.3f`, `.3e`, `.2u`, `u` and `S` round as in
+  `uncertainties`, with " ± " for `+/-`, and the bias follows in brackets. It is the mean of the error, in the unit of the
+  value; one too small for the decimals of the standard deviation keeps one digit, so that only a zero bias is written 0.
+
+```python
+m = ec.Model(order=2)
+f = m.input(2.0, std=0.1, bias=0.01) * ec.exp(m.input(3.0, std=0.2, bias=0.0) / 10)
+print(f"{f:.3f}")                        # 2.700 ± 0.145 [bias 0.014]
+print(f"{f:.3e}")                        # (2.700 ± 0.145)e+00 [bias 0.014e+00]
+print(f"{f:S}")                          # 2.70(15) [bias 0.01]
+print(f"{f:.1uS}")                       # 2.7(1) [bias 0.01]
+print(f"{f.value:12.3f} ± {f.std:8.3f} {f.bias:+10.3f}")   # 2.700 ± 0.145 +0.014
+```
+
+  A width applies to the whole text, not to each number: the last line is the way to make columns. A standard deviation
+  that is rounded to zero is written `0.` or `0.000`, and `0` only if it is zero. The last digit can differ at a tie, because
+  the number itself is rounded, not its quotient by a power of ten: 285 ± 9.8 with `.1uS` gives `2.8(1)e+02` here, and
+  `2.9(1)e+02` there.
 
 ## What is missing
 
-errorcalculus does not read or write the short notation (`ufloat_fromstr("1.23(4)")`, `f"{f:.1uS}"`), and a quantity has no
-format (`f"{f:.3f}"` raises a `TypeError`): format `f.value` and `f.std` yourself. The packages built on `uncertainties`, such
-as `pint` for units, do not take its quantities.
+errorcalculus does not read the short notation (`ufloat_fromstr("1.23(4)")`). The format codes `L` (LaTeX), `P`, `p`, `g`,
+`%`, `+`, `,` and the padding with zeros are refused ({class}`~errorcalculus.InputError`), and a code applies to one quantity,
+not to an array: write `[f"{q:S}" for q in a]`.
+
+Some functions of `umath` have no equivalent of their own, among them `gamma`, `lgamma`, `degrees`, `radians`, `fmod`, `floor`,
+`ceil`; nor has `unumpy.ulinalg.pinv`. {func}`~errorcalculus.wrap` takes a smooth function of numbers, such as
+`math.lgamma`; for degrees, multiply by `math.pi / 180`.
+
+A quantity can be the magnitude of a `pint` quantity: `(d * ureg.m / (t * ureg.s)).to("km/h")` propagates the errors of `d`
+and `t`.

@@ -17,7 +17,7 @@ Support is given on a best-effort basis, through the issue tracker only.
 
 1. For anything beyond a typo, open an issue first and describe the change.
 2. Then open a pull request against `main`, focused on one change; say in its description what changes for a user.
-3. Add a line under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md).
+3. Add a line under the first section, marked "unreleased", of [CHANGELOG.md](CHANGELOG.md).
 4. Code, comments, messages and documentation are in English.
 5. Contributions are accepted under the license of the project, BSD-3-Clause ([LICENSE](LICENSE)).
 

@@ -3,13 +3,143 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## 0.7.0 — unreleased
+
+### Added
+
+- `Model.fitted(popt, pcov)` declares the parameters given by a least-squares fit, with their covariance matrix:
+  `m.fitted(*curve_fit(...))`, `m.fitted(*np.polyfit(..., cov=True))`, or `m.fitted(result)` for a fit by lmfit, whose
+  parameters keep their names. On a sound matrix, it gives the quantities of `Model.correlated`, bit for bit, in a group
+  named after the parameters, such as `fit(a, k)`. It never rescales the matrix. It takes the matrices of `np.polyfit`
+  that `correlated` refuses for an asymmetry of 1e-11 left by the inversion, and refuses, with the cause and the remedy, a
+  matrix that is missing, infinite, not symmetric, has a negative variance, or is spoilt by rounding, and a parameter of
+  lmfit that ended at its bound.
+- `cumsum`, `max` and `min` of arrays of quantities (`a.cumsum(axis)`, `a.max(axis)`, `a.min(axis)`, `np.cumsum`,
+  `np.max`, `np.min`, `np.amax`, `np.amin`), refused until now. `cumsum` is the exact linear rule on the value, the
+  sharps, the bias and its breakdown, also for complex quantities. In a certified model the three are certified
+  operations: each partial sum is rounded once. `max` and `min` give the element of largest or
+  smallest value with all its errors; when several elements have that value and their errors differ, the first one is
+  given, with one `TieWarning` per call. For close values that are not equal, no warning is given and the bias is that
+  of the element: *Concepts* explains what is left out, how `compare_methods` shows it, and what to compute for the
+  maximum of a measured curve. `np.cumsum` of a list of quantities, such as `fitted` and `correlated` return, still
+  gives a plain NumPy array of objects (NumPy does not consult the elements of the list): write
+  `np.cumsum(ec.array(p))`, or use `as_array=True`.
+- The refusals of NumPy functions on arrays print what to write instead: an expression for `np.maximum`, `np.minimum`,
+  `np.argmax`, `np.sort`, `np.diff`, `np.trapezoid`, `np.polyval`, `np.std` and their neighbours, for `np.add.reduce`,
+  `np.add.accumulate`, `np.maximum.reduce` and `np.minimum.reduce` (`np.max` of a single quantity is one of them), for
+  the functions that move elements (`np.flip`, `np.roll`, `np.take`, …) or join arrays, and for `keepdims=True`;
+  otherwise `wrap` with `array_input=True`, with the zero Hessian to give at the second order for a piecewise linear
+  function. The message says when it does not read the other arguments of the call. For complex arrays, only the refusals
+  of `np.diff`, `np.trapezoid`, `np.polyval`, `keepdims=True` and a format code print an expression.
+- `format(q, spec)` and f-strings accept a format specification for a `Quantity`, with the codes `f`, `e`, `u` and `S` of
+  `uncertainties` (not `L`, `P`, `p`, `g`, `%`): `f"{q:.3f}"` and `f"{q:.3e}"` give the value, the standard deviation and,
+  at the second order, the bias with three decimals; `f"{q:S}"` gives the short form 2.70(15), its digits chosen from the
+  standard deviation by the rule of the Particle Data Group, and `f"{q:.2uS}"` keeps two of them. The bias follows in
+  brackets, as in `0.09(30) [bias 0.25]`, and a bias that is not zero is never shown as zero (next to a common exponent
+  it has its own: `4.0(8)e+02 [bias 4e+00]`). A width applies to the whole text. A code on a `QuantityArray` or a
+  `ComplexQuantityArray` is refused, with the loop to write. `str(q)`, `repr(q)` and `f"{q}"` are unchanged. A
+  specification that is not supported raises `InputError` (a `ValueError`); before, every one raised `TypeError`.
+- Documentation:
+  - the home page starts from an example and from what the reader has (measurements, a fit, a code, a solver);
+  - *Getting started* says what the bias means and how to correct by it: subtract it from a result computed from
+    measurements; `mean_value` (value + bias) is the mean of the results when the declared values are the true ones;
+  - a page *From a fit to a result* (`docs/from-a-fit.md`): which matrix each tool returns and when to multiply it by χ²/ν,
+    what to do when the noise grows with the signal or with a few readings per point, a decay from the readings to the
+    half-life, the bias of the least-squares estimates and the direction of its correction, the matrices that `fitted`
+    refuses, and those that it cannot tell from right ones;
+  - a page *Lab work* (`docs/lab-work.md`): five classic measurements, from the readings to the written result (Ohm's
+    law, with an error common to all the readings, a pendulum, a calibration line, the discharge of a capacitor, the top
+    of a peak), which mistakes give no message, and how often ± 2 standard deviations hold the true value;
+  - `docs/examples-metrology.md` computes again two published uncertainty budgets, the gauge block of the GUM (H.1) and the
+    comparison loss of its Supplement 1 (9.4), with what the first order does not see, the sign of the correction by the
+    bias, the budget of correlated inputs and the part of the shape of the distributions;
+  - `docs/examples-differential-equation.md` runs a Runge–Kutta integrator on quantities (standard deviation and bias at
+    each time, correlations between times, the error of the integrator apart), names three cases that give a wrong result
+    without a message (an event, the maximum of a solution, a long duration), then wraps a solver that has its own
+    sensitivity equations;
+  - `docs/examples-carbon-dioxide.md` fits the annual means of CO₂ at Mauna Loa (NOAA) and extrapolates the date of 450 ppm: how to
+    recognise correlated residuals, three error bars for this date, how often each holds the true one, and what none of them contains;
+  - *Coming from uncertainties* has more equivalents (rounded printing, `umatrix`, the arguments of `wrap` that are not
+    quantities, a text without loss, plots, the NumPy functions that an array of quantities refuses);
+  - *Getting started* and *An external solver* show an error that the first order does not see, and *From a fit to a
+    result* a check of the bias of the estimates without a simulation;
+  - each value printed in the three pages of examples is checked by a test, and against closed forms or published numbers;
+  - *Comparing methods, and other packages* says what fourteen other packages return and offer, and what errorcalculus does
+    not do (degrees of freedom, coverage intervals, distribution of the output). A quantity can be the magnitude of a
+    `pint` quantity (parity test);
+  - the register of the guarantees has the rows of the complex quantities (G64 to G70).
+
+### Changed
+
+- `correlated` and `fitted`: the refusal of a matrix that is not symmetric gives the asymmetry of the correlations, and the
+  matrix to give when only one triangle was given, `C + C.T - np.diag(np.diag(C))`, or when the matrix was rounded,
+  `(C + C.T) / 2`. The tolerances are unchanged. The refusal of a matrix that is not positive names the rounding too.
+- A function given by `wrap` and called with an option, `ec.wrap(f)(x, mode="b")`, still raises `TypeError`; the message no
+  longer says that `f` has no such argument, and gives the expression to write, also when the option is a quantity.
+- A `TieWarning` met inside NumPy (`np.max` of a list of quantities, `np.less`), and the `DegenerateFirstOrderWarning` of
+  the `summary` of an array or of a complex quantity, are attributed to the line of the user.
+- The refusals of `float(q)` and of the functions that convert their argument to a float, such as `math.exp(q)`, name
+  `ec.exp` and `ec.wrap` first; they advised `.value`, which loses the error. Those of the NumPy ufuncs without a rule
+  (`np.cbrt`), of the functions of `scipy.special` and of the conversion of an array to numbers name `ec.wrap`. For a step
+  function (`np.floor`, `np.sign`, …), they say that the result would have no error; for `np.modf` and `np.frexp`, they
+  print an expression. Unchanged: `np.exp` of a list of quantities (write `np.exp(ec.array(p))`), `np.round(q)`,
+  `np.sinc(q)` and `scipy.stats.norm.cdf(q)` of a single quantity end with an error of NumPy or SciPy.
+- `wrap`: the error raised for a gradient or a Hessian of a wrong shape names the one shape to return, (n, n) for the
+  Hessian of one output, (k, n, n) for k outputs.
+- `compare_methods`: the note of `"sigma_points"` (`MethodResult.notes`) says that Γ and A are estimated with an error
+  O(s), exact for a quadratic function only if b = 0, and that the variance of the second-order term is not in them. The
+  errors on a vector output and on `"taylor2"` with a distribution that is not normal no longer name version 0.1.
+- `compare_methods`: a function that fails on the arrays of samples (`ValueError`, `TypeError`, `IndexError`) gives a
+  `ComparisonError` with the original message, which names `vectorized=False`; the help explains the option.
+  `ComparisonError` is a `ValueError`: code that caught `TypeError` or `IndexError` there must be changed.
+- The field `corrected_value` of `ErrorSummary` and `ComplexErrorSummary` is now called `mean_value`: the same number,
+  value + s·A, the mean of the results when the value is the true one. The former name suggested the value to report; to
+  correct a result computed from measurements, subtract the bias, both read on the summary `s`: `s.value - s.bias`. The
+  message of `DegenerateFirstOrderWarning` says "mean" in place of "corrected value".
+- This renaming breaks, without a transition: `dataclasses.asdict(s)["corrected_value"]` and
+  `vars(s)["corrected_value"]` (`KeyError`); `ErrorSummary(..., corrected_value=...)`, `ComplexErrorSummary(...,
+  corrected_value=...)` and `dataclasses.replace(s, corrected_value=...)` (`TypeError`); a program that parses `str(s)`,
+  which says "mean" in place of "corrected value", or `repr(s)`. The order of the fields is unchanged. Summaries pickled
+  by an earlier version are read; those pickled by this one are not usable in an earlier version.
+
+### Fixed
+
+- Declaring n inputs without names took a time proportional to n²: the search for a free name started again from 0 each
+  time (`input`, `input_array`, `complex_input`, `complex_input_array`, `correlated`). 20 000 calls to `input` took about
+  45 s, and now take 0.2 s. The names are the same.
+- A masked array of NumPy (`np.ma`) with a masked element lost its mask without a message: the number under the mask
+  entered the calculus, as in `m.input_array(np.ma.array([10.3, 9.8, 1000.0], mask=[0, 0, 1]), std=0.1)`, which declared
+  three inputs. It is now refused by `InputError` (a `ValueError`), which says what to write: with `a` the masked array
+  and `keep = ~np.ma.getmaskarray(a)`, give `values[keep]`, `std[keep]`, `cov[keep][:, keep]`. This holds for the
+  values, standard deviations, variances, biases and matrices of `input`, `input_array`, `complex_input_array`,
+  `correlated` and `fitted`, for `ec.array`, `np.stack` and `np.concatenate`, for an operand of an operation with a
+  quantity or an array of quantities, for `linalg`, for `covariance_matrix`, `correlation_matrix`,
+  `hermitian_covariance` and `pseudo_covariance`, for what the functions given to `wrap` return, for the derivatives
+  given to `from_derivatives` and `check_derivatives`, for the point of `sensitivities` and for `compare_methods`, and for
+  the volume given to `applications.thermo`; also inside a list, a tuple or an array of objects. A masked array without a
+  masked element gives the same result as before.
+- What this refusal changes: `a == v` and `a != v`, with `v` a masked array of numbers that has a masked element, raise
+  `InputError` instead of giving an array of Booleans; a single masked element (`np.ma.masked`) in `ec.array`, or as an
+  operand beside a quantity, raises `InputError` instead of `NonFiniteError`. Not detected: a masked index (`a[v > 0.5]`
+  takes the masked elements too, as NumPy does), `==` and `!=` of a quantity with `np.ma.masked` or with a masked array
+  of objects, and `np.ma.masked` alone in `gamma` or `contributions`, or returned to `sensitivities`, read as an exact
+  number.
+- `sum` and `mean` of an array of dimension 0 (`ec.array(q)`) in a certified model give its element; they raised a
+  `ValueError` of NumPy.
+
+### Deprecated
+
+- `corrected_value`, in a summary: read `mean_value`. The former name still gives the same number, with a
+  `DeprecationWarning` at the line that reads it, and will be removed in 0.8.
+
 ## 0.6.0 — 2026-12-24
 
 ### Added
 
 - `check_derivatives(func, gradient, hessian=None, at=...)` compares the derivatives that you supply to `wrap` with
   differences of the function along a few directions, and gives one of three verdicts: `"agreement"`, `"incompatible"`
-  (with a `SuppliedDerivativeWarning`, or a `SuppliedDerivativeError` with `strict=True`) or `"undetermined"`. `wrap` still
+  (with a `SuppliedDerivativeWarning`, or a `SuppliedDerivativeError` with `strict=True`) or `"undetermined"`. An
+  incompatibility is declared only with `converged=True`, which says that the function is computed accurately. `wrap` still
   trusts its derivatives: a wrong adjoint gradient gives a wrong standard deviation without a message.
 - `wrap(..., array_input=True)`: the function, its gradient and its Hessian receive one array, and the wrapped function
   takes a one-dimensional array of quantities. `wrap(..., complex_output=True)`: they may return complex numbers, and
@@ -94,8 +224,8 @@ signatures, and says so below.
 
 ### Fixed (real engine)
 
-- R7: `½(0 + 2·2**1023·Γ[x,y] + 0)` with Γ[x,y] = ¼ raised `NonFiniteError` in 0.3.4; binary scalar and array curvatures now rescale only after overflow (including contractions, partial sums and breakdown terms). Recovery rounds the exact products of derivatives and sharps once, retains bias groups and works in C and Fortran order; the finite historical path is unchanged, bit for bit.
-- Contextual complex refusals: `compare_methods` in the complex development tree appended irrelevant `Model.complex_input` advice (absent in 0.3.4); 0.4.0 keeps `complex_output=True` there and reserves construction advice for input values.
+- `½(0 + 2·2**1023·Γ[x,y] + 0)` with Γ[x,y] = ¼ raised `NonFiniteError` in 0.3.4; binary scalar and array curvatures now rescale only after overflow (including contractions, partial sums and breakdown terms). Recovery rounds the exact products of derivatives and sharps once, retains bias groups and works in C and Fortran order; the finite historical path is unchanged, bit for bit.
+- Contextual complex refusals: during the development of 0.4.0, `compare_methods` appended irrelevant `Model.complex_input` advice (absent in 0.3.4); 0.4.0 keeps `complex_output=True` there and reserves construction advice for input values.
 - Real arrays: `qa == [qa[0], None]` / `[qa[0], nan]`, `array([a, np.True_])`, `q0 * 2**64` / `Fraction(1, 3)` raised in 0.3.4; equality is now elementwise and these numbers are accepted; `a * [True, 2.]` / `[1, 10**400]` still refuse, naming sequence multiplication instead of index conversion; incompatible string shapes already raised `InputError` in 0.3.4.
 - `FormEvaluation.energy(lambda x: x ** 2.0**64, lambda x: x)` at −1 silently used a derivative of the wrong sign in 0.3.4; its public dual adapter now applies the real power refusals, leaving `_ties`, `_rounding` and `_diagnostics._Dual` arithmetic unchanged.
 - `qa.sum(axis=1.5)`, `np.size(qa, axis=3)` and `qa.transpose(1.5)` raised bare exceptions in 0.3.4; invalid axes now raise `InputError`, and valid transpose permutations follow NumPy (empty permutations and duplicate reduction axes no longer silently mean something else).
@@ -757,7 +887,7 @@ guarantees G25–G40; names of functions and of result fields are not expected t
   coefficient of the sharp, bias, each term of the bias breakdown) is the floating-point number nearest to the exact
   value of its rule, the operands taken as exact. Certified: the independent inputs, −x, x + y, x − y, x ± c, c·x
   (c a number or an array of numbers that are floats exactly), the structural operations on arrays; x·y, x/y, x/c,
-  c/x, x**k for an integer k, `sum`, `mean`, `@` (`np.matmul`, `np.dot`) and `log`, on quantities and on arrays,
+  c/x, `x**k` for an integer k, `sum`, `mean`, `@` (`np.matmul`, `np.dot`) and `log`, on quantities and on arrays,
   computed exactly on integers (the value of `log` from integer bounds of ln x tightened until they round to the
   same float); and `linalg.solve`, `inv` and `det`, computed exactly
   from the integer form of the matrix (`det` and its sharp without any division, its bias with one); each output is
@@ -767,17 +897,17 @@ guarantees G25–G40; names of functions and of result fields are not expected t
   that is not finite raises `NonFiniteError`. `Model.certified` reads the mode.
 - The certified mode also covers the functions (`exp`, `expm1`, `log1p`, `log2`, `log10`, `sqrt`, `sin`, `cos`,
   `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `erf`, `erfc`, `abs`, `atan2`,
-  `hypot`, and their NumPy ufuncs), the powers x**p for any float p, x**y and c**y with a quantity exponent, and
+  `hypot`, and their NumPy ufuncs), the powers `x**p` for any float p, `x**y` and `c**y` with a quantity exponent, and
   `wrap` given its gradient (and its Hessian at order 2), whose numbers are taken as exact. Each output is computed
   from integer bounds of e^x, ln x, π, sin x, cos x, atan, erf..., tightened until both bounds round to the same
   float; exact cases (a perfect square, a rational power, a power halfway between two floats, log2 of 2^k, log10 of
   10^k) are computed exactly; an output far below the smallest float is a zero with the sign of the exact value.
   `wrap` without its derivatives still raises `UncertifiedError`, as does an output of `erf` or `erfc` whose bounds
   would not separate at 2^16 bits, and an output far below 2^-(2^19) whose terms have opposite signs (the bias of
-  `tanh` beyond |x| ≈ 1.8·10^5). A power x**k with a large integer k, refused before beyond a budget, is now
+  `tanh` beyond |x| ≈ 1.8·10^5). A power `x**k` with a large integer k, refused before beyond a budget, is now
   computed.
 - Signed zeros in the certified mode: a value that is exactly 0 carries the sign that IEEE 754 gives to the
-  operation, as in the default mode (x·y and x/y by the exclusive or of the signs, (−0)**3 = −0, sqrt(−0) = −0,
+  operation, as in the default mode (x·y and x/y by the exclusive or of the signs, `(−0)**3` = −0, sqrt(−0) = −0,
   f(±0) = ±0 for the odd functions, atan2(±0, x > 0) = ±0); `x * 2.0` and `x * y` with y = 2 now give the same zero.
   The exact zeros of the sharp, of the bias and its breakdown, of `sum`, `mean`, `@` and of `linalg` are +0.
 

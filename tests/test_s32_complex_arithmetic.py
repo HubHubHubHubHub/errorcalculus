@@ -443,14 +443,14 @@ def test_summary():
     m, a, b, F, H = shared_pair()
     s = F.summary(scale=0.01)
     assert kind(s) == "ComplexErrorSummary"
-    close((s.value, s.hermitian_variance, s.pseudo_variance, s.bias, s.corrected_value),
+    close((s.value, s.hermitian_variance, s.pseudo_variance, s.bias, s.mean_value),
           (1 + 2j, 0.07, 0.03 + 0.02j, 0.0075 + 0.0075j, 1.0075 + 2.0075j))
     close((s.pseudo_modulus, s.pseudo_phase), (abs(0.03 + 0.02j), cmath.phase(3 + 2j)))
     assert s.real == F.real.summary(scale=0.01) and s.imag == F.imag.summary(scale=0.01)
     assert s.order == 2 and s.assumed_zero_bias == () and "pseudo-variance" in str(s)
     m1, a1, b1, F1, H1 = shared_pair(order=1)
     s1 = F1.summary()
-    assert s1.bias is None and s1.corrected_value is None and s1.order == 1
+    assert s1.bias is None and s1.mean_value is None and s1.order == 1
     m = ec.Model(order=2)
     z = m.complex_input(1j, variance=2.0, pseudo_variance=-1.0, name="z")          # bias assumed zero
     sz = (z * z).summary()

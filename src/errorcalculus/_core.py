@@ -8,7 +8,7 @@ model, its bias A. With Γ[x, y] = <x♯, y♯>, the rule for a C² function f o
 
 and functions of one argument are the case f_y = 0 (Bouleau 2003, *Error Calculus for Finance and Physics*, chap. I
 for the second-order rule; chap. V § 2, p. 78-80, for the gradient and the sharp). The recursion is the one of the
-Forward Laplacian (Li et al. 2023): it is cited here, not claimed.
+Forward Laplacian (Li et al. 2024).
 
 The sharp of a quantity is the finite-dimensional realisation of Bouleau's sharp (2003, V.2.2, p. 80): each source s
 is an element ĝ_s of L²(P̂) and these elements are orthonormal, so that q♯ = Σ_s q.sharp[s] ĝ_s and
@@ -24,15 +24,16 @@ import inspect
 import math
 import numbers
 import struct
-import warnings
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal, Mapping
 
 import numpy as np
 
-from . import _ext, _rules
+from . import _ext, _rules, _scope
+from ._format import format_quantity
 from ._real import COMPLEX_INPUT_ADVICE, complex_message as _complex_message, refuse_complex as _no_complex
+from ._real import unmasked as _unmasked
 from .errors import (
     CovarianceError,
     DegenerateFirstOrderWarning,
@@ -420,10 +421,14 @@ class Model:
                 f"groups={len(self._grp_names)})")
 
     # --- registry -----------------------------------------------------------------------------------------------
-    def _new_name(self, prefix: str) -> str:
-        i = 0
-        while f"{prefix}{i}" in self._names:
+    def _new_name(self, prefix: str, suffixes=("",), key=None) -> str:
+        """The first of prefix0, prefix1, ... that is free with each suffix. No name is ever freed: the search starts from
+        the last one found with the same suffixes (``key`` tells them apart, for one prefix)."""
+        last = vars(self).setdefault("_last_names", {})     # absent from the models pickled before 0.7
+        i = last.get((prefix, key), 0)
+        while any(f"{prefix}{i}{s}" in self._names for s in suffixes):
             i += 1
+        last[prefix, key] = i
         return f"{prefix}{i}"
 
     def _reserve(self, names: list[str]) -> None:
@@ -476,7 +481,8 @@ class Model:
         """Declare an independent input: its own group, with one source of coefficient ``std``.
 
         Exactly one of ``std`` (≥ 0) and ``variance`` (≥ 0) is given; quantities are declared in physical units,
-        at gauge 1 (Γ[X] = std², A[X] = bias; see :meth:`Quantity.summary` for the scale). With ``std == 0`` and no
+        at gauge 1 (Γ[X] = std², A[X] = bias; see :meth:`Quantity.summary` for the scale). ``bias`` is the mean of the
+        error, measured value minus true value. With ``std == 0`` and no
         (or a zero) bias, the input is an exact constant; with ``std == 0`` and a non-zero bias, a group without
         source (a purely systematic error), which is not a constant at a singular point (G17).
         """
@@ -589,10 +595,11 @@ class Model:
         """Declare correlated inputs: one group, whose sources are the columns of a factor L, cov = L Lᵀ.
 
         Give either ``cov`` (n × n), or ``std`` (n) and ``corr`` (n × n). The matrix must be symmetric (to 1e-12
-        relative) and positive semidefinite; it is symmetrised, then factorised on its correlation matrix: by
-        Cholesky (the sparsest sharps) when every pivot² exceeds 1e-8, otherwise by the spectral decomposition, which
-        decides the rank r ≤ n (the eigenvalues greater than m·1e-15 are kept, m inputs of non-zero variance). The
-        sources are named ``group[0]``, ..., ``group[r-1]``.
+        relative; for a rounded matrix C, give (C + C.T) / 2) and positive semidefinite; it is symmetrised, then
+        factorised on its correlation matrix: by Cholesky (the sparsest sharps) when every pivot² exceeds 1e-8,
+        otherwise by the spectral decomposition, which decides the rank r ≤ n (the eigenvalues greater than m·1e-15 are
+        kept, m inputs of non-zero variance). The sources are named ``group[0]``, ..., ``group[r-1]``. ``names`` are labels, in the order of ``values``; the
+        contributions and the summaries name the group (``c0`` by default): give ``group`` a name that recalls the inputs.
         """
         from ._array import QuantityArray
 
@@ -633,18 +640,17 @@ class Model:
             raise CovarianceError("the covariance matrix must be finite")
         scale = np.max(np.abs(C)) if C.size else 0.0
         if np.max(np.abs(C - C.T), initial=0.0) > 1e-12 * scale:
-            raise CovarianceError("the covariance matrix is not symmetric (tolerance 1e-12 relative)")
+            raise _not_symmetric(C, "corr" if cov is None else "cov", "1e-12 of the largest entry")
         C = _symmetrise(C)
         L = _factorize(C)
         bs, declared = self._bias_arg(bias, n)
         gname = self._new_name("c") if group is None else _check_name(group)
         if names is None:
-            inames = []
-            for _ in range(n):
-                i = 0
-                while f"x{i}" in self._names or f"x{i}" in inames:
-                    i += 1
-                inames.append(f"x{i}")
+            inames, i = [], int(self._new_name("x")[1:])
+            while len(inames) < n:
+                if f"x{i}" not in self._names:
+                    inames.append(f"x{i}")
+                i += 1
         else:
             inames = [_check_name(nm) for nm in names]
             if len(inames) != n:
@@ -670,6 +676,103 @@ class Model:
                 objs[i] = q
             return QuantityArray._from_quantities(objs, self)
         return out
+
+    def fitted(self, popt, pcov=None, *, names=None, bias=None, group=None, as_array=False):
+        """Declare the parameters given by a least-squares fit: :meth:`correlated` on ``popt`` and ``pcov``, the
+        estimates and their covariance matrix (``scipy.optimize.curve_fit``, ``np.polyfit(..., cov=True)``).
+
+        ``popt`` may also be the result of a fit by lmfit, or any object with its attributes ``params``,
+        ``var_names`` and ``covar``: the inputs are then the parameters that were varied, in the order of ``var_names``,
+        with their names. A fixed parameter is a number (``result.params["b"].value``), and a parameter tied by an
+        expression is to be computed from the others.
+
+        ``names`` are labels, in the order of ``popt``: nothing can tell that they are in another order. They are read again
+        in the name of the group, by default ``fit(a, k)`` for the names a and k (``fit0`` without names), which
+        :func:`contributions`, ``summary().assumed_zero_bias`` and :attr:`groups` give; ``group`` replaces it. Two fits in
+        one model need different names. ``bias`` is the mean of the errors of the estimates (estimate minus true value).
+        ``as_array=True`` returns a :class:`QuantityArray` instead of a list; ``np.cumsum`` needs it, or
+        ``np.cumsum(ec.array(p))`` for a list p (NumPy makes of the list itself a plain array of objects).
+
+        The matrix is taken as it is, never rescaled: whether it was multiplied by χ²/ν depends on the tool and on its
+        options (see the page *From a fit to a result*, which also lists the wrong matrices that pass unseen). A variance of
+        0 is accepted: a parameter without error. An asymmetry left by the rounding errors of an inversion is averaged out,
+        up to 1e-4 on the correlation matrix. Refused with :class:`CovarianceError`: a matrix that is not finite, not
+        symmetric, has a negative variance, or is so close to a singular one that the precision of the floats could spoil
+        the variance of a combination of the parameters (the limit is approximate). Refused with :class:`InputError`: a
+        missing matrix, and a parameter of a result that ended at its bound, that is, within 1e-4 of its standard deviation
+        (in two arrays, the bounds are not known, and nothing is checked).
+        """
+        bounds = []
+        if hasattr(popt, "params") and hasattr(popt, "var_names"):
+            result, names = popt, popt.var_names if names is None else names
+            try:
+                params = [result.params[name] for name in result.var_names]
+                popt = [p.value for p in params]
+            except (AttributeError, KeyError, TypeError) as exc:
+                raise InputError("the object given to fitted has attributes params and var_names, but is not one of lmfit: "
+                                 "params must give, for each name of var_names, an object with the attribute value; give "
+                                 "two arrays, fitted(popt, pcov)") from exc
+            bounds = [(name, getattr(p, "min", None), getattr(p, "max", None)) for name, p in zip(result.var_names, params)]
+            pcov = getattr(result, "covar", None) if pcov is None else pcov
+            if pcov is None:
+                raise InputError("the fit gave no covariance matrix (covar is None): a parameter ended at its bound or has "
+                                 "no effect on the model (fix it, vary=False), the fit was stopped before its end, or the "
+                                 "method does not estimate the matrix (fit again from this result, method='leastsq')")
+        elif pcov is None:
+            raise InputError("the covariance matrix of the parameters is missing: give two arrays, fitted(popt, pcov), "
+                             "as curve_fit(...) or np.polyfit(..., cov=True) return them, or the result of a fit by lmfit "
+                             f"(params, var_names, covar); got one argument of type {type(popt).__name__}")
+        popt = _real_array(popt, "popt")
+        if popt.ndim != 1:
+            raise InputError(f"popt must be the one-dimensional array of the estimates, got shape {popt.shape} "
+                             "(np.polyfit returns the matrix as a second array only with cov=True)")
+        if not np.all(np.isfinite(popt)):
+            raise InputError(f"popt is not finite, {popt.tolist()}: the fit failed; look for a reading that is not finite, "
+                             "or fit again from other initial values")
+        C, n = _real_array(pcov, "pcov"), len(popt)
+        if C.shape != (n, n):
+            raise CovarianceError(f"pcov must have shape ({n}, {n}) for {n} parameter{'s' * (n != 1)}, got {C.shape}: give the "
+                                  "covariance matrix" + (", not the standard deviations" if C.shape == (n,) else
+                                                         " of the parameters"))
+        var = np.diag(C)
+        if np.any(var < 0):
+            raise CovarianceError("pcov has a negative variance: the fit did not stop at a minimum, or the rounding "
+                                  "errors have spoilt the matrix; fit again from other initial values, or centre and "
+                                  "scale the variable of the fit, (x - mean) / range")
+        for (name, *ends), value, std in zip(bounds, popt, np.sqrt(var)):
+            for bound in ends:
+                if bound is not None and abs(value - bound) <= 1e-4 * std < math.inf:
+                    raise InputError(f"the parameter {name!r} ended at its bound {bound:g}, or the points do not determine it "
+                                     f"({value:g} ± {std:.2g}): the covariance matrix does not describe its errors; widen "
+                                     "the bound, or fix the parameter (vary=False) and fit the others again")
+        if not np.all(np.isfinite(C)):
+            raise CovarianceError("pcov is not finite: the fit could not estimate it, with as many parameters as "
+                                  "points, or a parameter that has no effect on the model; add points, or remove that "
+                                  "parameter")
+        d = np.sqrt(np.where(var == 0, 1.0, var))
+        R = C / np.outer(d, d) + np.diag(1.0 * (var == 0))      # correlations; 1 for a parameter without error
+        if np.max(np.abs(R - R.T), initial=0.0) > 1e-4:
+            raise _not_symmetric(C, "pcov", "1e-4", "; if a fit gave it, the rounding errors have spoilt it: centre and scale "
+                                 "the variable of the fit, (x - mean) / range")
+        # Rounding each entry of R changes the variance of a combination by nε/λ at most, relative to it (λ the smallest
+        # eigenvalue of R): beyond 10 %, the covariances that should cancel in that combination are lost.
+        least = np.min(np.linalg.eigvalsh(_symmetrise(R)), initial=1.0)
+        if least < 10 * n * np.finfo(float).eps:
+            raise CovarianceError("pcov is singular, or not positive, within the precision of the floats (smallest "
+                                  f"eigenvalue of the correlation matrix: {least:.1e}): the points do not determine "
+                                  "every parameter separately, or the rounding errors have spoilt the matrix; centre "
+                                  "and scale the variable of the fit, (x - mean) / range, choose units where the "
+                                  "parameters are of order 1, or fit fewer parameters; if it was copied from a "
+                                  "table, take more digits")
+        if names is not None:
+            names = [_check_name(name) for name in names]
+            for name in names:
+                if name in self._names:
+                    raise DuplicateNameError(f"the name {name!r} is already used in this model: give other names to the "
+                                             "parameters of this fit, names=[...]")
+        if group is None:
+            group = self._new_name("fit") if names is None else f"fit({', '.join(names)})"
+        return self.correlated(popt, cov=_symmetrise(C), names=names, bias=bias, group=group, as_array=as_array)
 
     def _from_factor(self, values, L, bias) -> list:
         """Private: inputs with prescribed sharps (rows of L) and declared biases, in a fresh group.
@@ -708,6 +811,7 @@ def _std_arg(std, variance) -> float:
 
 def _real_array(o, what: str, shape=None) -> np.ndarray:
     """Real array (optionally broadcast to ``shape``); InputError otherwise (never a bare ValueError)."""
+    _unmasked(o)
     try:
         raw = np.asarray(o)
         if raw.dtype.kind not in "biuf":
@@ -720,6 +824,23 @@ def _real_array(o, what: str, shape=None) -> np.ndarray:
 
 
 _CHOL_MIN = 1e-8      # smallest Cholesky pivot² of the correlation matrix for the Cholesky factor to be kept
+
+
+def _not_symmetric(C: np.ndarray, name: str, tolerance: str, fit: str = "") -> CovarianceError:
+    """The refusal of a matrix, given as the argument ``name``, with the matrix to give when one can be told.
+
+    A triangle of zeros was not given: the average would divide the covariances by two. The average is advised below 0.015
+    only: two roundings to two decimals of one correlation differ by 0.01 at most (0.02 is the next difference), and an
+    average taken wrongly then changes a correlation by less than 0.0075."""
+    if np.any(np.triu(C, 1)) != np.any(np.tril(C, -1)):
+        return CovarianceError(f"{name} is not symmetric: one of its triangles is zero; if only the other was printed, give "
+                               f"C + C.T - np.diag(np.diag(C)), with C = np.array({name})")
+    d = np.sqrt(np.where(np.diag(C) > 0, np.diag(C), 1.0))
+    R = C / d[:, None] / d
+    gap = np.max(np.abs(R - R.T))
+    average = f"; if it was rounded, as in a table, give (C + C.T) / 2, with C = np.array({name})" if gap < 0.015 else ""
+    return CovarianceError(f"{name} is not symmetric: two opposite correlations differ by {gap:.1e} (tolerance {tolerance})"
+                           + average + fit)
 
 
 def _factorize(C: np.ndarray) -> np.ndarray:
@@ -761,7 +882,7 @@ def _factorize(C: np.ndarray) -> np.ndarray:
         w, V = np.linalg.eigh(R)
         if np.any(w < -tol):
             raise CovarianceError("the covariance matrix is not positive semidefinite (eigenvalue "
-                                  f"{w.min():.3g} of the correlation matrix)")
+                                  f"{w.min():.3g} of the correlation matrix); if it was rounded, take more digits")
         keep = w > tol
         LR = V[:, keep] * np.sqrt(w[keep])
     L = np.zeros((n, LR.shape[1]))
@@ -789,6 +910,8 @@ def _num(m: Model, o) -> float:
         f = float(o)
     except OverflowError:
         raise UnsupportedOperationError(_beyond_floats(o)) from None
+    if f != f:                                             # the float of a masked element is nan
+        _unmasked(o)
     if m._cert:
         if not _isfinite(f):
             raise NonFiniteError(f"certified mode: the operand {o!r} is not finite")
@@ -1743,20 +1866,19 @@ def _tie_message(v) -> str:
             "it explicitly")
 
 
-def _tie(m: Model, v, stacklevel: int = 4) -> None:
+def _tie(m: Model, v) -> None:
     """A tie met by a comparison of quantities of the model m (G55): TieWarning, or, in an internal model of layer 3,
     the record of it (layer 3 then compares the two sides of the interface itself)."""
     if m._quiet_ties:
         m._tie_met = True
     else:
-        warnings.warn(_tie_message(v), TieWarning, stacklevel=stacklevel)
+        _scope.warn(_tie_message(v), TieWarning)
 
 
-def _unsupported(what: str):
+def _unsupported(what: str, why: str = "it is not differentiable, or would lose the error silently (.value is the "
+                                       "nominal value, without its error)"):
     def method(self, *args, **kwargs):
-        raise UnsupportedOperationError(f"{what} is not supported on quantities with errors: it is not "
-                                        "differentiable, or would lose the error silently (use .value for the "
-                                        "nominal value)")
+        raise UnsupportedOperationError(f"{what} is not supported on quantities with errors: {why}")
     method.__name__ = what
     return method
 
@@ -1850,7 +1972,8 @@ class Quantity:
         return MappingProxyType({names[k]: c for k, c in sorted(self._s.items())})
 
     def summary(self, *, scale: float = 1.0) -> ErrorSummary:
-        """The error at scale s = ε² (Bouleau's gauge): variance s·Γ, std √(s·Γ), bias s·A, value + s·A."""
+        """The error at scale s = ε², ε being Bouleau's gauge: variance s·Γ, std √(s·Γ), bias s·A, value + s·A (see
+        :class:`~errorcalculus.ErrorSummary`)."""
         s = _finite_real(scale, "scale")
         if s < 0:
             raise InputError("scale must be non-negative")
@@ -1890,6 +2013,28 @@ class Quantity:
         if self._a is None:
             return f"{self._v!r} ± {self._std_norm()!r}"
         return f"{self._v!r} ± {self._std_norm()!r} [bias {self._a!r}]"
+
+    def __format__(self, spec: str) -> str:
+        """``f"{q}"`` is ``str(q)``, with every digit. A format code rounds the numbers:
+
+        - ``.3f``, ``.3e``: three decimals; with ``e``, one power of ten for the value and the standard deviation.
+        - ``.2u``: the decimals that leave two digits to the standard deviation. ``u``: one or two digits, by the rule of
+          the Particle Data Group (two if its first three digits are 100 to 354, one for 355 to 949; 950 to 999 become
+          1000, written with two). ``f`` or ``e`` can follow, as in ``.2ue``.
+        - ``S``, at the end: the short form 2.70(15) of 2.70 ± 0.15. ``S`` alone is ``uS``.
+
+        At the second order the bias follows, as in ``2.70(15) [bias 0.01]``. It is the mean of the error: if the values
+        declared for the inputs are the true values, the mean of the results computed from the measurements is value +
+        bias, to the second order. It is rounded at the decimal place of the standard deviation. Where this would write
+        0 for a bias that is not zero, it is given with one significant digit, even beyond the decimals asked for:
+        ``0.051 ± 0.000 [bias 1e-05]``. A standard deviation that is rounded to zero is written ``0.000`` or ``0.``, one
+        that is zero ``0``.
+
+        An alignment and a width come first and apply to the whole text, brackets included: ``>30S``. For columns, format
+        the numbers one by one: ``f"{q.value:12.3f} ± {q.std:8.3f} {q.bias:+10.3f}"`` (no bias at the first order).
+
+        Any other code raises :class:`~errorcalculus.InputError`, a ``ValueError``."""
+        return format_quantity(self, spec) if spec else str(self)
 
     # --- arithmetic ---------------------------------------------------------------------------------------------
     def _delegate(self, ufunc, *operands):
@@ -2129,6 +2274,8 @@ class Quantity:
                 c = float(o)
             except OverflowError:
                 raise UnsupportedOperationError(_beyond_floats(o)) from None
+            if c != c:
+                _unmasked(o)
             if self._v == c and not _is_exact(self):
                 _tie(self._m, self._v)
             return op(self._v, c)
@@ -2160,7 +2307,10 @@ class Quantity:
         return not (self._v == 0.0 and _is_exact(self))
 
     # --- refused conversions and non-differentiable operations --------------------------------------------------
-    __float__ = _unsupported("float()")
+    __float__ = _unsupported("float()", "it would lose the error silently. For a function of the module math, write that of "
+                             "errorcalculus, ec.exp(q) for math.exp(q); for another differentiable function f of numbers "
+                             "(SciPy, your own), ec.wrap(f)(q). To print, f'{q:.3f}'. q.value is the number without its "
+                             "error: what is computed from it has no error either")
     __int__ = _unsupported("int()")
     __index__ = _unsupported("index conversion")
     __complex__ = _unsupported("complex()")
@@ -2200,13 +2350,31 @@ def _new_div_number(x: Quantity, c: float) -> Quantity:
 # ======================================================================================================================
 # Error summary
 # ======================================================================================================================
+@property
+def _corrected_value(self):
+    """The name of ``mean_value`` until 0.6 (to remove in 0.8)."""
+    text = "corrected_value is now called mean_value (the same number), and the former name will be removed in 0.8"
+    if self.bias is not None:
+        text += (". It is value + bias. To correct a result computed from measurements, subtract the bias, both read on "
+                 "the summary s: s.value - s.bias")
+    _scope.warn(text, DeprecationWarning)
+    return self.mean_value
+
+
+def _set_summary_state(self, state) -> None:
+    """``__setstate__`` of the summaries: reads also the pickles of 0.6 and before, which hold the former name."""
+    self.__dict__.update({"mean_value" if k == "corrected_value" else k: v for k, v in state.items()})
+
+
 @dataclass(frozen=True)
 class ErrorSummary:
     """The error of a quantity at a given scale s = ε² (a record, not a computation).
 
-    ``variance`` = s·Γ, ``std`` = √(s·Γ), ``bias`` = s·A and ``corrected_value`` = value + s·A (the "mean" of soerp
-    and R propagate); ``bias`` and ``corrected_value`` are ``None`` at order 1. ``assumed_zero_bias`` lists
-    the groups on which the quantity depends and whose bias was assumed to be zero.
+    ``variance`` = s·Γ, ``std`` = √(s·Γ), ``bias`` = s·A and ``mean_value`` = value + s·A (the "mean" of soerp
+    and R propagate): the mean of the results computed from measurements, when the values declared are the true ones. To
+    correct a result computed from measurements, for a summary s, subtract the bias: ``s.value - s.bias``.
+    ``bias`` and ``mean_value`` are ``None`` at order 1. ``assumed_zero_bias`` lists the groups on which the quantity
+    depends and whose bias was assumed to be zero.
     """
 
     value: float
@@ -2215,15 +2383,17 @@ class ErrorSummary:
     variance: float
     std: float
     bias: float | None
-    corrected_value: float | None
+    mean_value: float | None
     assumed_zero_bias: tuple
+    corrected_value = _corrected_value                       # no annotation: not a field
+    __setstate__ = _set_summary_state
 
     def __str__(self) -> str:
         text = f"{self.value!r} ± {self.std!r}"
         if self.scale != 1.0:
             text += f" (scale {self.scale!r})"
         if self.bias is not None:
-            text += f" [bias {self.bias!r}, corrected value {self.corrected_value!r}]"
+            text += f" [bias {self.bias!r}, mean {self.mean_value!r}]"
         if self.assumed_zero_bias:
             text += f" (bias assumed zero for: {', '.join(self.assumed_zero_bias)})"
         return text
@@ -2289,7 +2459,7 @@ def _collect(seq) -> tuple[Model | None, list]:
 
     if isinstance(seq, QuantityArray):
         seq = seq._tolist_flat()
-    items = list(seq)
+    items = list(_unmasked(seq))
     model = None
     sharps = []
     for q in items:
@@ -2442,16 +2612,16 @@ def _degenerate_first_order(q: Quantity, s: float, sd: float) -> None:
     p = _ext.xmul(_ext.xf(math.sqrt(2.0 / n)), ps, (abs(pa[0]), pa[1]))   # √(2/n)·|s·A_c|, for the text
     bound = _ext.xval(p)
     bound = repr(bound) if bound and _isfinite(bound) else f"about 2^{p[1] + math.log2(p[0]):.6g}"
-    shift = f"; the corrected value moves by s·A = {s * q._a!r}"
+    shift = f"; the mean moves by s·A = {s * q._a!r}"
     if q._v:
         shift += f", {abs(s * q._a / q._v):.3g} times |value|"
-    warnings.warn(
+    _scope.warn(
         f"summary at scale {s!r}: the first-order standard deviation √(s·Γ) = {sd!r} is smaller than √(2/n)·|s·A_c| = "
         f"{bound} (A_c the curvature part of the bias, n = {n} error sources of the model), a lower bound of the "
         "standard "
         "deviation of the second-order term that the first order leaves out, for Gaussian input errors: a critical "
         "point, or an error that is not small against the curvature. The first order is then not a description of "
-        f"the error{shift}. Compare with errorcalculus.compare_methods", DegenerateFirstOrderWarning, stacklevel=3)
+        f"the error{shift}. Compare with errorcalculus.compare_methods", DegenerateFirstOrderWarning)
 
 
 def _bias_breakdown(m: Model, beta: dict, kappa: dict, by: str) -> dict:

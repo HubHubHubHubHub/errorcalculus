@@ -58,27 +58,29 @@ print(check.verdict)                             # agreement
 print(check.evaluations)                         # 25
 ```
 
-The verdict is `"agreement"` (no incompatibility seen at this point, along these directions), `"incompatible"`, with a
-{class}`~errorcalculus.SuppliedDerivativeWarning`, or `"undetermined"`, when the differences do not decide; `notes` then
-say why. Here is a gradient with the wrong sign:
+`converged=True` declares that the function is computed accurately: a formula, a direct linear solver as here, or an
+iterative solver of tight tolerance (as an order of magnitude, values accurate to 1e-6 of the variation of the function
+over the scale of its arguments, 1e-8 for the second order). The verdict is `"agreement"` (no incompatibility seen at this point, along these
+directions), `"incompatible"`, with a {class}`~errorcalculus.SuppliedDerivativeWarning`, or `"undetermined"`, when
+neither is established; `notes` then say why. Here is a gradient with the wrong sign:
 
 ```python
 import warnings
 
 with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter("always")
-    wrong = ec.check_derivatives(temperature, lambda k: -gradient(k), at=k0, array_input=True)
+    wrong = ec.check_derivatives(temperature, lambda k: -gradient(k), at=k0, array_input=True, converged=True)
 print(wrong.verdict, len(caught))                # incompatible 1
 ```
 
 An incompatibility is confirmed at other steps before it is declared: up to 20 more evaluations per direction (85 in all
 here). `order=1` checks the gradient only, at half the cost.
 
-`converged=True` declares that the function is computed accurately (a formula, a direct linear solver as here, an
-iterative solver of tight tolerance): a gap above 1 % is then `"incompatible"` (5 % at the second order). Without it, a
-gap below 45 % of the largest derivative, and any gap at the second order, is `"undetermined"`, without a warning, because
-a loose tolerance of the solver can explain it: a factor 1.5 stays in this case, and so can a wrong sign in a small component. Tighten the tolerance for the
-check, give `converged=True`, and read the verdict.
+A gap that exceeds 1 % (5 % at the second order) by more than the uncertainty of the differences is `"incompatible"`. Without `converged=True`, a gap is `"undetermined"`
+whatever its size, even for a wrong sign: no warning is issued, and a note gives the gap. The reason is that a loose
+tolerance can explain it: with `solve_ivp` of SciPy at its default relative tolerance, 1e-3, the slopes of the computed
+solution can differ by more than 100 % from those of the exact solution. Tighten the tolerance for the check, give
+`converged=True`, and read the verdict.
 
 A random direction sees a wrong component only in proportion to its size. `directions=np.eye(n)` looks along the axes, one
 by one, at 8 evaluations each; the gaps are still relative to the largest component, so that a component that is small
@@ -249,6 +251,41 @@ print(round(points.variance ** 0.5, 6), round(points.bias, 6))   # 0.053188 0.00
 The standard deviations, 0.0529 and 0.0532, differ by 0.6 %, and so do the biases: with errors of this size, the local
 description is enough. A gap comparable with the accuracy that you need means that the errors are too large for it.
 (`vectorized=False` calls the solver point by point; `[k]` is the list of its arguments, here one array.)
+
+**Near a minimum or a zero, the sigma points are not enough.** Each of them compares f at two opposite points, and what
+f gains on both sides disappears from the difference. Where the gradient is small, the calculus and the sigma points can
+then agree on a standard deviation that is too small. Here is an intensity near a zero of the amplitude:
+
+```python
+def intensity(u, v):
+    return (0.45 + u) ** 2 + v ** 2
+
+m = ec.Model(order=2)
+parts = [m.input(0.0, std=1.0, bias=0.0, name=name) for name in ("u", "v")]
+near_zero = ec.compare_methods(intensity, parts, methods=("calculus", "sigma_points", "taylor2")).results
+print([round(near_zero[name].variance, 6) for name in ("calculus", "sigma_points", "taylor2")])   # [0.81, 0.81, 4.81]
+```
+
+The variance is 4.81, for normal errors: `"taylor2"` adds the part of the second derivatives. For a solver that has none,
+use `"monte_carlo"` (at least 400 evaluations). Do not rely on the absence of a
+{class}`~errorcalculus.DegenerateFirstOrderWarning`: `summary()` gives it only when a lower bound of the missing variance
+already exceeds Γ, and this bound is often far below that variance, above all when the model has many inputs.
+
+In a model built with `bias_breakdown=True`, a sharper bound can be read from the curvature terms κ, one per source of
+error: for normal errors, the variance that the first order leaves out is at least 2 Σκ², if f is of the second degree. With
+ten more inputs in the model, the intensity above gives no warning, yet:
+
+```python
+m = ec.Model(order=2, bias_breakdown=True)
+u, v = (m.input(x, std=1.0, bias=0.0, name=name) for x, name in ((0.45, "u"), (0.0, "v")))
+others = [m.input(1.0, std=0.1, bias=0.0) for _ in range(10)]
+bright = u ** 2 + v ** 2
+terms = ec.contributions(bright, by="source", kind="bias")
+curvature = [k for name, k in terms.items() if not name.endswith(":bias")]
+print(round(bright.gamma, 6), round(2 * sum(k * k for k in curvature), 6))   # 0.81 4.0
+```
+
+This bound does not see a product such as x·y at (0, 0).
 
 ## A complex output
 

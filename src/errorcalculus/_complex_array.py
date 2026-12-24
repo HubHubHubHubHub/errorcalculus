@@ -2,9 +2,9 @@
 
 A :class:`ComplexQuantityArray` is a pair (U, V) of real :class:`QuantityArray` of the same shape and model: the array
 F = U + iV, element by element. Its structure (indexing, reshaping, transposition without conjugation, stacking), its
-reductions (``sum``, ``mean``) and the matrix product (four real products) are those of the two parts. Its arithmetic,
-powers and functions are computed element by element by the scalar complex calculus (``_complex``), so that every
-element of a computed array is the :class:`ComplexQuantity` computed alone (parity G68): the same value, sharps and bias,
+reductions (``sum``, ``mean``), ``cumsum`` and the matrix product (four real products) are those of the two parts. Its
+arithmetic, powers and functions are computed element by element by the scalar complex calculus (``_complex``), so that
+every element of a computed array is the :class:`ComplexQuantity` computed alone (parity G68): the same value, sharps and bias,
 bit for bit, and the same refusals (cuts, poles, singular points), element by element. When every element is ordinary,
 the holomorphic functions and ``+``, ``-``, ``*`` take a vectorised path (end of this module), by the same rules: the
 same values, the sharps and biases up to the roundings.
@@ -26,6 +26,7 @@ from ._array import (
     _combine,
     _EMPTY_IDX,
     _expand,
+    _instead,
     _model_of,
     _ro,
     _union,
@@ -314,14 +315,16 @@ class ComplexQuantityArray:
 
     conj = conjugate
 
-    def sum(self, axis=None):
+    def sum(self, axis=None, keepdims=False):
         """Sum (linear, exact rule) over the given axes (all by default), part by part; a zero value of a part has the
         sign of the sum of the terms in order (−0 only when every term is −0), as F + H + … gives it."""
+        self._u._no_keepdims("sum", axis, keepdims)
         return self._wrap(*(_signed_zeros(p.sum(axis=axis), p._v, axis) for p in (self._u, self._v)))
 
-    def mean(self, axis=None):
+    def mean(self, axis=None, keepdims=False):
         """Mean (linear, exact rule) over the given axes (all by default), part by part; the sign of a zero value as
         for ``sum``."""
+        self._u._no_keepdims("mean", axis, keepdims)
         out = []
         for p in (self._u, self._v):
             s = _signed_zeros(p.sum(axis=axis), p._v, axis)
@@ -332,6 +335,21 @@ class ComplexQuantityArray:
                 r = _with_values(r, np.where(zero, np.where(np.signbit(np.asarray(s._v)), -0.0, 0.0), rv))
             out.append(r)
         return self._wrap(*out)
+
+    def cumsum(self, axis=None):
+        """Cumulative sum (linear, exact rule) along ``axis``, part by part; of the flattened array (C order) by
+        default."""
+        return _cpair(self._u.cumsum(axis), self._v.cumsum(axis))
+
+    max = _refused("max (no order on complex numbers)")
+    min = _refused("min (no order on complex numbers)")
+
+    def __format__(self, spec: str) -> str:
+        if spec:
+            raise UnsupportedOperationError(
+                f'a format code applies to a real quantity, not to an array: for an array a, write '
+                f'[(f"{{q.real:{spec}}}", f"{{q.imag:{spec}}}") for q in a], or a.ravel() in place of a for a matrix')
+        return str(self)
 
     # --- arithmetic: element by element, by the scalar calculus -------------------------------------------------
     def __add__(self, o):
@@ -424,9 +442,13 @@ class ComplexQuantityArray:
             if getattr(func, "__module__", "").startswith("numpy.linalg"):
                 raise UnsupportedOperationError(f"np.linalg.{name} is not supported for complex quantities in this "
                                                 "version")
+            hint = "; " + _instead(name, len(args) + len(kwargs) > 1) if name in _SAME_ADVICE else ""
             raise UnsupportedOperationError(f"the NumPy function {name} is not supported for complex quantities in "
-                                            "this version")
+                                            f"this version{hint}")
         return impl(*args, **kwargs)
+
+
+_SAME_ADVICE = ("diff", "trapezoid", "trapz", "polyval")    # the expression for real arrays holds for complex ones
 
 
 # ======================================================================================================================
@@ -505,9 +527,11 @@ def _to_float(e, exc=UnsupportedOperationError) -> float:
 
 def _check_range(o, exc=UnsupportedOperationError, depth: int = 0) -> None:
     """Raise ``exc`` for an integer (or another real number) beyond the range of the floats in a number or a sequence
-    of numbers (read without conversion); anything else is left to the caller."""
+    of numbers (read without conversion), InputError for a masked element; anything else is left to the caller."""
     if isinstance(o, (bool, np.bool_)) or depth > 64:
         return
+    if isinstance(o, np.ndarray):
+        _real.unmasked(o)
     if isinstance(o, numbers.Real) and not isinstance(o, (float, np.floating, Quantity)):
         _to_float(o, exc)
     elif isinstance(o, (list, tuple)) or (isinstance(o, np.ndarray) and o.dtype == object):
@@ -844,7 +868,7 @@ def _split(o, m):
                 absent[ix] = not cx
             return (_as_qa(re, m), None if absent.all() else _as_qa(im, m),
                     absent if absent.any() and not absent.all() else None)
-    raw = np.asarray(o)
+    raw = np.asarray(_real.unmasked(o))
     if raw.dtype.kind not in "biufc":
         raise UnsupportedOperationError(f"unsupported operand of dtype {raw.dtype} (numbers only)")
     if raw.ndim == 0:
@@ -1021,15 +1045,21 @@ def _np_concatenate(arrays, axis=0, out=None, **kwargs):
 
 
 def _np_sum(a, axis=None, dtype=None, out=None, keepdims=False, **kwargs):
-    if dtype is not None or out is not None or keepdims or kwargs:
+    if dtype is not None or out is not None or kwargs:
         raise UnsupportedOperationError("np.sum on quantities supports only the argument axis")
-    return a.sum(axis=axis)
+    return a.sum(axis=axis, keepdims=keepdims)
 
 
 def _np_mean(a, axis=None, dtype=None, out=None, keepdims=False, **kwargs):
-    if dtype is not None or out is not None or keepdims or kwargs:
+    if dtype is not None or out is not None or kwargs:
         raise UnsupportedOperationError("np.mean on quantities supports only the argument axis")
-    return a.mean(axis=axis)
+    return a.mean(axis=axis, keepdims=keepdims)
+
+
+def _np_cumsum(a, axis=None, dtype=None, out=None):
+    if dtype is not None or out is not None:
+        raise UnsupportedOperationError("np.cumsum on quantities supports only the argument axis")
+    return a.cumsum(axis=axis)
 
 
 def _np_dot(a, b, out=None):
@@ -1064,7 +1094,9 @@ def _np_size(a, axis=None):
 
 
 _HANDLED = {
-    np.sum: _np_sum, np.mean: _np_mean, np.dot: _np_dot, np.stack: _np_stack, np.concatenate: _np_concatenate,
+    np.sum: _np_sum, np.mean: _np_mean, np.cumsum: _np_cumsum, np.max: ComplexQuantityArray.max,
+    np.amax: ComplexQuantityArray.max, np.min: ComplexQuantityArray.min, np.amin: ComplexQuantityArray.min,
+    np.dot: _np_dot, np.stack: _np_stack, np.concatenate: _np_concatenate,
     np.reshape: _np_reshape, np.transpose: _np_transpose, np.ndim: lambda a: a.ndim, np.shape: lambda a: a.shape,
     np.size: _np_size, np.conjugate: lambda a: a.conjugate(),
 }
@@ -1083,11 +1115,8 @@ def _walk(seq, depth: int = 0):
                          "or np.concatenate)")
     if isinstance(seq, np.ndarray) and type(seq) is not np.ndarray:
         # a subclass (np.matrix, a masked array...): read as NumPy reads it in a sequence, as the real ``array`` does,
-        # without its subclass (a row of a matrix is a matrix again) and with the data under a mask; a 0-d masked array
-        # whose element is masked stays the masked constant, not finite (refused, as there)
-        if seq.ndim == 0 and np.ma.is_masked(seq):
-            return (), [seq[()]]
-        seq = np.asarray(seq)
+        # without its subclass (a row of a matrix is a matrix again); a masked element is refused
+        seq = np.asarray(_real.unmasked(seq))
     if isinstance(seq, np.ndarray) and seq.dtype.kind == "b":
         # the booleans of a boolean array: Python booleans, the numbers 1 and 0, as the real ``array`` reads them (a
         # NumPy boolean alone in a sequence stays refused, as there)
@@ -1248,25 +1277,11 @@ def complex_input_array(m, values, *, std=None, variance=None, pseudo_variance, 
         _c._factor(gs, k, p)
         b = None if bias is None else _c._complex_number(bz[ix], "bias")
         plans.append((ix, z, b))
-    def derived(base):
-        names = [f"{base}[{','.join(str(i) for i in ix)}]" if ix else f"{base}[()]" for ix in idxs]
-        every = [base]
-        for nm in names:
-            every += [nm, f"{nm}.re", f"{nm}.im", f"{nm}[0]", f"{nm}[1]"]
-        return names, every
-
-    if name is None:                                   # the first free z<i> whose derived names are free too
-        i = 0
-        while True:
-            names, every = derived(f"z{i}")
-            if not any(n in m._names for n in every):
-                break
-            i += 1
-        base = f"z{i}"
-    else:
-        base = _c._check_name(name)
-        names, every = derived(base)
-    m._reserve(every)
+    ends = [f"[{','.join(str(i) for i in ix)}]" if ix else "[()]" for ix in idxs]
+    every = ["", *(e + s for e in ends for s in ("", ".re", ".im", "[0]", "[1]"))]
+    base = m._new_name("z", every, shape) if name is None else _c._check_name(name)
+    names = [base + e for e in ends]
+    m._reserve([base + e for e in every])
     m._names.add(base)
     U = np.empty(shape, dtype=object)
     V = np.empty(shape, dtype=object)
@@ -1495,7 +1510,7 @@ def _fast_parts(o, m):
             raise _Fallback
         return np.array(x), None
     if isinstance(o, np.ndarray) and o.dtype.kind in "iufc":
-        if not np.all(np.isfinite(o)):
+        if not np.all(np.isfinite(_real.unmasked(o))):
             raise _Fallback
         if o.dtype.kind == "c":                        # np.array, not ascontiguousarray: a 0-d part stays 0-d
             return np.array(o.real, dtype=float), np.array(o.imag, dtype=float)

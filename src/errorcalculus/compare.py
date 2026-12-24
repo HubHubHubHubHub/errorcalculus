@@ -36,9 +36,10 @@ import numpy as np
 from ._array import QuantityArray
 from ._core import Model, Quantity, _is_number
 from ._functions import _paired_form
-from ._real import refuse_complex as _no_complex
+from ._real import refuse_complex as _no_complex, unmasked as _unmasked
 from .errors import (
     ComparisonError,
+    ErrorCalculusError,
     InputError,
     ModelMismatchError,
     NonFiniteError,
@@ -319,7 +320,7 @@ _FLAG = " (for a complex output, pass complex_output=True)"
 def _scalar_output(F, method: str, model: Model | None = None):
     _no_complex(F, f"{method}: func{_FLAG}", ComparisonError)
     if isinstance(F, QuantityArray) or (isinstance(F, np.ndarray) and F.ndim > 0):
-        raise ComparisonError(f"{method}: func must return a scalar (a vector output is not supported in version 0.1)")
+        raise ComparisonError(f"{method}: func must return a scalar (a vector output is not supported)")
     if isinstance(F, Quantity):
         if model is not None and F._m is not model:
             # a quantity captured from outside the arguments: its sharp is indexed by the sources of another model
@@ -346,7 +347,16 @@ def _eval_points_raw(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method
     if vectorized:
         for start in range(0, N, _CHUNK):
             stop = min(start + _CHUNK, N)
-            r = func(*inp.args_from_values(X[:, start:stop]))
+            args = inp.args_from_values(X[:, start:stop])
+            try:
+                r = func(*args)
+            except ErrorCalculusError:
+                raise
+            except (ValueError, TypeError, IndexError) as exc:      # those of a function that does not expect arrays
+                raise ComparisonError(f"{method}: with vectorized=True, func receives all the samples in one call, here "
+                                      f"arrays of shape {', '.join(str(a.shape) for a in args)}, the axis of samples last; "
+                                      f"func raised {type(exc).__name__}: {exc}. If it is written for one sample (it "
+                                      "contains an array of abscissae, a branch), pass vectorized=False") from exc
             if isinstance(r, (Quantity, QuantityArray)) or _is_complex_quantity_like(r):
                 raise ComparisonError(f"{method}: func returned a quantity on plain numbers (it must be written "
                                       "with the functions of errorcalculus, which return plain NumPy results on "
@@ -373,8 +383,8 @@ def _eval_points_raw(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method
                                       "reduce with axis=0 (or the axes of the argument), or pass vectorized=False")
             if r.shape != (stop - start,):
                 raise ComparisonError(f"{method}: with vectorized=True, func must return one value per sample (shape "
-                                      f"({stop - start},), got {r.shape}); a vector output is not supported in "
-                                      "version 0.1, or pass vectorized=False")
+                                      f"({stop - start},), got {r.shape}): write func for arrays of samples, or "
+                                      "pass vectorized=False; an output with several components is not supported")
             out[start:stop] = r
     else:
         for t in range(N):
@@ -473,8 +483,8 @@ def _sigma_points(func, inp: _Inputs, s: float, vectorized: bool) -> MethodResul
     with np.errstate(all="ignore"):
         a_hat = _fsum(0.5 * (Fp + Fm) - F0) / k / s
         g_hat = _fsum((0.5 * (Fp - Fm)) ** 2) / k / s
-    notes.append("deterministic sigma points x + s·b ± √(k s)·L e_j: error O(s); exact for a quadratic F only if "
-                 "b = 0")
+    notes.append("deterministic sigma points x + s·b ± √(k s)·L e_j: estimates of Γ and A, error O(s), exact for a "
+                 "quadratic F only if b = 0; the variance of the second-order term is not in them")
     return _result("sigma_points", s, F0, g_hat, a_hat, n_eval=2 * k + 1, notes=notes)
 
 
@@ -673,6 +683,7 @@ def _complex_values(r, method: str):
     """The output of a vectorised call under the flag, read by the rule of the loop: an array of dtype object is read
     element by element (_complex_point: a bool, a Decimal, a str... refused, as at a single point); an array of any
     other dtype than numbers (iufc) is refused; anything else is returned as is, for the conversion that follows."""
+    _unmasked(r)
     try:
         a = np.asarray(r)
     except (TypeError, ValueError):
@@ -1064,6 +1075,10 @@ def compare_methods(func, inputs, *, methods=("calculus", "sigma_points", "monte
     ``"sensitivity"``, ``"sigma_points"``, ``"monte_carlo"``, ``"taylor2"``. In a first-order model, ``"calculus"``
     gives no bias, and the bias given by the other methods is the curvature only (b = 0), which their notes say.
 
+    A function that contains an array of its own (abscissae, weights), or that is written for one set of values, does not
+    accept the arrays of samples: ``vectorized=False`` calls it for one sample at a time. This is slower: a smaller
+    ``n_samples`` then helps (10 000 samples give the standard deviation to about 1 %).
+
     ``complex_output=True``: func may return a complex scalar F = U + iV of the real inputs (written ``re + 1j*im``,
     which works on quantities and numbers alike; a real output is promoted, with imaginary part 0); every method
     then gives a :class:`ComplexMethodResult`. Without the flag, a complex value returned at any point, even a single
@@ -1083,7 +1098,7 @@ def compare_methods(func, inputs, *, methods=("calculus", "sigma_points", "monte
         raise ComparisonError("a method is requested twice")
     if "taylor2" in methods and distribution != "normal":
         raise UnsupportedDistributionError("taylor2 assumes normal inputs: the terms of skewness and kurtosis need "
-                                           "input moments (not in version 0.1)")
+                                           "input moments (not supported)")
     inp = _Inputs(inputs)
     s = _check_scale(scale)
     out = {}

@@ -6,11 +6,8 @@ say what they seem to say: an error of a measurement, made smaller and smaller, 
 variable, and three numbers can be read from it; and at two kinds of points (a tie between two measurements, the top of
 a curve) the first order says nothing, or something wrong, and the library warns in the cases shown here.
 
-Every block below runs as written, in order, in one session. Every printed value is the one written in its comment, to
-twelve significant digits (the last digits of a floating-point result may differ from one machine to another), and each
-printed number is computed again, without the library, by the test suite (`tests/test_s26_notebook_day2.py`, with
-SymPy); where it is short, the exact value follows the sign = in the comment, and the test checks it too. A word printed
-(the names of the warnings caught) is checked as written. Three printed values are limits that the library
+The blocks run in order, in one session, and print the values written in their comments ({doc}`notebook-day1` gives the
+conventions; the test is `tests/test_s26_notebook_day2.py`). Three printed values are limits that the library
 extrapolates; on these examples they are exact to within the error indicator it reports (an estimate, not a certified
 bound), and the comment says so. A line whose comment begins with `NonDifferentiableError` raises this exception on
 purpose; it is always the last line of its block, and the next block runs as written.
@@ -32,7 +29,7 @@ $$
 so that, Y being bounded, E[Δℓ²] = ε² f′(θ)² + O(ε³) and E[Δℓ] = ½ ε² f″(θ) + ⅙ ε³ E[Y³] f‴(θ) + O(ε⁴). When Y is
 symmetric, E[Y³] = 0 and both remainders are O(ε⁴): the error has the variance ε²Γ and the mean ε²A, with
 Γ[ℓ] = f′(θ)² = sin²(θ/2) and A[ℓ] = ½ f″(θ) = −¼ cos(θ/2). The layer `errorcalculus.limits` ({doc}`tutorial-limits`) computes the two rates
-E[Δℓ]/ε² and E[Δℓ²]/ε² at the scales s = ε² = 10⁻², 10⁻²/4, …, by a quadrature of the law of Y, and
+E[Δℓ]/ε² and E[Δℓ²]/ε² at the scales s = ε² = 10⁻², 10⁻²/4, …, by a quadrature of the distribution of Y, and
 extrapolates them to s → 0. Here Y is uniform on [−√3, √3]:
 
 ```python
@@ -79,7 +76,7 @@ The last number tends to ⅙ E[Y³] f‴(1) = sin(1/2)/(24√2) = 0.014125… as
 calculus keeps the first two orders, Γ and A; the third moment of the error is the first thing it leaves out, and it
 is of order ε³, one order beyond the bias.
 
-**The transport formula.** The bias of a function g of ℓ is not the function of the bias: by the rule of the calculus,
+**The transport formula.** The bias of g(ℓ) is not g applied to the bias of ℓ: by the rule of the calculus,
 A[g(ℓ)] = g′(ℓ) A[ℓ] + ½ g″(ℓ) Γ[ℓ]. For g(u) = u², ℓ² = 4 cos²(θ/2) = 2 + 2 cos θ, and the two ways agree:
 
 ```python
@@ -96,7 +93,7 @@ function of the input. Three numbers are then read from it, and they are not the
 
 - Γ[F] at the mean point, what a first-order model computes at the mean of the inputs;
 - its mean E Γ[F] = 2ℰ[F], twice the energy of F;
-- the variance Var F of F under the law of the inputs, which is not an error at all.
+- the variance Var F of F under the distribution of the inputs, which is not an error at all.
 
 Take two independent standard Gaussian variables Y₁, Y₂ with the structure of Ornstein–Uhlenbeck, Γ[Yᵢ] = 1, so that
 Γ[F] = |∇F|². For F affine the three readings agree; for F = Y₁² + Y₁Y₂, a constant plus an element of the second
@@ -106,9 +103,9 @@ they differ, though Γ at the mean point equals Var by accident:
 ```python
 from errorcalculus import structures as st
 
-O = st.ornstein_uhlenbeck()                 # the standard Gaussian law, Γ[y] = 1
+O = st.ornstein_uhlenbeck()                 # the standard Gaussian distribution, Γ[y] = 1
 P = st.product(O, O)                        # two independent copies
-x2, w2 = P.law.nodes(30)                    # a Gauss–Hermite rule of the law of (Y₁, Y₂)
+x2, w2 = P.law.nodes(30)                    # a Gauss–Hermite rule of the distribution of (Y₁, Y₂)
 x1, w1 = O.law.nodes(30)
 
 def at_mean(F, d):
@@ -159,7 +156,7 @@ print(big.bias)                             # 0.0
 
 At a tie, the error of the maximum is exactly ε max(Y₁, Y₂), for Gaussian errors εY₁ and εY₂. Its mean is ε E max(Y₁, Y₂)
 = ε/√π ≈ 0.564 ε: a bias of order ε, not ε², which no second-order calculus represents. Its mean square is
-ε² E max(Y₁, Y₂)² = ε², since max² + min² = Y₁² + Y₂² and max² and min² have the same law, by symmetry: here the Γ of
+ε² E max(Y₁, Y₂)² = ε², since max² + min² = Y₁² + Y₂² and max² and min² have the same distribution, by symmetry: here the Γ of
 one branch happens to be the mean square error, ε⁻² E[(ε max)²] = 1. It is not the variance of the error, ε²(1 − 1/π),
 since the mean ε/√π is itself of order ε. With three measurements at a tie, the mean square is not that of a branch
 either:
@@ -202,7 +199,7 @@ print(s.std)                                # 0.0
 print(s.bias)                               # -0.045 = −σ²/2
 ```
 
-The law of φ gives the truth, by a quadrature of the normal law N(0, σ²):
+The distribution of φ gives the truth, by a quadrature of the normal distribution N(0, σ²):
 
 ```python
 xs, ws = lim.Law.normal(std=0.3).nodes(40)
@@ -233,11 +230,11 @@ with warnings.catch_warnings(record=True) as caught:
     s = T.summary()
 print(" ".join(w.category.__name__ for w in caught))   # DegenerateFirstOrderWarning
 print(s.std)                                # 0.0
-print(s.corrected_value)                    # 2.0 = 2σ², the exact mean of T
+print(s.mean_value)                         # 2.0 = 2σ², the exact mean of T
 ```
 
-T follows the exponential law of mean 2σ², whose standard deviation is 2σ² as well: the corrected value is exact, the
-standard deviation 0 is wrong, and the warning is given all the same.
+T follows the exponential distribution of mean 2σ², whose standard deviation is 2σ² as well: value + bias is exactly the
+mean of T, the standard deviation 0 is wrong, and the warning is given all the same.
 
 Far from a critical point at this scale, the criterion is silent. Two phases at φ₁ = φ₂ = 1/2, with σ = 0.1, and their
 sum cos φ₁ + cos φ₂:

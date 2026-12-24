@@ -65,7 +65,7 @@ def test_g08_model_options():
 def test_g08_summary_first_order(first):
     _, x, _ = first
     s = x.summary(scale=4.0)
-    assert s.order == 1 and s.bias is None and s.corrected_value is None and s.assumed_zero_bias == ()
+    assert s.order == 1 and s.bias is None and s.mean_value is None and s.assumed_zero_bias == ()
 
 
 @pytest.mark.parametrize("order", [0, 3, 1.0, True, "2"])

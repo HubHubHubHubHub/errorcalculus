@@ -1,10 +1,46 @@
 # errorcalculus
 
-**Bouleau's error calculus for Python.** errorcalculus propagates the *error variance* Γ (the quadratic error) and,
-at second order, the *bias* A of quantities through a computation, at the nominal values, following the error
-calculus of N. Bouleau ([Bouleau 2003](references.md)).
+errorcalculus gives the error of a result from the errors of the quantities it is computed from. Install it with
+`python -m pip install errorcalculus` (Python 3.10 or later, NumPy). The computation is ordinary Python code:
 
-For a C² function F of quantities x₁, …, xₙ:
+```python
+import errorcalculus as ec
+
+m = ec.Model(order=2)
+x = m.input(2.0, std=0.1, bias=0.0, name="x")
+y = m.input(3.0, std=0.2, bias=0.0, name="y")
+f = x * ec.exp(y / 10)
+print(f"{f:.4f}")                   # 2.6997 ± 0.1454 [bias 0.0005]
+```
+
+The number after ± is one standard deviation, computed to the first order, with the correlations between the errors.
+The *bias* is the mean of the error of the result. A curved function creates one, even if the errors of the inputs have
+mean 0, as here. With `order=1`, only the standard deviations are computed.
+
+## Where to start
+
+| You have | Read |
+|---|---|
+| a series of measurements | [Repeated measurements](getting-started.md#repeated-measurements) |
+| the parameters of a fit | {doc}`from-a-fit` |
+| a fit to a series in time | {doc}`from-a-fit`, then {doc}`examples-carbon-dioxide` |
+| readings from a lab session: a line, a decay, a peak, a calibration | {doc}`lab-work` |
+| a formula, and an uncertainty budget to write | {doc}`getting-started`, then {doc}`examples-metrology` |
+| a code in Python that computes | [Your own functions](getting-started.md#your-own-functions), then {doc}`examples-differential-equation` |
+| a solver that runs outside Python, or has its own derivatives | {doc}`external-solver` |
+| a script written for `uncertainties` | {doc}`coming-from-uncertainties` |
+| amplitudes, impedances, complex numbers | {doc}`complex-quantities` |
+| a bias, and a doubt about its sign | [What the bias means](getting-started.md#what-the-bias-means-and-how-to-correct-by-it) |
+| a result, to check by a simulation | {doc}`comparison` |
+| another package, to compare | [Other libraries](comparison.md#other-libraries) |
+
+## The calculus
+
+The rules are those of the error calculus of N. Bouleau ([Bouleau 2003](references.md)). Γ[X, Y] is the covariance of the
+errors of X and Y, Γ[X] = Γ[X, X] the *error variance* of X, the square of its standard deviation, and A[X] its bias. The
+*sharp* X♯ is the list of the coefficients of the error of X on independent sources of error of variance 1; the sum of
+their squares is Γ[X]. For a twice continuously differentiable function F of quantities x₁, …, xₙ, at their nominal
+values:
 
 $$
 F^\sharp = \sum_i \partial_i F\, x_i^\sharp, \qquad
@@ -12,63 +48,67 @@ F^\sharp = \sum_i \partial_i F\, x_i^\sharp, \qquad
 A[F] = \sum_i \partial_i F\, A[x_i] + \tfrac12 \sum_{i,j} \partial_{ij} F\, \Gamma[x_i, x_j].
 $$
 
+The library has three layers. The first one propagates errors by these rules; the pages of the table need only this one.
+The two others say where Γ and A come from:
+
+- `errorcalculus.limits` starts from a model of the error itself, made smaller and smaller, and gives Γ and A as limits
+  ({doc}`tutorial-limits`);
+- `errorcalculus.structures` starts from the probability distribution of a quantity and from its Γ, and deduces the bias
+  ({doc}`choosing-gamma-and-a`). The optional `errorcalculus.symbolic` does it with formulas.
+
 ```{note}
-Version 0.6.0 is an alpha release with three layers: the calculus in finite dimension, with a
-certified mode (`Model(certified=True)`: each output the floating-point number nearest to the exact value of its
-rule); the limits, `errorcalculus.limits` (from an error germ to Γ and A as the scale goes to 0, {doc}`tutorial-limits`;
-the averaged biases and the energy, {doc}`four-biases`); and the error structures, `errorcalculus.structures` (a law
-with its Γ, the generator deduced: {doc}`choosing-gamma-and-a`, {doc}`three-biases`, {doc}`images-and-products`,
-{doc}`examples-thermodynamics`), with an optional formal layer, `errorcalculus.symbolic`; and a first application,
-`errorcalculus.applications.thermo`. The APIs of layers 2 and 3 and of the applications are provisional: they may still change in a minor version, with a migration note. The API of the 0.x series is not stable: names and
-signatures may still change, and every change is listed in the {doc}`changelog`.
+This is an alpha release. Names and signatures may still change in the 0.x series; every change is listed in the
+{doc}`changelog`. The interfaces of `limits`, `structures`, `symbolic` and `applications` are provisional.
 ```
-
-An error structure (layer 3) starts from a law and its carré du champ Γ, and deduces the generator A:
-
-```python
-from errorcalculus import structures as st
-
-S = st.ornstein_uhlenbeck()         # the law N(0, 1) with Γ[u] = u′²; its generator is A u = ½ u″ − ½ x u′
-f = lambda x: x**3
-print(S.gamma(f, at=0.5))           # 0.5625
-print(S.bias(f, at=0.5))            # 1.3125
-E = S.energy(f)
-print(round(E.value, 12), E.status)
-# 13.5 checked
-```
-
-Γ[x³] = 9x⁴ is 9/16 at x = ½; A[x³] = 3x − 3x³/2 is 21/16 there; the energy ℰ[x³] = ½ E[Γ[x³]] is 27/2, computed by
-a Gauss–Hermite rule and checked against half its nodes. Where a law has ends, the value of the generator and the
-interior expression differ:
-
-```python
-U = st.uniform(0.0, 1.0, gamma=1.0)            # the uniform law on [0, 1], with Γ[u] = u′²
-print(U.local_bias(lambda x: x, at=0.3))       # 0.0
-U.bias(lambda x: x, at=0.3)                    # BoundaryError: the identity is not in the domain of the generator
-```
-
-The interior expression of the identity is ½ u″ = 0, but its weak bias is carried by the two ends (the flux p c f′ is
-1 there): `bias` refuses rather than return the interior value, and `check_generator` gives the weak form with its
-boundary part ({doc}`three-biases`).
 
 ```{toctree}
 :maxdepth: 2
+:caption: Use
 
 getting-started
+lab-work
 coming-from-uncertainties
+from-a-fit
 external-solver
+complex-quantities
+```
+
+```{toctree}
+:maxdepth: 2
+:caption: Worked examples
+
+examples-metrology
+examples-differential-equation
+examples-carbon-dioxide
+examples-thermodynamics
+```
+
+```{toctree}
+:maxdepth: 2
+:caption: Understand and compare
+
 concepts
 comparison
-complex-quantities
 notebook-day1
 notebook-day2
 notebook-day5
+```
+
+```{toctree}
+:maxdepth: 2
+:caption: Limits and error structures (layers 2 and 3)
+
 tutorial-limits
 four-biases
 choosing-gamma-and-a
 three-biases
 images-and-products
-examples-thermodynamics
+```
+
+```{toctree}
+:maxdepth: 1
+:caption: Reference
+
 api
 GUARANTEES
 references

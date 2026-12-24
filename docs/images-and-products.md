@@ -2,7 +2,7 @@
 
 ## Images
 
-If X has an error structure and Y = φ(X), the law of Y carries the image structure: Γ_Y\[u\](y) = E\[Γ\[u∘φ\](X) | Y = y\]
+If X has an error structure and Y = φ(X), the distribution of Y carries the image structure: Γ_Y\[u\](y) = E\[Γ\[u∘φ\](X) | Y = y\]
 (Bouleau 2003, § IV.1, p. 51–56). For a diffeomorphism the conditional expectation is a change of variable, and
 the image is again a structure with a density, Γ and a drift, computed by the second-order rule.
 
@@ -11,7 +11,7 @@ import numpy as np
 from errorcalculus import structures as st
 
 O = st.ornstein_uhlenbeck()                         # N(0, 1), Γ[x] = 1
-E = O.image(np.exp, inverse=np.log)                 # the law of Y = e^X
+E = O.image(np.exp, inverse=np.log)                 # the distribution of Y = e^X
 print(E.gamma(lambda y: y, at=2.0))                 # 4.0 = y²
 print(E.local_bias(lambda y: y, at=2.0))            # 0.3068528194400547 = y(1 − log y)/2 = 1 − log 2
 ```
@@ -35,7 +35,7 @@ every node is refused. The exhaustiveness of the branches stays declared.
 
 ## Products
 
-Independent quantities with error structures give a product structure: the law is the product law, and
+Independent quantities with error structures give a product structure: the distribution is the product distribution, and
 Γ[f] = Σₙ wₙ Γₙ[f], each Γₙ acting on the n-th coordinate, with the weights wₙ (1 by default; Bouleau 2003, § IV.2,
 p. 56–59).
 

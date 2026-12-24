@@ -49,7 +49,7 @@ integer form of the matrix (module ``_certified``), within a budget beyond which
 :class:`~errorcalculus.UncertifiedError` is raised; the refusals of singular matrices above (κ_s) are the same in
 both modes, and so may depend on the BLAS library near the threshold.
 
-For ``det``, refusing a singular matrix is a limitation of version 0.1 (det is C² everywhere; a cofactor version
+For ``det``, refusing a singular matrix is a limitation of this version (det is C² everywhere; a cofactor version
 valid at d = 0 will come later).
 """
 
@@ -72,6 +72,7 @@ from ._array import (
     array,
 )
 from ._core import _new
+from ._real import unmasked as _unmasked
 from .errors import DomainError, InputError, NonFiniteError, UncertifiedError
 
 __all__ = ["solve", "inv", "det"]
@@ -99,6 +100,7 @@ _TINY = float(np.finfo(float).tiny)
 
 def _lift(o):
     """A (nested) list or tuple holding quantities as a QuantityArray, as the elementwise functions accept it."""
+    _unmasked(o)
     if isinstance(o, (list, tuple)) and _contains_quantity(o):
         return array(o)
     if isinstance(o, np.ndarray) and o.dtype == object and _contains_quantity(o.tolist()):

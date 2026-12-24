@@ -1,15 +1,13 @@
 # Notebook, day 5: from the errors of a simulation to finite forms, images and products
 
-This page follows the fifth day of a course on the error calculus, and can be read without the days before it (days 3 and 4 have no page yet). It asks
+This page follows the fifth day of a course on the error calculus, and can be read without the days before it (there is no page for days 3 and 4). It asks
 how sensitive the result of a simulation is to the errors made on its draws. The quadratic error Γ appears as a limit
 that several models of error share; one of these models, the Mehler coupling, keeps the distribution of the draws at
 every size of the error, and gives exact *finite forms*; their limit defines the functions that have a finite quadratic
 error (the domain); and the whole computation is a product of error structures followed by an image.
 
-Every block below runs as written, in order, in one session. Every printed value is the one written in its comment, to
-twelve significant digits (the last digits of a floating-point result may differ from one machine to another), and each
-printed number is computed again, without the library, by the test suite (`tests/test_s43_notebook_day5.py`, with
-SymPy); where it is short, the exact value follows the sign = in the comment, and the test checks it too. Two kinds of
+The blocks run in order, in one session, and print the values written in their comments ({doc}`notebook-day1` gives the
+conventions; the test is `tests/test_s43_notebook_day5.py`). Two kinds of
 values are written with fewer digits: the limits that the library extrapolates, equal here to the exact value within the
 error indicator that it reports (an estimate, not a certified bound), and one energy computed by a quadrature on two
 half-lines; their comments say so. The line whose comment begins with `BoundaryError` raises this exception on purpose;

@@ -221,13 +221,13 @@ def test_summary_at_a_critical_point_warns_and_keeps_the_values_of_030(func, at,
     q = func(m.input(at, std=std, bias=0.0, name="x"))
     with pytest.warns(ec.DegenerateFirstOrderWarning, match="a lower bound of the standard deviation"):
         S = q.summary()
-    assert (S.value, S.std, S.bias, S.corrected_value) == ref
+    assert (S.value, S.std, S.bias, S.mean_value) == ref
     assert (q.gamma, q.bias) == (ref[1], ref[2])
     _silent(lambda: str(q))                               # only summary warns
     _silent(lambda: q.std)
 
 
-def test_summary_warning_reports_the_relative_shift_of_the_corrected_value():
+def test_summary_warning_reports_the_relative_shift_of_the_mean():
     m = ec.Model(order=2)
     q = ec.exp(-m.input(0.0, std=3.0, bias=0.0) ** 2)
     with pytest.warns(ec.DegenerateFirstOrderWarning) as rec:
@@ -313,7 +313,7 @@ def test_curvature_terms_are_summed_with_an_extended_exponent():
     m2 = ec.Model(order=2, bias_breakdown=True)
     x, y = (m2.input(0.0, std=1e154, bias=0.0) for _ in range(2))
     S = _silent(lambda: (x**2 - y**2).summary(scale=2))
-    assert (S.value, S.std, S.bias, S.corrected_value) == (0.0, 0.0, 0.0, 0.0)
+    assert (S.value, S.std, S.bias, S.mean_value) == (0.0, 0.0, 0.0, 0.0)
 
 
 @pytest.mark.parametrize("bb", [False, True])

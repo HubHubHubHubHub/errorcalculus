@@ -31,6 +31,7 @@ import numpy as np
 from .._array import QuantityArray
 from .._core import Model, Quantity, _finite_real, covariance_matrix
 from .._functions import log
+from .._real import unmasked
 from ..errors import DomainError, InputError, NonFiniteError
 
 __all__ = ["EquationsOfState", "ideal_gas", "van_der_waals", "fluctuation_table", "FluctuationTable",
@@ -132,7 +133,7 @@ class _Gas:
         if isinstance(V, (Quantity, QuantityArray)):
             v = V.value if isinstance(V, Quantity) else V.values
         else:
-            v = V = np.asarray(V, dtype=float)[()]
+            v = V = np.asarray(unmasked(V), dtype=float)[()]
         if not np.all(v > self.Nb):
             raise DomainError(f"V = {v!r} must exceed the excluded volume N b = {self.Nb!r}")
         return V, V - self.Nb if self.Nb else V

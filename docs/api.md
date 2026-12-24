@@ -1,8 +1,8 @@
 # API reference
 
-All names below are exported at the root of the package (`import errorcalculus as ec`), except those of
-`errorcalculus.linalg` and the functions `sigma_points`, `monte_carlo` and `taylor2_variance` of
-`errorcalculus.compare`.
+The names of the first sections are exported at the root of the package (`import errorcalculus as ec`). Those of
+`errorcalculus.linalg`, `limits`, `structures`, `symbolic` and `applications`, and the functions `sigma_points`,
+`monte_carlo` and `taylor2_variance` of `errorcalculus.compare`, stay in their module.
 
 ## Models and quantities
 
@@ -43,7 +43,7 @@ numbers (`x + 1j * y` builds a complex quantity). Each part of a result is compu
 are those of the real map x ↦ (U, V). A real operand is not turned into a complex number with a zero imaginary part
 (the rule of C99, Annex G): `x * F = xU + i xV`, `F + r = (U + r) + iV`, `r - F = (r - U) - iV`. A product of two
 complex operands follows the order of Python's complex product. The value of a quotient by a complex number or
-quantity is computed by the robust division of Baudin and Smith (2012), which scales both operands by powers of two;
+quantity is computed by the robust division of [Baudin and Smith 2012](references.md), which scales both operands by powers of two;
 its sharp and bias come from the real engine on both operands scaled by one power of two, which brings the divisor
 near 1 (a divisor of constant imaginary part 0 divides part by part, as the real engine). A negative power
 `F ** -k` is `(1/F) ** k` (value, sharp and bias); a base of constant imaginary part 0 gives the real power, with a
@@ -106,8 +106,8 @@ before any NumPy conversion; a real quantity or number has the imaginary part +0
 array part (the two parts broadcast together), by `Model.complex_input_array` (independent complex inputs, one group
 per element, every element checked before anything is registered), or by an operation between an array and something
 complex (`np.array([1j, 2]) * x`). Its structure (`[]`, `reshape`, `T` and `transpose` without conjugation, `ravel`,
-`len`, iteration, `tolist`, `np.stack`, `np.concatenate`), `sum` and `mean` are those of its two parts (a zero value
-of a part has the sign that the sum of the terms in order gives: −0 only when every term is −0). Its arithmetic,
+`len`, iteration, `tolist`, `np.stack`, `np.concatenate`), `sum`, `mean` and `cumsum` are those of its two parts (a
+zero value of a part has the sign that the sum of the terms in order gives: −0 only when every term is −0). Its arithmetic,
 powers, functions (`exp`, …, `abs`, `abs2`, `angle`, `conjugate`) and `==` are computed element by element by the
 scalar calculus above, with broadcasting: every element of the result is the complex quantity that the same
 computation gives on the elements alone, with the same refusals (cuts, poles, singular points), which raise for the
@@ -128,9 +128,14 @@ the element alone, bit for bit: `.values` (read-only complex128, assembled part 
 the same entry point, except `==` and `!=`, which compare each element as the scalar `==` does (see *Equality*), and
 a NumPy boolean given alone in a construction sequence (see *Numbers*). Real arrays also accept scalar real numbers
 that NumPy keeps as objects, and compare mixed quantity sequences element by element. A
-NumPy array in a sequence is read as NumPy reads it, without its subclass: the rows of a `np.matrix`, the data of a
-masked array under its mask. *0-d arrays*: an operation on a 0-d array (the operators, the NumPy functions, `abs`, and an
-operation of a 0-d real array with something complex, `q0 * 1j`) gives a 0-d array, whose element is the scalar
+NumPy array in a sequence is read as NumPy reads it, without its subclass: the rows of a `np.matrix`. A masked array
+with a masked element is refused (`InputError`) here, in a declaration, as an operand of an operation, in `linalg`, in
+the covariance matrices and in what the functions given to `wrap` return. Not detected: a masked index
+(`a[v > 0.5]` takes the masked elements too, as NumPy does), `==` and `!=` of a quantity with `np.ma.masked` or with a
+masked array of objects, and `np.ma.masked` alone in `gamma` or `contributions`, or returned to `sensitivities`, read as
+an exact number.
+*0-d arrays*: an operation on a 0-d array (the operators, the NumPy functions, `abs`, and an operation of a 0-d real
+array with something complex, `q0 * 1j`) gives a 0-d array, whose element is the scalar
 result; a reduction (`sum`, `mean`, and `@` or `np.dot` of two 1-d arrays), an index that selects one element (`A[()]`,
 `A[0]` of a 1-d array, `reshape(())`) and `tolist` give the element, a `ComplexQuantity`; `np.dot` with a 0-d operand
 is the product `*`, a 0-d array for two 0-d operands, as for the real arrays; `==` and `!=` give a NumPy boolean; `abs2`
@@ -163,7 +168,7 @@ less for `+`, `-`, `*`.
    :members: summary, conjugate, real_cov
 
 .. autoclass:: errorcalculus.ComplexQuantityArray
-   :members: hermitian_cov, pseudo_cov, summary, conjugate, sum, mean, reshape, transpose, ravel, tolist
+   :members: hermitian_cov, pseudo_cov, summary, conjugate, sum, mean, cumsum, reshape, transpose, ravel, tolist
 
 .. autoclass:: errorcalculus.ComplexErrorSummary
    :no-members:
@@ -244,8 +249,10 @@ installed NumPy takes it: `np.stack` accepts a Python `bool`, and a NumPy boolea
 2.3 only; it refuses a 0-d boolean array; `np.concatenate` refuses every boolean. Arrays whose shapes do not combine
 raise `InputError`.
 
-**Other axes.** `sum` and `mean` accept `None`, an integer axis or a tuple of distinct integer axes; boolean axes,
-duplicate axes and axes out of bounds raise `InputError`. `np.size` accepts `None` or an integer axis in bounds.
+**Other axes.** `sum`, `mean`, `max` and `min` accept `None`, an integer axis or a tuple of distinct integer axes, and
+`cumsum` accepts `None` (the flattened array) or an integer axis; boolean axes, duplicate axes and axes out of bounds
+raise `InputError`. `mean`, `max` and `min` of no element raise `DomainError`; `max` and `min` of complex quantities are
+refused. `np.size` accepts `None` or an integer axis in bounds.
 `transpose` follows NumPy's permutations, with invalid axes reported as `InputError`.
 
 **Real binary curvature.** The real scalar and array engines keep the original arithmetic on finite curvature sums.
@@ -299,7 +306,7 @@ half-curvature is then retained; non-finite derivatives and results still raise 
 
 ## Limits (layer 2, provisional API)
 
-**Provisional API (0.2).** This module is published for the first time. Its indicators are estimates and numerical
+**Provisional API, since 0.2.** Its indicators are estimates and numerical
 diagnostics, not certified bounds. Until the API review announced for 1.0, a minor version may change exception types
 for unsupported combinations, default values, the strings of `method`, which conditions are notes and which are
 warnings, and the thresholds of `check_germ` and of the rejection of an extrapolation; the changelog will say so, with
@@ -365,7 +372,11 @@ intermediate expressions. The arithmetic of the internal models `_ties`, `_round
 unchanged; their historical large-exponent behaviour is outside this public correction. Ordinary energies retain
 the original evaluation order and floating-point operations.
 
-**Provisional API (0.3).** This module is new. It covers dimension 1, products of structures of dimension 1
+**A function with a corner.** At a point where a function f decides a branch at a tie, `gamma` and `local_bias` compare its
+two sides, and refuse a corner. Write such an f with `max([…])` or `min([…])` of a list: this check does not follow the
+maximum of an array, for which the value of one side is given, with a `TieWarning`.
+
+**Provisional API, since 0.3.** This module covers dimension 1, products of structures of dimension 1
 (their pointwise values, energy and bias by sections), images (diffeomorphisms onto a box, finitely many branches,
 the affine image of a Gaussian structure), densities on a bounded box in dimension d ≥ 2 (conormal boundary term,
 minimal or declared reflecting closure), the germs of the structures for layer 2, and diagnostics of closability (the

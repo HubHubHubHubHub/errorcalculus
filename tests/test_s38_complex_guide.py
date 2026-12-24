@@ -76,10 +76,9 @@ def _close(a: complex, b: complex, rel: float = 1e-12) -> bool:
     return abs(a - b) <= rel * abs(b)
 
 
-def test_the_page_is_in_the_table_of_contents_after_comparison():
+def test_the_page_is_in_the_table_of_contents():
     index = (PAGE.parent / "index.md").read_text(encoding="utf-8")
     assert "\ncomplex-quantities\n" in index
-    assert index.index("\ncomparison\n") < index.index("\ncomplex-quantities\n")
 
 
 def test_every_print_is_at_the_top_level_of_its_block():
