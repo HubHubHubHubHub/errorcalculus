@@ -31,6 +31,7 @@ from typing import Literal, Mapping
 import numpy as np
 
 from . import _ext, _rules, _scope
+from ._distributions import ONE_BY_ONE, Distribution
 from ._format import format_quantity, read_quantity
 from ._real import COMPLEX_INPUT_ADVICE, complex_message as _complex_message, refuse_complex as _no_complex
 from ._real import unmasked as _unmasked
@@ -343,6 +344,8 @@ class Model:
     _tie_met = False
     # group -> (first group of the estimate, degrees of freedom), for the groups declared with df (see _intervals)
     _df: Mapping = MappingProxyType({})
+    # source -> the distribution declared with it, if any, for the simulations of compare
+    _distributions: Mapping = MappingProxyType({})
 
     def __init__(self, *, order: Literal[1, 2], require_bias: bool = False, bias_breakdown: bool = False,
                  name: str | None = None, certified: bool = False) -> None:
@@ -515,6 +518,9 @@ class Model:
         readings and ``std`` = s/√n (:meth:`readings` computes the three). By default ``std`` is known. Only :attr:`Quantity.df` and
         :meth:`Quantity.interval` read it. One call is one estimate: if the same s is given to several calls, nothing shows it and
         the result has too many degrees of freedom. Use :meth:`input_array` with one number ``std``, or :meth:`correlated`.
+
+        ``std`` may be a distribution, :func:`rectangular`, :func:`triangular`, :func:`u_shaped` or :func:`student`: its
+        standard deviation is taken, and :func:`compare_methods` simulates the input with it, instead of a normal one.
         """
         if isinstance(value, str):
             if std is not None or variance is not None:
@@ -524,12 +530,14 @@ class Model:
                 raise InputError("the bias is given twice, in the text and by bias=")
             bias = read if read or self._order == 2 and read is not None else bias      # [bias 0] at order 1: nothing is lost
         v = _finite_real(value, "value", complex_input=True)
+        std, shape = _split(std)
         sigma = _std_arg(std, variance)
         nu = _df_arg(df)
+        _once(shape, nu)
         b, declared = self._bias_arg(bias, None)
         name = self._new_name("x") if name is None else _check_name(name)
         self._reserve([name])
-        q = self._make_input(v, sigma, b, declared, name)
+        q = self._make_input(v, sigma, b, declared, name, shape)
         self._estimated([q], nu)
         return q
 
@@ -578,7 +586,7 @@ class Model:
         share = (a / u) ** 4 if a else 0.0                  # Welch–Satterthwaite, d²/12 being known
         return self.input(v[0] if equal else v.mean(), std=u, df=(n - 1) / share if share else math.inf, bias=bias, name=name)
 
-    def _make_input(self, v: float, sigma: float, b, declared: bool, name: str) -> Quantity:
+    def _make_input(self, v: float, sigma: float, b, declared: bool, name: str, shape: Distribution | None = None) -> Quantity:
         bb = {} if self._bb else None
         if sigma == 0.0 and not b:
             self._names.add(name)
@@ -589,6 +597,8 @@ class Model:
         else:
             assumed = self._order == 2 and not declared
             gid, ids = self._add_group(name, np.array([[sigma]]), [name], assumed=assumed)
+            if shape is not None:
+                self.__dict__.setdefault("_distributions", {})[ids[0]] = shape
             beta = ({gid: b} if b else {}) if self._bb else None
             q = _new_input(self, v, {ids[0]: sigma}, b, frozenset((gid,)) if assumed else _EMPTY, beta,
                            {} if self._bb else None)
@@ -607,7 +617,8 @@ class Model:
         """Declare an array of independent inputs (n groups of one source each, named ``name[i]``).
 
         ``std`` / ``variance`` / ``bias`` are numbers or arrays of the shape of ``values``. The elements of the
-        returned :class:`QuantityArray` are the registered inputs themselves.
+        returned :class:`QuantityArray` are the registered inputs themselves. ``std`` may be one distribution (see :meth:`input`),
+        that of each element.
 
         ``df``: the degrees of freedom of ``std`` (see :meth:`input`). One number ``std`` is one estimate, shared by the
         elements: the mean of n readings of the same estimated ``std`` has the same ``df``. An array ``std`` holds one estimate
@@ -623,8 +634,11 @@ class Model:
         vals = _real_array(values, "values")
         if not np.all(np.isfinite(vals)):
             raise InputError("values must be finite")
+        std, shape = _split(std)
         if (std is None) == (variance is None):
             raise InputError("give exactly one of std= and variance=")
+        if _holds_distribution(std):
+            raise InputError(f"std is a list: {ONE_BY_ONE}")
         spread = _real_array(std if std is not None else variance, "std / variance", vals.shape)
         if not np.all(np.isfinite(spread)) or np.any(spread < 0):
             raise InputError("std / variance must be finite and non-negative")
@@ -634,6 +648,7 @@ class Model:
             raise InputError("one std has one df: give an array of standard deviations if each element has its own "
                              "estimate")
         nu = _df_arg(df, None if shared else vals.shape)
+        _once(shape, nu)
         if self._order == 1:
             if bias is not None:
                 raise FirstOrderError("a first-order model does not propagate biases; declare the model with "
@@ -656,7 +671,7 @@ class Model:
         objs = np.empty(vals.shape, dtype=object)
         for ix, nm in zip(idxs, names):
             b = None if self._order == 1 else float(bs[ix])
-            objs[ix] = self._make_input(float(vals[ix]), float(sig[ix]), b, declared, nm)
+            objs[ix] = self._make_input(float(vals[ix]), float(sig[ix]), b, declared, nm, shape)
             if not shared:
                 self._estimated([objs[ix]], nu[ix])
         if shared:
@@ -713,6 +728,7 @@ class Model:
         sources are named ``group[0]``, ..., ``group[r-1]``. ``names`` are labels, in the order of ``values``; the
         contributions and the summaries name the group (by default ``c0``, or ``c1``, ... if this name is taken), whose inputs
         :attr:`members` gives; or give ``group`` a name that recalls them.
+        A simulation draws them jointly normal: a distribution (see :meth:`input`) is refused in ``std``.
 
         ``df``: the degrees of freedom of the matrix, one number, when it is estimated as a whole (see :meth:`input`): n − 1
         for the means of n simultaneous readings of all the inputs.
@@ -729,6 +745,10 @@ class Model:
         n, nu = vals.shape[0], _df_arg(df)
         if not np.all(np.isfinite(vals)):
             raise InputError("values must be finite")
+        if isinstance(cov, Distribution) or _holds_distribution(std):
+            raise InputError("correlated inputs are taken as jointly normal: a standard deviation and a correlation do not define "
+                             "another joint distribution. Give numbers in std= (the attribute std of a distribution), or "
+                             "write the common effect as an independent input of its own")
         if cov is not None:
             if std is not None or corr is not None:
                 raise InputError("give either cov=, or std= and corr=, not both")
@@ -933,6 +953,26 @@ def _text_and_spread(text: str, std, variance) -> str:
         return f"{why}: write input({_finite_real(float(text), 'value')}, {key}={float(variance if std is None else std)})"
     except (TypeError, ValueError, OverflowError):
         return why
+
+
+def _split(std):
+    """(standard deviation, distribution or None) of the argument ``std`` of an independent input."""
+    return (std.std, std) if isinstance(std, Distribution) else (std, None)
+
+
+def _once(shape, nu) -> None:
+    """Refuse degrees of freedom given twice: in the distribution and by ``df``."""
+    if shape is not None and shape.name == "student" and np.any(np.isfinite(nu)):
+        s, own = shape.args
+        raise InputError(f"the degrees of freedom are given twice, by {shape!r} and by df=. For the interval of Student's t, write std={s!r}, "
+                         f"df={own:g}; for a simulation, write std=student({s!r}, {own:g}) without df=")
+
+
+def _holds_distribution(std) -> bool:
+    """Whether ``std``, one distribution or a sequence, contains a distribution."""
+    if isinstance(std, np.ndarray):
+        std = std.ravel() if std.dtype == object else ()
+    return isinstance(std, Distribution) or isinstance(std, (list, tuple, np.ndarray)) and any(isinstance(u, Distribution) for u in std)
 
 
 def _std_arg(std, variance) -> float:
@@ -2206,10 +2246,14 @@ class Quantity:
         return ErrorSummary(self._v, s, 2, var, sd, b, self._v + b,
                             tuple(names[g] for g in sorted(self._z)))
 
+    def _declared(self):
+        """The distribution of an input declared with one, else None."""
+        return self._m._distributions.get(next(iter(self._s), None)) if self._inp else None
+
     def __repr__(self) -> str:
-        if self._a is None:
-            return f"Quantity(value={self._v!r}, std={self._std_norm()!r})"
-        return f"Quantity(value={self._v!r}, std={self._std_norm()!r}, bias={self._a!r})"
+        bias = "" if self._a is None else f", bias={self._a!r}"
+        shape = self._declared()
+        return f"Quantity(value={self._v!r}, std={self._std_norm()!r}{bias}{'' if shape is None else f', distribution={shape!r}'})"
 
     def __str__(self) -> str:
         if self._a is None:

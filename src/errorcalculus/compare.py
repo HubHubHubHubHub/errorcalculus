@@ -7,8 +7,9 @@ variances and biases side by side:
 * ``"gauss"``: the first-order calculus (Γ only), on a clone of the inputs in a first-order model;
 * ``"sensitivity"``: the gradient (Bouleau's "deterministic infinitesimal" case);
 * ``"sigma_points"``: 2k + 1 deterministic evaluations at finite scale s (error O(s));
-* ``"monte_carlo"``: sampling at finite scale s (antithetic pairs for the symmetric laws "normal" and "uniform",
-  independent draws for a user law), centred variance (JCGM 101, 7.6), standard errors by batches;
+* ``"monte_carlo"``: sampling at finite scale s (each input with its declared distribution, normal by default; antithetic
+  pairs for the distributions of the library, independent draws for a user function), centred variance (JCGM 101, 7.6),
+  standard errors by batches, coverage interval on request (:meth:`MethodResult.interval`);
 * ``"taylor2"``: mean and variance of the quadratic Taylor polynomial under normal inputs (the "second-order
   variance" of soerp and R propagate).
 
@@ -27,7 +28,8 @@ from __future__ import annotations
 import math
 import numbers
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from statistics import NormalDist
 from types import MappingProxyType
 from typing import Mapping
 
@@ -47,8 +49,8 @@ from .errors import (
     UnsupportedDistributionError,
 )
 
-__all__ = ["compare_methods", "Comparison", "MethodResult", "ComplexMethodResult", "sigma_points", "monte_carlo",
-           "taylor2_variance"]
+__all__ = ["compare_methods", "Comparison", "MethodResult", "ComplexMethodResult", "SimulatedInterval", "sigma_points",
+           "monte_carlo", "taylor2_variance"]
 
 METHODS = ("calculus", "gauss", "sensitivity", "sigma_points", "monte_carlo", "taylor2")
 _BATCHES = 20
@@ -60,6 +62,20 @@ _CHUNK = 1 << 18  # samples per vectorised call of func (bounds the memory of th
 # ======================================================================================================================
 # Results
 # ======================================================================================================================
+@dataclass(frozen=True)
+class SimulatedInterval:
+    """An interval that holds a given part of the simulated values: ``low, high = interval``. ``low_stderr`` and ``high_stderr`` are
+    the standard errors of its ends, the scatter that another seed would show; ``None`` for the shortest interval."""
+
+    low: float
+    high: float
+    low_stderr: float | None
+    high_stderr: float | None
+
+    def __iter__(self):
+        return iter((self.low, self.high))
+
+
 @dataclass(frozen=True)
 class MethodResult:
     """The result of one method. Variances and biases are at scale s; the estimates divide them by s."""
@@ -76,6 +92,26 @@ class MethodResult:
     gradient: np.ndarray | None         # "sensitivity" only: ∂F/∂x_i, in the order of the flattened inputs
     n_evaluations: int
     notes: tuple = ()
+    # Monte Carlo only: the values of F, in two halves (the members of the antithetic pairs), for interval
+    _values: tuple | None = field(default=None, repr=False, compare=False)
+
+    def interval(self, level: float = 0.95, *, shortest: bool = False) -> SimulatedInterval:
+        """The coverage interval of the simulated values F(x̃) (``"monte_carlo"`` only), at the scale of the result: the
+        proportion ``level`` of them lies in it (JCGM 101, 7.7).
+
+        By default the interval is probabilistically symmetric: as many values below it as above it. ``shortest=True`` gives the
+        shortest one, which differs for a skewed distribution, and is the one to take when the values have a limit where they
+        accumulate (a sum of squares near 0). An input bias shifts the interval, as it shifts the mean.
+
+        The ends of the symmetric interval come with their standard errors. If the output takes separate values, as a rounded reading
+        does, an end is one of them, and its standard error counts the chance that another seed gives the next one. The ends of the
+        shortest interval have none: where the density is flat they are badly determined, and for a rectangular output every
+        interval of the level has the same length. Try other seeds to see them move, or take the symmetric interval. At
+        least 200 values must lie outside the interval, 100 on each side of the symmetric one: 4000 samples at 95 %, 20 000 at 99 %."""
+        if self._values is None:
+            raise ComparisonError(f"no interval in this result ({self.method}): only 'monte_carlo' simulates the values, and only "
+                                  "when an input has an error")
+        return _interval(*self._values, level, shortest)
 
 
 @dataclass(frozen=True, eq=False)
@@ -205,6 +241,37 @@ class Comparison:
         return out
 
 
+def _interval(Fp: np.ndarray, Fm: np.ndarray, level, shortest: bool) -> SimulatedInterval:
+    """The ends y[i] and y[i + q] of the sorted values y (JCGM 101, 7.7.2, whose r is i + 1)."""
+    if not isinstance(level, numbers.Real) or not 0.0 < level < 1.0:
+        raise InputError(f"level must be a number between 0 and 1 (0.95 for 95 %), got {level!r}")
+    p, M = float(level), 2 * Fp.size
+    if (1.0 - p) * M < 200.0 * (1.0 - 1e-9):
+        raise InputError(f"too few samples for an interval of level {p!r}: it needs n_samples of at least "
+                         f"{math.ceil(200.0 / (1.0 - p) * (1.0 - 1e-9))}, that is 200 values outside it")
+    y = np.sort(np.concatenate([Fp, Fm]))
+    q = int(p * M + 0.5)
+    if shortest:
+        # The values of a linear function, in antithetic pairs, are symmetric: each interval has a mirror image of the same length.
+        # The sign of the first pair chooses between them, so that neither side is favoured from one seed to another.
+        lengths = y[q:] - y[:-q]
+        i = int(np.flatnonzero(lengths == lengths.min())[0 if Fp[0] > Fm[0] else -1])
+        return SimulatedInterval(float(y[i]), float(y[i + q]), None, None)
+    i = (M - q + 1) // 2 - 1
+    # An end is an empirical quantile. The number of values below the true one fluctuates, about normally, with the standard deviation h,
+    # taken over the pairs, whose members may be correlated. The standard error is the standard deviation of the sorted values met at the
+    # ranks that so fluctuate: h times the spacing of the values for a smooth output, the chance of the next value for a discrete one. Among
+    # equal values, the count that matters is that of the nearer edge of their run.
+    normal = NormalDist()
+    z = np.array([normal.inv_cdf((k + 0.5) / 1000) for k in range(1000)])
+    se = []
+    for e in (i, i + q):
+        below = np.less if e - np.searchsorted(y, y[e]) < np.searchsorted(y, y[e], "right") - e else np.less_equal
+        h = M * float(np.std(0.5 * below(Fp, y[e]) + 0.5 * below(Fm, y[e]))) / math.sqrt(Fp.size)
+        se.append(float(np.std(y[np.clip(np.rint(e + h * z).astype(int), 0, M - 1)] - y[e])))      # - y[e]: exactly 0 if they are all equal
+    return SimulatedInterval(float(y[i]), float(y[i + q]), *se)
+
+
 def _ratio(num: float, den: float) -> float:
     if den == 0.0:
         return 0.0 if num == 0.0 else math.inf
@@ -274,6 +341,7 @@ class _Inputs:
                 L[i, col[s]] = c
         self.L = L
         self.k = len(support)
+        self.distributions = _Declared((model._src_names[s], model._distributions.get(s)) for s in support)
         groups = sorted(set().union(*[q._z for q in uniq]))
         self.assumed = tuple(model._grp_names[g] for g in groups)
 
@@ -303,6 +371,24 @@ class _Inputs:
         elif self.assumed:
             out.append(f"bias assumed zero for: {', '.join(self.assumed)}")
         return tuple(out)
+
+
+class _Declared(tuple):
+    """The pairs (name, distribution declared with it, or None: normal) of the sources of the inputs."""
+
+    def __str__(self) -> str:
+        """The first three inputs declared with a distribution, for the notes and the messages; "" if there is none."""
+        said = [f"{name} {d!r}" for name, d in self if d is not None]
+        text = ", ".join(said[:3]) if len(said) != 4 else ", ".join(said)
+        return text + (f" and {len(said) - 3} more" if len(said) > 4 else "")
+
+
+def _all_normal(inp: _Inputs) -> _Inputs:
+    if str(inp.distributions):
+        raise UnsupportedDistributionError(f"taylor2 assumes normal inputs, and an input was declared otherwise: {inp.distributions}. "
+                                           "Simulate, or take every input as normal, with compare_methods(..., methods=(\"taylor2\",), "
+                                           "distribution=\"normal\")")
+    return inp
 
 
 def _check_scale(scale) -> float:
@@ -408,7 +494,7 @@ def _eval_points_raw(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method
 _FLOAT_FIELDS = ("value", "variance", "bias", "gamma_estimate", "bias_estimate", "variance_stderr", "bias_stderr")
 
 
-def _checked(method, s, *, notes=(), n_eval=1, gradient=None, **fields) -> MethodResult:
+def _checked(method, s, *, notes=(), n_eval=1, gradient=None, values=None, **fields) -> MethodResult:
     """A MethodResult whose numbers are Python floats, all finite: an overflow raises NonFiniteError, never an inf
     returned silently (G17). ``s`` = scale."""
     out = {}
@@ -423,7 +509,7 @@ def _checked(method, s, *, notes=(), n_eval=1, gradient=None, **fields) -> Metho
     if gradient is not None and not np.all(np.isfinite(gradient)):
         raise NonFiniteError(f"{method}: the gradient is not finite (overflow)")
     return MethodResult(method=method, scale=s, gradient=gradient, n_evaluations=int(n_eval), notes=tuple(notes),
-                        **out)
+                        _values=values, **out)
 
 
 def _result(method, s, value, gamma=None, a=None, *, var_se=None, bias_se=None, gradient=None, n_eval=1, notes=()):
@@ -496,7 +582,29 @@ def _fsum(a) -> float:
         return math.inf
 
 
+def _distribution_of(distribution, inp: _Inputs):
+    """The distribution to draw: that of the call, for every input, or by default those of the declarations ("normal" if no
+    input was declared with one)."""
+    if distribution is None:
+        return inp.distributions if str(inp.distributions) else "normal"
+    if not (callable(distribution) or distribution in ("normal", "uniform")):
+        _draw(None, distribution, (0,))
+    return distribution
+
+
+def _distribution_name(distribution) -> str:
+    if isinstance(distribution, _Declared):
+        others = ", normal for the others" if any(d is None for _, d in distribution) else ""
+        return f"declared: {distribution}{others}"
+    return distribution if isinstance(distribution, str) else "user callable"
+
+
 def _draw(rng, distribution, shape) -> np.ndarray:
+    if isinstance(distribution, _Declared):
+        z = np.empty(shape)
+        for row, (_, d) in zip(z, distribution):
+            row[:] = rng.standard_normal(shape[1]) if d is None else d.draw(rng, shape[1])
+        return z
     if callable(distribution):
         z = np.asarray(_no_complex(distribution(rng, shape), "the distribution callable"), dtype=float)
         if z.shape != shape or not np.all(np.isfinite(z)):
@@ -508,7 +616,18 @@ def _draw(rng, distribution, shape) -> np.ndarray:
         r = math.sqrt(3.0)
         return rng.uniform(-r, r, shape)
     raise UnsupportedDistributionError(f"unknown distribution {distribution!r}: 'normal', 'uniform' or a callable "
-                                       "(rng, shape) -> z")
+                                       "(rng, shape) -> z, for every input; or, for each input its own, the "
+                                       "distribution given in its declaration, std=rectangular(a)")
+
+
+def _check_variance(var: float, stderr: float, real: bool) -> None:
+    """A warning when the standard error of a simulated variance exceeds 30 % of it: ordinary functions stay below from 10 000
+    samples on, and a variance that does not exist gives a few values that make up all of it."""
+    if stderr > 0.3 * var:
+        warnings.warn(f"monte_carlo: the simulated variance is known to ± {100 * stderr / var:.0f} % only, and another seed may give "
+                      "quite another one: take more samples. If this remains, the variance may not exist, for example when a "
+                      "denominator comes near 0: check the distributions of the inputs."
+                      + (" The interval of the result does not need it." if real else ""), RuntimeWarning, stacklevel=4)
 
 
 def _paired_variance(Fp: np.ndarray, Fm: np.ndarray) -> float:
@@ -535,8 +654,7 @@ def _monte_carlo(func, inp: _Inputs, s: float, distribution, n_samples, seed, ve
     if isinstance(n_samples, bool) or not isinstance(n_samples, numbers.Integral) or n_samples < n_min:
         raise InputError(f"n_samples must be an integer ≥ {n_min} ({_BATCHES} batches of {_MIN_PAIRS} pairs at "
                          "least, for the standard error of the variance)")
-    if not (callable(distribution) or distribution in ("normal", "uniform")):
-        _draw(None, distribution, (0,))
+    distribution = _distribution_of(distribution, inp)
     x, b, L, k = inp.x, inp.b, inp.L, inp.k
     c = x + s * b
     notes = list(inp.notes())
@@ -582,7 +700,8 @@ def _monte_carlo(func, inp: _Inputs, s: float, distribution, n_samples, seed, ve
         for lo, hi in zip(edges[:-1], edges[1:]):
             bv.append(variance_of(Fp[lo:hi], Fm[lo:hi]))
         var_se = float(np.std(bv, ddof=1) / math.sqrt(B))
-    dname = distribution if isinstance(distribution, str) else "user callable"
+    _check_variance(var, var_se, True)
+    dname = _distribution_name(distribution)
     kind = f"{P} antithetic pairs" if antithetic else "independent draws, no antithetic pairs (user law)"
     notes.append(f"Monte Carlo: {2 * P} samples ({kind}), distribution {dname}; standard error of the bias from the "
                  f"{'pair means' if antithetic else 'draws'}, of the variance from {B} batches; centred variance "
@@ -590,7 +709,7 @@ def _monte_carlo(func, inp: _Inputs, s: float, distribution, n_samples, seed, ve
                  f"{' (correlation within pairs accounted for)' if antithetic else ''}")
     return _checked("monte_carlo", s, value=F0, variance=var, bias=bias, gamma_estimate=var / s,
                     bias_estimate=bias / s, variance_stderr=var_se, bias_stderr=bias_se, n_eval=2 * P + 1,
-                    notes=notes)
+                    notes=notes, values=(Fp, Fm))
 
 
 def _taylor2(func, inp: _Inputs, s: float) -> MethodResult:
@@ -881,8 +1000,7 @@ def _c_monte_carlo(func, inp: _Inputs, s: float, distribution, n_samples, seed, 
     if isinstance(n_samples, bool) or not isinstance(n_samples, numbers.Integral) or n_samples < n_min:
         raise InputError(f"n_samples must be an integer ≥ {n_min} ({_BATCHES} batches of {_MIN_PAIRS} pairs at "
                          "least, for the standard error of the variance)")
-    if not (callable(distribution) or distribution in ("normal", "uniform")):
-        _draw(None, distribution, (0,))
+    distribution = _distribution_of(distribution, inp)
     x, b, L, k = inp.x, inp.b, inp.L, inp.k
     c = x + s * b
     notes = list(inp.notes())
@@ -934,7 +1052,8 @@ def _c_monte_carlo(func, inp: _Inputs, s: float, distribution, n_samples, seed, 
             Cb = cov_of(Fp[lo:hi], Fm[lo:hi])
             stats.append((Cb[0, 0] + Cb[1, 1], Cb[0, 0] - Cb[1, 1], 2.0 * Cb[0, 1]))
         se_v = np.std(np.array(stats), axis=0, ddof=1) / math.sqrt(_BATCHES)
-    dname = distribution if isinstance(distribution, str) else "user callable"
+    _check_variance(float(C[0, 0] + C[1, 1]), float(se_v[0]), False)
+    dname = _distribution_name(distribution)
     kind = f"{P} antithetic pairs" if antithetic else "independent draws, no antithetic pairs (user law)"
     notes.append(f"Monte Carlo: {2 * P} samples ({kind}), distribution {dname}; covariance of (Re F, Im F) estimated "
                  f"without bias{' (correlation within pairs accounted for)' if antithetic else ''}; standard errors "
@@ -1030,14 +1149,17 @@ def sigma_points(func, inputs, *, scale=1.0, vectorized=True, complex_output=Fal
     return _sigma_points(func, _Inputs(inputs), _check_scale(scale), vectorized)
 
 
-def monte_carlo(func, inputs, *, scale=1.0, distribution="normal", n_samples=1_000_000, seed=None,
+def monte_carlo(func, inputs, *, scale=1.0, distribution=None, n_samples=1_000_000, seed=None,
                 vectorized=True, complex_output=False):
     """Monte Carlo at scale s: x̃ = x + s·b + √s·L z; centred variance Var F(x̃) (JCGM 101) and bias mean F(x̃) − F(x).
 
-    ``distribution``: ``"normal"`` or ``"uniform"`` (on [−√3, √3]), sampled in antithetic pairs (z, −z), or a callable
+    ``distribution``: by default, each input has the distribution given in its declaration (``std=rectangular(a)``…), and is
+    normal without one; the inputs of ``correlated`` are jointly normal. The following apply to every input:
+    ``"normal"`` or ``"uniform"`` (on [−√3, √3]), sampled in antithetic pairs (z, −z) as the declared ones, or a callable
     ``(rng, shape) -> z`` of centred, reduced values, sampled by independent draws (pairs would symmetrise an
     asymmetric law). Standard error of the bias from the pair means (or the draws), of the variance from 20 batches
-    of pairs; ``n_samples`` ≥ 400. ``seed`` goes to :func:`numpy.random.default_rng`. With ``vectorized=True`` func
+    of pairs; ``n_samples`` ≥ 400. A RuntimeWarning says when the latter exceeds 30 % of the variance, which may then not
+    exist (a normal denominator that comes near 0). ``seed`` goes to :func:`numpy.random.default_rng`. With ``vectorized=True`` func
     receives arrays with the axis of samples last and must keep it (a total reduction raises ComparisonError).
     With ``complex_output=True`` (see :func:`~errorcalculus.compare_methods`), the covariance of Y = (Re F, Im F)
     from the P antithetic pairs is Σ(m_j − m̄)(m_j − m̄)ᵀ/(P − 1) + Σ d_j d_jᵀ/P (m_j, d_j the half sum and half
@@ -1056,15 +1178,16 @@ def taylor2_variance(func, inputs, *, scale=1.0, complex_output=False):
     in the basis of the directions {L e_1, …, L e_k} (and b if b ≠ 0): 1 + p(p+1)/2 evaluations, p = k or k + 1.
     With ``complex_output=True`` (see :func:`~errorcalculus.compare_methods`), the covariance of (Re F, Im F) is the
     Gram matrix C_ij = d_iᵀd_j + ½⟨M_i, M_j⟩_F, d_i = √s Lᵀ(∇F_i + s H_i b), M_i = s Lᵀ H_i L, and the bias of part
-    i is s ∇F_iᵀb + ½ s² bᵀH_i b + ½ tr M_i (both parts from the same evaluations).
+    i is s ∇F_iᵀb + ½ s² bᵀH_i b + ½ tr M_i (both parts from the same evaluations). An input declared with another
+    distribution is refused.
     """
     if _flag(complex_output):
-        return _c_taylor2(func, _Inputs(inputs), _check_scale(scale))
-    return _taylor2(func, _Inputs(inputs), _check_scale(scale))
+        return _c_taylor2(func, _all_normal(_Inputs(inputs)), _check_scale(scale))
+    return _taylor2(func, _all_normal(_Inputs(inputs)), _check_scale(scale))
 
 
 def compare_methods(func, inputs, *, methods=("calculus", "sigma_points", "monte_carlo"), scale=1.0,
-                    distribution="normal", n_samples=1_000_000, seed=None, vectorized=True,
+                    distribution=None, n_samples=1_000_000, seed=None, vectorized=True,
                     complex_output=False) -> Comparison:
     """Evaluate ``func`` of the same inputs by several methods (the cells of Bouleau's table) and compare them.
 
@@ -1074,6 +1197,10 @@ def compare_methods(func, inputs, *, methods=("calculus", "sigma_points", "monte
     (numerical methods), and returns a scalar. ``methods`` is an ordered subset of ``"calculus"``, ``"gauss"``,
     ``"sensitivity"``, ``"sigma_points"``, ``"monte_carlo"``, ``"taylor2"``. In a first-order model, ``"calculus"``
     gives no bias, and the bias given by the other methods is the curvature only (b = 0), which their notes say.
+
+    ``distribution`` is that of the simulation (see :func:`errorcalculus.compare.monte_carlo`): by default, each input has the
+    distribution given in its declaration, and is normal without one. The interval that holds 95 % of the simulated values is
+    ``results["monte_carlo"].interval(0.95)``. ``"taylor2"`` supposes normal inputs.
 
     A function that contains an array of its own (abscissae, weights), or that is written for one set of values, does not
     accept the arrays of samples: ``vectorized=False`` calls it for one sample at a time. This is slower: a smaller
@@ -1096,10 +1223,12 @@ def compare_methods(func, inputs, *, methods=("calculus", "sigma_points", "monte
             raise ComparisonError(f"unknown method {name!r}: choose among {', '.join(METHODS)}")
     if len(set(methods)) != len(methods):
         raise ComparisonError("a method is requested twice")
-    if "taylor2" in methods and distribution != "normal":
+    if "taylor2" in methods and distribution is not None and distribution != "normal":
         raise UnsupportedDistributionError("taylor2 assumes normal inputs: the terms of skewness and kurtosis need "
                                            "input moments (not supported)")
     inp = _Inputs(inputs)
+    if "taylor2" in methods and distribution is None:
+        _all_normal(inp)
     s = _check_scale(scale)
     out = {}
     if cplx:

@@ -53,12 +53,11 @@ RULES = (
     "`balance` has no line: its error cancels.",
     "The first order and the bias depend on the standard deviations and the correlations, not on the shape of the distributions. **The second "
     "order of the variance depends on the shape** when the effect of an input is not linear",
-    "`\"taylor2\"` and, by default, the simulation suppose normal errors.",
-    "`distribution=\"uniform\"` gives this shape to all the inputs. It is right here because l, which is normal, acts linearly: only the shape of "
-    "the inputs whose effect is not linear matters. If these have different shapes, or a U shape, simulate the function yourself, each input with "
-    "its distribution, as in `own`.",
-    "A coverage interval always depends on the shape",
-    "`compare_methods` gives no quantiles: simulate.",
+    "Without the distributions, `\"taylor2\"` and the simulation suppose normal errors; the right simulation is written by hand:",
+    "**A coverage interval always depends on the shape.**",
+    "An input declared with a number is simulated as normal, and correlated inputs as jointly normal.",
+    "`interval(0.95)` holds 95 % of the simulated values, with as many values below it as above it (7.7 of the Supplement). Its ends are "
+    "estimates: `low_stderr` and `high_stderr` say how much another seed would move them.",
     "| the square uᵢ²(y) of the component uᵢ(y) = \\|∂f/∂xᵢ\\| u(xᵢ), for independent inputs | an entry of `ec.contributions(y)` |",
     "It can fall outside the possible values: for a measured coefficient 0, value − bias is −50·10⁻⁶, and a loss is never negative",
     "Say in the report which one is used.",
@@ -66,10 +65,11 @@ RULES = (
     "2. Declare one input per independent effect, including those estimated at 0, with the table of the second section; inputs that share a cause "
     "(the same instrument, the same standard) are correlated: use `m.correlated`, or write the common effect as an input of its own.",
     "3. Print `ec.budget`: the largest line says what to improve; correlated inputs share one.",
-    "4. In every case, run `compare_methods` with `\"taylor2\"` and `\"monte_carlo\"`. A gap that matters between `\"calculus\"` and `\"taylor2\"` "
-    "means that the first order is not enough. `\"taylor2\"` and the simulation suppose normal errors: if there is a gap and an input is not "
-    "normal, simulate with the true distributions (see \"Distributions\" above). Where the simulation differs from `\"taylor2\"` by more than its "
-    "own error (`variance_stderr`, `bias_stderr`), keep the simulation.",
+    "4. In every case, run `compare_methods` with `\"calculus\"` and `\"monte_carlo\"`, and with `\"taylor2\"` if every input is normal (it is "
+    "refused otherwise). A gap that matters between `\"calculus\"` and the others means that the first order is not enough. An input declared "
+    "with a number is simulated as normal: if there is a gap and the input is not normal, declare its distribution (see \"A distribution for "
+    "each input\") and simulate again. Where the simulation differs from `\"taylor2\"` by more than its own error (`variance_stderr`, "
+    "`bias_stderr`), keep the simulation.",
     "5. Compare the bias with the standard deviation, and choose its sign by the question that you answer.",
     "6. For an interval, give `df=` for each standard deviation that comes from a few readings, and read `interval` only if step 4 shows no "
     "gap that matters.",
@@ -96,7 +96,7 @@ def _block(start):
 
 
 def test_every_printed_value_is_the_one_written(page):
-    assert page[1] == 14
+    assert page[1] == 17
 
 
 @pytest.mark.parametrize("rule", RULES)
@@ -307,10 +307,15 @@ def test_the_ratios_and_the_interval_in_the_text():
     assert "its mean is 50·10⁻⁶, the published value (Table 8)" in t
     assert "with a standard uncertainty of 0.005 on each part" in t
     assert "three values of x₁, with x₂ = 0, and a correlation r of the two errors of 0 or 0.9." in t
-    assert "for x₁ = x₂ = 0 and r = 0, the shortest 95 % interval" in t
+    assert "For the loss of the power meter with x₁ = x₂ = 0 and r = 0, it is [0, 150·10⁻⁶]" in t
     assert "the first order gives 100 ± 100 and no warning, where the mean is 150" in t
     # equation (F.4) of the Supplement with α = 0; Table 8 rounds it to [0, 150]
     assert "[0, {:.0f}·10⁻⁶] (Table 8)".format(-2e6 * u ** 2 * math.log(0.05)) in t
+    assert "the exact ends are {:.1f} and {:.1f} for the first interval, 0 and {:.1f} for the second".format(
+        *(-2e6 * u ** 2 * math.log(p) for p in (0.975, 0.025, 0.05))) in t
+    # the printed intervals against the quantiles of that exponential distribution
+    symmetric, shortest = (tuple(map(float, line.strip("[]").split(", "))) for line in _block("[1,").splitlines())
+    assert np.allclose(symmetric, [-2e6 * u ** 2 * math.log(p) for p in (0.975, 0.025)], atol=0.7) and np.allclose(shortest, (0, 149.8), atol=0.7)
 
 
 # --- the sign ------------------------------------------------------------------------------------------------------------
@@ -379,13 +384,15 @@ def test_the_second_order_of_the_variance_depends_on_the_shape(page):
             "U-shaped").format(float(uniform), float(arcsine[1] / arcsine[0] ** 2 - 1)) in t
     b0, l, u = math.radians(2), 2500.0, 0.3
     rectangular, normal = math.hypot(u, l * b0 ** 2 / math.sqrt(45)), math.hypot(u, l * (b0 ** 2 / 3) / math.sqrt(2))
-    assert ns["own"].std() == pytest.approx(rectangular, rel=3e-3) and ns["uniform"].variance ** 0.5 == pytest.approx(rectangular, rel=3e-3)
+    assert ns["own"].std() == pytest.approx(rectangular, rel=3e-3)
+    with_rectangular = ec.compare_methods(ns["projected"], ns["inputs"], methods=("monte_carlo",), seed=1).results["monte_carlo"]
+    assert with_rectangular.variance ** 0.5 == pytest.approx(rectangular, rel=3e-3)
     assert ns["normal"].variance ** 0.5 == pytest.approx(normal, rel=1e-2)
-    second = ec.compare_methods(ns["projected"], ns["x"], methods=("taylor2",)).results["taylor2"]
+    second = ec.compare_methods(ns["projected"], ns["inputs"], methods=("taylor2",), distribution="normal").results["taylor2"]
     assert second.variance ** 0.5 == pytest.approx(normal, rel=1e-3)
     assert f"The right value is {rectangular:.2f} (F.2.4.4 gives the variance of the rectangular case); `\"taylor2\"` gives {normal:.2f} as well" in t
     assert "with l = 2500.0 ± 0.3 mm (normal) and a tilt β between −2° and 2° (rectangular)" in t
-    for simulated in (ns["own"].mean() - l, ns["uniform"].bias, ns["normal"].bias):
+    for simulated in (ns["own"].mean() - l, with_rectangular.bias, ns["normal"].bias):
         assert simulated == pytest.approx(second.bias, rel=2e-2)                 # the bias depends on the variance only
     # a U-shaped tilt: "uniform" is wrong, the simulation with its distribution is right
     z = np.random.default_rng(2)
@@ -396,7 +403,42 @@ def test_the_second_order_of_the_variance_depends_on_the_shape(page):
     exact = math.hypot(u, l * b0 ** 2 / math.sqrt(32))
     assert own.std() == pytest.approx(exact, rel=3e-3) and wrong.variance ** 0.5 > 1.15 * exact
     with pytest.raises(ec.UnsupportedDistributionError):
-        ec.compare_methods(ns["projected"], ns["x"], methods=("taylor2",), distribution="uniform")
+        ec.compare_methods(ns["projected"], ns["inputs"], methods=("taylor2",))
+    # with its distribution declared
+    tilted[1] = m.input(0.0, std=ec.u_shaped(b0), bias=0.0)
+    right = ec.compare_methods(ns["projected"], tilted, methods=("monte_carlo",), seed=1).results["monte_carlo"]
+    assert right.variance ** 0.5 == pytest.approx(exact, rel=3e-3)
+
+
+def test_the_interval_of_the_page(page):
+    """The exact quantiles of l cos β: P(l cos β ≤ y) is the mean over β of Φ((y/cos β − 2500)/0.3)."""
+    integrate, optimize = pytest.importorskip("scipy.integrate"), pytest.importorskip("scipy.optimize")
+    ns, b0, cdf = page[0], math.radians(2), NormalDist().cdf
+
+    def below(y):
+        return integrate.quad(lambda b: cdf((y / math.cos(b) - 2500) / 0.3), 0, b0, epsabs=1e-12)[0] / b0
+
+    for p, end, stderr in ((0.025, ns["low"], ns["coverage"].low_stderr), (0.975, ns["high"], ns["coverage"].high_stderr)):
+        exact = optimize.brentq(lambda y: below(y) - p, 2490, 2510)
+        assert abs(end - exact) < 4 * stderr and stderr < 0.002
+
+
+def test_the_distributions_of_the_page():
+    t = text(PAGE)
+    for make, divisor in ((ec.rectangular, 3), (ec.triangular, 6), (ec.u_shaped, 2)):
+        assert make(1.0).std == pytest.approx(1 / math.sqrt(divisor)) and f"`std=ec.{make.__name__}(a)`" in t
+    assert ec.student(25, 18).std == pytest.approx(25 * math.sqrt(18 / 16)) and ec.student(25, 18).std > 25
+    assert "its standard deviation is larger than s/√n, and exists from four readings on" in t                # ν = n − 1 > 2
+    with pytest.raises(ec.InputError):
+        ec.student(1.0, 3 - 1)
+    ec.student(1.0, 4 - 1)
+    # the moment of order k of Student's t exists for ν = n − 1 > k: 4 for the variance of a square, 8 for the standard error of this variance
+    assert "its variance exists from six readings on, and the simulated variance has a standard error from ten on" in t
+    sp = pytest.importorskip("sympy")
+    u = sp.symbols("u", positive=True)
+    for k, first in ((4, 6), (8, 10)):
+        assert [sp.integrate(u ** (k - nu - 1), (u, 1, sp.oo)).is_finite for nu in (first - 2, first - 1)] == [False, True]       # density ~ u^(-ν - 1)
+    assert "`ec.student(25, 18)` for l_s has that of its Table 10" in t
 
 
 # --- the limits ----------------------------------------------------------------------------------------------------------
@@ -422,5 +464,5 @@ def test_the_convention_of_the_supplement_for_the_gauge_block(page):
                            methods=("taylor2",)).results["taylor2"]
     assert round(r.variance ** 0.5) == 36
     assert "The Supplement gives 36 nm, not 34, for the gauge block (Table 11)" in text(PAGE)
-    assert "and widens two rectangular ones. To follow it, declare these larger standard deviations." in text(PAGE)
+    assert "and widens two rectangular ones. To follow it, declare these larger standard deviations" in text(PAGE)
     assert "whose standard deviations are √(ν/(ν − 2)) times larger for ν degrees of freedom" in text(PAGE)

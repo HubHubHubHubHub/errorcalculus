@@ -34,10 +34,30 @@ The variance returned is the centred variance Var F(x̃), as in [JCGM 101](refer
 s·Γ by terms of order s² for the symmetric distributions `"normal"` and `"uniform"`, and of order s^{3/2} for a distribution
 with a non-zero third moment. For the distributions `"normal"` and `"uniform"` (on [−√3, √3]) the samples are drawn in antithetic
 pairs (z, −z); for a distribution supplied as a callable `(rng, shape) -> z`, they are drawn independently, so that an
-asymmetric distribution keeps its odd moments. The variance is estimated without bias: the two members of an antithetic
+asymmetric distribution keeps its odd moments. By default, each input follows the distribution given in its declaration,
+`std=ec.rectangular(a)`, `ec.triangular(a)`, `ec.u_shaped(a)` or `ec.student(scale, df)`, all symmetric and drawn in antithetic
+pairs, and is normal without one ({doc}`examples-metrology` has an example).
+
+The variance is estimated without bias: the two members of an antithetic
 pair are correlated, and the estimate accounts for it (the usual Σ(v − v̄)²/(2P − 1) over the 2P samples would
 overestimate the variance of a linear F by the factor 2P/(2P − 1)). Standard errors are computed by batches;
 `n_samples` is at least 400.
+
+Some variances do not exist. For a·b/c with a = 32 ± 0.5, b = 0.9 ± 0.025 and c = 1 ± 0.3, all normal, the denominator comes near 0, and the simulated standard
+deviation is 812, 1737 or 421 for the seeds 1, 2 and 3. A `RuntimeWarning` is given when the standard error of the variance exceeds 30 %
+of it. It does not see everything: with c = 1 ± 0.2, a million samples seldom come near enough to 0, and most seeds agree on 7.2. A
+denominator that cannot vanish needs a distribution that says so, such as `ec.triangular(a)`. The coverage interval exists in every case.
+
+`results["monte_carlo"].interval(0.95)` is the coverage interval of the simulated values (JCGM 101, 7.7): the probabilistically
+symmetric one, or the shortest with `shortest=True`. It needs 4000 samples at 95 % and 20 000 at 99 %. The ends of the symmetric interval
+come with their standard errors: over 300 seeds with 10 000 samples, the scatter of the ends agrees with them to 20 % for smooth outputs. If the
+output takes separate values, as a rounded reading does, the end is one of them; a standard error that is not 0, even smaller than the step, then
+says that another seed may give the next value.
+
+The shortest interval has no standard errors, because its ends are badly determined where the density is flat. For a rectangular output on
+[−1, 1], every interval of the level 95 % has the same length, and the ends move by 0.03 from one seed to another, with 4000 samples as with
+200 000. For a normal output, they move twice as much as those of the symmetric interval with 10 000 samples, 3.5 times as much with 1 000 000. For
+a skewed output, the end on the steep side is slightly inside the exact interval. Try other seeds, or take the symmetric interval.
 
 ## Second-order Taylor moments
 
@@ -124,9 +144,9 @@ samples, with a sampling error. A comparison `x < y` between two equal values wh
 {func}`~errorcalculus.check_derivatives` compares the derivatives you supply with your function, and
 {func}`~errorcalculus.compare_methods` sets up to six methods in one table.
 
-**What errorcalculus does not do.** It has no distribution of the output of a `Model`, hence no interval other than that of
-Student's t, for real scalar quantities:
-`"monte_carlo"` returns a mean and a variance with their standard errors. It has no
+**What errorcalculus does not do.** It does not return the distribution of the output of a `Model`: `"monte_carlo"` gives a mean, a variance and
+a coverage interval, not the simulated values. Without a simulation, the interval of a quantity is that of Student's t, for
+real scalar quantities only. It has no
 units of its own, but its quantities can be the magnitudes of `pint` quantities. It does not compute skewness or kurtosis,
 `"taylor2"` accepts normal inputs only, and the adaptive Monte Carlo procedure of JCGM 101 is not implemented.
 

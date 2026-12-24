@@ -19,6 +19,7 @@ from ._core import (
     gamma,
     gamma_via_bias,
 )
+from ._distributions import rectangular, student, triangular, u_shaped
 from ._complex import (
     ComplexErrorSummary,
     ComplexQuantity,
@@ -95,6 +96,8 @@ __all__ = [
     "Model", "Quantity", "QuantityArray", "ErrorSummary", "CoverageInterval", "Budget", "BudgetLine", "BiasOperator", "Comparison",
     "MethodResult", "ComplexMethodResult",
     "ComplexQuantity", "ComplexQuantityArray", "ComplexErrorSummary",
+    # distributions of an input
+    "rectangular", "triangular", "u_shaped", "student",
     # readings and tools
     "gamma", "gamma_via_bias", "covariance_matrix", "correlation_matrix", "contributions", "budget", "sensitivities", "array",
     # complex quantities: construction and readings
