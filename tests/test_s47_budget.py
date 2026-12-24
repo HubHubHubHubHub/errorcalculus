@@ -182,10 +182,10 @@ def test_a_critical_point():
 
 
 def test_the_inputs_without_effect_at_first_order():
-    """Without the breakdown, the model does not know which input the bias comes from: a last line names those that may act on it. Not when
+    """Without the breakdown, the model does not know which input the bias comes from: a last line says so, without a name. Not when
     there is no bias, nor when every input has a line, nor with the breakdown, whose lines hold every input that acts on the bias."""
-    note = ("no line for x: no effect on the standard deviation at first order, but perhaps on the bias; Model(order=2, "
-            "bias_breakdown=True) gives the bias line by line")
+    note = ("bias 0.25: this table does not say which inputs it comes from, and one without a line here can be among them; "
+            "Model(order=2, bias_breakdown=True) gives it line by line")
     for breakdown in (False, True):
         m = ec.Model(order=2, bias_breakdown=breakdown)
         x, y = m.input(0.0, std=0.5, bias=0.0, name="x"), m.input(3.0, std=0.1, bias=0.0, name="y")
@@ -195,10 +195,10 @@ def test_the_inputs_without_effect_at_first_order():
         curved = str(ec.budget(ec.exp(x) + y ** 2)).splitlines()                                     # a bias, and every input has a line
         assert curved[-1].startswith("total") and "[bias 0.1" in curved[0] and ("bias" in curved[1]) is breakdown
         m.input(1.0, std=0.1, bias=0.0, name="other")                                                # in the model, not in the result
-        assert ("no line for other: " in str(ec.budget(ec.exp(x) + y ** 2))) is not breakdown
+        assert "other" not in str(ec.budget(ec.exp(x) + y ** 2))
     m = ec.Model(order=2)
     q = sum(m.input(0.0, std=0.5, bias=0.0, name=k) ** 2 for k in "abcde")
-    assert "no line for a, b, c, ...: no effect" in str(ec.budget(q))
+    assert "bias 1.2: this table does not say" in str(ec.budget(q))
     m = ec.Model(order=1)
     assert "bias" not in str(ec.budget(m.input(0.0, std=0.5) ** 2 + m.input(3.0, std=0.1)))
 
@@ -212,7 +212,7 @@ def test_a_result_without_a_line():
         assert str(ec.budget(q)) == f"result: {result}\nno line: no input has an effect on the standard deviation at first order"
     q = ec.Model(order=2).input(0.0, std=0.5, bias=0.0, name="x") ** 2
     first, second, third = str(ec.budget(q)).splitlines()
-    assert first == "result: 0.00 ± 0 [bias 0.25]" and second.startswith("no line: no input") and third.startswith("no line for x: ")
+    assert first == "result: 0.00 ± 0 [bias 0.25]" and second.startswith("no line: no input") and third.startswith("bias 0.25: ")
 
 
 def test_what_is_refused():

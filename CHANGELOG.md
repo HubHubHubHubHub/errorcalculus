@@ -19,7 +19,8 @@ Not assigned to a version yet.
 - `IntervalWarning`: an interval that does not count declared degrees of freedom says so, and says what to declare. The interval of
   a simulation takes a standard deviation given with `df=` as known (88 % instead of 95 % for the mean of 5 readings): read
   `q.interval(0.95)`, or declare `std=ec.student(s, df)`. `q.interval` and `ec.budget` do not count the degrees of freedom of
-  `ec.student`: declare `std=s, df=df`. The numbers are unchanged; the notes of the simulation name the inputs.
+  `ec.student`: declare `std=s, df=df`. The numbers are unchanged; the notes of the simulation name the inputs. There is no warning when
+  these degrees of freedom would change the factor k by less than 1 %: an input of little effect, or a large `df`.
 - The two kinds of interval are read in the same way: `low, high = i`, `print(i)`, `f"{i:.3f}"`, `f"{i:.2uL}"`. A simulated interval
   prints as `[9.84, 10.56] (95 %)` and has a field `level`.
 - A format code on a `Budget` is refused with what to write (`f"{b.quantity:.2uL}"`, a loop over `b.lines`).
@@ -51,6 +52,13 @@ Not assigned to a version yet.
   them, with differences of the function: two evaluations by direction. `map=pool.map` runs the evaluations of a step in parallel.
 - The format code `L` writes the same digits for the math mode of LaTeX: `f"{q:SL}"` gives `1.23(4) \times 10^{3}`. An interval takes
   it too, as in `f"{i:.2uL}"`. The version 0.7.0 refuses it.
+
+### Announced for 0.9.0
+
+- **`print(q)`, `str(q)` and `f"{q}"` will round** to two digits of the standard deviation, as `f"{q:.2u}"` does now:
+  `2.70 ± 0.15 [bias 0.01]` instead of `2.6997176151520064 ± 0.1453842429031768 [bias 0.014038531598790434]`. Nothing changes in this
+  version. A program that stores or reads the printed text would lose digits without a message: write `q.value`, `q.std` and `q.bias`
+  instead. To keep the present text, write `f"{q.value!r} ± {q.std!r}"`, followed at the second order by `f" [bias {q.bias!r}]"`.
 
 ### Changed
 

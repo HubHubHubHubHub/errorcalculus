@@ -65,13 +65,13 @@ def test_the_advices_of_the_warning_are_the_right_ones():
 
 
 def test_which_inputs_are_named():
-    """Those given to the function whose standard deviation has a finite df, one name per group; the first three beyond four."""
+    """Those whose finite df counts in the interval, one name per group; the first three beyond four."""
     m = ec.Model(order=1)
     x, y, known = m.input(1.0, std=0.1, df=4, name="x"), m.input(1.0, std=0.1, df=2.5, name="y"), m.input(1.0, std=0.1, name="z")
     a, b = m.correlated([1.0, 2.0], std=[0.1, 0.2], corr=[[1, 0.5], [0.5, 1]], df=3, group="pair")
     v = m.input_array(np.ones(6), std=0.1, df=7, name="v")
     exact = m.input(1.0, std=0.0, df=3, name="exact")
-    r = lambda *q: simulate(lambda *q: q[0] if np.ndim(q[0]) < 2 else q[0][0], list(q)).interval  # noqa: E731
+    r = lambda *q: simulate(lambda *q: sum(t if np.ndim(t) < 2 else t[0] for t in q), list(q)).interval  # noqa: E731
     assert said(r(known, exact))[1] == [] and said(r(m.input(1.0, std=ec.rectangular(1))))[1] == []
     for q, names in (((known, x), "x (df = 4)"), ((y, x), "x (df = 4), y (df = 2.5)"), ((a, b), "pair (df = 3)"),
                      ((v[:4],), "v[0] (df = 7), v[1] (df = 7), v[2] (df = 7), v[3] (df = 7)"),
@@ -118,6 +118,64 @@ def test_a_complex_output_says_it_in_its_notes():
     assert "no interval for a complex output" in " ".join(ec.compare_methods.__doc__.split())
 
 
+def coverage(share, nu):
+    """The coverage of ± 1.96 u for a normal output, u² = share·s² + 1 − share, s² being χ²(ν)/ν: the interval of the simulation."""
+    stats = pytest.importorskip("scipy.stats")
+    v = stats.chi2.ppf((np.arange(2000) + 0.5) / 2000, nu) / nu
+    return float(np.mean(2 * stats.norm.cdf(stats.norm.ppf(0.975) * np.sqrt(share * v + 1 - share)) - 1))
+
+
+def test_the_warning_is_given_when_the_df_count():
+    """Always when the coverage loses more than half a point, never when it loses less than a tenth: the share of the input counts, not
+    only its df."""
+    loud = silent = 0
+    for nu in (1, 2, 4, 9, 30, 100, 1000):
+        for share in (1.0, 0.8, 0.5, 0.3, 0.1, 0.01, 0.0):
+            m = ec.Model(order=1)
+            x, y = m.input(0.0, std=math.sqrt(share), df=nu), m.input(0.0, std=math.sqrt(1 - share))
+            loss = 0.95 - coverage(share, nu)
+            for f in (lambda x, y: x + y, lambda x, y: np.exp(0.01 * (x + y))):
+                warned = said(simulate(f, [x, y], n_samples=40_000).interval)[1] != []
+                assert warned or loss < 0.005, (nu, share, loss)
+                assert not warned or loss > 0.001, (nu, share, loss)
+                loud, silent = loud + warned, silent + (not warned)
+    assert loud > 20 and silent > 20
+
+
+def test_an_input_that_has_no_effect_does_not_warn():
+    m = ec.Model(order=1)
+    z, y, known = m.input(0.0, std=1.0, df=2, name="z"), m.input(1.0, std=0.1, df=1000, name="y"), m.input(1.0, std=0.1)
+    many = m.input_array(np.zeros(30), std=1.0, df=2)
+    for f, q in ((lambda z, y: y, [z, known]), (lambda z, y: y, [z, y]), (lambda y: y, [y]), (lambda z, y: y + 1e-6 * z, [z, known]),
+                 (lambda v, y: y, [many, known]), (lambda z: 0 * z + 3.0, [z])):
+        for shortest in (False, True):
+            assert said(lambda: simulate(f, q).interval(0.95, shortest=shortest))[1] == []
+    (text,) = said(simulate(lambda z, y, k: z + y + k, [z, y, known]).interval)[1]
+    assert "of z (df = 2) is an estimate" in text                                                          # y does not count
+    # at a higher level the tails matter more
+    x = m.input(0.0, std=1.0, df=200)
+    r = simulate(lambda x: x, [x], n_samples=400_000)
+    assert said(lambda: r.interval(0.95))[1] == [] and len(said(lambda: r.interval(0.999))[1]) == 1
+
+
+def test_an_effect_that_the_first_order_does_not_see_warns():
+    """x·y at (0, 0), x² + y, |x|, and an input that acts at one end of the interval only; a user law; a rectangular distribution."""
+    m = ec.Model(order=1)
+    x, y = m.input(0.0, std=1.0, df=3, name="x"), m.input(0.0, std=1.0, name="y")
+    for f in (lambda x, y: x * y, lambda x, y: x ** 2 + 0.1 * y, lambda x, y: abs(x), lambda x, y: np.maximum(3 * x, y),
+              lambda x, y: np.minimum(3 * x, y), lambda x, y: np.where(x > 1, 10 * x, y), lambda x, y: np.round(3 * x)):
+        assert len(said(simulate(f, [x, y]).interval)[1]) == 1
+    for law in (lambda rng, shape: rng.standard_normal(shape), lambda rng, shape: rng.choice([-1.0, 1.0], shape), "uniform"):
+        assert len(said(simulate(lambda x, y: x + 0.1 * y, [x, y], distribution=law).interval)[1]) == 1
+    many = [m.input(0.0, std=1.0, df=3, name=f"x{k}") for k in range(10)]                                # each counts little, not their sum
+    (text,) = said(simulate(lambda *x: sum(x), many, n_samples=200_000).interval)[1]
+    assert "x0 (df = 3), x1 (df = 3), x2 (df = 3) and 7 more" in text
+    a, b = m.correlated([0.0, 0.0], std=[1.0, 1.0], corr=[[1, 0.9], [0.9, 1]], df=3, group="pair")
+    for f in (lambda a, b: a + b, lambda a, b: a - b, lambda a, b: b):
+        (text,) = said(simulate(f, [a, b]).interval)[1]
+        assert "pair (df = 3)" in text
+
+
 # --- Student's interval does not count the degrees of freedom of a distribution -----------------------------------------------
 def test_the_interval_of_a_quantity_warns_of_student():
     m = ec.Model(order=1)
@@ -131,6 +189,35 @@ def test_the_interval_of_a_quantity_warns_of_student():
     assert "y0 student(0.1, 5.0), y1 student(0.1, 6.0), y2 student(0.1, 7.0) and 2 more" in said(many.interval)[1][0]
     with pytest.raises(ec.InputError):
         s.interval(2)
+
+
+def test_a_student_input_that_does_not_count_does_not_warn():
+    m = ec.Model(order=1)
+    x, tiny, many = m.input(1.0, std=0.1, name="x"), m.input(1.0, std=ec.student(1e-9, 5), name="t"), m.input(1.0, std=ec.student(0.1, 2000))
+    for q in (x + tiny, many, x + many):
+        assert said(lambda: q.interval(0.95))[1] == []
+    assert said(lambda: ec.budget(x + tiny + m.input(1.0, std=0.1, df=4)))[1] == []
+    s = m.input(1.0, std=ec.student(0.1, 5), name="s")
+    (text,) = said(lambda: (x + tiny + s).interval(0.95))[1]
+    assert "s student(0.1, 5.0) are not counted" in text and "for s, std=0.1, df=5" in text
+
+
+def test_the_rule_of_one_per_cent():
+    """A warning if and only if the degrees of freedom of the student inputs raise the factor k by more than 1 %."""
+    t, rng, loud = pytest.importorskip("scipy.stats").t, np.random.default_rng(4), np.zeros(2)
+    for _ in range(300):
+        m, u = ec.Model(order=1), 10 ** rng.uniform(-1, 0.3, 3)
+        nu, own = rng.choice([1, 2, 4, 10, 40]), rng.choice([3, 5, 20, 100])
+        known, x, s = m.input(0.0, std=u[0]), m.input(0.0, std=u[1], df=nu), m.input(0.0, std=ec.student(u[2], own))
+        v = np.array([u[0] ** 2, u[1] ** 2, u[2] ** 2 * own / (own - 2)])
+        v /= v.sum()
+        for k, (level, read) in enumerate(((0.99, lambda: (known + x + s).interval(0.99)), (0.95, lambda: ec.budget(known + x + s)))):
+            before, after = v[1] ** 2 / nu, v[1] ** 2 / nu + v[2] ** 2 / own
+            ratio = t.ppf(0.5 + level / 2, 1 / after) / t.ppf(0.5 + level / 2, 1 / before)
+            if abs(ratio - 1.01) > 1e-6:
+                assert (said(read)[1] != []) == (ratio > 1.01), (u, nu, own, level, ratio)
+                loud[k] += ratio > 1.01
+    assert all(loud > 50) and all(loud < 250)
 
 
 def test_what_the_mirror_costs():

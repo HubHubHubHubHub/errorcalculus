@@ -265,3 +265,12 @@ def test_a_bias_is_never_shown_as_zero():
         shown = float(re.search(r" \[bias (.*)\]$", text).group(1))
         assert shown * b > 0 and abs(shown - b) <= 0.5001 * abs(shown), (v, s, b, spec, text)   # rounding of one digit
         assert text.startswith(format(quantity(v, s), spec)) or not s
+
+
+def test_the_text_to_write_to_keep_all_the_digits():
+    """The changelog announces that str(q) will round, and gives the expressions of the present text."""
+    for order in (1, 2):
+        m = ec.Model(order=order)
+        for v, s in ((3.0, 0.2), (-1e-7, 2e-9), (1.5e30, 0.0)):
+            q = m.input(v, std=s, **({"bias": -0.1 * s} if order == 2 else {}))
+            assert str(q) == f"{q}" == f"{q.value!r} ± {q.std!r}" + (f" [bias {q.bias!r}]" if order == 2 else "")

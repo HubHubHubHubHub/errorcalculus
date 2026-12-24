@@ -84,6 +84,13 @@ class CoverageInterval:
                                f" ({100 * self.level:g} %, k = {self.k:.2f}, df = {round(self.df, 1):g})")
 
 
+def matters(level: float, inverse_df: float, counted: float = 0.0) -> bool:
+    """Whether the factor k grows by more than 1 % when 1/ν goes from ``counted`` to ``counted + inverse_df``: below, the coverage
+    of a 95 % interval changes by less than 0.3 point."""
+    k = [student_factor(level, 1.0 / min(t, 1.0) if t else math.inf) for t in (counted, counted + inverse_df)]
+    return k[1] > 1.01 * k[0]
+
+
 def effective_df(q) -> float:
     """The degrees of freedom of the standard deviation of a scalar quantity."""
     if not q._s:
@@ -104,12 +111,18 @@ def effective_df(q) -> float:
     return 1.0 / total if total else math.inf
 
 
-def warn_of_student(q) -> None:
-    """The warning for the inputs of q declared with ``std=student(s, df)``: these degrees of freedom are not in ``q._m._df``."""
+def warn_of_student(q, level: float) -> None:
+    """The warning for the inputs of q declared with ``std=student(s, df)``, when their degrees of freedom, which are not in
+    ``q._m._df``, would change the interval."""
     m = q._m
-    found = [(m._src_names[k], m._distributions[k]) for k in sorted(q._s) if k in m._distributions]
-    found = [(name, d) for name, d in found if d.name == "student"]
-    if found:
+    found = [(k, m._distributions[k]) for k in sorted(q._s) if k in m._distributions and m._distributions[k].name == "student"]
+    if not found:
+        return
+    u = q._std_norm()
+    parts = [(q._s[k] / u) ** 4 / d.args[1] for k, d in found]
+    total = math.fsum(parts)
+    if matters(level, total, 1.0 / effective_df(q)):
+        found = [(m._src_names[k], d) for (k, d), p in zip(found, parts) if p >= 0.1 * max(parts)]
         name, (s, nu) = found[0][0], found[0][1].args
         _scope.warn(f"the degrees of freedom of {first_three([f'{n} {d!r}' for n, d in found])} are not counted here: "
                     "std=student(s, df) is for the simulations. For Student's interval, declare std=s, df=df: for "
@@ -124,7 +137,7 @@ def interval(q, level, k) -> CoverageInterval:
     if not 0.0 < level <= 0.999999:                                     # beyond, the factor for ν = 1 loses its digits
         raise InputError(f"level must be positive and at most 0.999999 (0.95 for 95 %), got {level!r}")
     df, s = effective_df(q), q.summary()                                # summary warns of a doubtful first order
-    warn_of_student(q)
+    warn_of_student(q, level)
     k = student_factor(level, df)
     U = k * s.std
     return CoverageInterval(s.value, s.std, df, level, k, U, s.value - U, s.value + U, s.bias)

@@ -59,11 +59,9 @@ class Budget:
         table = ["  ".join([r[0].ljust(w[0]), *(c.rjust(n) for c, n, s in zip(r[1:], w[1:], shown[1:]) if s)]) for r in rows]
         if not self.lines:
             table = ["no line: no input has an effect on the standard deviation at first order"]
-        seen = {r.group for r in self.lines}
-        without = [g for g in m._grp_names if g not in seen] if q._a and not m._bb else []
-        if without:
-            table.append(f"no line for {', '.join(without[:3])}{', ...' * (len(without) > 3)}: no effect on the standard deviation at first "
-                         "order, but perhaps on the bias; Model(order=2, bias_breakdown=True) gives the bias line by line")
+        if q._a and not m._bb and len(self.lines) < len(m._grp_names):    # the model does not keep the origin of the bias
+            table.append(f"bias {q._a:.2g}: this table does not say which inputs it comes from, and one without a line here can be among "
+                         "them; Model(order=2, bias_breakdown=True) gives it line by line")
         return "\n".join([f"result: {q:.2u}", *table])
 
 
@@ -107,5 +105,5 @@ def budget(q) -> Budget:
                                 (part / total) ** 2 if total else None,
                                 biases.get(name, 0.0) + biases.get(f"{name}:bias", 0.0) if m._bb else None))
     if any(r.df < math.inf for r in lines):                              # the column df is shown
-        warn_of_student(q)
+        warn_of_student(q, 0.95)
     return Budget(q, tuple(lines))

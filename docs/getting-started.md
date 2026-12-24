@@ -62,7 +62,7 @@ print(f"{f:.3f}")            # 2.700 ± 0.145 [bias 0.014]
 print(f"{f:S}")              # 2.70(15) [bias 0.01]
 ```
 
-`print(f)` gives all the digits. A format code rounds: `.3f` gives three decimals, and `S` the short form, where the number in
+`print(f)` gives all the digits (from version 0.9.0 on, it will round as `.2u`). A format code rounds: `.3f` gives three decimals, and `S` the short form, where the number in
 parentheses is the standard deviation in units of the last digits (2.70(15) is 2.70 ± 0.15). `help(ec.Quantity.__format__)` lists the
 codes.
 

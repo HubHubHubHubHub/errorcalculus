@@ -125,7 +125,7 @@ shape of their distributions, as the example with a rectangular tilt in {doc}`ex
 - **NumPy functions.** An array of quantities `a` refuses some of them, such as `np.average`, `np.prod`, `np.median` and
   `np.where`, and the assignment `a[0] = x`. They work on `o = np.array(a.tolist())`, an array of objects like those of
   `unumpy`. There `np.exp`, `np.std`, `np.percentile` and `np.linalg` fail: `ec.array(o)` brings it back.
-- **Printing.** `print(f)` gives every digit. The format codes `.3f`, `.3e`, `.2u`, `u` and `S` round as in
+- **Printing.** `print(f)` gives every digit; from version 0.9.0 on, it will round as `f"{f:.2u}"`. The format codes `.3f`, `.3e`, `.2u`, `u` and `S` round as in
   `uncertainties`, with " ± " for `+/-`, and the bias follows in brackets. It is the mean of the error, in the unit of the
   value; one too small for the decimals of the standard deviation keeps one digit, so that only a zero bias is written 0.
 
