@@ -418,14 +418,14 @@ class Model:
                 f"groups={len(self._grp_names)})")
 
     # --- registry -----------------------------------------------------------------------------------------------
-    def _new_name(self, prefix: str, suffixes=("",)) -> str:
+    def _new_name(self, prefix: str, suffixes=("",), key=None) -> str:
         """The first of prefix0, prefix1, ... that is free with each suffix. No name is ever freed: the search starts from
-        the last one found."""
+        the last one found with the same suffixes (``key`` tells them apart, for one prefix)."""
         last = vars(self).setdefault("_last_names", {})     # absent from the models pickled before 0.7
-        i = last.get(prefix, 0)
+        i = last.get((prefix, key), 0)
         while any(f"{prefix}{i}{s}" in self._names for s in suffixes):
             i += 1
-        last[prefix] = i
+        last[prefix, key] = i
         return f"{prefix}{i}"
 
     def _reserve(self, names: list[str]) -> None:
@@ -593,9 +593,9 @@ class Model:
 
         Give either ``cov`` (n × n), or ``std`` (n) and ``corr`` (n × n). The matrix must be symmetric (to 1e-12
         relative; for a rounded matrix C, give (C + C.T) / 2) and positive semidefinite; it is symmetrised, then
-        factorised on its correlation matrix: by Cholesky (the sparsest sharps) when every pivot² exceeds 1e-8, otherwise by the spectral decomposition, which
-        decides the rank r ≤ n (the eigenvalues greater than m·1e-15 are kept, m inputs of non-zero variance). The
-        sources are named ``group[0]``, ..., ``group[r-1]``. ``names`` are labels, in the order of ``values``; the
+        factorised on its correlation matrix: by Cholesky (the sparsest sharps) when every pivot² exceeds 1e-8,
+        otherwise by the spectral decomposition, which decides the rank r ≤ n (the eigenvalues greater than m·1e-15 are
+        kept, m inputs of non-zero variance). The sources are named ``group[0]``, ..., ``group[r-1]``. ``names`` are labels, in the order of ``values``; the
         contributions and the summaries name the group (``c0`` by default): give ``group`` a name that recalls the inputs.
         """
         from ._array import QuantityArray
@@ -636,12 +636,8 @@ class Model:
         if not np.all(np.isfinite(C)):
             raise CovarianceError("the covariance matrix must be finite")
         scale = np.max(np.abs(C)) if C.size else 0.0
-        gap = np.max(np.abs(C - C.T), initial=0.0)
-        if gap > 1e-12 * scale:
-            raise CovarianceError(f"the covariance matrix is not symmetric: the difference between two opposite entries reaches "
-                                  f"{gap / scale:.1e} of the largest entry (tolerance 1e-12); if it comes from rounding, "
-                                  "in a published table or a computation, give (C + C.T) / 2, with "
-                                  f"C = np.array({'corr' if cov is None else 'cov'})")
+        if np.max(np.abs(C - C.T), initial=0.0) > 1e-12 * scale:
+            raise _not_symmetric(C, "corr" if cov is None else "cov", "1e-12 of the largest entry")
         C = _symmetrise(C)
         L = _factorize(C)
         bs, declared = self._bias_arg(bias, n)
@@ -753,8 +749,8 @@ class Model:
         d = np.sqrt(np.where(var == 0, 1.0, var))
         R = C / np.outer(d, d) + np.diag(1.0 * (var == 0))      # correlations; 1 for a parameter without error
         if np.max(np.abs(R - R.T), initial=0.0) > 1e-4:
-            raise CovarianceError("pcov is not symmetric: it is not a covariance matrix, or the rounding errors have "
-                                  "spoilt it; centre and scale the variable of the fit, (x - mean) / range")
+            raise _not_symmetric(C, "pcov", "1e-4", "; if a fit gave it, the rounding errors have spoilt it: centre and scale "
+                                 "the variable of the fit, (x - mean) / range")
         # Rounding each entry of R changes the variance of a combination by nε/λ at most, relative to it (λ the smallest
         # eigenvalue of R): beyond 10 %, the covariances that should cancel in that combination are lost.
         least = np.min(np.linalg.eigvalsh(_symmetrise(R)), initial=1.0)
@@ -763,7 +759,8 @@ class Model:
                                   f"eigenvalue of the correlation matrix: {least:.1e}): the points do not determine "
                                   "every parameter separately, or the rounding errors have spoilt the matrix; centre "
                                   "and scale the variable of the fit, (x - mean) / range, choose units where the "
-                                  "parameters are of order 1, or fit fewer parameters")
+                                  "parameters are of order 1, or fit fewer parameters; if it was copied from a "
+                                  "table, take more digits")
         if names is not None:
             names = [_check_name(name) for name in names]
             for name in names:
@@ -826,6 +823,23 @@ def _real_array(o, what: str, shape=None) -> np.ndarray:
 _CHOL_MIN = 1e-8      # smallest Cholesky pivot² of the correlation matrix for the Cholesky factor to be kept
 
 
+def _not_symmetric(C: np.ndarray, name: str, tolerance: str, fit: str = "") -> CovarianceError:
+    """The refusal of a matrix, given as the argument ``name``, with the matrix to give when one can be told.
+
+    A triangle of zeros was not given: the average would divide the covariances by two. The average is advised below 0.015
+    only: two roundings to two decimals of one correlation differ by 0.01 at most (0.02 is the next difference), and an
+    average taken wrongly then changes a correlation by less than 0.0075."""
+    if np.any(np.triu(C, 1)) != np.any(np.tril(C, -1)):
+        return CovarianceError(f"{name} is not symmetric: one of its triangles is zero; if only the other was printed, give "
+                               f"C + C.T - np.diag(np.diag(C)), with C = np.array({name})")
+    d = np.sqrt(np.where(np.diag(C) > 0, np.diag(C), 1.0))
+    R = C / d[:, None] / d
+    gap = np.max(np.abs(R - R.T))
+    average = f"; if it was rounded, as in a table, give (C + C.T) / 2, with C = np.array({name})" if gap < 0.015 else ""
+    return CovarianceError(f"{name} is not symmetric: two opposite correlations differ by {gap:.1e} (tolerance {tolerance})"
+                           + average + fit)
+
+
 def _factorize(C: np.ndarray) -> np.ndarray:
     """L with C = L Lᵀ: Cholesky, or the spectral decomposition for a singular matrix.
 
@@ -865,7 +879,7 @@ def _factorize(C: np.ndarray) -> np.ndarray:
         w, V = np.linalg.eigh(R)
         if np.any(w < -tol):
             raise CovarianceError("the covariance matrix is not positive semidefinite (eigenvalue "
-                                  f"{w.min():.3g} of the correlation matrix)")
+                                  f"{w.min():.3g} of the correlation matrix); if it was rounded, take more digits")
         keep = w > tol
         LR = V[:, keep] * np.sqrt(w[keep])
     L = np.zeros((n, LR.shape[1]))

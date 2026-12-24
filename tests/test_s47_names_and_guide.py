@@ -54,7 +54,7 @@ def declare(m, kind, rng):
         m.input(1.0, std=0)
         expected = {first_free(before, "x")}
     elif kind == "named":
-        name = f"{rng.choice('xcz')}{rng.randrange(40)}{rng.choice(['', '', '.re', '[0]'])}"
+        name = f"{rng.choice('xcz')}{rng.randrange(40)}{rng.choice(['', '', '.re', '[0]', '[0].im', '[()]', '[0,1][1]'])}"
         if name in before:
             with pytest.raises(ec.DuplicateNameError):
                 m.input(1.0, std=0.1, name=name)
@@ -80,10 +80,18 @@ def declare(m, kind, rng):
         m.complex_input(1j, std=0.1, pseudo_variance=0.0)
         z = first_free(before, "z", ("", ".re", ".im", "[0]", "[1]"))
         expected = {z, f"{z}.re", f"{z}.im", f"{z}[0]", f"{z}[1]"}
+        if kind != "complex":                                                   # after a complex number, an array
+            before |= expected
+            shape = rng.choice([(), (0,), (1,), (2,), (1, 2)])
+            m.complex_input_array(np.ones(shape), std=0.1, pseudo_variance=0.0)
+            ends = ["[()]"] if shape == () else ["[" + ",".join(map(str, ix)) + "]" for ix in np.ndindex(shape)]
+            ends = ["", *(e + s for e in ends for s in ("", ".re", ".im", "[0]", "[1]"))]
+            z = first_free(before, "z", ends)
+            expected = {z + e for e in ends}
     assert m._names == before | expected, kind
 
 
-KINDS = ("input", "input", "constant", "named", "named", "refused", "array", "correlated", "complex")
+KINDS = ("input", "input", "constant", "named", "named", "refused", "array", "correlated", "complex", "complex array")
 
 
 @pytest.mark.parametrize("seed", range(20))
@@ -103,6 +111,15 @@ def test_a_complex_input_needs_its_five_names(taken):
     m.input(1.0, std=0.1, name=taken)
     m.complex_input(1j, std=0.1, pseudo_variance=0.0)
     assert m.sources == (taken, "z1[0]", "z1[1]")
+
+
+def test_the_first_free_name_depends_on_the_shape():
+    """z0[0,1] is taken: z0 is not free for the shape (1, 2), and still is for the shape (2,)."""
+    m = ec.Model(order=1)
+    m.input(1.0, std=0.1, name="z0[0,1]")
+    for shape in ((1, 2), (2,)):
+        m.complex_input_array(np.ones(shape), std=0.1, pseudo_variance=0.0)
+    assert {"z1[0,1].re", "z0[1].re"} <= m._names and "z2" not in m._names
 
 
 def test_a_refused_declaration_takes_no_name():
@@ -148,14 +165,15 @@ class Counting(set):
 @pytest.mark.parametrize("declare_one", [lambda m: m.input(1.0, std=0.1), lambda m: m.input(1.0, std=0),
                                          lambda m: m.input_array([1.0], std=0.1),
                                          lambda m: m.correlated([1.0, 2.0], cov=np.eye(2)),
-                                         lambda m: m.complex_input(1j, std=0.1, pseudo_variance=0.0)])
+                                         lambda m: m.complex_input(1j, std=0.1, pseudo_variance=0.0),
+                                         lambda m: m.complex_input_array([1j], std=0.1, pseudo_variance=0.0)])
 def test_the_search_of_a_name_does_not_start_again_from_0(declare_one):
     """Counted, not timed: n declarations look for a number of names proportional to n."""
     m, n = ec.Model(order=1), 300
     m._names = Counting()
     for _ in range(n):
         declare_one(m)
-    assert m._names.looked <= 16 * n
+    assert m._names.looked <= 20 * n
 
 
 def test_the_names_of_one_large_correlated_group():
@@ -168,23 +186,173 @@ def test_the_names_of_one_large_correlated_group():
     assert m._names.looked <= 8 * n
 
 
-# --- a covariance matrix that rounding left asymmetric ----------------------------------------------------------------
-def test_the_refusal_of_an_asymmetric_matrix_gives_the_asymmetry_and_the_remedy():
-    C = np.array([[0.03177108, 0.00575443], [0.00575441, 0.03044212]])            # eight decimals, as in a published file
-    asymmetry = f"{2e-8 / 0.03177108:.1e}"
-    with pytest.raises(ec.CovarianceError) as exc:
-        ec.Model(order=1).correlated([9.7, 9.8], cov=C)
-    text = str(exc.value)
-    assert asymmetry == "6.3e-07" and asymmetry in text and "tolerance 1e-12" in text and "not symmetric" in text
-    assert "(C + C.T) / 2" in text and "C = np.array(cov)" in text
-    a, b = ec.Model(order=1).correlated([9.7, 9.8], cov=(C + C.T) / 2)
-    assert (a - b).gamma == pytest.approx(0.03177108 + 0.03044212 - 2 * 0.00575442, rel=1e-12)
-    R = [[1.0, 0.5], [0.5000001, 1.0]]
-    with pytest.raises(ec.CovarianceError, match=r"C = np\.array\(corr\)"):
-        ec.Model(order=1).correlated([1.0, 2.0], std=[0.1, 0.2], corr=R)
-    ec.Model(order=1).correlated([1.0, 2.0], cov=[[1.0, 0.5], [0.5 + 5e-13, 1.0]])           # the tolerance is unchanged
-    with pytest.raises(ec.CovarianceError):
-        ec.Model(order=1).correlated([1.0, 2.0], cov=[[1.0, 0.5], [0.5 + 2e-12, 1.0]])
+# --- the refusal of a matrix that is not symmetric: every remedy printed is run ------------------------------------------
+def refusal(declaration, error=ec.CovarianceError):
+    with pytest.raises(error) as exc:
+        declaration()
+    return str(exc.value)
+
+
+def remedy(text, **given):
+    """The matrix that the message says to give, None if it gives no expression."""
+    found = re.search(r"give (.+), with C = np\.array\((\w+)\)", text)
+    return found and eval(found[1], {"np": np, "C": np.array(given[found[2]])})
+
+
+def by_cov(M):
+    return ec.Model(order=1).correlated([1.0, 2.0], cov=M)
+
+
+def by_corr(M):
+    return ec.Model(order=1).correlated([1.0, 2.0], std=[0.2, 0.3 ** 0.5], corr=M)
+
+
+def by_fitted(M):
+    return ec.Model(order=1).fitted([1.0, 2.0], M)
+
+
+FIT = "centre and scale the variable of the fit"
+ROUNDED = [(by_cov, "cov", [[0.03177108, 0.00575443], [0.00575441, 0.03044212]], "6.4e-07"),           # as published
+           (by_cov, "cov", [[0.040, 0.0112], [0.011, 0.030]], "5.8e-03"), (by_corr, "corr", [[1.0, 0.5], [0.501, 1.0]], "1.0e-03"),
+           (by_corr, "corr", [[1.0, 0.51], [0.5, 1.0]], "1.0e-02"), (by_fitted, "pcov", [[0.040, 0.0112], [0.011, 0.030]], "5.8e-03")]
+
+
+@pytest.mark.parametrize("declare_by,name,M,gap", ROUNDED)
+def test_a_rounded_matrix_is_refused_with_its_asymmetry_and_its_average(declare_by, name, M, gap):
+    text = refusal(lambda: declare_by(M))
+    assert text.startswith(f"{name} is not symmetric") and f" {gap} " in text and "(C + C.T) / 2" in text and (FIT in text) == (name == "pcov")
+    a, b = declare_by(remedy(text, **{name: M}))
+    scale = 0.2 * 0.3 ** 0.5 if name == "corr" else 1.0
+    assert ec.covariance_matrix([a, b])[0, 1] == pytest.approx(scale * (M[0][1] + M[1][0]) / 2, rel=1e-12)
+
+
+@pytest.mark.parametrize("declare_by,name,diag", [(by_cov, "cov", (0.04, 0.03)), (by_corr, "corr", (1.0, 1.0)), (by_fitted, "pcov", (0.04, 0.03))])
+@pytest.mark.parametrize("c", [0.011, -0.011, 2e-4])
+@pytest.mark.parametrize("upper", [True, False])
+def test_a_matrix_given_by_one_triangle_is_completed_not_averaged(declare_by, name, diag, c, upper):
+    """The average would divide the covariance by two."""
+    M = [[diag[0], c * upper], [c * (not upper), diag[1]]]
+    text = refusal(lambda: declare_by(M))
+    assert text.startswith(f"{name} is not symmetric") and "triangle" in text and "/ 2" not in text and FIT not in text
+    full = remedy(text, **{name: M})
+    assert full.tolist() == [[diag[0], c], [c, diag[1]]]
+    scale = 0.2 * 0.3 ** 0.5 if name == "corr" else 1.0
+    assert ec.covariance_matrix(declare_by(full))[0, 1] == pytest.approx(scale * c, rel=1e-12)
+
+
+@pytest.mark.parametrize("declare_by,name,M,gap", [
+    (by_cov, "cov", [[0.04, 0.01], [0.02, 0.03]], "2.9e-01"), (by_corr, "corr", [[1.0, 0.52], [0.5, 1.0]], "2.0e-02"),
+    (by_cov, "cov", [[4e4, 1e-3], [3e-3, 1e-9]], "3.2e-01"),               # 5e-8 of the largest entry
+    (by_fitted, "pcov", [[0.04, 0.01], [0.02, 0.03]], "2.9e-01")])
+def test_another_asymmetry_has_no_remedy(declare_by, name, M, gap):
+    text = refusal(lambda: declare_by(M))
+    assert text.startswith(f"{name} is not symmetric") and f" {gap} " in text and remedy(text) is None and "C.T" not in text
+    assert (FIT in text) == (name == "pcov")
+
+
+def test_one_triangle_in_three_dimensions():
+    """One zero is not a triangle; a triangle may hold zeros."""
+    L = np.array([[1.0, 0, 0], [0.2, 1.0, 0], [0, 0.1, 1.0]])
+    for M in (L, L.T):
+        text = refusal(lambda: ec.Model(order=1).correlated([1.0, 2.0, 3.0], cov=M))
+        assert remedy(text, cov=M).tolist() == [[1.0, 0.2, 0], [0.2, 1.0, 0.1], [0, 0.1, 1.0]]
+    M = L + L.T - np.eye(3)
+    M[0, 1] = 0
+    assert "triangle" not in refusal(lambda: ec.Model(order=1).correlated([1.0, 2.0, 3.0], cov=M))
+
+
+def test_the_tolerances_are_unchanged():
+    by_cov([[1.0, 0.5], [0.5 + 5e-13, 1.0]])
+    assert "1e-12 of the largest entry" in refusal(lambda: by_cov([[1.0, 0.5], [0.5 + 2e-12, 1.0]]))
+    by_fitted([[1.0, 0.5], [0.5 + 9e-5, 1.0]])
+    assert "tolerance 1e-4)" in refusal(lambda: by_fitted([[1.0, 0.5], [0.5 + 2e-4, 1.0]]))
+
+
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("M", [[[0.0, 1.0], [2.0, 1.0]], [[-1.0, 1.0], [2.0, 1.0]]])
+def test_a_variance_that_is_not_positive_with_an_asymmetry(M):
+    assert "not symmetric" in refusal(lambda: by_cov(M))
+
+
+def test_a_matrix_rounded_until_it_is_not_positive():
+    M = [[1.0, 0.99, 0.98], [0.99, 1.0, 1.0], [0.98, 1.0, 1.0]]
+    for declaration in (lambda: ec.Model(order=1).correlated([1.0, 2.0, 3.0], cov=M), lambda: ec.Model(order=1).fitted([1.0, 2.0, 3.0], M)):
+        assert "take more digits" in refusal(declaration)
+
+
+# --- wrap called with options: every expression printed is run -----------------------------------------------------------
+def written(text, f, values, **options):
+    """The expression of the message, run, with the values of the options in place of the dots."""
+    code = re.search(r"write (ec\.wrap\(.*\))$", text)[1]
+    for k, v in options.items():
+        assert f"{k}=..." in code
+        code = code.replace(f"{k}=...", f"{k}={v!r}")
+    assert "..." not in code
+    return eval(code, {"ec": ec, "f": f, **values})
+
+
+def covariance(p, q):
+    return ec.covariance_matrix([p, q])[0, 1]
+
+
+def test_an_option_that_is_a_quantity():
+    m = ec.Model(order=1)
+    x, g = m.input(3.0, std=0.2), m.input(2.0, std=0.15)
+
+    def f(x, offset=0.0, gain=1.0):                                           # gain is not the second argument
+        return x * gain + offset
+
+    exact = x * g
+    for call, names, options in ((lambda: ec.wrap(f)(x, gain=g), {"x": x}, {}), (lambda: ec.wrap(f)(x, offset=1.0, gain=g), {"x": x}, {"offset": 1.0}),
+                                 (lambda: ec.wrap(f)(x=x, gain=g), {"x": x}, {}), (lambda: ec.wrap(f)(3.0, gain=g), {"x": 3.0}, {}),
+                                 (lambda: ec.wrap(f)(x, 1.0, gain=g), {"x1": x, "x2": 1.0}, {}), (lambda: ec.wrap(f)(gain=g, x=x), {"x": x}, {})):
+        q = written(refusal(call, TypeError), f, {**names, "gain": g}, **options)
+        one = 3.0 * g if names.get("x") == 3.0 else exact
+        assert q.value == pytest.approx(7.0 if options or "x2" in names else 6.0, rel=1e-12) and q.std == pytest.approx(one.std, rel=1e-6)
+        assert covariance(q, g) == pytest.approx(covariance(one, g), rel=1e-6)
+
+
+def test_the_name_of_an_option_does_not_collide():
+    m = ec.Model(order=1)
+    a, b = m.input(3.0, std=0.2), m.input(2.0, std=0.15)
+    f = lambda t, x=1.0, x1=1.0: t * x * x1  # noqa: E731
+    q = written(refusal(lambda: ec.wrap(f)(a, x=b), TypeError), f, {"arg": a, "x": b})
+    assert q.value == 6.0 and q.std == pytest.approx((a * b).std, rel=1e-6)
+    q = written(refusal(lambda: ec.wrap(f)(a, 2.0, x1=b), TypeError), f, {"arg1": a, "arg2": 2.0, "x1": b})
+    assert q.value == 12.0
+
+
+def test_the_options_of_wrap_are_kept():
+    m = ec.Model(order=1)
+    a, g, h = m.input_array([1.0, 2.0], std=0.1), m.input(2.0, std=0.15), m.input(5.0, std=0.3)
+
+    def f(v, p=1, gain=1.0, shift=0.0):
+        return float(np.sum(v ** p) * gain + shift)
+
+    w = ec.wrap(f, array_input=True)
+    for x in (a, list(a), np.array([1.0, 2.0])):
+        q = written(refusal(lambda: w(x, p=3), TypeError), f, {"x": x}, p=3)
+        assert (q if isinstance(q, float) else q.value) == 9.0
+        q = written(refusal(lambda: w(x, p=3, shift=h, gain=g), TypeError), f, {"x": x, "gain": g, "shift": h}, p=3)
+        exact = (x[0] ** 3 + x[1] ** 3) * g + h
+        assert q.value == 23.0 and q.std == pytest.approx(exact.std, rel=1e-6) and covariance(q, h) == pytest.approx(0.09, rel=1e-6)
+
+    two = lambda x, k=1.0: (k * x, x + k)  # noqa: E731
+    p, q = written(refusal(lambda: ec.wrap(two, n_outputs=2)(g, k=h), TypeError), two, {"x": g, "k": h})
+    assert (p.value, q.value) == (10.0, 7.0)
+    turn = lambda x, k=1.0: complex(x, k)  # noqa: E731
+    z = written(refusal(lambda: ec.wrap(turn, complex_output=True)(g, k=h), TypeError), turn, {"x": g, "k": h})
+    assert z.value == 2 + 5j
+    text = refusal(lambda: ec.wrap(f, gradient=lambda x: [1.0], hessian=lambda x: [[0.0]], step=0.1)(g, p=2), TypeError)
+    assert "f(x, p=...), gradient=..., hessian=..., step=...)(x)" in text
+
+
+def test_an_option_that_holds_several_quantities():
+    m = ec.Model(order=1)
+    x, a, z = m.input(3.0, std=0.2), m.input_array([1.0, 2.0], std=0.1), m.complex_input(1j, std=0.1, pseudo_variance=0.0)
+    for v in (a, list(a), z):
+        text = refusal(lambda: ec.wrap(lambda x, table: x)(x, table=v), TypeError)
+        assert "table= holds" in text and "by position" in text and "lambda" not in text
 
 
 # --- the page for users of uncertainties ------------------------------------------------------------------------------
@@ -201,8 +369,8 @@ REFUSED = {                                                 # f, and its linear 
     "np.argmax": np.argmax, "np.trapezoid": lambda z: trapezoid(z, T), "np.median": np.median,
     "np.where": lambda z: np.where(z > 1.5, z, 0), "np.append": lambda z: np.append(z, z[0]),
     "np.hstack": lambda z: np.hstack([z, z]), "np.vstack": lambda z: np.vstack([z, z]),
-    "np.insert": lambda z: np.insert(z, 1, z[0]), "np.outer": lambda z: np.outer(z, W), "np.any": lambda z: bool(np.any(z)),      # NumPy 1: the element itself, for objects
-   
+    "np.insert": lambda z: np.insert(z, 1, z[0]), "np.outer": lambda z: np.outer(z, W),
+    "np.any": lambda z: bool(np.any(z)),                    # NumPy 1: the element itself, for objects
     "np.polyval": lambda z: np.polyval(z, 1.5), "polyval at a": lambda z: np.polyval([1, 2], z),
     "copy": lambda z: z.copy(), "flatten": lambda z: z.flatten()}
 

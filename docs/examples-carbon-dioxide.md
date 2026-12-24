@@ -92,7 +92,7 @@ for _ in range(1000):                             # a few seconds
 print(hits / 1000)                                # [0.104 0.515 0.834]
 ```
 
-Over 100 000 series, the three bars hold the true date in 10 %, 49 % and 81 % of the cases. **The third bar is still too short**: 95 % was
+Over 100 000 series, the three bars hold the true date in 10 %, 50 % and 81 % of the cases. **The third bar is still too short**: 95 % was
 expected. The fitted curve follows a part of the waves, and a noise with ρ = 0.80 leaves 0.66 on average in the residuals. The data show 0.80:
 such a noise leaves as much in 6 % of the cases only, and theirs has probably a larger ρ. Three noises that leave residuals of 0.76 ppm on
 average:
