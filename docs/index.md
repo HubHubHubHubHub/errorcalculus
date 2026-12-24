@@ -31,6 +31,7 @@ mean 0, as here. With `order=1`, only the standard deviations are computed.
 | a solver that runs outside Python, or has its own derivatives | {doc}`external-solver` |
 | a script written for `uncertainties` | {doc}`coming-from-uncertainties` |
 | amplitudes, impedances, complex numbers | {doc}`complex-quantities` |
+| the magnitude of a noisy complex signal, as in MRI | {doc}`examples-mri` |
 | a bias, and a doubt about its sign | [What the bias means](getting-started.md#what-the-bias-means-and-how-to-correct-by-it) |
 | a result, to check by a simulation | {doc}`comparison` |
 | another package, to compare | [Other libraries](comparison.md#other-libraries) |
@@ -82,6 +83,7 @@ examples-metrology
 examples-differential-equation
 examples-carbon-dioxide
 examples-thermodynamics
+examples-mri
 ```
 
 ```{toctree}

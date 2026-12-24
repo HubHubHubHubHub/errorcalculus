@@ -1,0 +1,237 @@
+"""applications.mri: the moments of a magnitude, their inverse, their use on quantities, the variance of a fitted distribution.
+
+Oracles, without the library: the confluent hypergeometric form in mpmath, the integral of the density, derivatives by mpmath,
+simulated coils, the expansion in 1/n, and a mixture of Poisson, gamma and beta distributions (values computed once by SciPy)."""
+
+import math
+import sys
+
+import numpy as np
+import pytest
+
+import errorcalculus as ec
+from errorcalculus.applications import mri
+
+try:
+    import mpmath as mp
+except ImportError:
+    mp = None
+needs_mpmath = pytest.mark.skipif(mp is None, reason="needs mpmath")
+RATIOS = [0.0, 1e-6, 0.03, 0.5, 1.0, 2.2, 4.0, 7.0, 9.99, 10.01, 13.0, 40.0, 1e3, 1e6]
+
+
+def exact_mean(signal, sigma):
+    return sigma * mp.sqrt(mp.pi / 2) * mp.hyp1f1(-0.5, 1, -(signal / sigma) ** 2 / 2)
+
+
+def exact(signal, sigma):
+    """Mean and variance, with 40 digits."""
+    with mp.workdps(40):
+        a, s = mp.mpf(signal), mp.mpf(sigma)
+        m = exact_mean(a, s)
+        return float(m), float(a * a + 2 * s * s - m * m)
+
+
+# --- moments -----------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("ratio", RATIOS)
+@needs_mpmath
+def test_mean_and_variance_against_the_hypergeometric_form(ratio):
+    for sigma in (1.0, 0.3):
+        mean, variance = exact(ratio * sigma, sigma)
+        assert mri.rice_mean(ratio * sigma, sigma) == pytest.approx(mean, rel=1e-14)
+        assert mri.rice_variance(ratio * sigma, sigma) == pytest.approx(variance, rel=1e-13)
+
+
+@pytest.mark.parametrize("signal, sigma", [(0.0, 1.0), (0.8, 1.3), (6.0, 2.0), (33.0, 3.0)])
+@needs_mpmath
+def test_moments_against_the_integral_of_the_density(signal, sigma):
+    def moment(k):
+        def f(r):
+            return (r ** (k + 1) / sigma ** 2 * mp.exp(-(r * r + signal ** 2) / (2 * sigma ** 2))
+                    * mp.besseli(0, r * signal / sigma ** 2))
+        return mp.quad(f, mp.linspace(max(0, signal - 14 * sigma), signal + 14 * sigma, 15))
+    with mp.workdps(20):
+        assert float(moment(0)) == pytest.approx(1, rel=1e-14)
+        m1, m2 = moment(1), moment(2)
+        assert mri.rice_mean(signal, sigma) == pytest.approx(float(m1), rel=1e-13)
+        assert mri.rice_second_moment(signal, sigma) == pytest.approx(float(m2), rel=1e-13)
+        assert mri.rice_variance(signal, sigma) == pytest.approx(float(m2 - m1 * m1), rel=1e-12)
+
+
+def test_moments_against_values_of_mpmath():
+    for ratio, mean, variance in ((1.0, 1.5485724605511453, 0.6019233344225713), (6.0, 6.08393860010801, 0.9856911101157891),
+                                  (20.0, 20.02501568405722, 0.9987468532624292)):
+        assert mri.rice_mean(ratio, 1.0) == pytest.approx(mean, rel=1e-14)
+        assert mri.rice_variance(ratio, 1.0) == pytest.approx(variance, rel=1e-12)
+        assert mri.signal_from_mean(2 * mean, 2.0) == pytest.approx(2 * ratio, rel=1e-13)
+
+
+def test_without_signal_and_with_a_large_one():
+    assert mri.rice_mean(0.0, 2.0) == pytest.approx(2 * math.sqrt(math.pi / 2), rel=1e-14)
+    assert mri.rice_variance(0, 2) == pytest.approx(4 * (2 - math.pi / 2), rel=1e-14)
+    assert mri.rice_variance(1e9, 1.0) == 1.0 and mri.rice_mean(1e9, 1.0) == 1e9
+
+
+def test_arrays():
+    signal = np.array([[0.0, 1.0, 12.0], [3.0, 9.0, 50.0]])
+    sigma = np.array([1.0, 0.5, 1.0])
+    for f in (mri.rice_mean, mri.rice_second_moment, mri.rice_variance):
+        r = f(signal, sigma)
+        assert r.shape == (2, 3) and r.dtype == float
+        assert all(r[i, j] == pytest.approx(f(signal[i, j], sigma[j]), rel=1e-13) for i in range(2) for j in range(3))
+        assert isinstance(f(1, 2), float) and f([1, 2], 1).shape == (2,)
+    back = mri.signal_from_mean(mri.rice_mean(signal, sigma), sigma)
+    assert back.shape == (2, 3) and np.allclose(back, signal, rtol=1e-13, atol=1e-6)
+    assert signal[0, 1] == 1.0 and isinstance(mri.signal_from_mean(3, 1), float)
+
+
+def test_scipy_is_not_needed(monkeypatch):
+    monkeypatch.setitem(sys.modules, "scipy", None)
+    assert mri.fitted_variance(mri.signal_from_mean(mri.rice_mean(1.0, 1.0), 1.0), 1.0, 5, coils=2).ratio > 1
+
+
+# --- the signal from the mean ------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("ratio", [0.02, 0.4, 1.0, 3.0, 9.99, 10.01, 60.0, 1e4])
+@needs_mpmath
+def test_the_signal_solves_the_equation_of_the_mean(ratio):
+    with mp.workdps(40):
+        mean = exact_mean(mp.mpf(ratio), mp.mpf(1))
+        rel = 1e-14 + 1e-15 / min(ratio, 1) ** 2                 # the mean is flat at 0: rounding it moves the signal
+        assert mri.signal_from_mean(float(mean), 1.0) == pytest.approx(ratio, rel=4 * rel)
+        assert mri.signal_from_mean(float(3 * mean), 3.0) == pytest.approx(3 * ratio, rel=4 * rel)
+
+
+def test_a_mean_at_or_below_that_of_the_noise():
+    floor = mri.rice_mean(0.0, 0.7)
+    assert mri.signal_from_mean(floor, 0.7) == pytest.approx(0, abs=1e-7)
+    for mean in (0.999 * floor, 0.0, np.array([2.0, 0.8])):
+        with pytest.raises(ec.DomainError, match="without signal"):
+            mri.signal_from_mean(mean, 0.7)
+    m = ec.Model(order=1)
+    with pytest.raises(ec.NonDifferentiableError):
+        mri.signal_from_mean(m.input(floor, std=0.1), 0.7)
+    with pytest.raises(ec.DomainError, match="without signal"):
+        mri.signal_from_mean(m.input(0.8, std=0.1), 0.7)
+
+
+# --- quantities --------------------------------------------------------------------------------------------------------
+def inverse(mean, sigma):
+    return mp.findroot(lambda x: exact_mean(x, sigma) - mean, mp.sqrt(mean ** 2 - sigma ** 2))
+
+
+@pytest.mark.parametrize("ours, oracle", [(mri.rice_mean, exact_mean), (mri.signal_from_mean, inverse)])
+@pytest.mark.parametrize("x, s", [(1.4, 0.8), (3.0, 1.1), (9.0, 0.5)])
+@needs_mpmath
+def test_errors_of_the_two_arguments(ours, oracle, x, s):
+    m = ec.Model(order=2)
+    q = ours(m.input(x, std=0.02, bias=0.003, name="x"), m.input(s, std=0.01, bias=-0.002, name="s"))
+    with mp.workdps(30):
+        d = {k: float(mp.diff(oracle, (x, s), k)) for k in ((0, 0), (1, 0), (0, 1), (2, 0), (0, 2))}
+    assert q.value == pytest.approx(d[0, 0], rel=1e-13)
+    assert q.sharp["x"] == pytest.approx(0.02 * d[1, 0], rel=1e-9) and q.sharp["s"] == pytest.approx(0.01 * d[0, 1], rel=1e-9)
+    bias = 0.003 * d[1, 0] - 0.002 * d[0, 1] + (4e-4 * d[2, 0] + 1e-4 * d[0, 2]) / 2
+    assert q.bias == pytest.approx(bias, rel=1e-9)
+
+
+@needs_mpmath
+def test_correlated_errors_use_the_mixed_derivative():
+    m = ec.Model(order=2)
+    x, s = m.correlated([1.5, 1.0], cov=[[4e-4, 1e-4], [1e-4, 9e-4]], bias=[0.0, 0.0])
+    with mp.workdps(30):
+        d = {k: float(mp.diff(exact_mean, (1.5, 1), k)) for k in ((2, 0), (1, 1), (0, 2))}
+    assert mri.rice_mean(x, s).bias == pytest.approx((4e-4 * d[2, 0] + 2e-4 * d[1, 1] + 9e-4 * d[0, 2]) / 2, rel=1e-9)
+
+
+def test_one_argument_with_an_error():
+    m = ec.Model(order=2)
+    s = m.input(1.0, std=0.1, bias=0.0)
+    assert mri.rice_mean(0.0, s).std == pytest.approx(0.1 * math.sqrt(math.pi / 2), rel=1e-14)
+    q = mri.rice_second_moment(3.0, s)
+    assert (q.value, q.std, q.bias) == pytest.approx((11.0, 0.4, 0.02), rel=1e-14)
+    x = mri.rice_mean(m.input(0.0, std=0.1, bias=0.0), 1.0)      # flat at 0: a bias, no standard deviation
+    assert x.std == 0 and x.bias == pytest.approx(0.01 * math.sqrt(math.pi / 2) / 4, rel=1e-13)
+    assert mri.signal_from_mean(mri.rice_mean(m.input(2.0, std=0.1, bias=0.0), 1.0), 1.0).std == pytest.approx(0.1, rel=1e-13)
+
+
+def test_an_array_of_quantities_is_refused_with_what_to_write():
+    x = ec.Model(order=1).input_array([1.0, 2.0], std=0.1)
+    for f in (mri.rice_mean, mri.signal_from_mean, mri.rice_second_moment):
+        with pytest.raises(ec.UnsupportedOperationError, match="one by one"):
+            f(x, 1.0)
+        with pytest.raises(ec.UnsupportedOperationError, match="one by one"):
+            f(2.0, list(x))
+    for q in (x, x[0]):
+        with pytest.raises(ec.UnsupportedOperationError, match="numbers"):
+            mri.rice_variance(q, 1.0)
+
+
+# --- the variance of a fitted distribution -----------------------------------------------------------------------------
+def reduced(t):
+    special = pytest.importorskip("scipy.special")
+    y = t * t / 4
+    return 2 + t * t - math.pi / 2 * ((1 + 2 * y) * special.ive(0, y) + 2 * y * special.ive(1, y)) ** 2
+
+
+@pytest.mark.parametrize("signal, n, coils", [(0.0, 5, 1), (1.0, 1, 1), (3.0, 5, 1), (1.0, 5, 2), (0.6, 8, 4), (1.5, 20, 8),
+                                                    (2.0, 5, 8)])
+def test_fitted_variance_against_simulated_coils(signal, n, coils):
+    """The mean of n scans gives the centre and the weights; the variances of |w·x| follow for both centres."""
+    rng = np.random.default_rng(5)
+    q = signal * np.exp(1j * np.arange(coils)) / math.sqrt(coils)
+    noise = rng.standard_normal((40_000, coils, 2)) @ np.array([1, 1j]) / math.sqrt(n)
+    centre = q + noise
+    w = centre.conj() / np.linalg.norm(centre, axis=1)[:, None]
+    fitted, actual = (4 * reduced(abs(np.sum(w * c, axis=1))) for c in (centre, q))
+    r = mri.fitted_variance(2 * signal, 2.0, n, coils=coils)
+    for got, sample in ((r.fitted, fitted), (r.actual, actual)):
+        assert got == pytest.approx(sample.mean(), abs=4.5 * sample.std() / 200 + 1e-12)
+    assert r.ratio == r.fitted / r.actual
+
+
+@pytest.mark.parametrize("signal, n, coils, fitted, actual", [
+    (1.0, 1, 1, 0.71556780, 0.60192333), (3.0, 5, 1, 0.93035076, 0.93475335), (0.5, 5, 2, 0.59509611, 0.45957855),
+    (1.0, 20, 8, 0.68911068, 0.54104015), (5.0, 20, 8, 0.97959540, 0.97846972), (1.0, 50, 32, 0.73489445, 0.51661664)])
+def test_fitted_variance_against_the_mixture(signal, n, coils, fitted, actual):
+    """Given K, Poisson of mean n·signal²/2, the squared norm is gamma(coils + K), the squared cosine beta(1 + K, coils − 1)."""
+    r = mri.fitted_variance(signal, 1.0, n, coils=coils)
+    assert r.fitted == pytest.approx(fitted, rel=2e-8)
+    assert r.actual == pytest.approx(actual, rel=5e-5 if coils == 2 else 2e-8)
+
+
+@pytest.mark.parametrize("t", [1.0, 2.0, 4.0])
+@pytest.mark.parametrize("coils", [1, 2, 6])
+@needs_mpmath
+def test_fitted_variance_for_many_scans(t, coils):
+    """fitted − actual = σ² (h″ + (4C − 3) h′/t)/(2n) + O(1/n²), h(t) the variance for σ = 1."""
+    with mp.workdps(30):
+        h1, h2 = (float(mp.diff(lambda x: x * x + 2 - exact_mean(x, 1) ** 2, t, k)) for k in (1, 2))
+    r = mri.fitted_variance(t, 1.0, 100_000, coils=coils)
+    assert 200_000 * (r.fitted - r.actual) == pytest.approx(h2 + (4 * coils - 3) * h1 / t, rel=2e-3, abs=1e-5)
+
+
+def test_the_sign_for_one_coil_and_for_several():
+    assert mri.fitted_variance(1.0, 1.0, 10).ratio > 1 > mri.fitted_variance(3.0, 1.0, 10).ratio
+    assert mri.fitted_variance(3.0, 1.0, 10, coils=2).ratio > 1
+    r = mri.fitted_variance(3.0, 2.0, 10)
+    assert r.actual == mri.rice_variance(3.0, 2.0)               # with one coil, the weight is a phase
+
+
+# --- refusals ----------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("f", [mri.rice_mean, mri.rice_second_moment, mri.rice_variance, mri.signal_from_mean,
+                               lambda a, s: mri.fitted_variance(a, s, 5)])
+def test_invalid_arguments(f):
+    masked = np.ma.masked_array([2.0, 3.0], mask=[False, True])
+    for a, s in ((-1.0, 1.0), (2.0, 0.0), (2.0, -1.0), (math.nan, 1.0), (2.0, math.inf), (2.0 + 0j, 1.0), (2.0, 1j), (masked, 1.0)):
+        with pytest.raises(ValueError) as e:
+            f(a, s)
+        assert isinstance(e.value, ec.ErrorCalculusError)
+
+
+def test_invalid_numbers_of_scans_and_coils():
+    for n, coils in ((0, 1), (2.5, 1), (5, 0), (5, 1.5), (True, 1), ("5", 1)):
+        with pytest.raises(ec.InputError, match="integer"):
+            mri.fitted_variance(1.0, 1.0, n, coils=coils)
+    with pytest.raises(ec.InputError, match="one number"):
+        mri.fitted_variance([1.0, 2.0], 1.0, 5)
+    with pytest.raises(ec.UnsupportedOperationError, match="numbers"):
+        mri.fitted_variance(ec.Model(order=1).input(1.0, std=0.1), 1.0, 5)
