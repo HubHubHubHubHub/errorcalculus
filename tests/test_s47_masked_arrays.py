@@ -192,22 +192,70 @@ def test_an_array_of_quantities_under_a_mask_is_refused():
 
 
 def test_what_the_message_says_to_write():
-    a, std = np.ma.array([10.3, 9.8, 1000.0], mask=[0, 0, 1]), np.array([0.1, 0.2, 0.3])
-    bias, cov = np.array([0.0, 0.01, 0.02]), np.diag(std ** 2) + 1e-3
-    with pytest.raises(ec.InputError) as e:
-        m().input_array(a, std=std, bias=bias)
-    text = str(e.value)
-    ns = {"np": np, "a": a, "std": std, "bias": bias, "cov": cov}
-    exec(re.search(r"keep = [^,]*", text).group(), ns)
-    for expression in ("a[keep]", "std[keep]", "cov[keep][:, keep]", "a.compressed()"):
-        assert expression in text
-        ns[expression] = eval(expression, ns)
-    for values in (ns["a[keep]"], ns["a.compressed()"]):
-        x = m().input_array(values, std=ns["std[keep]"], bias=bias[ns["keep"]])
+    """With the mask on the values, on std, or absent from the values (np.ma.nomask); for a masked matrix, keep comes
+    from the mask of the values."""
+    hide, std = [0, 0, 1], np.array([0.1, 0.2, 0.3])
+    v, bias, cov = np.array([10.3, 9.8, 1000.0]), np.array([0.0, 0.01, 0.02]), np.diag(std ** 2) + 1e-3
+    masked, row = np.ma.array(v, mask=hide), np.array(hide, dtype=bool)
+    mstd, mcov = np.ma.array(std, mask=hide), np.ma.array(cov, mask=row | row[:, None])
+    for a, values, s, c in ((masked, masked, std, cov), (mstd, v, mstd, cov), (mstd, np.ma.array(v), mstd, cov),
+                            (masked, masked, mstd, mcov)):
+        with pytest.raises(ec.InputError) as e:
+            m().input_array(values, std=s, bias=bias)
+        text = str(e.value)
+        ns = {"np": np, "a": a, "values": values, "std": s, "bias": bias, "cov": c}
+        exec(re.search(r"keep = ~np.ma.getmaskarray\(a\)", text).group(), ns)
+        for expression in ("values[keep]", "std[keep]", "bias[keep]", "cov[keep][:, keep]"):
+            assert expression in text
+            ns[expression] = eval(expression, ns)
+        x = m().input_array(ns["values[keep]"], std=ns["std[keep]"], bias=ns["bias[keep]"])
         assert (x.values.tolist(), x.std.tolist(), x.bias.tolist()) == ([10.3, 9.8], [0.1, 0.2], [0.0, 0.01])
-        y = m().correlated(values, cov=ns["cov[keep][:, keep]"], as_array=True)
+        y = m().correlated(ns["values[keep]"], cov=ns["cov[keep][:, keep]"], as_array=True)
         assert y.values.tolist() == [10.3, 9.8]
         np.testing.assert_allclose(y.cov(), [[0.011, 0.001], [0.001, 0.041]], rtol=1e-13)
+    with pytest.raises(ec.InputError, match="masked matrix, a is the array of the values"):
+        m().correlated(v, cov=mcov)
+
+
+@pytest.mark.filterwarnings("ignore:Warning. converting a masked element to nan:UserWarning")
+@pytest.mark.parametrize("certified", [False, True])
+@pytest.mark.parametrize("hidden", [
+    np.ma.masked, np.ma.array(3.0, mask=True), np.ma.array(3, mask=True),
+    np.ma.array(np.array(3, dtype=object), mask=True)], ids=["constant", "float", "int", "object"])
+def test_a_masked_element_alone_beside_a_quantity(hidden, certified):
+    """The element of a loop over a masked array, by the operators and by the functions of NumPy."""
+    q = m(1, certified=certified).input(2.0, std=0.1)
+    one = np.ma.array(3.0)
+    calls = [lambda x: q + x, lambda x: q - x, lambda x: q * x, lambda x: q / x, lambda x: q ** x, lambda x: q < x,
+             lambda x: q >= x, lambda x: np.add(q, x), lambda x: np.subtract(x, q), lambda x: np.multiply(q, x),
+             lambda x: np.divide(x, q), lambda x: np.power(q, x), lambda x: np.hypot(q, x), lambda x: np.arctan2(q, x),
+             lambda x: np.less(q, x)]
+    if not certified and np.asarray(hidden).dtype != object:       # np.ma takes an object, and refuses
+        calls += [lambda x: (q * 1j) + x, lambda x: (q * 1j) * x, lambda x: (q * 1j) ** x]
+    for f in calls:
+        with pytest.raises(ec.InputError, match="masked element"):
+            f(hidden)
+        assert repr(f(one)) == repr(f(3.0))
+
+
+def test_a_masked_complex_number_alone_beside_a_quantity():
+    q, x = m(1).input(2.0, std=0.1), np.ma.array(3j, mask=True)
+    for f in (lambda x: q * x, lambda x: q * 1j + x, lambda x: (q * 1j) ** x):
+        with pytest.raises(ec.InputError, match="masked element"):
+            f(x)
+        assert repr(f(np.ma.array(3j))) == repr(f(3j))
+
+
+def test_the_matrices_of_a_masked_array_of_quantities():
+    """v * q is a masked array of quantities: a masked measurement was a row of zeros in the covariance matrix."""
+    v = np.ma.array([1.0, 2.0, 1000.0], mask=[0, 0, 1])
+    r = v * m(1).input(2.0, std=0.1)
+    for f in (ec.covariance_matrix, ec.correlation_matrix, ec.hermitian_covariance, ec.pseudo_covariance):
+        for x in (r, list(r)):
+            with pytest.raises(ec.InputError, match="masked element"):
+                f(x)
+        assert f(r.compressed()).tolist() == f(list(r.compressed())).tolist() and f(r.compressed()).shape == (2, 2)
+    np.testing.assert_allclose(ec.covariance_matrix(r.compressed()), [[0.01, 0.02], [0.02, 0.04]], rtol=1e-13)
 
 
 def test_what_numpy_keeps_when_the_masked_array_is_on_the_left():
@@ -234,7 +282,9 @@ def test_the_reading_of_the_containers():
     v = np.ma.array(D, mask=[0, 0, 1])
     held = np.empty(2, dtype=object)
     held[0], held[1] = 1.0, v
-    for x in (v, [v], (1.0, [v]), held, [held], np.ma.masked, np.ma.array(np.eye(2), mask=np.eye(2))):
+    for x in (v, [v], (1.0, [v]), held, [held], np.ma.masked, np.ma.array(np.eye(2), mask=np.eye(2)),
+              np.ma.array([(1.0, 2)], mask=[(True, False)], dtype=[("a", float), ("b", int)]),
+              np.ma.array([(1.0,), (2.0,)], mask=[(False,), (True,)], dtype=[("a", float)])):
         with pytest.raises(ec.InputError, match="masked element"):
             unmasked(x)
     loop = [1.0]
@@ -242,7 +292,7 @@ def test_the_reading_of_the_containers():
     twice = [1.0]
     for _ in range(200):                                        # 2**200 paths, 201 lists
         twice = [twice, twice]
-    fields = np.ma.array([(1.0, 2)], mask=[(True, False)], dtype=[("a", float), ("b", int)])
+    fields = np.ma.array([(1.0, 2)], mask=[(False, False)], dtype=[("a", float), ("b", int)])
     for x in (None, "masked", 1.0, 3, D, D.astype(object), np.recarray(2, dtype=[("a", float)]), loop, twice, fields,
               {"a": v}, scalar(), array()):
         assert unmasked(x) is x

@@ -886,6 +886,8 @@ def _num(m: Model, o) -> float:
         f = float(o)
     except OverflowError:
         raise UnsupportedOperationError(_beyond_floats(o)) from None
+    if f != f:                                             # the float of a masked element is nan
+        _unmasked(o)
     if m._cert:
         if not _isfinite(f):
             raise NonFiniteError(f"certified mode: the operand {o!r} is not finite")
@@ -2248,6 +2250,8 @@ class Quantity:
                 c = float(o)
             except OverflowError:
                 raise UnsupportedOperationError(_beyond_floats(o)) from None
+            if c != c:
+                _unmasked(o)
             if self._v == c and not _is_exact(self):
                 _tie(self._m, self._v)
             return op(self._v, c)
@@ -2431,7 +2435,7 @@ def _collect(seq) -> tuple[Model | None, list]:
 
     if isinstance(seq, QuantityArray):
         seq = seq._tolist_flat()
-    items = list(seq)
+    items = list(_unmasked(seq))
     model = None
     sharps = []
     for q in items:

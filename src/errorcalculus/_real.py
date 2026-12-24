@@ -190,11 +190,11 @@ def unmasked(o):
         e = todo.pop()
         t = type(e)
         if issubclass(t, np.ndarray):
-            if t is not np.ndarray and issubclass(t, np.ma.MaskedArray) and not e.dtype.names and np.any(e.mask):
+            if t is not np.ndarray and issubclass(t, np.ma.MaskedArray) and 1 in e.mask.tobytes():    # fields too
                 raise InputError("a masked array (np.ma) with a masked element: the number under the mask would be "
-                                 "used. Remove the masked elements from every array that goes with it (values, std, "
-                                 "bias, cov): keep = ~a.mask, then a[keep], std[keep], cov[keep][:, keep]; "
-                                 "a.compressed() is a[keep] as a plain array")
+                                 "used. Remove the masked elements from every array of the declaration: with a the "
+                                 "masked array, keep = ~np.ma.getmaskarray(a), then values[keep], std[keep], "
+                                 "bias[keep], cov[keep][:, keep]; for a masked matrix, a is the array of the values")
             items = np.asarray(e).reshape(-1).tolist() if e.dtype.kind == "O" else ()
         elif issubclass(t, (list, tuple)):
             items = list.__iter__(e) if issubclass(t, list) else tuple.__iter__(e)

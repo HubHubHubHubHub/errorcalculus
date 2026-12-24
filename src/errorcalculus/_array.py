@@ -1522,7 +1522,7 @@ def _scalar_operand(o, cert: bool = False, equality: bool = False):
     if isinstance(o, Quantity):
         return o
     if _is_number(o):
-        v = o.item() if isinstance(o, (np.ndarray, np.generic)) else o
+        v = _unmasked(o).item() if isinstance(o, (np.ndarray, np.generic)) else o
         try:
             f = float(v)
         except OverflowError:
@@ -1537,7 +1537,7 @@ def _scalar_operand(o, cert: bool = False, equality: bool = False):
                                        "be rounded twice")
         return f
     if isinstance(o, np.ndarray) and o.ndim == 0 and o.dtype == object and _is_number(o.item()):
-        return _scalar_operand(o.item(), cert, equality)
+        return _scalar_operand(_unmasked(o).item(), cert, equality)
     return None
 
 
