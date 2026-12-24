@@ -24,20 +24,20 @@ EXCEPTIONS = ["ErrorCalculusError", "ModelError", "ModelMismatchError", "Duplica
               "NonDifferentiableError", "NonFiniteError", "UncertifiedError", "UnsupportedOperationError",
               "NotTrackedError",
               "NumericalDerivativeError", "SuppliedDerivativeError", "TransportError", "ComparisonError", "UnsupportedDistributionError",
-              "NumericalDerivativeWarning", "SuppliedDerivativeWarning", "TieWarning", "DegenerateFirstOrderWarning"]
-WARNINGS = 4                                            # the last four names of EXCEPTIONS
+              "NumericalDerivativeWarning", "SuppliedDerivativeWarning", "TieWarning", "DegenerateFirstOrderWarning", "IntervalWarning"]
+WARNINGS = 5                                            # the last five names of EXCEPTIONS
 LIMITS_EXCEPTIONS = ["GermError", "LimitWarning"]      # layer 2, at the root too
 STRUCTURES_EXCEPTIONS = ["StructureError", "BoundaryError", "SymbolicTraceError", "StructureWarning"]   # layer 3
 LAYER_EXCEPTIONS = LIMITS_EXCEPTIONS + STRUCTURES_EXCEPTIONS
 
 
 def test_names():
-    assert len(FUNCTIONS) == 23 and len(EXCEPTIONS) == 25
+    assert len(FUNCTIONS) == 23 and len(EXCEPTIONS) == 26
     assert len(CLASSES) == 13
     for n in CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS:
         assert hasattr(ec, n), n
         assert getattr(calc, n) is getattr(ec, n)
-    assert len(CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS) + 1 == 84  # + __version__
+    assert len(CLASSES + TOOLS + FUNCTIONS + ["wrap", "compare_methods"] + EXCEPTIONS) + 1 == 85  # + __version__
     for n in EXCEPTIONS + LAYER_EXCEPTIONS:
         assert getattr(errs, n) is getattr(ec, n)
     assert set(errs.__all__) == set(EXCEPTIONS + LAYER_EXCEPTIONS)

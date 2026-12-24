@@ -41,6 +41,11 @@ ONE_BY_ONE = ("one distribution holds for one input, or for all the elements of 
               "by one and gather them: errorcalculus.array([m.input(v, std=rectangular(a)) for v, a in zip(values, half_widths)])")
 
 
+def first_three(items) -> str:
+    """"a, b, c and 2 more", for the notes and the messages; all of them up to four."""
+    return ", ".join(items[:3] if len(items) > 4 else items) + (f" and {len(items) - 3} more" if len(items) > 4 else "")
+
+
 def _positive(x, what: str) -> float:
     from ._core import _finite_real
 
@@ -86,7 +91,10 @@ def student(scale, df):
     Its standard deviation is ``scale``·√(``df``/(``df`` − 2)), larger than the s/√n of the GUM, which counts the degrees of
     freedom apart. It exists only for ``df`` > 2, that is from four readings on. The standard error of a simulated variance has a
     meaning only for ``df`` > 4 if the function is linear. If it contains the square of the input, its variance exists only for
-    ``df`` > 4, and the standard error for ``df`` > 8. The ends of :meth:`MethodResult.interval` are not concerned."""
+    ``df`` > 4, and the standard error for ``df`` > 8. The ends of :meth:`MethodResult.interval` are not concerned.
+
+    This declaration is for a simulation. :meth:`Quantity.interval` does not count ``df`` here, and gives an
+    :class:`~errorcalculus.IntervalWarning`: for it, declare ``std=scale, df=df``."""
     s, nu = _positive(scale, "scale"), _positive(df, "df")
     if nu <= 2.0:
         raise InputError(f"df must be greater than 2, got {nu:g}: with fewer degrees of freedom, Student's t has no standard "

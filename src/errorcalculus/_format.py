@@ -32,16 +32,29 @@ _EXACT = decimal.Context(prec=2000, rounding=decimal.ROUND_HALF_EVEN, Emin=-9999
 
 
 def format_quantity(q, spec: str, numbers=None, end: str = "") -> str:
-    """``numbers``: the value, the uncertainty and the bias, if they are not those of a quantity; ``end`` follows the text."""
+    """``numbers``: the value, the uncertainty and the bias, if they are not those of a quantity, or the list of the two ends of a simulated
+    interval; ``end`` follows the text of an interval."""
     m = _SPEC.fullmatch(spec)
     fill, align, width, prec, u, kind, form = m.groups("") if m else ("",) * 7
     n = int(prec) if prec else None
+    if end and "S" in form:
+        raise InputError("the number in parentheses of the short form 10.20(13) is a standard deviation: write an interval "
+                         "with '.2u' or '.2f'")
     if m is None or (n is not None and not (u or kind)) or (u and n == 0):
         raise InputError(f"invalid format specification {spec!r} for a quantity: write '.3f' or '.3e' (decimals), '.2u' "
                          "(digits of the standard deviation) or 'u' (their number chosen by the rule of the Particle "
                          "Data Group), then 'S' for the short form 2.70(15) and 'L' for LaTeX; an alignment and a width come "
                          "first, as in '>12.2uS'")
-    text = _text(*(numbers or (q._v, q.std, q._a)), n, u, kind, "S" in form) + end if u or kind or form else str(q)
+    if not (u or kind or form):
+        text = str(q)
+    elif isinstance(numbers, list):                         # half the length gives the digits; the end nearer to 0 is written as a bias
+        near, far = sorted(numbers, key=abs)
+        ends = re.fullmatch(r"\(?(\S+) ± [^)]*\)?(e\S+)? \[bias (\S+)\]",
+                            _text(far, 0.5 * numbers[1] - 0.5 * numbers[0], near, n, u, kind, False))
+        ends = [ends[3], ends[1] + (ends[2] or "")]
+        text = f"[{', '.join(ends if far == numbers[1] else ends[::-1])}]{end}"
+    else:
+        text = _text(*(numbers or (q._v, q.std, q._a)), n, u, kind, "S" in form) + end
     return format(_latex(text) if "L" in form else text, f"{fill}{align or '>'}{width}")
 
 

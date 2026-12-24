@@ -18,9 +18,11 @@ from statistics import NormalDist
 
 import numpy as np
 
+from . import _scope
 from ._core import _finite_real
+from ._distributions import first_three
 from ._format import format_quantity
-from .errors import InputError, UnsupportedOperationError
+from .errors import InputError, IntervalWarning, UnsupportedOperationError
 
 
 def student_factor(level: float, nu: float) -> float:
@@ -58,7 +60,7 @@ class CoverageInterval:
     is in none of the other fields.
 
     It prints with two digits of ``half_width``; ``f"{i:.3f}"`` and the other codes of a quantity apply to ``half_width``
-    (``f"{i:.2uL}"`` for LaTeX), except the short form ``S``.
+    (``f"{i:.2uL}"`` for LaTeX), except the short form ``S``. ``low, high = i`` gives the ends.
     """
 
     value: float
@@ -71,13 +73,13 @@ class CoverageInterval:
     high: float
     bias: float | None
 
+    def __iter__(self):
+        return iter((self.low, self.high))
+
     def __str__(self) -> str:
         return format(self, ".2u")
 
     def __format__(self, spec: str) -> str:
-        if spec.endswith(("S", "SL")):
-            raise InputError("the number in parentheses of the short form 10.20(13) is a standard deviation: write an interval "
-                             "with '.2u' or '.2f'")
         return format_quantity(self, spec, (self.value, self.half_width, self.bias),
                                f" ({100 * self.level:g} %, k = {self.k:.2f}, df = {round(self.df, 1):g})")
 
@@ -102,6 +104,18 @@ def effective_df(q) -> float:
     return 1.0 / total if total else math.inf
 
 
+def warn_of_student(q) -> None:
+    """The warning for the inputs of q declared with ``std=student(s, df)``: these degrees of freedom are not in ``q._m._df``."""
+    m = q._m
+    found = [(m._src_names[k], m._distributions[k]) for k in sorted(q._s) if k in m._distributions]
+    found = [(name, d) for name, d in found if d.name == "student"]
+    if found:
+        name, (s, nu) = found[0][0], found[0][1].args
+        _scope.warn(f"the degrees of freedom of {first_three([f'{n} {d!r}' for n, d in found])} are not counted here: "
+                    "std=student(s, df) is for the simulations. For Student's interval, declare std=s, df=df: for "
+                    f"{name}, std={s!r}, df={nu:g}", IntervalWarning)
+
+
 def interval(q, level, k) -> CoverageInterval:
     if k is not None:
         raise UnsupportedOperationError(f"interval computes k from the level: for the expanded uncertainty at k = {k}, write "
@@ -110,6 +124,7 @@ def interval(q, level, k) -> CoverageInterval:
     if not 0.0 < level <= 0.999999:                                     # beyond, the factor for ν = 1 loses its digits
         raise InputError(f"level must be positive and at most 0.999999 (0.95 for 95 %), got {level!r}")
     df, s = effective_df(q), q.summary()                                # summary warns of a doubtful first order
+    warn_of_student(q)
     k = student_factor(level, df)
     U = k * s.std
     return CoverageInterval(s.value, s.std, df, level, k, U, s.value - U, s.value + U, s.bias)

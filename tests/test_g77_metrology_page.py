@@ -96,7 +96,7 @@ def _block(start):
 
 
 def test_every_printed_value_is_the_one_written(page):
-    assert page[1] == 19
+    assert page[1] == 21                                                        # outputs, not calls of print: a block with a text has one
 
 
 @pytest.mark.parametrize("rule", RULES)
@@ -438,10 +438,35 @@ def test_the_distributions_of_the_page():
     u = sp.symbols("u", positive=True)
     for k, first in ((4, 6), (8, 10)):
         assert [sp.integrate(u ** (k - nu - 1), (u, 1, sp.oo)).is_finite for nu in (first - 2, first - 1)] == [False, True]       # density ~ u^(-ν - 1)
-    assert "`ec.student(25, 18)` for l_s has that of its Table 10" in t
+    assert "`ec.student(25, 18)` for l_s has the standard deviation of that table" in t
 
 
 # --- the limits ----------------------------------------------------------------------------------------------------------
+def test_which_interval(page):
+    """The two declarations of five readings, against SciPy; the gauge block with the distributions of Table 10, against a simulation without
+    the library, and with the inexact limits of the Supplement (Table 11: 36 nm, [745, 932] at 99 %)."""
+    t, ns = text(PAGE), page[0]
+    student = pytest.importorskip("scipy.stats").t
+    x = ns["x"].interval(0.95)
+    assert f"[{x.low:.2f}, {x.high:.2f}]" == "[9.84, 10.56]" and x.half_width == pytest.approx(student.ppf(0.975, 4) * ns["x"].std)
+    first, second = 2 * student.cdf(NormalDist().inv_cdf(0.975), 4) - 1, 2 * student.cdf(NormalDist().inv_cdf(0.995) * math.sqrt(2), 4) - 1
+    assert f"an interval at 95 % that holds the true value in {100 * first:.0f} % of cases, the second one at 99 % that holds it in {100 * second:.0f} %" in t
+    rng, n = np.random.default_rng(11), 1_000_000
+    X = {k: VALUES[k] + s * rng.standard_t(DEGREES[k], n) for k, s in dict(ls=25, d_mean=6, d1=4, d2=7).items()}
+    X["theta_mean"] = -0.1 + 0.2 * rng.standard_normal(n)
+    one = lambda: rng.uniform(-1, 1, n)  # noqa: E731
+    X["alpha_s"], X["cycle"] = 11.5e-6 + 2e-6 * one(), 0.5 * np.sin(math.pi * one())
+    for wide, u, high in ((0, 35.5, 931), (1, 36, 932)):
+        X["d_alpha"], X["d_theta"] = (1e-6 + wide * 1e-7 * one()) * one(), (0.05 + wide * 0.025 * one()) * one()
+        y = np.sort(ns["gauge"](**X)) - 50e6
+        width = y[990_000:] - y[:10_000]
+        i = np.argmin(width)
+        assert y.std() == pytest.approx(u, abs=0.3 if wide else 0.1) and (y[i], y[i + 990_000]) == pytest.approx((745, high), abs=2.0)
+        if not wide:
+            assert ns["result"].variance ** 0.5 == pytest.approx(y.std(), abs=0.15)
+    assert "The Supplement gives [50 000 745, 50 000 932] (Table 11)" in t and "the error is (a + d·e)·v, with e and v rectangular between −1 and 1" in t
+
+
 def test_the_coverage_factor_and_the_degrees_of_freedom(page):
     c = [1, 1, 1, 1, 50e6 * 0.1, 50e6 * 11.5e-6]                                 # |∂f/∂x| of (H.5)
     parts = [(k * STD[name]) ** 2 for k, name in zip(c, DEGREES)]
@@ -464,5 +489,5 @@ def test_the_convention_of_the_supplement_for_the_gauge_block(page):
                            methods=("taylor2",)).results["taylor2"]
     assert round(r.variance ** 0.5) == 36
     assert "The Supplement gives 36 nm, not 34, for the gauge block (Table 11)" in text(PAGE)
-    assert "and widens two rectangular ones. To follow it, declare these larger standard deviations" in text(PAGE)
+    assert "and widens two rectangular ones, whose limits are themselves inexact. To follow it, declare the distributions" in text(PAGE)
     assert "whose standard deviations are √(ν/(ν − 2)) times larger for ν degrees of freedom" in text(PAGE)

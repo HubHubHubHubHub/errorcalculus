@@ -205,8 +205,20 @@ def test_the_coverage_with_a_coarse_display():
     assert lowest[3, 0.9] == pytest.approx(91.65, abs=0.1) == min(v for (n, _), v in lowest.items() if n > 2)
     without = _rates(20, 5, [0.2, 0.25, 0.155])[1]
     assert without == pytest.approx([52.0, 39.8, 35.4], abs=0.1)
+    # more readings, and fine steps: a simulation
+    special, rng, rates = pytest.importorskip("scipy.special"), np.random.default_rng(33), {}
+    for n in (2, 3, 4, 5, 8, 20, 100):
+        z = rng.standard_normal((40_000, n))
+        for d, f in itertools.product((0.1, 0.3, 0.8, 1.5, 3, 8), (0, 0.15, 0.25, 0.4, 0.5)):
+            r = np.round(z / d + f)
+            s2 = r.var(axis=1, ddof=1) / n
+            u2, some = s2 + 1 / 12, np.where(s2 > 0, s2, 1)
+            nu = np.where(s2 > 0, np.minimum((n - 1) * (u2 / some) ** 2, 1e12), 1e12)
+            rates[n, d, f] = 100 * np.mean(np.abs(r.mean(axis=1) - f) <= special.stdtrit(nu, 0.975) * np.sqrt(u2))
+    assert min(v for (n, *_), v in rates.items() if n > 2) > 91 and min(rates.values()) > 81
     doc = " ".join(ec.Model.readings.__doc__.split())
-    assert "For normal readings, the interval at 95 % then holds the true value in at least 91 % of cases from three readings on (81 % for two)" in doc
+    assert ("For normal readings, the interval at 95 % then holds the true value in at least 91 % of cases for 3 to 100 readings (81 % for two), on the "
+            "steps tried, of 0.1 to 8 times their scatter") in doc
     assert "in as few as 35 % of cases" in doc and "equal readings are refused without it" in doc
 
 

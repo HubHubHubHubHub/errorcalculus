@@ -103,12 +103,12 @@ three parts of d in one component, 9.7 nm, and `theta_mean` and `cycle` in one l
 `ec.contributions(length)` are variances, whose sum is `length.std ** 2`: take their square roots to read them in nm, and add their squares, not the roots.
 
 `print(ec.budget(length))` prints a ready table. For a report in LaTeX, choose the columns and write the rows from its lines, here the
-contribution in nm and the share of the variance:
+component in nm and the share of the variance:
 
 ```python
 for line in ec.budget(length).lines:
-    name = line.source.replace("_", r"\_")
-    print(rf"{name} & {line.contribution:.1f} & {100 * line.share:.1f}\,\% \\")
+    name = line.group.replace("_", r"\_")
+    print(rf"{name} & {line.component:.1f} & {100 * line.share:.1f}\,\% \\")
 ```
 
 ```text
@@ -303,7 +303,8 @@ standard deviation. `ec.student(s / math.sqrt(n), n - 1)` is the distribution th
 (6.4.9); its standard deviation is larger than s/√n, and exists from four readings on. If the function contains the square of this
 input, its variance exists from six readings on, and the simulated variance has a standard error from ten on; the interval below
 needs neither. An input declared with a number is
-simulated as normal, and correlated inputs as jointly normal. `repr` of an input shows its distribution, and `result.notes` those that were
+simulated as normal, and correlated inputs as jointly normal. If the number was given with `df=`, or by `m.readings`, it is taken as known, and the
+interval below is too narrow: see "Which interval". `repr` of an input shows its distribution, and `result.notes` those that were
 simulated.
 
 `interval(0.95)` holds 95 % of the simulated values, with as many values below it as above it (7.7 of the Supplement). Its ends are
@@ -344,7 +345,8 @@ print(x.interval(0.95))                              # 10.20 ± 0.36 (95 %, k = 
 
 The interval is value ± k·`std`; k is the factor of Student's t for ν degrees of freedom, 1.96 at 95 % when every standard deviation is
 known. `x.interval(0.95)` has the fields `k`, `half_width`, `low`, `high`. `df = inf` in the printed text means that every
-standard deviation was declared as known: check that no `df` was forgotten. `f"{x.interval():.3f}"` sets the number of decimals. An
+standard deviation counts as known: check that no `df` was forgotten. (An input declared by `ec.student` counts as known here too, and a
+warning says what to declare instead: see "Which interval".) `f"{x.interval():.3f}"` sets the number of decimals. An
 interval is asked by its level: for U at k = 2, take `2 * y.std`; it holds about 95 % only when `df` is large.
 
 The gauge block again:
@@ -425,12 +427,57 @@ readings, each with a standard deviation of 10 % of its value, three misses in f
 **A declared bias.** The interval is centred on the value, not on the value corrected: an unsubtracted bias of three standard
 deviations leaves 38 % instead of 95 for the mean of five readings. Subtract a bias that you know before you read the interval.
 
+## Which interval
+
+`y.interval(0.95)`, from `std` and Student's factor, and `result.interval(0.95)`, read on a simulation, answer the same question. Each has
+its own way to declare a standard deviation u = s/√n that comes from n readings:
+
+| | `y.interval` | `result.interval` of a simulation |
+|---|---|---|
+| Take it when | the function is nearly linear over the errors | the function is curved, or one error that is not normal dominates |
+| The mean of n readings | `m.readings(values)`, or `std=u, df=n - 1` | `std=ec.student(u, n - 1)`, from four readings on |
+| Limits ±a | `std=ec.rectangular(a)`, or `std=a / math.sqrt(3)` | `std=ec.rectangular(a)` |
+
+**Never read one interval on the declaration of the other.** A simulation takes for known a standard deviation given with `df`, and
+`y.interval` does not count the degrees of freedom of `ec.student`: both then give an `IntervalWarning`, which says what to declare. For five
+readings, the first mistake gives an interval at 95 % that holds the true value in 88 % of cases, the second one at 99 % that holds it in 98 %. The
+readings above, declared for a simulation, give the interval of `x.interval(0.95)`:
+
+```python
+m = ec.Model(order=1)
+drawn = m.input(readings.mean(), std=ec.student(readings.std(ddof=1) / math.sqrt(5), 4))
+result = ec.compare_methods(lambda v: v, [drawn], methods=("monte_carlo",), seed=1).results["monte_carlo"]
+print(result.interval(0.95))                         # [9.84, 10.56] (95 %)
+```
+
+**The gauge block, as the Supplement simulates it.** The Supplement gives 36 nm, not 34, for the gauge block (Table
+11): it replaces some normal distributions by Student's t, whose standard deviations are √(ν/(ν − 2)) times larger for ν
+degrees of freedom, and widens two rectangular ones, whose limits are themselves inexact. To follow it, declare the distributions of
+its Table 10, whose numbers are rounded; `ec.student(25, 18)` for l_s has the standard deviation of that table. Without the widening:
+
+```python
+shapes = [ec.student(25, 18), ec.student(6, 24), ec.student(4, 5), ec.student(7, 8), ec.rectangular(2e-6), 0.2, ec.u_shaped(0.5),
+          ec.rectangular(1e-6), ec.rectangular(0.05)]
+m = ec.Model(order=2)
+drawn = [m.input(q.value, std=shape, bias=0.0) for q, shape in zip(length.model.inputs, shapes)]
+result = ec.compare_methods(gauge, drawn, methods=("monte_carlo",), seed=1).results["monte_carlo"]
+print(round(result.variance ** 0.5, 1))              # 35.5
+print(f"{result.interval(0.99, shortest=True):.0f}")          # [50000746, 50000931] (99 %)
+```
+
+The Supplement gives [50 000 745, 50 000 932] (Table 11). Inexact limits ±(a ± d) (6.4.3) are simulated by two inputs in the place of one: the
+error is (a + d·e)·v, with e and v rectangular between −1 and 1. With them, the simulation gives 36 nm.
+
 ## What the library does not do
 
-**Standard deviations that are themselves uncertain.** The Supplement gives 36 nm, not 34, for the gauge block (Table
-11): it replaces some normal distributions by Student's t, whose standard deviations are √(ν/(ν − 2)) times larger for ν
-degrees of freedom, and widens two rectangular ones. To follow it, declare these larger standard deviations: `ec.student(25, 18)`
-for l_s has that of its Table 10.
+**A simulation from `df=`.** The degrees of freedom given by `df=` serve `y.interval` only. For a simulation, declare `ec.student`. Neither has an
+answer for the correlated means of a few readings when the function is curved: a simulation draws correlated inputs as jointly normal,
+and the library has no joint distribution of Student's t.
+
+**The number of samples.** The adaptive procedure of the Supplement (7.9) is not implemented: you choose `n_samples`, and `low_stderr` and
+`high_stderr` say whether it is large enough.
+
+**The distribution of the result.** `result` gives a mean, a variance and intervals. The simulated values are not public.
 
 ## Your own budget
 
@@ -446,4 +493,4 @@ for l_s has that of its Table 10.
    `"taylor2"` by more than its own error (`variance_stderr`, `bias_stderr`), keep the simulation.
 5. Compare the bias with the standard deviation, and choose its sign by the question that you answer.
 6. For an interval, give `df=` for each standard deviation that comes from a few readings, and read `interval` only if step 4 shows
-   no gap that matters.
+   no gap that matters. Otherwise declare `ec.student` instead of `df=`, and read the interval of the simulation ("Which interval").

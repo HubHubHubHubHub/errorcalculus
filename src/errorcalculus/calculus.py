@@ -79,6 +79,7 @@ from .errors import (
     NotTrackedError,
     NumericalDerivativeError,
     DegenerateFirstOrderWarning,
+    IntervalWarning,
     NumericalDerivativeWarning,
     SuppliedDerivativeError,
     SuppliedDerivativeWarning,
@@ -116,5 +117,5 @@ __all__ = [
     "SuppliedDerivativeError", "TransportError",
     "ComparisonError", "UnsupportedDistributionError", "NumericalDerivativeWarning",
     "SuppliedDerivativeWarning", "TieWarning",
-    "DegenerateFirstOrderWarning",
+    "DegenerateFirstOrderWarning", "IntervalWarning",
 ]
