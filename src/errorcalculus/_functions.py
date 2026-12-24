@@ -189,7 +189,8 @@ def _small_steps(x: np.ndarray, sds: np.ndarray, h: np.ndarray, power: float) ->
 _TIGHTEN = "tighten its tolerance, to about 1e-12 (1e-9 may do at order 1)"
 _UNROUND = ("return the value before the rounding; or, only if one standard deviation moves the result by at least "
             "1000 units of its last digit (100 at order 1), take a larger step=, one standard deviation (a warning can "
-            "then come back on a right result)")
+            "then come back on a right result).\n  If one standard deviation moves it less, a step= that moves it by that "
+            "much is right as well, but only below 1/10 of the scale over which the function varies")
 
 
 def _alarm(msg: str, strict: bool) -> None:
@@ -388,14 +389,18 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
             return (np.full(y.shape, np.nan),) * 3
 
     def plateau(F, x: np.ndarray, i: int, h: float, sd: float, y, o: int) -> bool:
-        """The output o has the value y at x and at x_i ± h, and another one at one standard deviation. Is it a constant
-        that a straight line continues (max, clip, a median: the derivative 0 is right), on each side where it moves?
+        """The output o has the value y at x and at the points of the steps compared, and another one at one standard
+        deviation. Is it a constant that a straight line continues (max, clip, a median: the derivative 0 is right), on
+        each side where it moves?
 
         The line read just beyond x_i ± sd meets the constant at a corner, between h and sd from x_i; at h/2 beyond this
         corner, the value must be on the line. Rounded values fail. So does an iteration that starts from the solution
-        at x, and returns it while the residual is below its tolerance: the line meets this value where the residual is
-        0; since the values do not move up to h, the tolerance spans more than h/2 beyond this point, and the value
-        there is still the constant."""
+        at x, returns it while the residual is below its tolerance, and is accurate as soon as it moves (Newton): the
+        line meets this value where the residual is 0; where the values do not move up to h, the tolerance spans more
+        than h/2 beyond this point, and the value there is still the constant.
+
+        Not seen: a slow iteration (under-relaxed) that stops as soon as it enters its tolerance. Its values are the
+        constant, then the line shifted by the tolerance: those of a dead zone."""
         def at(side: float, c: float) -> float:
             t = x.copy()
             t[i] += side * c

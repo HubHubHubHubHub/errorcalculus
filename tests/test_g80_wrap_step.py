@@ -4,6 +4,7 @@ modulus 1 and above and with ``step=``. The rule is in the docstring of ``two_sc
 
 import math
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -1328,3 +1329,97 @@ def test_the_calls_when_the_value_does_not_change(f, calls):
         seen = []
         warned(lambda: one(recorded(f, seen), 1.0, 0.1, 1, **kw))
         assert len(seen) == n and max(abs(t - 1.0) for t, in seen) < 0.125
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# What the checks do not see, with the remedies that the documentation gives
+# ---------------------------------------------------------------------------------------------------------------------
+def page(name):
+    return " ".join((Path(__file__).resolve().parents[1] / "docs" / name).read_text(encoding="utf-8").split())
+
+
+def relaxed(tol, alpha=0.03):
+    """y = 3 t by an under-relaxed iteration that starts from the solution at t = 2."""
+    def f(t):
+        y = 6.0
+        while abs(3 * t - y) >= tol * 6.0:
+            y += alpha * (3 * t - y)
+        return y
+    return f
+
+
+def test_a_slow_iteration_started_from_the_solution_looks_like_a_plateau():
+    """It stops as soon as it enters its tolerance: a constant, then the line shifted by the tolerance."""
+    assert silent(lambda: one(relaxed(1e-5), 2.0, 0.05, 1)).std == 0                             # wrong: 0.15
+    assert silent(lambda: one(relaxed(1e-5), 2.0, 0.05, 2)).std == 0
+    assert silent(lambda: one(relaxed(1e-12), 2.0, 0.05, 1)).std == approx(0.15, rel=1e-6)
+    assert silent(lambda: one(relaxed(1e-5), 2.0, 0.05, 1, gradient=lambda t: [3.0])).std == approx(0.15, rel=1e-12)
+    q, texts = warned(lambda: one(relaxed(1e-5, 0.5), 2.0, 0.05, 1))                             # a faster one is warned
+    assert q.std == 0 and len(texts) == 1
+    text = page("external-solver.md")
+    assert "y += 0.03 * (3 * t - y)" in text and "t = 2 ± 0.05" in text and "0 instead of 0.15" in text
+
+
+def test_a_small_term_on_a_large_one():
+    """The second differences read the rounding of the sum: the bias, 0, comes out larger than the standard deviation."""
+    f, T, sd = (lambda T: 1e7 * (1 + 1e-10 * T)), 0.4, 0.09
+    q = silent(lambda: one(f, T, sd, 2))
+    assert q.bias > 20 * q.std and 1.05 < q.std / 9e-5 < 1.1
+    assert silent(lambda: one(f, T, sd, 1)).std == q.std                                         # wrong at order 1 as well
+    assert f"{q.std:.1e} and a bias of {q.bias:.1e}, instead of 9.0e-05 and 0" in page("external-solver.md")
+    q = silent(lambda: one(f, T, sd, 2, gradient=lambda T: [1e-3]))
+    assert q.std == approx(9e-5, rel=1e-12) and q.bias == 0
+    q = 1e7 + silent(lambda: one(lambda T: 1e-3 * T, T, sd, 2))                                  # the two terms apart
+    assert q.std == approx(9e-5, rel=1e-9) and abs(q.bias) < 1e-8 * q.std
+
+
+@pytest.mark.parametrize("f, slope", [(math.cos, math.sin), (lambda t: t * t + 1, lambda t: 2 * t)])
+def test_a_standard_deviation_far_below_the_rounding_of_the_value(f, slope):
+    """The limit of the guarantee: cos x and x² + 1 below 1e-9, where the error moves the value by less than 1e-18."""
+    for order in (1, 2):
+        assert silent(lambda: one(f, 1e-12, 1e-13, order)).std == 0
+        for x in (1e-9, 1e-8, 1e-6):
+            assert silent(lambda: one(f, x, 0.1 * x, order)).std == approx(0.1 * x * slope(x), rel=1e-2)
+    assert "for x below 10⁻⁹" in page("GUARANTEES.md")
+    assert "at x = 1e-12 ± 1e-13, it is 0 instead of 1e-25 or 2e-25" in page("external-solver.md")
+    assert 1e-13 * slope(1e-12) == approx(2e-25 if f(2.0) == 5 else 1e-25, rel=1e-9)
+
+
+@pytest.mark.parametrize("x", [1.0, 0.4, 1e-3])
+def test_the_points_where_a_constant_is_read(x):
+    """x ± the former step, and x ± the smallest one where small steps are tried; not x ± half of the former step."""
+    seen, sd = [], 0.1 * x
+    f = lambda t: 7.0 + (abs(abs(t - x) - 0.5 * P1) < 1e-3 * P1) + (abs(t - x) > 0.9 * sd)  # noqa: E731
+    warned(lambda: one(recorded(f, seen), x, sd, 1))
+    assert (x + sd,) in seen and (x - sd,) in seen
+
+
+def rounded(f, unit):
+    return lambda t: round(f(t) / unit) * unit
+
+
+def test_a_rounded_output_that_one_standard_deviation_moves_too_little():
+    """The advice of the message: a step larger than σ, which moves the result by 100 units (1000 at order 2), and stays
+    below 1/10 of the scale of the function. Beyond this scale it is wrong."""
+    f = lambda t: round(2.633 + 1.172e-4 * t, 10)  # noqa: E731
+    x, sd, true = 4.103e-5, 1.07e-5, 1.172e-4 * 1.07e-5
+    q, texts = warned(lambda: one(f, x, sd, 1))
+    assert q.std == 0 and len(texts) == 1 and abs(f(x + sd) - f(x)) < 100e-10 < abs(f(x + 1e-4) - f(x))
+    assert "If one standard deviation moves it less" in texts[0] and "below 1/10 of the scale" in texts[0]
+    q = silent(lambda: one(f, x, sd, 1, step=1e-4))
+    assert q.std == approx(true, rel=1e-2) and "`step=1e-4` gives the right 1.25e-9, instead of 0" in page("external-solver.md")
+    assert f"{q.std:.2e}" == f"{true:.2e}" == "1.25e-09"
+    for x in (2e-6, 0.03, 5.0):                                              # exp(u) at u = 0.8: the scale is L = x / 0.8
+        L, sd, e = x / 0.8, 1e-3 * x, math.exp(0.8)
+        s1, b2 = 0.8e-3 * e, 0.5 * e * 0.8e-3 ** 2
+        for order, units in ((1, 100), (2, 1000)):
+            f = rounded(lambda t: math.exp(t / L), 0.09 * e / units / 1.1)
+            assert abs(f(x + sd) - f(x)) < 0.02 * abs(f(x + 0.09 * L) - f(x))
+            q, _ = warned(lambda: one(f, x, sd, order, step=0.09 * L))
+            assert q.std == approx(s1, rel=1e-2) and (order == 1 or abs(q.bias - b2) < 0.01 * s1)
+            if order == 2:                                                   # a rounded gradient: its own units
+                g = rounded(lambda t: math.exp(t / L) / L, 0.09 * e / L / 1100)
+                q, _ = warned(lambda: one(f, x, sd, 2, gradient=lambda t: [g(t)], step=0.09 * L))
+                assert abs(q.bias - b2) < 0.01 * b2
+            q, _ = warned(lambda: one(f, x, sd, order, step=0.75 * L))
+            assert abs(q.std / s1 - 1) > 0.05
