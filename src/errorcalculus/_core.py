@@ -890,8 +890,10 @@ class Model:
         ``as_array=True`` returns a :class:`QuantityArray` instead of a list; ``np.cumsum`` needs it, or
         ``np.cumsum(ec.array(p))`` for a list p (NumPy makes of the list itself a plain array of objects).
         ``df`` (see :meth:`input`) is ν, the number of points minus the number of parameters, when the matrix was
-        multiplied by χ²/ν, or n(r − 1) when the σᵢ come from the scatter of r readings at each of the n points, in one
-        estimate common to them. Leave it out when the σᵢ are known.
+        multiplied by χ²/ν, as ``np.polyfit(..., cov=True)`` and ``curve_fit`` without ``absolute_sigma=True`` do, or
+        n(r − 1) when the σᵢ come from the scatter of r readings at each of the n points, in one estimate common to them.
+        Leave it out when the σᵢ are known. Forgotten, it makes :meth:`Quantity.interval` too narrow, and nothing tells it:
+        k = 1.96 instead of 3.18 for a line through 5 points.
 
         The matrix is taken as it is, never rescaled: whether it was multiplied by χ²/ν depends on the tool and on its
         options (see the page *From a fit to a result*, which also lists the wrong matrices that pass unseen). A variance of
