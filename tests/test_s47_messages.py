@@ -54,12 +54,37 @@ def test_a_function_of_floats_on_an_array(a):
     for call in (lambda: math.exp(a), lambda: float(a[:1])):
         text = message(call)
         assert text.startswith("float() is not supported on an array of quantities with errors")
-        assert text.index("ec.exp(a)") < text.index("[ec.wrap(f)(q) for q in a.ravel()]") < text.index("a.values")
+        assert text.index("ec.exp(a)") < text.index("ec.array([ec.wrap(f)(q) for q in a.ravel()]).reshape(a.shape)") < text.index("a.values")
+        assert "write ec.wrap(f)(q)" not in text                            # there is no q here
     each = ec.array([ec.wrap(math.gamma)(q) for q in a.ravel()])
     assert each.values.tolist() == [1.0, 1.0, 6.0] and each.std[0] == pytest.approx(0.1 * np.euler_gamma, rel=1e-8)
     np.testing.assert_allclose(ec.exp(a).std, 0.1 * np.exp([1.0, 2.0, 4.0]), rtol=1e-14)
     text = message(lambda: int(a[:1]))
     assert text == "this conversion is not supported on quantities with errors (.values are the nominal values, without their errors)"
+
+
+def test_the_elements_of_a_matrix_keep_its_shape(a):
+    special = pytest.importorskip("scipy.special")
+    A = np.stack([a, 2 * a])
+    assert "ec.array([ec.wrap(f)(q) for q in a.ravel()]).reshape(a.shape)" in message(lambda: special.gamma(A))
+    each = ec.array([ec.wrap(math.gamma)(q) for q in A.ravel()]).reshape(A.shape)
+    assert each.shape == (2, 3) and each.values.tolist() == [[1.0, 1.0, 6.0], [1.0, 6.0, 5040.0]]
+
+
+@pytest.mark.parametrize("f, args", [(np.floor, ()), (np.ceil, ()), (np.rint, ()), (np.trunc, ()), (np.sign, ()), (np.signbit, ()),
+                                     (np.isnan, ()), (np.isfinite, ()), (np.isinf, ()), (np.heaviside, (0.5,)), (np.floor_divide, (2.0,))])
+def test_a_step_function_is_not_sent_to_wrap(q, a, f, args):
+    """``ec.wrap`` finds a derivative of 0 between the jumps: a result without error."""
+    for x in (q, a):
+        text = message(lambda: f(x, *args))
+        assert text.startswith(f"the NumPy function {f.__name__} is not supported on quantities with errors; it is not differentiable")
+        assert "wrap" not in text and "its result would have no error" in text and "a.values" in text and "q.value" in text
+
+
+def test_why_a_step_function_is_not_sent_to_wrap(q):
+    assert ec.wrap(math.floor)(q).std == 0.0
+    text = message(lambda: np.remainder(q, 1.0))                             # its derivative is 1 between the jumps
+    assert "ec.wrap(f)(q)" in text and ec.wrap(lambda x: x % 1.0)(q).std == pytest.approx(0.1, rel=1e-8)
 
 
 def test_a_conversion_to_an_array_of_numbers(a):

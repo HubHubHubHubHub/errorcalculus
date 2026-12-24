@@ -594,8 +594,8 @@ class QuantityArray:
 
     def __float__(self):
         raise UnsupportedOperationError("float() is not supported on an array of quantities with errors. For a function of "
-                                        "the module math, write that of errorcalculus, ec.exp(a) for math.exp(a)" + _EACH +
-                                        _VALUES)
+                                        "the module math, write that of errorcalculus, ec.exp(a) for math.exp(a); for "
+                                        "another differentiable function f of numbers, " + _ELEMENTS + _VALUES)
 
     __int__ = __index__ = __complex__ = _refuse
     __floor__ = __ceil__ = __round__ = __trunc__ = _refuse
@@ -640,8 +640,11 @@ def _instead(name: str, others: bool) -> str:
 _WRAP = ("for a differentiable function f of the values, write ec.wrap(f, array_input=True)(a.ravel()): f receives a "
          "one-dimensional array and returns a number, or k numbers with n_outputs=k; at order 2, for a function that "
          "is linear by pieces (np.median, np.percentile), give hessian=lambda v: np.zeros((v.size, v.size))")
-_EACH = ("; for a differentiable function f of numbers, write ec.wrap(f)(q), or, for the elements of an array, "
-         "ec.array([ec.wrap(f)(q) for q in a.ravel()])")
+_ELEMENTS = "ec.array([ec.wrap(f)(q) for q in a.ravel()]).reshape(a.shape)"
+_EACH = "; for a differentiable function f of numbers, write ec.wrap(f)(q), or, for the elements of an array, " + _ELEMENTS
+_STEPS = {np.floor, np.ceil, np.rint, np.trunc, np.sign, np.signbit, np.heaviside, np.floor_divide, np.isnan, np.isinf, np.isfinite}
+_STEP = ("; it is not differentiable, and its derivative between the jumps is 0: its result would have no error. Apply it to the "
+         "numbers without their errors, a.values, or q.value for one quantity")
 _VALUES = ". a.values are the numbers without their errors, for a plot or a display"
 _MOVE = ("it only moves the elements: use a.ravel(), a.reshape, a.transpose or an index; for any such function f, with "
          "its other arguments, a.ravel()[f(np.arange(a.size).reshape(a.shape))]")
@@ -1828,7 +1831,8 @@ def _apply_scalar(ufunc, scal):
 def _unsupported_ufunc(ufunc) -> UnsupportedOperationError:
     name = {np.maximum: "max", np.fmax: "max", np.minimum: "min", np.fmin: "min"}.get(ufunc)
     hint = (f"; use {name}(x, y) for two quantities, np.stack([a, b]).{name}(axis=0) for two arrays of the same shape, "
-            f"np.stack([a, np.full(a.shape, c)]).{name}(axis=0) for an array and a number or a quantity c") if name else _EACH
+            f"np.stack([a, np.full(a.shape, c)]).{name}(axis=0) for an array and a number or a quantity c") if name else (
+        _STEP if ufunc in _STEPS else _EACH)
     return UnsupportedOperationError(f"the NumPy function {ufunc.__name__} is not supported on quantities with "
                                      f"errors{hint}")
 
