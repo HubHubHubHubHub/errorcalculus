@@ -285,7 +285,8 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
       warning can then come back on a right result (``gradient_rtol=`` and ``hessian_rtol=`` set its threshold).
     - If ``func`` is expensive, give ``gradient=``. For n arguments, order 1 takes 4n + 1 calls of ``func`` and order 2
       takes 8n² + 4n + 1, and small arguments up to 2.5 times as many. With the gradient, order 2 takes 1 call
-      of ``func`` and 4n + 1 of ``gradient``. The plain numbers among the arguments count as well:
+      of ``func`` and 4n + 1 of ``gradient`` (up to twice as many for small arguments). The plain numbers
+      among the arguments count as well:
       ``wrap(lambda l: f(l, 1e-6, 1.5))`` avoids them.
 
     A :class:`NumericalDerivativeWarning` says that a derivative is in doubt, and why; ``strict=True`` raises a
@@ -300,7 +301,9 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
     neither requested nor computed.
 
     The step is ``ε^(1/3)·max(|x_i|, 1)`` for the gradient and ``ε^(1/4)·max(|x_i|, 1)`` for the Hessian, by differences
-    of the gradient; ``step`` (a number or an array of n steps) replaces both, and is used as given. Each derivative is
+    of the gradient; ``step`` (a number or an array of n steps) replaces both, and is used as given. One number serves
+    all the arguments: if their sizes differ, give one step for each (above, ``step=[1.0, 1e-9]``), since a step far too
+    small for an argument gives a wrong bias without a warning. Each derivative is
     computed again with half the step: a relative gap (max norm) above ``gradient_rtol`` or ``hessian_rtol`` gives the
     warning, and so does a corner of ``func`` within the step (``max``, ``abs`` at a tie). If ``func`` is a formula
     that fails, or never returns, beyond 0 or another end of its domain, ``step=0.01*std`` keeps the points within the
