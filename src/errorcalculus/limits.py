@@ -1490,21 +1490,25 @@ def _as_values(r, n, offer=True) -> np.ndarray:
 # Random functions
 # ======================================================================================================================
 class RandomFunction:
-    """A random simulator F(x, ω), for :func:`emergence`: ``func(x, rng)`` returns F at the points x (the axis of the
-    points last, as for a function) for a randomness ω drawn from the numpy Generator ``rng``.
+    """A random simulator F(x, ω), for :func:`emergence` and :func:`errorcalculus.packets.packet`: ``func(x, rng)`` returns F
+    at the points x (as for a function, the axis of the points last if there are several) for a randomness ω drawn from the numpy
+    Generator ``rng``.
 
-    ``estimand`` is required, for the two targets differ:
+    ``estimand`` is required, for the two targets differ. For :func:`emergence`, x̃ being x with its error at the scale s:
 
     - ``"path"``: E[(F(x̃, ω) − F(x, ω))²]/s, the error along a trajectory, with the same ω in x and x̃;
     - ``"mean"``: E_z[(m(x̃) − m(x))²]/s with m(x) = E F(x, ω), the error of the mean function, estimated without bias
       by the product of two differences at independent ω₁, ω₂ (it can be negative, and is kept as it is).
 
-    Common randomness: ``func`` is called at x and at x̃ with two generators of the same seed, and must draw the same
+    For :func:`~errorcalculus.packets.packet`, ``"path"`` is the variance of F(x + W, ω) − F(x, ω), and ``"mean"`` that of m(x + W). There ``"path"`` needs
+    the common randomness described below; ``"mean"`` does not need it.
+
+    Common randomness, for :func:`emergence`: ``func`` is called at x and at x̃ with two generators of the same seed, and must draw the same
     values whatever x (one draw per point, in the order of the points, for example ``rng.standard_normal(x.shape)``);
     two calls at the same points are compared, and a simulator that does not reproduce itself is refused
     (:class:`~errorcalculus.GermError`). Without common randomness the quotient would diverge as 1/s. With a germ
     built by :meth:`Germ.from_inputs`, ``func`` receives the arguments in the structure of the inputs, then ``rng``.
-    Only the sampling estimators of :func:`emergence` accept it.
+    In :func:`emergence`, only the sampling estimators accept it.
     """
 
     __slots__ = ("_func", "_estimand")

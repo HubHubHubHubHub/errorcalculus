@@ -15,7 +15,7 @@ from _pages import run, text
 
 import errorcalculus as ec
 from errorcalculus.limits import Law, RandomFunction
-from errorcalculus.packets import from_pairs, packet, scan
+from errorcalculus.packets import Packet, from_pairs, packet, scan
 
 pytestmark = pytest.mark.filterwarnings("ignore::errorcalculus.PacketWarning")       # small packets on purpose
 ROOT_HALF = math.sqrt(0.5)
@@ -42,7 +42,7 @@ def test_square_of_the_norm():
     assert p.first_order == pytest.approx(2, rel=1e-14) and p.value == pytest.approx(0.5, rel=1e-14)
     assert p.variance == pytest.approx(p.odd + p.even, rel=1e-14)
     assert p.stderr["variance"] == pytest.approx(math.sqrt(168 / 40_000), rel=0.05)      # Var(O² + (E − 2)²) = 168
-    assert (p.pairs, p.scale, p.evaluations, p.estimand) == (40_000, 1.0, 80_002, None)
+    assert (p.pairs, p.scale, p.evaluations, p.estimand) == (40_000, 1.0, 80_006, None)
 
 
 def test_one_curved_coordinate():
@@ -240,6 +240,24 @@ def test_f_receives_one_point_at_a_time():
     assert set(seen) == {(2, 1), (2, 5)}
 
 
+@pytest.mark.parametrize("vectorized", [False, True])
+def test_the_points_where_a_function_is_evaluated_twice(vectorized):
+    """x and, from 100 pairs on, the first four points x + W of the smallest scale, after all the others, in the reverse order."""
+    for pairs, again in ((99, 1), (100, 5)):
+        seen = []
+
+        def f(x):
+            seen.extend(np.atleast_2d(x.T).tolist())
+            return x[0]
+
+        s = scan(f, at=[2.0, 1.0], std=0.1, scales=[1, 0.25], pairs=pairs, seed=0, vectorized=vectorized)
+        z = s.packets[0].noise
+        points = [[2.0, 1.0]] + [[2 + 0.05 * a, 1 + 0.05 * b] for a, b in z[:, :4].T]
+        np.testing.assert_allclose(seen[-again:], points[:again][::-1], rtol=1e-14)
+        assert len(seen) == s.evaluations == 1 + 4 * pairs + again
+        assert [r.evaluations for r in s.packets] == [1 + 2 * pairs + again] * 2
+
+
 def test_a_function_that_reduces_its_argument():
     """(x**2).sum() is right for one point at a time; with vectorized=True it returns one number, and is refused."""
     p = packet(lambda x: (x ** 2).sum(), at=[ROOT_HALF, 0], std=1, pairs=500, seed=1)
@@ -266,12 +284,12 @@ def test_a_function_that_writes_in_its_argument_or_reuses_its_output(vectorized)
         return np.diag(x)
 
     at = np.array([1.0, 2.0])
-    p = packet(f, at=at, std=0.5, pairs=60, seed=3, vectorized=vectorized, gradient=gradient)
-    q = packet(lambda x: 4 * x ** 2, at=[1.0, 2.0], std=0.5, pairs=60, seed=3)
+    p = packet(f, at=at, std=0.5, pairs=120, seed=3, vectorized=vectorized, gradient=gradient)
+    q = packet(lambda x: 4 * x ** 2, at=[1.0, 2.0], std=0.5, pairs=120, seed=3)
     assert np.array_equal(at, [1.0, 2.0])
     np.testing.assert_allclose(p.variance, q.variance, rtol=1e-12)
     np.testing.assert_allclose(p.first_order, [16.0, 64.0], rtol=1e-12)
-    scanned = scan(f, at=at, std=0.5, scales=[1, 0.25], pairs=60, seed=3, vectorized=vectorized)
+    scanned = scan(f, at=at, std=0.5, scales=[1, 0.25], pairs=120, seed=3, vectorized=vectorized)
     np.testing.assert_allclose(scanned.packets[0].odd, q.odd, rtol=1e-12)
 
 
@@ -408,12 +426,12 @@ def test_scan():
     np.testing.assert_allclose(s.variance_rate, s.odd_rate + s.even_rate, rtol=1e-12)
     np.testing.assert_allclose(s.bias_rate, s.bias_rate[0], rtol=1e-12)
     np.testing.assert_allclose(s.stderr["even"], s.stderr["even"][0] * s.scales, rtol=1e-11)
-    assert s.first_order == pytest.approx(2) and s.evaluations == 2 + 3 * 600
+    assert s.first_order == pytest.approx(2) and s.evaluations == 6 + 3 * 600
     assert [r.scale for r in s.packets] == [1, 0.25, 0.0625]
     for r in s.packets:
         one = packet(square, at=[ROOT_HALF, 0], std=1, scale=r.scale, pairs=300, seed=1, vectorized=True)
         assert (one.odd, one.even, one.bias, dict(one.stderr)) == (r.odd, r.even, r.bias, dict(r.stderr))
-        assert np.array_equal(one.noise, r.noise) and one.evaluations == r.evaluations == 602
+        assert np.array_equal(one.noise, r.noise) and one.evaluations == r.evaluations == 606
     assert s.packets[1].first_order == pytest.approx(0.5)
 
 
@@ -539,46 +557,166 @@ def test_simulator_with_several_outputs():
 
 
 # --- warnings ---------------------------------------------------------------------------------------------------------
+def said_by(f, fn=packet, **kw):
+    """The texts of the warnings, and the result."""
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        r = fn(f, **kw)
+    assert all(w.category is ec.PacketWarning and w.filename == __file__ for w in seen)
+    return [str(w.message) for w in seen], r
+
+
+TWO = "F gave two different values at the same point"
+
+
 @pytest.mark.parametrize("vectorized", [False, True])
 def test_a_noisy_code_given_as_a_function(vectorized):
+    """A warning with the size of the noise, and the result: never a refusal."""
     own = np.random.default_rng(3)
-    with pytest.raises(ec.InputError, match="RandomFunction"):
-        packet(lambda x: x + 0.5 * own.standard_normal(np.shape(x)), at=1.0, std=0.2, seed=0, vectorized=vectorized)
-    with pytest.raises(ec.InputError, match="RandomFunction"):
-        packet(lambda x: np.stack([x, x + 0.5 * own.standard_normal(np.shape(x))]), at=1.0, std=0.2, seed=0, vectorized=vectorized)
+    kw = dict(at=1.0, std=0.2, seed=0, vectorized=vectorized)
+    (told,), p = said_by(lambda x: x + 0.5 * own.standard_normal(np.shape(x)), **kw)
+    assert TWO in told and 'RandomFunction(F, estimand="mean")' in told and "smaller tolerance" in told and "is random" not in told
+    assert "counted in the variance and in the bias" in told and p.variance == pytest.approx(0.04 + 0.25, rel=0.15)
+    (told,), p = said_by(lambda x: np.stack([x, x + 0.5 * own.standard_normal(np.shape(x))]), **kw)
+    assert TWO + " (output [1])" in told and p.variance[0] == pytest.approx(0.04, rel=0.2)
 
-    def alternating(size):                    # the first call and the last one differ by 2·size
+    def alternating(size):                    # the first call and the last ones differ by 2·size
         sign = itertools.cycle([1, -1])
         return lambda x: x + size * next(sign)
 
     kw = dict(at=0.0, std=1.0, pairs=2000, seed=0, vectorized=vectorized)
-    packet(alternating(0.0045), **kw)                                       # 0.9 % of the standard deviation
-    with pytest.raises(ec.InputError, match="RandomFunction"):
-        packet(alternating(0.0055), **kw)
-    with pytest.raises(ec.InputError, match="RandomFunction"):               # 1.8 % of that of the smallest scale
-        scan(alternating(0.0045), scales=[1, 0.25], **kw)
-    packet(lambda x, sign=itertools.cycle([1, 1 + 1e-15]): 0 * x + next(sign), **kw)       # rounding of a constant
+    assert said_by(alternating(0.0045), **kw)[0] == []                      # 0.9 % of the standard deviation
+    (told,), p = said_by(alternating(0.0055), **kw)
+    assert f"they differ by 0.011, that is {1.1 / p.std:.1f} % of the standard deviation found" in told
+    (told,), _ = said_by(alternating(0.0045), scan, scales=[1, 0.25], **kw)      # 1.8 % of that of the smallest scale, once for the scan
+    assert "scale 0.25" in told and "they differ by 0.009, that is 1.8 %" in told
+    told = said_by(lambda x, sign=itertools.cycle([1, 1 + 1e-15]): 0 * x + next(sign), **kw)[0]        # rounding of a constant
+    assert not any(TWO in one for one in told)
+    places = itertools.count()                                             # every value 0, then 1
+    (told,), _ = said_by(lambda x: 0.0 * x + (next(places) >= (3 if vectorized else 4001)), **kw)
+    assert "they differ by 1, and the standard deviation found is 0" in told
+
+
+def test_a_value_that_depends_on_the_place_of_the_point():
+    """A seed fixed inside a vectorised code: the same noise at the same place, seen since the points are taken again in another order."""
+    def frozen(x):
+        return x + 0.5 * np.random.default_rng(0).standard_normal(np.shape(x))
+
+    for s in range(20):
+        assert TWO in said_by(frozen, at=1.0, std=0.2, seed=s, pairs=100, vectorized=True)[0][0]
+    assert said_by(frozen, at=1.0, std=0.2, seed=0, pairs=100)[0] == []           # one point at a time: a function of x
+
+
+def test_sums_in_any_order():
+    """Rounding that does not reproduce itself, as with several threads: no refusal, and no warning for the total."""
+    own, a = np.random.default_rng(2), np.random.default_rng(6).random(400)
+
+    def total(v):
+        out = 0.0
+        for i in own.permutation(4):
+            out += v[100 * i:100 * (i + 1)].sum()
+        return out
+
+    for s in range(60):
+        packet(RandomFunction(lambda x, rng: total(np.exp(-x * rng.random(400))), estimand="path"), at=1.0, std=0.2, pairs=10, seed=s)
+        assert said_by(lambda x: total(np.exp(-x * a)), at=1.0, std=0.2, pairs=100, seed=s)[0] == []
+    with pytest.raises(ec.GermError, match="reproducible"):
+        packet(RandomFunction(lambda x, rng: x + 1e-9 * own.random(), estimand="path"), at=1.0, std=0.2)
+
+
+def test_a_noisy_code_with_few_possible_values():
+    """1000 photons, each counted with probability 1e-3: two counts are equal with probability 0.31, five times 0.003."""
+    own = np.random.default_rng(4)
+
+    def f(x):
+        return own.binomial(1000, 1e-3 * np.exp(1 - x)) / 1000
+
+    def escapes(pairs):
+        return sum(not any(TWO in told for told in said_by(f, at=1.0, std=0.2, seed=s, pairs=pairs, vectorized=True)[0]) for s in range(1000))
+
+    assert escapes(100) <= 12 and escapes(99) > 200
+
+
+@pytest.mark.parametrize("vectorized", [False, True])
+def test_a_function_of_x_is_not_taken_for_a_noisy_code(vectorized):
+    """Rounding only: a constant 1e9 times larger than the effect, a product of matrices, a step, a constant."""
+    A = np.random.default_rng(0).normal(size=(30, 7))
+    for f in (lambda x: 1e9 + x[0], lambda x: A @ x, lambda x: np.exp(A[:3] @ x), lambda x: 1.0 * (x[0] > 0.1), lambda x: 0 * x[0] + 1 / 3,
+              lambda x: np.sin(1e6 * x[1])):
+        for s in range(5):
+            assert not any(TWO in told for told in said_by(f, at=np.zeros(7), std=1.0, seed=s, pairs=200, vectorized=vectorized)[0])
+
+
+def test_the_help_of_random_function():
+    """It serves two modules, whose demands differ: what it says must hold for both."""
+    said = " ".join(RandomFunction.__doc__.split())
+    assert "packets.packet" in said and "Only the sampling estimators of :func:`emergence` accept it" not in said
+    assert '``"mean"`` does not need it' in said
 
 
 def test_warning_when_every_value_is_the_same():
     with pytest.warns(ec.PacketWarning, match="same value at the 2000 points") as seen:
         p = packet(lambda c: float(c > 5), at=0.0, std=1.0, seed=0)
     assert (p.variance, p.std, p.stderr["std"]) == (0, 0, 0) and len(seen) == 1 and seen[0].filename == __file__
-    with pytest.warns(ec.PacketWarning, match="same value.*1 of the 2 outputs"):
+    with pytest.warns(ec.PacketWarning, match=r"same value.*1 of the 2 outputs \(the first: output \[1\]\)"):
         packet(lambda x: np.array([x, 1.0]), at=0.0, std=1.0, seed=0)
+    with pytest.warns(ec.PacketWarning, match=r"same value.*3 of the 4 outputs \(the first: output \[0, 1\]\)"):
+        packet(lambda x: np.array([[x, 1.0], [2.0, 3.0]]), at=0.0, std=1.0, seed=0)
     with pytest.warns(ec.PacketWarning, match="same value"):
         from_pairs([1, 1, 1], [1, 1, 1])
+    for n in range(3, 40):                                                  # the mean of n values 0.1 is not always 0.1
+        with pytest.warns(ec.PacketWarning, match="same value"):
+            from_pairs([0.1] * n, [0.1] * n)
     with pytest.warns(ec.PacketWarning) as seen:                            # an odd part of 0 is not that
         packet(lambda x: x ** 2, at=0.0, std=1.0, seed=0, pairs=5)
     assert not any("same value" in str(w.message) for w in seen)
 
 
+@pytest.mark.parametrize("estimand", ["mean", "path"])
+def test_a_rare_event_of_a_simulator(estimand):
+    """0 ± 0 is never silent, whatever the values: under "mean", hits in one run only give it."""
+    f = RandomFunction(lambda x, rng: (rng.random(x.shape) < 0.01 * np.exp(x)) * 1.0, estimand=estimand)
+    zeros, hits = 0, 0
+    for s in range(200):
+        told, p = said_by(f, at=0.0, std=0.3, pairs=100, seed=s, vectorized=True)
+        if p.variance == 0 and p.stderr["variance"] == 0:
+            zeros, hits = zeros + 1, hits + bool(np.any(p.plus) or np.any(p.minus))
+            assert "the variance and its standard error are 0" in told[0]
+            assert ("no event was seen in both runs of one pair" if estimand == "mean" else "is the same in all the pairs") in told[0]
+        else:
+            assert not any("standard error are 0" in one for one in told)
+    assert zeros > 20 and hits > 20
+
+
+def test_a_scan_warns_at_every_scale_without_an_event():
+    f = RandomFunction(lambda x, rng: np.mean(rng.random((50, x.shape[-1])) < np.exp(-x), axis=0), estimand="mean")
+    told, s = said_by(f, scan, at=1.0, std=0.2, scales=[1, 1e-10, 1e-12], pairs=1000, seed=5, vectorized=True)
+    assert [p.variance == 0 for p in s.packets] == [False, True, True] and len(told) == 2
+    assert "scale 1e-10" in told[0] and "scale 1e-12" in told[1] and all("no event was seen" in one for one in told)
+
+
+def test_the_warning_of_30_percent_names_the_internal_noise():
+    kw = dict(at=0.0, std=0.2, pairs=1000, seed=4, vectorized=True)
+    (told,), _ = said_by(RandomFunction(lambda x, rng: x + 3 * rng.standard_normal(x.shape) * np.exp(x), estimand="mean"), **kw)
+    assert told.index("internal noise of the simulator may be large") < told.index("take more pairs") < told.index("may not exist")
+    (told,), _ = said_by(lambda x: 1 / x, **{**kw, "at": 0.5})
+    assert "internal noise" not in told and "take more pairs" in told
+
+
 def test_a_power_of_a_negative_number():
     for f, at in ((lambda x: x ** 2.5, 1.0), (lambda x: float(x[0]) ** 2.5, [1.0, 0.0])):
-        with pytest.raises(ec.InputError, match=r"at the point \[?-\d.*non-integer power of a negative number"):
+        with pytest.raises(ec.InputError, match=r"at the point \[?-\d.*non-integer power of a negative number.*bounded noise.*log x"):
             packet(f, at=at, std=1.0, seed=0)
     with np.errstate(invalid="ignore"), pytest.raises(ec.NonFiniteError, match="at the point -.*non-integer power"):
         packet(lambda x: x ** 2.5, at=1.0, std=1.0, seed=0, vectorized=True)
+
+
+def test_a_constant_output_in_a_vectorised_function():
+    kw = dict(at=95.0, std=5.0, seed=0, vectorized=True)
+    for f in (lambda x: [x ** 2, 20.0], lambda x: 20.0):
+        with pytest.raises(ec.InputError, match=r"one value per point.*constant.*np\.full\(x\.shape\[-1\], 20\.0\)"):
+            packet(f, **kw)
+    assert packet(lambda x: [x ** 2, np.full(x.shape[-1], 20.0)], **kw).variance[1] == 0
 
 
 def test_standard_deviation():
@@ -632,7 +770,7 @@ def test_what_is_printed():
     text = str(p)
     for name in ("odd", "even", "variance", "std", "bias", "affine_defect"):
         assert f"{getattr(p, name):.6g}" in text and f"{p.stderr[name]:.2g}" in text
-    assert "500 pairs" in text and "1002 evaluations" in text and "first order" in text
+    assert "500 pairs" in text and "1006 evaluations" in text and "first order" in text
     assert f"{'F(x)':<13} {'0.5':>13}\n" in text
     assert repr(p).count("\n") == 0 and len(repr(p)) < 200
     many = str(packet(lambda x: x * np.ones(50), at=1.0, std=1, pairs=30, seed=0))
@@ -683,16 +821,28 @@ def test_what_the_page_says_of_the_precision():
 
     pairs, direct = var(o ** 2 + e ** 2), var((o + e) ** 2) / 2                 # for N pairs and 2N draws, times N
     said = text(PAGE)
-    assert pairs == pytest.approx(168) and f"{math.sqrt(pairs / direct):.2f} times for the first example" in said
+    assert pairs == pytest.approx(168) and direct < pairs < 2 * direct
+    assert "about √2 times larger at most, which a linear F reaches" in " ".join(packet.__doc__.split())
     assert math.sqrt(var(o ** 2) / (var(o ** 2) / 2)) == pytest.approx(math.sqrt(2))          # a linear function
     assert var(o ** 2) / np.sum(w * o ** 2) ** 2 == pytest.approx(2)                          # hence √(2/N)
     assert f"{100 * math.sqrt(2 / 1000):.1f} % for 1000 pairs, the default, and {100 * math.sqrt(2 / 10_000):.1f} % for 10 000" in said
     assert packet(np.exp, at=0.0, std=0.1, seed=0).pairs == 1000 and "exceeds 30 % of the variance" in said
 
 
+def test_the_variance_of_1_over_x_without_a_warning():
+    """It does not exist; the share that the page gives, on 1000 packets."""
+    silent = 0
+    for s in range(1000):
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            packet(lambda x: 1 / x, at=1.0, std=0.2, seed=s, vectorized=True)
+        silent += not seen
+    assert abs(silent / 1000 - 0.98) < 0.02 and "98 % of the packets of 1000 pairs give no warning" in text(PAGE)
+
+
 def test_few_pairs():
-    """The shares that the page gives, on 2000 packets: 4 standard deviations of a share are 0.035 at most."""
-    said = text(PAGE)
+    """The shares that the help gives, on 2000 packets: 4 standard deviations of a share are 0.035 at most."""
+    said = " ".join(Packet.__doc__.split())
     a = math.exp(0.09)
     assert "at (1, 0), with standard deviations 0.1 and 0.3" in said
     for n in (10, 30, 100, 1000):
@@ -707,9 +857,9 @@ def test_few_pairs():
 
 
 def test_the_even_part_with_few_pairs():
-    """The shares that the page gives for exp(x) and an error 0.2: even = E cosh² − (E cosh)²."""
+    """The shares that the help gives for exp(x) and an error 0.2: even = E cosh² − (E cosh)²."""
     exact = (1 + math.exp(0.08)) / 2 - math.exp(0.04)
-    said = text(PAGE)
+    said = " ".join(Packet.__doc__.split())
     for n, written in ((10, "59 % of the packets of 10 pairs"), (100, "84 % for 100"), (1000, "93 % for 1000")):
         ps = [packet(np.exp, at=0.0, std=0.2, pairs=n, seed=s, vectorized=True) for s in range(2000)]
         low = np.mean([p.even + 2 * p.stderr["even"] < exact for p in ps])
@@ -724,3 +874,13 @@ def test_the_covariance_of_two_outputs(page):
     covariance = np.mean(O[0] * O[1]) + np.cov(E)[0, 1]
     assert covariance == pytest.approx((both.variance - t.variance.sum()) / 2, rel=1e-10)
     assert covariance == pytest.approx(math.sqrt(2), abs=0.15)
+
+
+def test_the_covariance_of_two_outputs_of_a_random_simulator(page):
+    """The page: output 0 of the first run with output 1 of the second. Two fractions of sum 1: minus the variance."""
+    assert "`O[0, 0]` and `O[1, 1]`" in text(PAGE)
+    code = RandomFunction(lambda x, rng: np.array([1.0, -1.0]) * page["crossing"](x, rng), estimand="mean")
+    t = packet(code, at=1.0, std=0.2, pairs=4000, seed=0)
+    O, E = (t.plus - t.minus) / 2, (t.plus + t.minus) / 2
+    covariance = np.mean(O[0, 0] * O[1, 1]) + np.cov(E[0, 0], E[1, 1])[0, 1]
+    assert covariance == pytest.approx(-t.variance[0], abs=1e-4)              # the internal noise would add 0.0045

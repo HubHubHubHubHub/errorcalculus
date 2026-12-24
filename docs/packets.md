@@ -4,9 +4,10 @@
 It needs no derivative and does not assume that the error is small. F is evaluated at pairs of points x + W and x − W, for
 independent draws of W. These points around x form the *packet*.
 
-If you only want the variance and the bias of one number, {func}`~errorcalculus.compare_methods` already simulates them, for any
-distribution. The packet method adds four things: the variance split into two parts, one of which the first order leaves out; several outputs; a code that is
-itself random; and values computed elsewhere. If the first order is enough, a {class}`~errorcalculus.Model` is faster, and has no sampling error.
+{func}`~errorcalculus.compare_methods` already simulates the variance and the bias of one number, for any distribution of the error, symmetric or not.
+The packet method accepts several outputs, a code that is itself random, and values computed elsewhere.
+It also splits the variance into two parts. The first-order formula misses one of them. If the first order is enough, a
+{class}`~errorcalculus.Model` is faster.
 
 ## The odd and even parts
 
@@ -16,7 +17,7 @@ $$
 O = \frac{F(x+W) - F(x-W)}{2}, \qquad E = \frac{F(x+W) + F(x-W)}{2}.
 $$
 
-O is the *odd part* of F about x, and E its *even part*: O changes sign when W is replaced by −W, and E does not. Hence O has mean 0, and is not
+O is the *odd part* of F about x, and E its *even part*: if W is replaced by −W, O changes sign and E does not. Hence O has mean 0, and is not
 correlated with E. Since F(x + W) = O + E,
 
 $$
@@ -24,21 +25,19 @@ $$
 E[F(x+W)] - F(x) = E[E - F(x)].
 $$
 
-This split is classical ([Owen](references.md), section 8.2, p. 7). `odd` estimates the first term, E[O²], `even` the second one,
+This split is classical ([Owen](references.md), section 8.2, p. 7). `odd` estimates E[O²], `even` estimates
 Var(E), and `bias` the mean of E − F(x). If F is linear or quadratic, E[O²] is the first-order variance Γ = ∇Fᵀ C ∇F. If F is linear, Var(E) is 0.
-Drawing points around x and averaging is the method of N. Bouleau
-([Bouleau 2021](references.md), section 11.1, p. 249–251), who lets the size of the error go to 0. Here it keeps its size.
+Averaging over points drawn around x is the method of N. Bouleau ([Bouleau 2021](references.md), section 11.1, p. 249–251), for an error whose size goes to 0.
 
 ## An example with everything known
 
-F(x) = x₁² + x₂² at the point (√½, 0), with independent normal errors of variance 1. Here
+F(x) = x₁² + x₂² at the point (√½, 0), with independent normal errors of variance 1:
 
 $$
 F(x+W) = |x|^2 + 2\,x\cdot W + |W|^2, \qquad O = 2\,x\cdot W, \qquad E = |x|^2 + |W|^2 .
 $$
 
-The odd part of the variance is 4|x|² = 2, which is also Γ. The even part is Var |W|² = 4, and the bias is E|W|² = 2. The variance is 6,
-three times what the first order gives.
+The odd part of the variance is 4|x|² = 2, which is also Γ. The even part is Var |W|² = 4, and the bias is E|W|² = 2. The variance is 6, or 3Γ.
 
 ```python
 import numpy as np
@@ -54,7 +53,7 @@ print(p)
 ```
 
 ```text
-packet of 10000 pairs, scale 1, 20002 evaluations of F
+packet of 10000 pairs, scale 1, 20006 evaluations of F
                    estimate standard error
 F(x)                    0.5
 first order               2
@@ -66,24 +65,23 @@ bias                1.99191           0.02
 affine defect       4.18393           0.12
 ```
 
-Every line is a field, such as `p.even` or `p.std`, and `p.stderr` holds the standard errors under the same names. The lines "first order" to "variance"
-are variances, and `std` is the square root of the last one. `gradient=` is optional, and only gives the line "first order".
+Every line is a field, such as `p.even`, and `p.stderr` holds the standard errors. `std` is the square root of `variance`.
+The optional `gradient=` only gives the line "first order".
 
-For independent errors, give their standard deviations, `std=[1, 1]` or `std=1`, instead of `cov=`. F receives one point at a time, an array of 2 numbers
+For independent errors, `std=[1, 1]` or `std=1` can replace `cov=`. F receives one point at a time, an array of 2 numbers
 here, or a number if `at` is a number. With `vectorized=True` it receives all the points at once, on the last axis, and returns one value per point, which is
-much faster. F may return an array: each output has its own estimates.
+much faster. If F returns an array, each output has its own estimates.
 
 ## Size of the error, and number of pairs
 
-**The size** is not a setting of the method. It is that of your error: `std` or `cov`, with `scale=1`.
+**The size** is that of your error, not a setting of the method.
 
 **The number of pairs** sets the standard errors, which decrease as 1/√N. For a normal error and a function close to
 linear, the standard error of the variance, divided by the variance, is about √(2/N): 4.5 % for 1000 pairs, the default, and 1.4 % for 10 000.
 It can be much larger for a very curved function: a `PacketWarning` says when
-it exceeds 30 % of the variance. The standard errors describe the random draws, and nothing else: they do not cover a covariance or a
-distribution of the errors that is badly known.
+it exceeds 30 % of the variance. The standard errors do not count the error of a badly known covariance.
 
-The normal distribution is the default. For another symmetric one, give `noise=`, of variance 1:
+The default distribution is normal. For another symmetric one, give `noise=`, of variance 1:
 
 ```python
 def G(x):
@@ -99,11 +97,11 @@ for noise in (Law.normal(dim=2), Law.uniform(dim=2)):
 1.078 ± 0.005
 ```
 
-The two errors have the same standard deviations, and the first order gives 0.65 for both.
+The standard deviations are the same, and the first order gives 0.65 for both.
 
 ## When is the first order enough?
 
-`scan` makes the error smaller and smaller, with the same draws. The scale s multiplies the covariance, so s = 0.25 halves the error. Each part is divided by s:
+`scan` makes the error smaller, with the same draws. The scale s multiplies the covariance, so s = 0.25 halves the error. Each part is divided by s:
 
 ```python
 s = packets.scan(F, at=x, cov=np.eye(2), scales=[1, 0.25, 0.0625], pairs=10_000, seed=0, gradient=lambda x: 2 * x)
@@ -111,7 +109,7 @@ print(s)
 ```
 
 ```text
-10000 pairs, the same at every scale, 60002 evaluations of F
+10000 pairs, the same at every scale, 60006 evaluations of F
      scale                odd/s               even/s           variance/s               bias/s
          1       1.9901 ± 0.028        4.1741 ± 0.13        6.1642 ± 0.15        1.9919 ± 0.02
       0.25       1.9901 ± 0.028       1.0435 ± 0.033       3.0336 ± 0.053        1.9919 ± 0.02
@@ -119,14 +117,13 @@ print(s)
 first order: 2
 ```
 
-Here even/s is 4s and odd/s does not move: at s = 0.0625, a standard deviation of 0.25, the first order misses about a ninth of the
-variance. For a smooth F, odd/s and variance/s tend to Γ, even/s to 0, and bias/s to the bias that a `Model(order=2)` gives for
-inputs declared with `bias=0`. A scan describes the scales that you ask for, and three rows that look alike prove no convergence.
-For the limits themselves, use {func}`~errorcalculus.limits.emergence` ({doc}`tutorial-limits`).
+Here even/s is 4s and odd/s does not move: at s = 0.0625, the first order misses about a ninth of the
+variance. For a smooth F, odd/s and variance/s tend to Γ, and even/s to 0. For the limits themselves, use
+{func}`~errorcalculus.limits.emergence` ({doc}`tutorial-limits`).
 
 ## An even part of zero does not mean that F is linear
 
-The function x³ is odd about 0. Its even part and its bias are 0, and its gradient at 0 is 0 too. Its variance for a
+The function x³ is odd about 0. Its even part, its bias and its gradient at 0 are 0. Its variance for a
 normal error of variance 1 is E[W⁶] = 15:
 
 ```python
@@ -135,7 +132,7 @@ print(c)
 ```
 
 ```text
-packet of 100000 pairs, scale 1, 200002 evaluations of F
+packet of 100000 pairs, scale 1, 200006 evaluations of F
                    estimate standard error
 F(x)                      0
 first order               0
@@ -147,14 +144,13 @@ bias                      0              0
 affine defect       6.44307            0.2
 ```
 
-The last line tells that x³ is not linear. The *affine defect* is the part of the variance that no function
-a + b·W can reproduce: 15 − 3² = 6 here, the best line being 3W. It is 0 for a function a + b·W. Its estimate then varies around 0, and
-is more than 2 standard errors above 0 in about 12 % of the packets of 100 pairs: do not conclude from 2 standard errors.
+The last line tells that x³ is not linear. The *affine defect* is the variance left after subtracting the best straight line a + b·W.
+Here this line is 3W, and 15 − 3² = 6 is left. For a linear function, the estimate varies around 0, and can be negative.
 
 ## A random simulator
 
-A Monte Carlo code gives another result at each run, even at the same x. Its variance then mixes the effect of the error of x with
-the internal noise of the code. Here a code gives the fraction of 50 particles that cross a wall of thickness x, each with probability e⁻ˣ:
+A Monte Carlo code gives another result at each run, even at the same x. This internal noise adds to the effect of the error of x.
+Here a code gives the fraction of 50 particles that cross a wall of thickness x, each with probability e⁻ˣ:
 
 ```python
 def crossing(x, rng):
@@ -178,10 +174,9 @@ bias             0.00746625        0.00032
 affine defect   0.000211116        0.00012
 ```
 
-With `estimand="mean"`, the question is the variance of m(x + W), where m(x) is the mean of the code over its runs. Here m(x) = e⁻ˣ, and the exact values are
-0.00575 for the variance and 0.00743 for the bias. Each pair is run twice with independent random numbers, and the
-product of the two runs replaces each square: the internal noise then has mean 0 in the estimates. In the values of the first run at the points x + W, `r.plus[0]`, it adds
-to the variance:
+`estimand="mean"` asks for the variance of m(x + W), m(x) being the mean of the code over its runs. Here m(x) = e⁻ˣ, and the exact values are
+0.00575 for the variance and 0.00743 for the bias. Each pair is run twice, with new random numbers. Multiplying the two runs, instead of squaring one,
+removes the internal noise on average (for direct draws, see [Clements et al. 2024](references.md)). It is still in the values of the first run, `r.plus[0]`, whose variance is larger:
 
 ```python
 print(f"{np.var(r.plus[0], ddof=1):.4f}")
@@ -191,17 +186,17 @@ print(f"{np.var(r.plus[0], ddof=1):.4f}")
 0.0102
 ```
 
-Subtracting the internal variance without bias is known for direct draws ([Clements et al. 2024](references.md), eq. (8)–(10), p. 7). An
-estimate corrected in this way can be negative when a part is small. It is returned as it is, with a `PacketWarning`,
-because setting it to 0 would create a bias. If the variance itself is negative, `std` is NaN.
+A small part can then have a negative estimate. It is returned as it is, with a `PacketWarning`,
+since replacing it by 0 would create a bias.
 
-Choose `estimand="path"` when the random numbers ω are part of the question and stay the same while x changes, as the same sample
-measured again: the question is then the variance of F(x + W, ω) − F(x, ω). It asks for a code that draws the same numbers whatever x. `"mean"` does not need that.
+Use `"path"` if the same random numbers are kept when x changes. The result is then the variance of the change F(x + W, ω) − F(x, ω), where ω
+stands for these numbers. The code must then draw the same numbers whatever x. `"mean"` does not need that.
 
 ## Values computed elsewhere
 
-If the code runs outside Python, compute the values at the points x + W and x − W yourself, and give them to `from_pairs`, the pairs on the last axis, with F(x) if you want
-the bias. For a table with one line per computation, transpose it first, `plus.T`.
+If the code runs outside Python, give its values at the points x + W and x − W to `from_pairs`, and F(x) for the bias.
+The pairs are on the last axis: transpose a table with one line per computation. Keep `plus` and `minus` in the same order, or the two parts are wrong.
+The noise of a random code is counted in the variance.
 
 ```python
 w = np.random.default_rng(2).normal(size=(2, 1000))
@@ -219,9 +214,7 @@ std                 2.49081          0.085
 bias                1.99723          0.064
 ```
 
-F(x) is taken as exact: for a random code, the standard error of the bias does not count its noise. The affine defect needs the draws, and is not given.
-
-The values are in `plus` and `minus` in every result. They also give the covariance of two outputs, whose split is the same:
+Every result holds these values, in `plus` and `minus`. They give the covariance of two outputs, split in the same way:
 
 ```python
 def two(x):
@@ -236,26 +229,22 @@ print(f"{np.mean(O[0] * O[1]) + np.cov(E)[0, 1]:.2f}")
 1.43
 ```
 
-The exact covariance is 2x₁ = √2.
+The exact covariance is 2x₁ = √2. With `"mean"`, the first axis is that of the two runs: use `O[0, 0]` and `O[1, 1]`, one output from each run,
+and the same for E.
 
 ## Common mistakes
 
-- **Few pairs.** The interval of ± 2 standard errors around the variance contains the exact value less often than 95 %. For x₁·exp(x₂) at (1, 0), with standard deviations 0.1 and 0.3,
-  it does in 81 % of the packets of 10 pairs, 88 % for 30, 92 % for 100 and 95 % for 1000.
-  The even part of a function close to linear needs more pairs. For exp(x) at 0 with a standard deviation 0.2, the exact value is within ± 2 standard errors in
-  59 % of the packets of 10 pairs, 84 % for 100 and 93 % for 1000. The estimate is then most often too small, and its standard error too.
-- **No warning taken for a proof.** A variance that does not exist, as that of 1/x for a normal error, can give a result without any warning.
-- **A random code given as a function.** Its noise would count in the variance. It is refused if its two values at x differ by more than 1 % of the
-  standard deviation found. A small noise, or two values equal by chance, can escape: give a `RandomFunction`.
-- **A seed fixed inside the code.** `np.random.default_rng(0)` inside F makes it a function of x with a frozen noise: nothing can detect it. Draw from the `rng` that F receives.
-- **The same draws for all the points.** With `vectorized=True`, a simulator must draw separate numbers for each point: `rng.random((50, x.shape[-1]))`, not
-  `rng.random(50)[:, None]`, which is refused. Numbers shared in part are not detected, and make the standard errors wrong.
-- **An event that is too rare.** If F has the same value at every point, the answer is 0 ± 0, with a `PacketWarning`: a threshold may never have been reached.
-- **A positive quantity with a large relative error.** A normal error can make it negative, where F often has no meaning. Work with its logarithm (below).
-- **A distribution that is not symmetric.** It is refused, since x − W would not be a value that the error can give. `compare_methods` accepts it, with `distribution=`.
-- **Two rows of a scan compared.** They share their draws: do not combine their standard errors as if they were independent.
+- **Few pairs.** Below 1000 pairs, the interval of ± 2 standard errors contains the exact value less often than 95 %.
+- **No warning taken for a proof.** The variance of 1/x does not exist for a normal error. With a standard deviation of 20 %, 98 % of the packets of 1000 pairs give no warning.
+- **A random code given as a function.** Its noise is counted in the variance. F is evaluated twice at 5 points (at x only below 100 pairs), and
+  a `PacketWarning` says if the values differ by more than 1 % of the standard deviation found.
+- **A seed fixed inside the code.** The noise is then frozen. With one point at a time, nothing can detect it. Draw from the `rng` that F receives.
+- **The same draws for all the points.** With `vectorized=True`, draw separate numbers for each point: `rng.random((50, x.shape[-1]))`, not
+  `rng.random(50)[:, None]`.
+- **An event that is too rare.** If no change of F is seen, the answer is 0 ± 0, with a `PacketWarning`: a threshold may never have been reached.
+- **A positive quantity known to 20 % or worse.** A normal error can bring it close to 0. Work with its logarithm (below).
 
-Here x = 2 is known to about 50 %, and F(x) = x^1.5. The error is put on u = log x:
+Here x = 2 is known to about 50 %, F(x) = x^1.5, and the error is put on u = log x:
 
 ```python
 h = packets.packet(lambda u: np.exp(u)**1.5, at=np.log(2.0), std=0.5, pairs=50_000, seed=0, vectorized=True)
@@ -266,13 +255,9 @@ print(f"{h.variance:.2f} ± {h.stderr['variance']:.2f}")
 10.85 ± 0.21
 ```
 
-This is another distribution for x, log-normal, and a choice to be stated with the result.
+The distribution of x is then log-normal: state this choice with the result.
 
 ## What the method does not bring
 
-- **No better precision on the variance.** 2N independent draws of F(x + W) cost the same as N pairs, and give a variance that is
-  often more precise: for many pairs, the standard error from the pairs is about √2 times larger at most. It is √2 times larger for a linear function, and 1.13 times
-  for the first example of this page.
-- **A more precise bias only when the odd part dominates.** For the same cost, its standard error is smaller than with direct draws if `even` is smaller than `odd`, and
-  larger otherwise.
-- **Nothing on the errors of the inputs.** They must come from elsewhere.
+- **No better precision on the variance.** 2N independent draws cost the same as N pairs, and often do better.
+- **Not always a better precision on the bias.** For the same cost, the bias is more precise than with direct draws if `even` is smaller than `odd`, and less precise if it is larger.
