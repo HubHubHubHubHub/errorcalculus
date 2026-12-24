@@ -54,6 +54,9 @@ Not assigned to a version yet.
 - The format code `L` writes the same digits for the math mode of LaTeX: `f"{q:SL}"` gives `1.23(4) \times 10^{3}`. An interval takes
   it too, as in `f"{i:.2uL}"`. The version 0.7.0 refuses it.
 
+- *From a fit to a result* has a section on data that already carry an error: logarithms of readings, uncertain abscissae, an error
+  common to several points. The refusals met when quantities are given to `curve_fit`, `least_squares` or `np.polyfit` say what to write.
+
 ### Announced for 0.9.0
 
 - **`print(q)`, `str(q)` and `f"{q}"` will round** to two digits of the standard deviation, as `f"{q:.2u}"` does now:
@@ -61,8 +64,17 @@ Not assigned to a version yet.
   version. A program that stores or reads the printed text would lose digits without a message: write `q.value`, `q.std` and `q.bias`
   instead. To keep the present text, write `f"{q.value!r} ± {q.std!r}"`, followed at the second order by `f" [bias {q.bias!r}]"`.
 
+- `corrected_value`, the former name of `mean_value` in a summary, will be removed in 0.9.0. The version 0.7.0 announced this for 0.8:
+  the name still works here, with its `DeprecationWarning`.
+
 ### Changed
 
+- `print(q.summary())` writes `[bias 0.25, value + bias = 4.25]` instead of `[bias 0.25, mean 4.25]`, for real and complex quantities:
+  the number is not a corrected result (to correct a result computed from measurements, subtract the bias). The field `mean_value`
+  and every number are unchanged. The message of `DegenerateFirstOrderWarning` says "the bias is s·A = …" instead of "the mean
+  moves by s·A = …".
+- `bias=` at order 1 is refused as before, and the message says what to write: leave it out if it is 0, or declare `order=2`.
+- The README begins with what the library computes; the rules of the calculus come after the first computation.
 - Two `TypeError` messages of the first minutes say what to write: `ec.Model()` or `ec.Model(2)` (`ec.Model(order=1)` for the standard
   deviations alone, `order=2` for the biases too), and `m.input(352.7, 0.1)` (`m.input(352.7, std=0.1)`). The same holds for
   `input_array`, for `correlated(values, cov)`, and for readings given one by one, `m.readings(10.1, 10.2, 10.3)`. The type of the

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "errorcalculus"
 dynamic = ["version"]
-description = "Bouleau's error calculus for Python: error variances (Γ) and biases (A) propagated through computations"
+description = "Uncertainty propagation for Python: standard deviations, correlations and second-order biases, by Bouleau's error calculus"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "BSD-3-Clause"

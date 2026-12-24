@@ -109,7 +109,7 @@ The interior expression of the identity is ½ u″ = 0, but its weak bias is car
 1 there): `bias` refuses rather than return the interior value, and `check_generator` gives the weak form with its
 boundary part.
 
-## What is in 0.7
+## What is in the library
 
 Layer 1, the calculus in finite dimension:
 

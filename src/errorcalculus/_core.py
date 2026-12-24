@@ -2652,8 +2652,8 @@ def _new_div_number(x: Quantity, c: float) -> Quantity:
 # ======================================================================================================================
 @property
 def _corrected_value(self):
-    """The name of ``mean_value`` until 0.6 (to remove in 0.8)."""
-    text = "corrected_value is now called mean_value (the same number), and the former name will be removed in 0.8"
+    """The name of ``mean_value`` until 0.6 (to remove in 0.9)."""
+    text = "corrected_value is now called mean_value (the same number), and the former name will be removed in 0.9"
     if self.bias is not None:
         text += (". It is value + bias. To correct a result computed from measurements, subtract the bias, both read on "
                  "the summary s: s.value - s.bias")
