@@ -144,6 +144,16 @@ print(f"{f.value:12.3f} ± {f.std:8.3f} {f.bias:+10.3f}")   # 2.700 ± 0.145 +0.
   the number itself is rounded, not its quotient by a power of ten: 285 ± 9.8 with `.1uS` gives `2.8(1)e+02` here, and
   `2.9(1)e+02` there.
 
+- **LaTeX.** The code `L`, at the end, writes the same digits for LaTeX, as in `uncertainties`. The text goes in math mode, between two
+  `$`, and needs no package. The bias follows in brackets here too. An interval takes the code as well.
+
+```python
+print(f"{f:.3fL}")                       # 2.700 \pm 0.145\ [\mathrm{bias}\ 0.014]
+print(f"{f:SL}")                         # 2.70(15)\ [\mathrm{bias}\ 0.01]
+print(f"{1e-6 * f:.2uSL}")               # 2.70(15) \times 10^{-6}\ [\mathrm{bias}\ 0.01 \times 10^{-6}]
+print(f"{f.interval(0.95):.2uL}")        # 2.70 \pm 0.28\ [\mathrm{bias}\ 0.01]\ (95\,\%,\ k = 1.96,\ \mathrm{df} = \infty)
+```
+
 - **Reading.** `m.input` reads the forms that it writes: `1.23(4)`, `1.23 ± 0.04`, `1.23+/-0.04`, and `1.23(4)e-5` or
   `(1.23 ± 0.04)e-5` for a power of ten common to both. The digits may be in groups of three, as in the tables of CODATA.
   The number in parentheses, or after ±, is taken as one standard deviation: divide it first if the source gives two
@@ -179,8 +189,7 @@ print(readings.std)                             # [0.04 0.05 0.04]
 
 ## What is missing
 
-The format codes `L` (LaTeX), `P`, `p`, `g`,
-`%`, `+`, `,` and the padding with zeros are refused ({class}`~errorcalculus.InputError`), and a code applies to one quantity,
+The format codes `P`, `p`, `g`, `%`, `+`, `,` and the padding with zeros are refused ({class}`~errorcalculus.InputError`), and a code applies to one quantity,
 not to an array: write `[f"{q:S}" for q in a]`.
 
 Some functions of `umath` have no equivalent of their own, among them `gamma`, `lgamma`, `degrees`, `radians`, `fmod`, `floor`,

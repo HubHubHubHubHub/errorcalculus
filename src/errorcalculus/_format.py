@@ -1,12 +1,12 @@
 """``format(q, spec)`` for a quantity, and the reading of the text it writes (internal).
 
-The codes are a part of those of ``uncertainties``: ``[[fill]align][width][.precision][u][f|e][S]``. The value and
+The codes are a part of those of ``uncertainties``: ``[[fill]align][width][.precision][u][f|e][S][L]``. The value and
 the standard deviation are rounded at the same decimal place 10**last, which is given by ``.3f`` (decimals), by ``.3e``
 (decimals of the larger of the two, with one exponent for both) or, with ``u`` or without a precision, by the standard
 deviation: ``.2u`` keeps two of its digits, and ``u`` the number of digits of the Particle Data Group (*Review of
 Particle Physics* 2024, Introduction, § 5.3: two if the first three digits are at most 354, one up to 949; from 950 on
-they become 1000, and two are kept). ``S`` gives the short form 2.70(15) of the GUM (§ 7.2.2). The width is that of the
-whole text.
+they become 1000, and two are kept). ``S`` gives the short form 2.70(15) of the GUM (§ 7.2.2), and
+``L`` (after or before ``S``) the same text for LaTeX. The width is that of the whole text.
 
 At the second order the bias follows in brackets, at the same decimal place. One that would be written 0.00 without
 being zero is written with one significant digit of its own, so that only a zero bias is shown as 0; next to a common
@@ -27,22 +27,32 @@ import re
 
 from .errors import InputError
 
-_SPEC = re.compile(r"(?:(.)?([<>^]))?([1-9][0-9]*)?(?:\.([0-9]{1,3}))?(u)?([fe])?(S)?")
+_SPEC = re.compile(r"(?:(.)?([<>^]))?([1-9][0-9]*)?(?:\.([0-9]{1,3}))?(u)?([fe])?(SL?|LS?)?")
 _EXACT = decimal.Context(prec=2000, rounding=decimal.ROUND_HALF_EVEN, Emin=-9999, Emax=9999)     # 309 + 999 digits at most
 
 
 def format_quantity(q, spec: str, numbers=None, end: str = "") -> str:
     """``numbers``: the value, the uncertainty and the bias, if they are not those of a quantity; ``end`` follows the text."""
     m = _SPEC.fullmatch(spec)
-    fill, align, width, prec, u, kind, short = m.groups() if m else (None,) * 7
-    n = None if prec is None else int(prec)
+    fill, align, width, prec, u, kind, form = m.groups("") if m else ("",) * 7
+    n = int(prec) if prec else None
     if m is None or (n is not None and not (u or kind)) or (u and n == 0):
         raise InputError(f"invalid format specification {spec!r} for a quantity: write '.3f' or '.3e' (decimals), '.2u' "
                          "(digits of the standard deviation) or 'u' (their number chosen by the rule of the Particle "
-                         "Data Group), then 'S' for the short form 2.70(15); an alignment and a width come first, as in "
-                         "'>12.2uS'")
-    text = _text(*(numbers or (q._v, q.std, q._a)), n, u, kind, short) + end if u or kind or short else str(q)
-    return format(text, f"{fill or ''}{align or '>'}{width or ''}")
+                         "Data Group), then 'S' for the short form 2.70(15) and 'L' for LaTeX; an alignment and a width come "
+                         "first, as in '>12.2uS'")
+    text = _text(*(numbers or (q._v, q.std, q._a)), n, u, kind, "S" in form) + end if u or kind or form else str(q)
+    return format(_latex(text) if "L" in form else text, f"{fill}{align or '>'}{width}")
+
+
+def _latex(text: str) -> str:
+    """The same text for the math mode of LaTeX, without a package: 1.23(4) \\times 10^{3}, with the same digits."""
+    text = re.sub(r"^\((.*)\)(?=e)", r"\\left(\1\\right)", text)
+    text = re.sub(r"e([-+][0-9]+)", lambda m: rf" \times 10^{{{int(m[1])}}}", text)
+    for plain, tex in (("±", r"\pm"), (" [bias -", " [bias {-}"), (" [bias ", r"\ [\mathrm{bias}\ "),      # {-}: a sign, not a difference
+                       (" (", r"\ ("), (" %", r"\,\%"), (", ", r",\ "), ("df", r"\mathrm{df}"), ("inf", r"\infty")):      # of an interval
+        text = text.replace(plain, tex)
+    return text
 
 
 def _leading(x: float, digits: int) -> int:
@@ -75,7 +85,7 @@ def _text(v, s, b, n, u, kind, short) -> str:
         return _EXACT.scaleb(_EXACT.quantize(decimal.Decimal.from_float(x), unit), -e)
 
     e = rounded(ref).adjusted() if ref else 0
-    common = kind == "e" or (kind is None and (last > 0 or e < -4))
+    common = kind == "e" or (not kind and (last > 0 or e < -4))
     e, exponent = (e, f"e{e:+03d}") if common else (0, "")
     r = rounded(s, e)
     std = f"{r:f}" if s else "0"

@@ -96,7 +96,7 @@ def _block(start):
 
 
 def test_every_printed_value_is_the_one_written(page):
-    assert page[1] == 17
+    assert page[1] == 19
 
 
 @pytest.mark.parametrize("rule", RULES)

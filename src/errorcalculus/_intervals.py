@@ -57,8 +57,8 @@ class CoverageInterval:
     and ``df`` degrees of freedom; ``low`` and ``high`` are its ends. ``bias`` is that of the quantity (``None`` at order 1): it
     is in none of the other fields.
 
-    It prints with two digits of ``half_width``; ``f"{i:.3f}"`` and the other codes of a quantity apply to ``half_width``, except
-    the short form ``S``.
+    It prints with two digits of ``half_width``; ``f"{i:.3f}"`` and the other codes of a quantity apply to ``half_width``
+    (``f"{i:.2uL}"`` for LaTeX), except the short form ``S``.
     """
 
     value: float
@@ -75,7 +75,7 @@ class CoverageInterval:
         return format(self, ".2u")
 
     def __format__(self, spec: str) -> str:
-        if spec.endswith("S"):
+        if spec.endswith(("S", "SL")):
             raise InputError("the number in parentheses of the short form 10.20(13) is a standard deviation: write an interval "
                              "with '.2u' or '.2f'")
         return format_quantity(self, spec, (self.value, self.half_width, self.bias),

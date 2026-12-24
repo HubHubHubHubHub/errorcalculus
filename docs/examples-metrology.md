@@ -102,6 +102,27 @@ The components are the numbers of Table H.1 of the GUM: 25, 5.8, 3.9, 6.7, 0, 0,
 three parts of d in one component, 9.7 nm, and `theta_mean` and `cycle` in one line θ.) The entries of
 `ec.contributions(length)` are variances, whose sum is `length.std ** 2`: take their square roots to read them in nm, and add their squares, not the roots.
 
+`print(ec.budget(length))` prints a ready table. For a report in LaTeX, choose the columns and write the rows from its lines, here the
+contribution in nm and the share of the variance:
+
+```python
+for line in ec.budget(length).lines:
+    name = line.source.replace("_", r"\_")
+    print(rf"{name} & {line.contribution:.1f} & {100 * line.share:.1f}\,\% \\")
+```
+
+```text
+ls & 25.0 & 62.4\,\% \\
+d\_mean & 5.8 & 3.4\,\% \\
+d1 & 3.9 & 1.5\,\% \\
+d2 & 6.7 & 4.4\,\% \\
+alpha\_s & 0.0 & 0.0\,\% \\
+theta\_mean & 0.0 & 0.0\,\% \\
+cycle & 0.0 & 0.0\,\% \\
+d\_alpha & 2.9 & 0.8\,\% \\
+d\_theta & 16.6 & 27.5\,\% \\
+```
+
 ### What the first order does not see
 
 Three lines have a share of 0, that of α_s and the two parts of θ, although these inputs have an uncertainty. The length depends on

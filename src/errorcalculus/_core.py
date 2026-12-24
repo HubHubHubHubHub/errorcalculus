@@ -2268,6 +2268,8 @@ class Quantity:
           the Particle Data Group (two if its first three digits are 100 to 354, one for 355 to 949; 950 to 999 become
           1000, written with two). ``f`` or ``e`` can follow, as in ``.2ue``.
         - ``S``, at the end: the short form 2.70(15) of 2.70 ± 0.15. ``S`` alone is ``uS``.
+        - ``L``, at the end: the same digits for LaTeX, ``1.23(4) \\times 10^{3}`` with ``SL``. Put the text in math mode,
+          between two ``$``; no package is needed. ``L`` alone is ``uL``.
 
         At the second order the bias follows, as in ``2.70(15) [bias 0.01]``. It is the mean of the error: if the values
         declared for the inputs are the true values, the mean of the results computed from the measurements is value +
