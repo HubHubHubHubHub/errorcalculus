@@ -3,6 +3,22 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## 0.7.1 — unreleased
+
+### Fixed
+
+- A function that **writes in its argument** (`x *= 2`, `out=x`) changed an array that the library read again afterwards, and the result
+  could be wrong **without a warning**. With a drift written `w *= -0.5; return w` and the diffusion 1 + w²,
+  `BiasOperator.coefficients(at=[0.7])` gave the diffusion 1.1225 instead of 1.49, and changed the array given as `at`; with a function
+  that writes a·b² in `a`, and `"monte_carlo"` asked before it, `"taylor2"` gave the value 162 instead of 18. The functions now receive a
+  copy wherever the array is read again: `BiasOperator`, `compare_methods` (also when one input is given for two arguments),
+  `limits.additive` with functions of x, `RandomFunction` with `estimand="mean"`, the noise z of a `Germ` and both arguments of
+  `Germ.perturb`, `ErrorStructure.from_density`, `from_drift`, `image` and `check_drift`, `Law.from_density`, `hamza_report`,
+  `FormEvaluation` (the points, and the arrays returned by `u(x)` and `u.grad(x)`). **If one of your functions changes the array it
+  receives, compute the results again.** For the other functions the results are the same.
+- The arrays given as constants to `limits.additive` (`std=`, `sharp=`, `bias=`) and `limits.mehler` (`mean=`, `std=`), and the steps
+  given to `wrap(step=)` as an array or a list, are copied: changing them afterwards no longer changes the germ or the function.
+
 ## 0.7.0 — 2026-12-24
 
 ### Added
