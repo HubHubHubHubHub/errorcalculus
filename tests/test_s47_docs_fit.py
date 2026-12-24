@@ -188,6 +188,25 @@ def test_a_noise_that_grows_with_the_signal(noise, weights):
         assert cover < {"equal": 0.87, "f": 0.93}[weights]
 
 
+@pytest.mark.parametrize("noise", [0.05, 0.10])
+def test_equal_weights_on_a_noise_proportional_to_the_signal(noise):
+    """The three rates of the page (4, 8 and 16 readings), for the half-life, with Student's factor; fits by Gauss–Newton."""
+    assert "in 94 % of the cases with 4 readings, but in about 75 % with 8 and 48 % with 16" in " ".join(PAGE.split())
+    for n, factor, rate in ((4, 4.303, 0.94), (8, 2.447, 0.755), (16, 2.145, 0.48)):
+        t, a, k = np.arange(float(n)), np.full(20_000, 10.0), np.full(20_000, 0.5)
+        y = 10 * np.exp(-0.5 * t) * (1 + noise * np.random.default_rng(8).standard_normal((20_000, n)))
+        for _ in range(30):
+            e = np.exp(-k[:, None] * t)
+            J = np.stack([e, -a[:, None] * t * e], axis=-1)
+            r = y - a[:, None] * e
+            C = np.linalg.inv(np.einsum("nti,ntj->nij", J, J))
+            step = np.einsum("nij,ntj,nt->ni", C, J, r)
+            a, k = a + np.clip(step[:, 0], -2, 2), k + np.clip(step[:, 1], -0.1, 0.1)
+        assert np.max(np.abs(step)) < 1e-9
+        std = np.log(2) / k**2 * np.sqrt(C[:, 1, 1] * np.sum(r**2, axis=1) / (n - 2))
+        assert np.mean(np.abs(np.log(2) / k - np.log(2) / 0.5) < factor * std) == pytest.approx(rate, abs=0.01)
+
+
 def test_a_common_deviation_from_few_readings():
     """Straight lines, 3 points, 2 readings: the interval at 95 % needs Student's t with n(r - 1) = 3 degrees of freedom."""
     y = np.random.default_rng(4).standard_normal((40_000, 2, 3))

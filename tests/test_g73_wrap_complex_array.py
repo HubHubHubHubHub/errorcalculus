@@ -206,3 +206,22 @@ def test_complex_output_in_compare_methods():
     a, b = c.results["calculus"], c.results["sigma_points"]
     assert abs(a.bias - b.bias) <= 1e-3 * abs(a.bias)
     assert np.allclose(a.real_cov, b.real_cov, rtol=1e-3, atol=1e-12)
+
+
+@pytest.mark.parametrize("complex_output", [False, True])
+@pytest.mark.parametrize("k, first, second", [(None, "(2,)", "(2, 2)"), (1, "(2,)", "(2, 2)"), (3, "(3, 2)", "(3, 2, 2)")])
+def test_the_errors_name_one_shape_which_is_accepted(complex_output, k, first, second):
+    """A gradient or a Hessian of a wrong shape: (n,) and (n, n) for one output, (k, n) and (k, n, n) for k."""
+    x = ec.Model(order=2).input_array([1.0, 2.0], std=0.1, bias=0.0)
+
+    def call(**derivatives):
+        f = (lambda v: v[0]) if k is None else (lambda v: np.full(k, v[0]))
+        return ec.wrap(f, array_input=True, complex_output=complex_output, n_outputs=k, **derivatives)(x)
+
+    good = {"gradient": lambda v: np.zeros(eval(first)), "hessian": lambda v: np.zeros(eval(second))}
+    for name, shape in (("gradient", first), ("hessian", second)):
+        with pytest.raises(ec.InputError) as e:
+            call(**{**good, name: lambda v: np.zeros((5, 2, 2))})
+        assert str(e.value) == f"{name} must return an array of shape {shape}"
+    q = call(**good)
+    assert all(p.bias == 0.0 for p in (q if k else [q]))
