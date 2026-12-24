@@ -68,6 +68,19 @@ codes.
 The bias of `y` was not declared: it is taken as zero, and `summary().assumed_zero_bias` names `y` for every result that
 depends on it (`print` does not show it). With `Model(order=2, require_bias=True)`, an undeclared bias raises {class}`~errorcalculus.MissingBiasError` instead.
 
+**An input can have no effect at the first order.** Where the derivative vanishes at the nominal value (cos β at 0, x² at
+0), the first order gives this input no share of the variance, however large its error, and a model of order 1 says nothing:
+
+```python
+m = ec.Model(order=1)
+length, beta = m.input(100.0, std=0.01, name="length"), m.input(0.0, std=0.05, name="beta")
+projection = length * ec.cos(beta)
+print(projection.std, ec.contributions(projection))    # 0.01 {'length': 0.0001}
+```
+
+For normal errors, the exact standard deviation is 0.177, almost all of it from `beta`. At order 2, the bias is −0.125, more than
+twelve times the standard deviation, and `summary()` warns: if a nominal value sits at such a point, use a model of order 2.
+
 ### What the bias means, and how to correct by it
 
 Let x be the true value of an input and x + h a measurement of it. The bias of f is the mean of f(x + h) − f(x) over the

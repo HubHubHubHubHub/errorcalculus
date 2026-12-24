@@ -57,7 +57,13 @@ signatures, and says so below.
     each time, correlations between times, the error of the integrator apart), names three cases that give a wrong result
     without a message (an event, the maximum of a solution, a long duration), then wraps a solver that has its own
     sensitivity equations;
-  - each value printed in the two pages of examples is checked by a test, and against closed forms or published numbers;
+  - `docs/examples-carbon-dioxide.md` fits the annual means of CO₂ at Mauna Loa (NOAA) and extrapolates the date of 450 ppm: how to
+    recognise correlated residuals, three error bars for this date, how often each holds the true one, and what none of them contains;
+  - *Coming from uncertainties* has more equivalents (rounded printing, `umatrix`, the arguments of `wrap` that are not
+    quantities, a text without loss, plots, the NumPy functions that an array of quantities refuses);
+  - *Getting started* and *An external solver* show an error that the first order does not see, and *From a fit to a
+    result* a check of the bias of the estimates without a simulation;
+  - each value printed in the three pages of examples is checked by a test, and against closed forms or published numbers;
   - *Comparing methods, and other packages* says what fourteen other packages return and offer, and what errorcalculus does
     not do (degrees of freedom, coverage intervals, distribution of the output). A quantity can be the magnitude of a
     `pint` quantity (parity test);
@@ -65,6 +71,11 @@ signatures, and says so below.
 
 ### Changed
 
+- `correlated` and `fitted`: the refusal of a matrix that is not symmetric gives the asymmetry of the correlations, and the
+  matrix to give when only one triangle was given, `C + C.T - np.diag(np.diag(C))`, or when the matrix was rounded,
+  `(C + C.T) / 2`. The tolerances are unchanged. The refusal of a matrix that is not positive names the rounding too.
+- A function given by `wrap` and called with an option, `ec.wrap(f)(x, mode="b")`, still raises `TypeError`; the message no
+  longer says that `f` has no such argument, and gives the expression to write, also when the option is a quantity.
 - A `TieWarning` met inside NumPy (`np.max` of a list of quantities, `np.less`), and the `DegenerateFirstOrderWarning` of
   the `summary` of an array or of a complex quantity, are attributed to the line of the user.
 - The refusals of `float(q)` and of the functions that convert their argument to a float, such as `math.exp(q)`, name
@@ -93,6 +104,9 @@ signatures, and says so below.
 
 ### Fixed
 
+- Declaring n inputs without names took a time proportional to n²: the search for a free name started again from 0 each
+  time (`input`, `input_array`, `complex_input`, `complex_input_array`, `correlated`). 20 000 calls to `input` took about
+  45 s, and now take 0.2 s. The names are the same.
 - A masked array of NumPy (`np.ma`) with a masked element lost its mask without a message: the number under the mask
   entered the calculus, as in `m.input_array(np.ma.array([10.3, 9.8, 1000.0], mask=[0, 0, 1]), std=0.1)`, which declared
   three inputs. It is now refused by `InputError` (a `ValueError`), which says what to write: with `a` the masked array
@@ -101,9 +115,9 @@ signatures, and says so below.
   `correlated` and `fitted`, for `ec.array`, `np.stack` and `np.concatenate`, for an operand of an operation with a
   quantity or an array of quantities, for `linalg`, for `covariance_matrix`, `correlation_matrix`,
   `hermitian_covariance` and `pseudo_covariance`, for what the functions given to `wrap` return, for the derivatives
-  given to `from_derivatives` and `check_derivatives`, for the point of `sensitivities` and for `compare_methods`; also
-  inside a list, a tuple or an array of objects. A masked array without a masked element gives the same result as
-  before.
+  given to `from_derivatives` and `check_derivatives`, for the point of `sensitivities` and for `compare_methods`, and for
+  the volume given to `applications.thermo`; also inside a list, a tuple or an array of objects. A masked array without a
+  masked element gives the same result as before.
 - What this refusal changes: `a == v` and `a != v`, with `v` a masked array of numbers that has a masked element, raise
   `InputError` instead of giving an array of Booleans; a single masked element (`np.ma.masked`) in `ec.array`, or as an
   operand beside a quantity, raises `InputError` instead of `NonFiniteError`. Not detected: a masked index (`a[v > 0.5]`

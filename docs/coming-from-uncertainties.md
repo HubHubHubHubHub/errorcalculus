@@ -38,6 +38,7 @@ print(f.value, f.std)                 # 2.6997176151520064 0.1453842429031768
 | `ufloat(2.0, 0.1, "x")` (a tag) | `m.input(2.0, std=0.1, name="x")` (a name, unique in the model) |
 | `ufloat_fromstr("2.00(10)")` | `m.input("2.00(10)")` (see *What differs*) |
 | `f.n`, `f.s` | `f.value`, `f.std` |
+| `print(x)`, which rounds | `print(f"{x:u}")`; `print(x)` gives every digit |
 | `f"{f:.3f}"`, `f"{f:.1uS}"` | the same codes, with the bias at the second order (see *What differs*) |
 | `umath.sin(x)` | `ec.sin(x)`, or `np.sin(x)` |
 | `umath.gamma(x)` (the function Γ) | `ec.wrap(math.gamma)(x)`; `ec.gamma(x)` is the variance of the error of x |
@@ -49,7 +50,12 @@ print(f.value, f.std)                 # 2.6997176151520064 0.1453842429031768
 | `unumpy.uarray(values, stds)` | `m.input_array(values, std=stds)` |
 | `unumpy.nominal_values(a)`, `unumpy.std_devs(a)` | `a.values`, `a.std` |
 | `unumpy.ulinalg.inv(a)` | `ec.linalg.inv(a)`, and `ec.linalg.solve(a, b)` |
+| `unumpy.umatrix(values, stds)`, `a * b`, `a.I` | `m.input_array(values, std=stds)`, `a @ b`, `ec.linalg.inv(a)`; `a * b` is the product element by element |
 | `uncertainties.wrap(f)` | `ec.wrap(f)`, with `gradient=` if it is known ({doc}`external-solver`) |
+| `uncertainties.wrap(f)(x, table, mode="b")` | `ec.wrap(lambda x: f(x, table, mode="b"))(x)`: arrays, options and integers go inside |
+| `uncertainties.wrap(f)(x, gain=g)`, g a quantity | `ec.wrap(lambda x, g: f(x, gain=g))(x, g)`: a quantity stays an argument |
+| `ufloat_fromstr(repr(x))`, without loss | write `f"{x.value!r} {x.std!r}"` (and `x.bias!r` at the second order); read `v, s = map(float, text.split())`, then `m.input(v, std=s)`, a new independent input |
+| `plt.errorbar(x, unumpy.nominal_values(y), unumpy.std_devs(y))` | `plt.errorbar(x, y.values, yerr=y.std, fmt="o")`; `plt.plot(x, y)` draws the values alone, without a message |
 
 ## Correlated values: the result of a fit
 
@@ -74,7 +80,8 @@ print(round(ec.covariance_matrix([a, b])[0, 1], 9))   # -0.018
 
 The two errors nearly cancel in a + 2b. Declared independent, the same parameters would give 0.283, three times too
 much: never copy the standard deviations of a fit without its covariance matrix. Whether this matrix has the right scale
-depends on the options of the fit: see {doc}`from-a-fit`.
+depends on the options of the fit: see {doc}`from-a-fit`. Copy a printed matrix with all its digits, and both triangles:
+rounded to three decimals, it can be refused, or give a wrong standard deviation without a message.
 
 ## What the second order adds
 
@@ -113,7 +120,11 @@ shape of their distributions, as the example with a rectangular tilt in {doc}`ex
 - **Comparisons.** `x < y` compares the values; at a tie between two errors that differ, a
   {class}`~errorcalculus.TieWarning` says that the branch chosen may not carry the error of the result.
   `x == y` is true only if x − y is exactly 0, without error and without bias, and gives no warning: two independent
-  inputs 2.0 ± 0.1 are not equal, as in `uncertainties`.
+  inputs 2.0 ± 0.1 are not equal, as in `uncertainties`. But a quantity is not hashable: it cannot be a key of a dictionary
+  or an element of a set.
+- **NumPy functions.** An array of quantities `a` refuses some of them, such as `np.average`, `np.prod`, `np.median` and
+  `np.where`, and the assignment `a[0] = x`. They work on `o = np.array(a.tolist())`, an array of objects like those of
+  `unumpy`. There `np.exp`, `np.std`, `np.percentile` and `np.linalg` fail: `ec.array(o)` brings it back.
 - **Printing.** `print(f)` gives every digit. The format codes `.3f`, `.3e`, `.2u`, `u` and `S` round as in
   `uncertainties`, with " ± " for `+/-`, and the bias follows in brackets. It is the mean of the error, in the unit of the
   value; one too small for the decimals of the standard deviation keeps one digit, so that only a zero bias is written 0.

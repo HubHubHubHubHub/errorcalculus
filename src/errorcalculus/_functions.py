@@ -351,7 +351,31 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
             raise InputError(wanted)
         return tuple(a.tolist())
 
-    def wrapped(*args):
+    def advice(n, options):
+        """For a call with n arguments and options: the expression to write. A quantity must be an argument of the wrapped
+        function, or an element of its array; the other options go inside."""
+        for k, v in options.items():
+            if _is_complex_quantity(v) or (_contains_quantity(v) and not isinstance(v, Quantity)):
+                return f"{k}= holds a complex quantity or several quantities: give it by position"
+        qs = [k for k, v in options.items() if isinstance(v, Quantity)]
+        x = "arg" if any(k.startswith("x") for k in options) else "x"
+        if array_input:
+            inside = {k: f"{x}[{i - len(qs)}]" for i, k in enumerate(qs)}
+            first, takes = [f"{x}[:-{len(qs)}]" if qs else x], x
+            given = f"[*{x}, {', '.join(qs)}]" if qs else x
+        else:
+            inside, first = {k: k for k in qs}, [x] if n == 1 else [f"{x}{i + 1}" for i in range(n)]
+            takes = given = ", ".join(first + qs)
+        call = ", ".join(first + [f"{k}={inside.get(k, '...')}" for k in options])
+        kept = "".join([f", {k}={v}" for k, v in (("array_input", array_input), ("n_outputs", n_outputs),
+                                                  ("complex_output", complex_output)) if v]
+                       + [f", {k}=..." for k, v in (("gradient", gradient), ("hessian", hessian), ("step", step))
+                          if v is not None])
+        return f"write ec.wrap(lambda {takes}: f({call}){kept})({given})"
+
+    def wrapped(*args, **options):
+        if options:
+            raise TypeError(f"a wrapped function takes positional arguments only: {advice(len(args), options)}")
         if array_input:
             xs = elements(args)
             if isinstance(xs, np.ndarray):

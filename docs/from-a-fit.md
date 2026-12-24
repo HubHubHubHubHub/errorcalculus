@@ -95,10 +95,19 @@ noise of 5 or 10 % of the signal (20 000 series in each case). With equal σᵢ,
 94 % of the cases with 4 readings, but in about 75 % with 8 and 48 % with 16: the readings of the tail, the most
 precise, do not get their weight. For a noise proportional to the signal, fit without weights, fit again with
 σᵢ = fᵢ, once more with the new curve, and keep the factor χ²/ν: the intervals held the true value in 95 % of the cases, for
-the three numbers of readings. For counts, do the same with σᵢ = √fᵢ. With the wrong one of these two models, or a noise
-between them, they held it in 92 to 94 % of the cases with 8 readings, but in as few as 77 % with 16. Take fᵢ and not the
+the three numbers of readings. For counts, do the same with σᵢ = √fᵢ (repeated until the curve no longer changes, this
+gives the estimates of maximum likelihood for Poisson counts). With the wrong one of these two models, or a noise between
+them, they held it in 92 to 94 % of the cases with 8 readings, but in as few as 77 % with 16. Take fᵢ and not the
 readings, whose weights favour those that are too low by chance. With few points the plot may show nothing: what you know
 of the instrument decides.
+
+**Are the errors independent?** Plot the residuals in the order of the readings. Long runs of the same sign, or an
+autocorrelation ρ = Σ rᵢ rᵢ₊₁ / Σ rᵢ² well above 2/√n for n readings at regular intervals, say that the curve is wrong, or
+that neighbouring errors are alike. In the second case the standard deviations are too small, and χ²/ν does not repair them:
+give the fit the covariance s² ρ^|i−j|, where s² is the variance of the residuals. They are then better, but still too small:
+{doc}`examples-carbon-dioxide` measures it on real data. A small autocorrelation does not show that the errors are
+independent: with 15 points, a noise with ρ = 0.9 leaves on average 0.35 after the fit of a line, and 0.18 after that of a
+parabola, below 2/√n = 0.52. With a short series, ρ must come from what you know of the measurement.
 
 **Repeated readings.** A standard deviation sᵢ computed at each point from its own few readings is not a known σᵢ: the
 points whose readings agree by chance take nearly all the weight. With three readings per point, the standard deviation
@@ -206,7 +215,10 @@ print(round(errors.std(), 4))                     # 0.115
 print(round(errors.mean(), 4), round(errors.std() / 100_000**0.5, 4))    # 0.0043 0.0004
 ```
 
-The mean error agrees with 0.0046, and excludes 0.0094.
+The mean error agrees with 0.0046, and excludes 0.0094. Without a simulation,
+`ec.wrap(fit, array_input=True, n_outputs=2)` gives the standard deviations and the biases of a and k too, if its inputs
+are the values of the fitted curve, `model(popt)`; from the readings `y`, it gives others (0.0057 instead of 0.0053 for
+the bias of a).
 
 **Correct by subtracting.** The bias is the mean of (estimate − true value), as in {doc}`getting-started`: the corrected half-life is
 `half_life.value - half_life.bias`. Adding would double the bias. In particular, do not take

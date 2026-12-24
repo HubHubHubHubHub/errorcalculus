@@ -189,6 +189,22 @@ use `"monte_carlo"` (at least 400 evaluations). Do not rely on the absence of a
 {class}`~errorcalculus.DegenerateFirstOrderWarning`: `summary()` gives it only when a lower bound of the missing variance
 already exceeds Γ, and this bound is often far below that variance, above all when the model has many inputs.
 
+In a model built with `bias_breakdown=True`, a sharper bound can be read from the curvature terms κ, one per source of
+error: for normal errors, the variance that the first order leaves out is at least 2 Σκ², if f is of the second degree. With
+ten more inputs in the model, the intensity above gives no warning, yet:
+
+```python
+m = ec.Model(order=2, bias_breakdown=True)
+u, v = (m.input(x, std=1.0, bias=0.0, name=name) for x, name in ((0.45, "u"), (0.0, "v")))
+others = [m.input(1.0, std=0.1, bias=0.0) for _ in range(10)]
+bright = u ** 2 + v ** 2
+terms = ec.contributions(bright, by="source", kind="bias")
+curvature = [k for name, k in terms.items() if not name.endswith(":bias")]
+print(round(bright.gamma, 6), round(2 * sum(k * k for k in curvature), 6))   # 0.81 4.0
+```
+
+This bound does not see a product such as x·y at (0, 0).
+
 ## A complex output
 
 An amplitude, an impedance or a transfer function is complex. With `complex_output=True`, the function and its
