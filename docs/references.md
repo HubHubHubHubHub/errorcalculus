@@ -26,6 +26,12 @@
   vanishing gap", *Journal of Physics A: Mathematical and Theoretical* 49(3), 03LT02, 2016,
   doi:10.1088/1751-8113/49/3/03LT02 (preprint arXiv:1510.08111). p. 1: the Landau bound ΔT² = T²/C; p. 2, eq. (1):
   the Cramér–Rao bound with the Fisher information F(T) = c_V(T)/T².
+- **Xie et al. 2026.** J. Xie, Z. Zhang, Y. Chen, Y. Feng, X. Zhang, "Unsupervised Denoising of Diffusion-Weighted Images with Bias and
+  Variance Corrected Noise Modeling", preprint arXiv:2602.22235, 2026. Section 2.4, eq. (4) to (7): the density, the mean, the variance and
+  the mean square of the magnitude of a signal with a normal noise (distribution of Rice).
+- **St-Jean et al. 2020.** S. St-Jean, A. De Luca, C. M. W. Tax, M. A. Viergever, A. Leemans, "Automated characterization of noise
+  distributions in diffusion MRI data", preprint arXiv:1906.12121v3, 2020. Section 2.1: the distribution of a magnitude image
+  with several coils; Appendix B, eq. (B.1) and (B.5): the signal from the mean of the magnitude, after C. G. Koay and P. J. Basser (2006).
 - **Li et al. 2024.** R. Li, H. Ye, D. Jiang, X. Wen, C. Wang, Z. Li, X. Li, D. He, J. Chen, W. Ren, L. Wang,
   "A computational framework for neural network-based variational Monte Carlo with Forward Laplacian",
   *Nature Machine Intelligence* 6(2), 209–219, 2024, doi:10.1038/s42256-024-00794-x (preprint arXiv:2307.08214, 2023,

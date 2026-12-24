@@ -524,6 +524,25 @@ Examples: {doc}`examples-thermodynamics`.
 .. autoexception:: errorcalculus.applications.thermo.InconsistentEquationsError
 ```
 
+## Applications: the magnitude of an MRI signal
+
+**Provisional API.** `from errorcalculus.applications import mri`; importing `errorcalculus` does not import it.
+Examples: {doc}`examples-mri`.
+
+```{eval-rst}
+.. automodule:: errorcalculus.applications.mri
+   :no-members:
+
+.. autofunction:: errorcalculus.applications.mri.rice_mean
+.. autofunction:: errorcalculus.applications.mri.rice_second_moment
+.. autofunction:: errorcalculus.applications.mri.rice_variance
+.. autofunction:: errorcalculus.applications.mri.signal_from_mean
+.. autofunction:: errorcalculus.applications.mri.fitted_variance
+
+.. autoclass:: errorcalculus.applications.mri.FittedVariance
+   :members: ratio
+```
+
 ## Exceptions and warnings
 
 ```{eval-rst}
