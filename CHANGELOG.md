@@ -22,7 +22,8 @@ Not assigned to a version yet.
   `ec.student`: declare `std=s, df=df`. The numbers are unchanged; the notes of the simulation name the inputs. There is no warning when
   these degrees of freedom would change the factor k by less than 1 %: an input of little effect, or a large `df`.
 - The two kinds of interval are read in the same way: `low, high = i`, `print(i)`, `f"{i:.3f}"`, `f"{i:.2uL}"`. A simulated interval
-  prints as `[9.84, 10.56] (95 %)` and has a field `level`.
+  prints as `[9.84, 10.56] (95 %)` and has a field `level`. Its two ends have the same number of decimals and one power of ten,
+  `[-0.2, 2.5]e+04 (95 %)`: a small end can be written 0.00, as the value of a quantity can.
 - A format code on a `Budget` is refused with what to write (`f"{b.quantity:.2uL}"`, a loop over `b.lines`).
 - *Examples: uncertainty budgets* has a section "Which interval", and the gauge block simulated with the distributions of the Supplement.
 - Degrees of freedom and coverage intervals. `df=` in `Model.input`, `input_array`, `correlated` and `fitted` gives the
@@ -62,6 +63,10 @@ Not assigned to a version yet.
 
 ### Changed
 
+- Two `TypeError` messages of the first minutes say what to write: `ec.Model()` or `ec.Model(2)` (`ec.Model(order=1)` for the standard
+  deviations alone, `order=2` for the biases too), and `m.input(352.7, 0.1)` (`m.input(352.7, std=0.1)`). The same holds for
+  `input_array`, for `correlated(values, cov)`, and for readings given one by one, `m.readings(10.1, 10.2, 10.3)`. The type of the
+  exception and the signatures are unchanged.
 - **Default of `distribution`.** In `compare_methods` and `compare.monte_carlo`, it is now `None`, and no longer `"normal"`: each input
   has the distribution declared with it, and is normal without one. If none is declared, the results are those of `"normal"`. A
   distribution given in the call still applies to every input.
