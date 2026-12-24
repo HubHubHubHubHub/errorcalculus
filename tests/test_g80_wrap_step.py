@@ -1070,7 +1070,7 @@ def test_a_small_effect_on_a_large_value():
         for x in (1e-8, 1.7e-8):
             q, texts = warned(lambda: one(lambda t: 1 + a * math.tanh(t / 1e-8), x, 5e-10, order=1))
             assert texts or q.std == approx(0.05 * a * sech2(x / 1e-8), rel=1e-2), (a, x)
-            quiet += not texts and a >= 0.1
+            quiet += not texts and a > 0.09                # between two points of the grid: 0.1 can be rounded below 0.1
             q, texts = warned(lambda: one(lambda t: 1 + a * math.tanh(t / 1e-8), x, 5e-10))
             bias = -a * math.tanh(x / 1e-8) * sech2(x / 1e-8) * 0.0025
             assert any("Hessian" in t for t in texts) or q.bias == approx(bias, rel=1e-2) or texts and q.bias == 0, (a, x)
