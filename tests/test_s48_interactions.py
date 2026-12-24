@@ -4,6 +4,7 @@
 Oracles: SciPy (distribution of Student's t), closed forms, simulated series of readings."""
 
 import math
+import pathlib
 import pickle
 import re
 import warnings
@@ -77,7 +78,22 @@ def test_which_inputs_are_named():
                      ((v,), "v[0] (df = 7), v[1] (df = 7), v[2] (df = 7) and 3 more")):
         assert f"the standard deviation of {names} is an estimate" in said(r(*q))[1][0]
     # a rectangular distribution whose limits are known with 50 degrees of freedom (GUM, H.1.3.4): taken as known too
-    assert "(df = 50)" in said(r(m.input(1.0, std=ec.rectangular(1), df=50, name="w")))[1][0]
+    text = said(r(m.input(1.0, std=ec.rectangular(1), df=50, name="w")))[1][0]
+    assert "(df = 50)" in text and "to simulate the mean of normal readings, declare" in text and "any other input keeps its distribution" in text
+
+
+def test_the_lab_page_says_what_to_do_with_a_coarse_display():
+    """Twenty readings on a display of step 4 standard deviations: about 85 % without resolution=, 95 % or more with it."""
+    assert "`m.readings(values, resolution=d)`" in (pathlib.Path(__file__).parent.parent / "docs/lab-work.md").read_text(encoding="utf-8")
+    rng, N, held = np.random.default_rng(5), 1500, np.zeros(2)
+    for _ in range(N):
+        mu = rng.uniform(0, 4)
+        v, m = 4 * np.round((mu + rng.normal(size=20)) / 4), ec.Model(order=1)
+        for j, d in enumerate((None, 4.0)):
+            if d or np.ptp(v):
+                i = m.readings(v, resolution=d).interval(0.95)
+                held[j] += abs(i.value - mu) <= i.half_width
+    assert held[0] / N < 0.9 and held[1] / N > 0.93
 
 
 def test_an_input_without_effect_at_first_order_still_warns():
