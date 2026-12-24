@@ -111,15 +111,21 @@ signatures, and says so below.
   the step of the numerical derivatives, proportional to max(|x|, 1), exceeded the scale of the function. The bias of
   `tanh(d/5e-8)` at d = 5e-8 with a standard deviation of 5 % and its exact gradient was 0, and is now −7.996e-4.
   Without the gradient the standard deviation was wrong as well, with a warning in nearly all cases, and functions
-  such as `log` or `sqrt` failed outside their domain. For an argument below 1, two smaller steps are now tried. The
-  former step is kept as long as the smallest one gives the same derivative; if not, the small steps replace it when
-  they confirm each other and halving the former step moves its result; a `NumericalDerivativeWarning` (an error with
-  `strict=True`) is given when they disagree and the former step is kept all the same, or when the slope between x − σ
-  and x + σ does not confirm the small step. **If you have used `wrap` with small arguments and without `step=`,
-  compute the biases again.** Calls that were silent can now give a warning, and raise an error with `strict=True`, on
-  a right result as well (rounded values, solvers of loose tolerance, a corner within one standard deviation, a line
-  much narrower than the former step). The cost is 4 to 10 evaluations for each derivative along such an argument
-  instead of 4 (of 2 with `check=False`).
+  such as `log` or `sqrt` failed outside their domain. Two smaller steps are now tried for an argument below 1, where
+  the former step (6e-6 for the gradient, 1.2e-4 for the Hessian) is larger than the standard deviation of the
+  argument, or than 1/1000 of max(|x|, σ). The former step is kept as long as the smallest one gives the same
+  derivative; if not, the small steps replace it when they confirm each other and halving the former step moves its
+  result; a `NumericalDerivativeWarning` (an error with `strict=True`) is given when they disagree and the former
+  step is kept all the same, or when the slope between x − σ and x + σ does not confirm the small step. **If you have
+  used `wrap` without `step=` and with an argument below 0.12 (below 0.006 for the gradient), or below 1 with a
+  standard deviation below 1.2e-4, compute the biases again, and, if you gave no gradient and went on after a
+  warning, the standard deviations as well.** Calls that were silent can now give a warning, and raise an error with
+  `strict=True`, on a right result as well (rounded values, solvers of loose tolerance, a corner within one standard
+  deviation, a line much narrower than the former step). In one case a right result becomes wrong: with a small
+  argument, a function that rounds its output can be constant over the small steps where the former one crossed many
+  roundings, and the standard deviation is then 0, with a warning, or **without one with `check=False`**:
+  `round(2.633 + 1.172e-4 * t, 10)` at t = 4.103e-5 ± 1.07e-5 gave 1.24e-9 and gives 0 (`step=1e-4` gives 1.25e-9).
+  The cost is 4 to 10 evaluations for each derivative along such an argument instead of 4 (of 2 with `check=False`).
 - `wrap` without the gradient: the standard deviation could be **0 without a warning, for an argument of any size**,
   when the function rounds its output or comes from a solver of loose tolerance, and has exactly the same value at
   every displaced point. In this case, the function is now called at x − σ and x + σ, and a
@@ -142,6 +148,9 @@ signatures, and says so below.
   means a bias far below the standard deviation, or a need for the gradient.
 - `wrap`: when the function raises an error at a displaced point outside its domain, a note gives this point and the
   remedy, `step=0.01*std` (`math.log(x - 5)` at 5.00001; Python 3.11 and later).
+- `wrap`: the fixed cost of a call, without that of the function, is slightly higher than in 0.6.0: for two arguments
+  above 1 and no gradient, 70 µs instead of 53 at order 1 and 181 instead of 156 at order 2 (measured on a laptop).
+  Where the smaller steps are tried, it is up to 3 times that of 0.6.0, the additional calls included.
 - Documentation: the help of `wrap` starts with an example and four rules; the cost, the choice of the steps and the
   list of what the checks can miss are in a new section of the page on external solvers. The list now says that a
   small term added to a much larger one can give, without a warning, a bias larger than the standard deviation, made
