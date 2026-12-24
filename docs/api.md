@@ -224,10 +224,10 @@ protocols) are read through `memoryview`, never their iterator, and buffers are 
 integer formats, with optional byte order, matching `itemsize` and at least 8 bytes.
 For `list`, `tuple` and `deque` subclasses, `__array_struct__`, `__array_interface__` and `__array__` are inspected
 statically on the instance and type, without evaluating descriptors; an object whose array protocol or attribute
-lookup is customised is converted as in 0.3.3, without the check.
+lookup is customised is converted to floats without the check.
 A declared protocol counts even if it would raise `AttributeError`; overridden `__iter__`, `__len__` or
 `__getitem__`, other objects, non-numeric dtypes (except object arrays) and other buffer formats bypass the check,
-so an integer beyond 2^53 can still be rounded as in 0.3.3. The refusals come in this order:
+so an integer beyond 2^53 can then be rounded without a message. The refusals come in this order:
 
 1. an integer that the floats do not hold exactly (`2**53 + 1`, `Fraction(2**64 + 1)`, `np.uint64(2**64 - 1)`, an
    element `Decimal(2**53 + 1)`) raises `UnsupportedOperationError`, whatever the base: its float would lose its
@@ -247,14 +247,12 @@ so an integer beyond 2^53 can still be rounded as in 0.3.3. The refusals come in
 8. last, the computation: a value that overflows raises `NonFiniteError`. Steps 6 and 7 come before it:
    `(-2) ** Fraction(2**53 + 1, 2)` raises the `DomainError` of step 6, and `(-2) ** 2.0**64` the refusal of step 7.
 
-In a certified model, an exponent is read exactly, and one that is not held exactly raises `UncertifiedError`, as
-before.
+In a certified model, an exponent is read exactly, and one that is not held exactly raises `UncertifiedError`.
 
-Outside certified mode, scalar quantities and real arrays recover a zero derivative lost through a zero
-intermediate power x^(p−1) or x^(p−2), by splitting that power and combining binary exponents. For example,
-x = 1 − 2^−53 and p = 750·2^53 now keep both derivatives. The nominal value and other derivatives retain their
-historical computation. A nonzero subnormal intermediate can still make a derivative inaccurate; internal dual
-evaluators keep their own arithmetic.
+Outside certified mode, where x^(p−1) or x^(p−2) underflows to 0 although the derivative that contains it does not
+(x = 1 − 2^−53 and p = 750·2^53, for example), scalar quantities and real arrays compute this derivative by splitting
+the power and combining binary exponents. Where the intermediate power is subnormal and not 0, a derivative can be
+inaccurate.
 
 **Numbers beyond the floats.** An operand that cannot be converted to a float (`10**400`) raises
 `UnsupportedOperationError` when converted to a float (comparisons retaining objects keep exact ordering);
@@ -274,9 +272,9 @@ raise `InputError`. `mean`, `max` and `min` of no element raise `DomainError`; `
 refused. `np.size` accepts `None` or an integer axis in bounds.
 `transpose` follows NumPy's permutations, with invalid axes reported as `InputError`.
 
-**Real binary curvature.** The real scalar and array engines keep the original arithmetic on finite curvature sums.
-Only after an intermediate overflow do they rescale the products and sum them on a common binary scale. A finite
-half-curvature is then retained; non-finite derivatives and results still raise `NonFiniteError`.
+**Overflow in a bias.** If an intermediate product or sum overflows in the curvature term of an operation on two real
+quantities or arrays, the products are summed again on a common binary scale, and the term is kept when it is finite. A
+derivative or a result that is not finite raises `NonFiniteError`.
 
 ## User functions
 
@@ -391,10 +389,8 @@ The names of `errorcalculus.limits` stay in that module (only its two exceptions
 
 ## Error structures (layer 3, provisional API)
 
-`FormEvaluation.energy` applies the real power refusals above through a dedicated dual adapter, including powers of
-intermediate expressions. The arithmetic of the internal models `_ties`, `_rounding` and `_diagnostics._Dual` is
-unchanged; their historical large-exponent behaviour is outside this public correction. Ordinary energies retain
-the original evaluation order and floating-point operations.
+`FormEvaluation.energy` refuses the same powers as the quantities (see *Powers* above), also for a power of an
+intermediate expression. The internal checks of the ties and of the rounding do not make these refusals.
 
 **A function with a corner.** At a point where a function f decides a branch at a tie, `gamma` and `local_bias` compare its
 two sides, and refuse a corner. Write such an f with `max([…])` or `min([…])` of a list: this check does not follow the

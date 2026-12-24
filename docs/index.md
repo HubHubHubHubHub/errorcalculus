@@ -23,6 +23,7 @@ mean 0, as here. With `order=1`, only the standard deviations are computed.
 |---|---|
 | a series of measurements | [Repeated measurements](getting-started.md#repeated-measurements) |
 | the parameters of a fit | {doc}`from-a-fit` |
+| a fit to data that already carry errors, on x too | [Data that already carry an error](from-a-fit.md#data-that-already-carry-an-error) |
 | a fit to a series in time | {doc}`from-a-fit`, then {doc}`examples-carbon-dioxide` |
 | readings from a lab session: a line, a decay, a peak, a calibration | {doc}`lab-work` |
 | a formula, and an uncertainty budget to write | {doc}`getting-started`, then {doc}`examples-metrology` |

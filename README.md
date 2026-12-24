@@ -1,16 +1,24 @@
 # errorcalculus
 
-**Bouleau's error calculus for Python.** errorcalculus propagates the *error variance* Γ (the quadratic error) and,
-at second order, the *bias* A of quantities through a computation, by the chain rule, with the derivatives taken at the
-nominal values. It follows the error calculus of N. Bouleau (*Error Calculus for Finance and Physics: The Language of
-Dirichlet Forms*, de Gruyter, 2003), in which Γ and A are two operators with their own calculus: a C² function F of
-quantities x₁, …, xₙ satisfies
+**Uncertainty propagation for Python, with the bias.** errorcalculus gives the standard deviation of the error of a result from
+the errors of the quantities it is computed from, with their correlations. At the second order, it also gives the *bias*, the
+mean of the error of the result: a curved function creates one, even when the errors of the inputs have mean 0. The computation is
+ordinary Python code, on numbers or NumPy arrays:
 
+```python
+import errorcalculus as ec
+
+m = ec.Model(order=2)
+side = m.input(10.0, std=0.5, bias=0.0, name="side")
+area = side ** 2
+print(area)                                # 100.0 ± 10.0 [bias 0.25]
 ```
-F♯   = Σᵢ ∂ᵢF · xᵢ♯                                    (the "sharp": a linear error)
-Γ[F] = Σᵢⱼ ∂ᵢF ∂ⱼF Γ[xᵢ, xⱼ]
-A[F] = Σᵢ ∂ᵢF A[xᵢ] + ½ Σᵢⱼ ∂ᵢⱼF Γ[xᵢ, xⱼ]
-```
+
+It also takes the result of a fit (NumPy, SciPy, lmfit), repeated readings, your own functions and the derivatives of an
+external solver, and writes an uncertainty budget. To start:
+[Getting started](https://errorcalculus.readthedocs.io/en/latest/getting-started.html),
+[Lab work](https://errorcalculus.readthedocs.io/en/latest/lab-work.html),
+[Coming from uncertainties](https://errorcalculus.readthedocs.io/en/latest/coming-from-uncertainties.html).
 
 > **Status: 0.7.0, alpha.** Three layers: the calculus in finite dimension, with a certified mode; the limits
 > (`errorcalculus.limits`, from a model of the error to Γ and A); the error structures (`errorcalculus.structures`, a
@@ -58,6 +66,18 @@ computed from measurements, subtract it
 
 In a first-order model, asking for a bias raises `FirstOrderError` instead of returning 0 or `None`: Gauss's calculus
 excludes biases by construction.
+
+## The calculus
+
+The rules are those of the error calculus of N. Bouleau (*Error Calculus for Finance and Physics: The Language of
+Dirichlet Forms*, de Gruyter, 2003). Γ is the *error variance* (the quadratic error) and A the bias, two operators with their
+own calculus, the derivatives being taken at the nominal values: a C² function F of quantities x₁, …, xₙ satisfies
+
+```
+F♯   = Σᵢ ∂ᵢF · xᵢ♯                                    (the "sharp": a linear error)
+Γ[F] = Σᵢⱼ ∂ᵢF ∂ⱼF Γ[xᵢ, xⱼ]
+A[F] = Σᵢ ∂ᵢF A[xᵢ] + ½ Σᵢⱼ ∂ᵢⱼF Γ[xᵢ, xⱼ]
+```
 
 ## An error structure
 

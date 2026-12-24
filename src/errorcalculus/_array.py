@@ -673,8 +673,9 @@ class QuantityArray:
         raise UnsupportedOperationError("a QuantityArray does not convert to a NumPy array: it would lose the errors "
                                         "silently. For a differentiable function f of the values (SciPy, your own), write "
                                         "ec.wrap(f, array_input=True)(a.ravel()), with n_outputs=k if it returns k numbers; "
-                                        "if f has other arguments, ec.wrap(lambda v: f(v, x), array_input=True)(a.ravel())"
-                                        + _VALUES)
+                                        "if f has other arguments, ec.wrap(lambda v: f(v, x), array_input=True)(a.ravel()); "
+                                        "to fit a curve to a, whose errors are independent, write m.fitted(*curve_fit(f, x, "
+                                        "a.values, sigma=a.std, absolute_sigma=True)), see 'From a fit to a result'" + _VALUES)
 
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
         return array_ufunc(ufunc, method, inputs, kwargs)
@@ -724,8 +725,13 @@ _VALUES = ". a.values are the numbers without their errors, for a plot or a disp
 _MOVE = ("it only moves the elements: use a.ravel(), a.reshape, a.transpose or an index; for any such function f, with "
          "its other arguments, a.ravel()[f(np.arange(a.size).reshape(a.shape))]")
 _MOVES = set("ravel squeeze expand_dims flip flipud fliplr roll rot90 take copy swapaxes moveaxis rollaxis broadcast_to "
-             "atleast_1d atleast_2d atleast_3d repeat tile delete".split())
+             "atleast_2d atleast_3d repeat tile delete".split())
+_LINE = ("the line fitted to quantities x and y is ec.linalg.solve(A.T @ A, A.T @ y) with A = ec.array([[q, 1.0] for q in x]), "
+         "see 'From a fit to a result'")
 _INSTEAD = {
+    "atleast_1d": _MOVE + ". If a function of SciPy called it (curve_fit and least_squares do, on abscissae that are quantities): " + _LINE,
+    "polyfit": "for ordinates a whose errors are independent, and abscissae x that are numbers, write m.fitted(*np.polyfit(x, "
+               "a.values, 1, w=1 / a.std, cov='unscaled')); otherwise, " + _LINE,
     "argmax": "a.values.argmax() is the index in the flattened array, a.ravel()[a.values.argmax()] the element",
     "argmin": "a.values.argmin() is the index in the flattened array, a.ravel()[a.values.argmin()] the element",
     "argsort": "a.values.argsort() gives the indices along the last axis",

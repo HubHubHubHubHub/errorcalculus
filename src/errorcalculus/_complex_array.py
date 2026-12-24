@@ -35,7 +35,7 @@ from ._array import _dep_mask, _engine
 from ._array import array as _real_array
 from ._array import matmul as _real_matmul
 from ._core import Quantity, _EMPTY, _check_integer_exponents, _const, _is_number, _new, _scaled_half, _symmetrise
-from ._core import _refuse_signaling_nan
+from ._core import _NO_BIAS, _refuse_signaling_nan
 from ._intervals import refused
 from .errors import (
     DomainError,
@@ -1264,8 +1264,7 @@ def complex_input_array(m, values, *, std=None, variance=None, pseudo_variance, 
                          "values") from None
     if bias is not None:
         if m._order == 1:
-            raise FirstOrderError("a first-order model does not propagate biases; declare the model with order=2 to "
-                                  "give an input a bias")
+            raise FirstOrderError(_NO_BIAS)
         bz = _numbers(bias, "bias")
         try:
             bz = np.broadcast_to(bz, shape)

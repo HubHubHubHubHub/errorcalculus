@@ -52,13 +52,13 @@ def test_mean_value_is_the_mean_of_the_results(pair):
     assert [t.mean_value for t in z] == pytest.approx([1 + 1.01j, 2 + 4.01j], rel=1e-15)
 
 
-def test_the_text_says_mean(pair):
+def test_the_text_says_the_computation(pair):
     for t in pair:
         text = _silent(lambda t=t: str(t))
-        assert f" [bias {t.bias!r}, mean {t.mean_value!r}]" in text and "corrected" not in text + repr(t)
+        assert f" [bias {t.bias!r}, value + bias = {t.mean_value!r}]" in text and "corrected" not in text + repr(t)
         assert f", mean_value={t.mean_value!r}, " in repr(t)
     q = ec.Model(order=2).input(0.0, std=1.0, bias=0.0) ** 2
-    with pytest.warns(ec.DegenerateFirstOrderWarning, match="; the mean moves by s·A = 1.0"):
+    with pytest.warns(ec.DegenerateFirstOrderWarning, match="; the bias is s·A = 1.0"):
         q.summary()
 
 
