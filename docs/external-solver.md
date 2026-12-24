@@ -61,8 +61,8 @@ print(check.evaluations)                         # 25
 `converged=True` declares that the function is computed accurately: a formula, a direct linear solver as here, or an
 iterative solver of tight tolerance (as an order of magnitude, values accurate to 1e-6 of the variation of the function
 over the scale of its arguments, 1e-8 for the second order). The verdict is `"agreement"` (no incompatibility seen at this point, along these
-directions), `"incompatible"`, with a {class}`~errorcalculus.SuppliedDerivativeWarning`, or `"undetermined"`, when the
-differences do not decide; `notes` then say why. Here is a gradient with the wrong sign:
+directions), `"incompatible"`, with a {class}`~errorcalculus.SuppliedDerivativeWarning`, or `"undetermined"`, when
+neither is established; `notes` then say why. Here is a gradient with the wrong sign:
 
 ```python
 import warnings
@@ -76,7 +76,7 @@ print(wrong.verdict, len(caught))                # incompatible 1
 An incompatibility is confirmed at other steps before it is declared: up to 20 more evaluations per direction (85 in all
 here). `order=1` checks the gradient only, at half the cost.
 
-A gap above 1 % is `"incompatible"` (5 % at the second order). Without `converged=True`, a gap is `"undetermined"`
+A gap that exceeds 1 % (5 % at the second order) by more than the uncertainty of the differences is `"incompatible"`. Without `converged=True`, a gap is `"undetermined"`
 whatever its size, even for a wrong sign: no warning is issued, and a note gives the gap. The reason is that a loose
 tolerance can explain it: with `solve_ivp` of SciPy at its default relative tolerance, 1e-3, the slopes of the computed
 solution can differ by more than 100 % from those of the exact solution. Tighten the tolerance for the check, give

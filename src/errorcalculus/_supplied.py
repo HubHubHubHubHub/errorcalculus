@@ -80,7 +80,7 @@ class DerivativeCheck:
     def __str__(self) -> str:
         text = {AGREEMENT: "agreement: no incompatibility seen at this point, along these directions",
                 INCOMPATIBLE: "incompatible: the derivatives supplied are not those of the function as it is computed",
-                UNDETERMINED: "undetermined: the differences of the function do not decide"}[self.verdict]
+                UNDETERMINED: "undetermined: neither an agreement nor an incompatibility is established"}[self.verdict]
         lines = [text, f"  first order:  {self.first_order} (relative gap {self.gradient_gap:.2g})"]
         if self.second_order is not None:
             lines.append(f"  second order: {self.second_order} (relative gap {self.hessian_gap:.2g})")
@@ -310,9 +310,12 @@ def _judge(F: _Sampler, S: np.ndarray, order: int, rtol: float, converged: bool,
                 f"a gap of {relative:.2g}, larger than the uncertainty of the differences: an error in the "
                 f"{supplied}, or a function computed with a loose tolerance; "
                 "if the function is a formula or a solver of tight tolerance, give converged=True to decide",)
-        if np.any(accused & (F.resolution() == 0)):
-            notes.append("the values of the function do not move, up to displacements of a tenth of the scale: a function "
-                         "that does not depend on these arguments, or whose values are rounded")
+        parts = np.max(np.abs(S - D1), axis=0)               # the part of a complex output that has the gap
+        fixed = np.any((F.units() == 0) & (F.y0 != 0) & (parts > U[:, None] + rtol * size[:, None]), axis=-1)
+        if np.any(accused & ((F.resolution() == 0) | fixed)):
+            notes.append("the values of the function, or one part of a complex value, do not move, up to displacements of "
+                         "a tenth of the scale: a function that does not depend on these arguments, or whose values are "
+                         "rounded")
         elif np.any(accused & corner):
             notes.append("the derivatives on the two sides of the point differ (a corner of the function, or a bend "
                          "sharper than the step)")

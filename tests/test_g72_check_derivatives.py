@@ -613,3 +613,6 @@ def test_rounded_complex_values_are_not_accused():
     assert silent(lambda: ec.check_derivatives(transfer, slopes, **kw)).verdict == "agreement"
     assert silent(lambda: ec.check_derivatives(rounded, slopes, **kw)).verdict == "undetermined"
     assert quiet(lambda: ec.check_derivatives(transfer, lambda *x: np.conj(slopes(*x)), **kw)).verdict == "incompatible"
+    # an error in a part that never moves: that part may be rounded, and the note says so
+    r = silent(lambda: ec.check_derivatives(lambda x: 3 + 1j * x, lambda x: [1 + 1j], at=[1.3], order=1, converged=True))
+    assert r.verdict == "undetermined" and "one part of a complex value, do not move" in r.notes[0]
