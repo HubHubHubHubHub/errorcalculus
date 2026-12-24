@@ -116,7 +116,8 @@ chosen, and what the checks can miss.
 (145); with `check=False`, 2n + 1 and 4n² + 2n + 1. With `gradient=`, order 1 takes one call of the solver and one of
 `gradient`, and order 2 one and 4n + 1. For a parameter below 1, a derivative along it can take 6, 8 or 10
 evaluations instead of 4 (6 or 8 instead of 2 with `check=False`), for the reason below; order 2 without the gradient takes
-more when several outputs keep different steps.
+more when several outputs keep different steps. A parameter that does not change the value over the steps takes 2 to 8 more
+(and 6 at most for each further output on a plateau; none with `check=False`).
 
 **The steps.** They are about 6e-6 · max(|x|, 1) for the gradient and 1.2e-4 · max(|x|, 1) for the Hessian. For a parameter
 much smaller than 1 (a capacitance, a length in metres), such a step can exceed the scale of the function. Where it is above
@@ -141,10 +142,16 @@ derivative. It says that the steps disagree. It is not the error of the result, 
 
 Each derivative is computed again with half the step, and a corner, or a bend sharper than the step, is
 looked for in the same evaluations. If the solver gives exactly the same value at all the points displaced along a
-parameter, of any size, it is also called at x ± σ (not with `check=False`), and a warning is given if the value changes
-there: it is rounded, or comes from a loose tolerance, or the point is stationary or on a plateau. The values do not tell
-which: for 1 + x⁴ at 0, the derivative 0 is right, and the warning is given as well. On a plateau, keep this 0: a step of one
-standard deviation would read the slope beyond the edge.
+parameter, of any size, it is also called at x ± σ (not with `check=False`). If the value changes there, it is rounded, or
+comes from a loose tolerance, or the point is stationary or on a plateau, and a warning is given, with one exception: the
+plateau of a piecewise linear function (`max`, `np.clip`, `np.median`), whose derivative 0 is right. It is recognised with at
+most three more calls on each side, up to 1.24 σ from x: the line read beyond x ± σ must meet the constant at a corner, and
+the value just after this corner must be on the line.
+
+In the other cases the values do not tell which: for 1 + x⁴ at 0, the derivative 0 is right, and the warning is given as well.
+The same holds for a plateau followed by a curve, or by a second corner before 1.24 σ: **the median, or a percentile, of
+values much closer to each other than their errors still gives this warning often**, on a right result. On a plateau, keep the
+derivative 0: a step of one standard deviation would read the slope beyond the edge.
 
 For a small parameter, a warning can come on a right result: for a curvature that one standard deviation makes sensible, a
 function lost in the rounding of a larger one (exp(x) − 1: use `math.expm1`), or a line much narrower than the former step.
@@ -157,6 +164,8 @@ function lost in the rounding of a larger one (exp(x) − 1: use `math.expm1`), 
   gives a wrong standard deviation as well, and at 1e-9 a wrong bias.
 - *An output rounded more coarsely than its own error*: a thermometer read in whole degrees, with an error of 0.1 °C, gives
   25.0 ± 0.0.
+- *A table of rounded values*, interpolated linearly, with two equal neighbours around the point: the derivative of the table
+  is 0 there, that of the quantity tabulated is not.
 - *A structure much narrower than |x| and σ* (than |x| alone if it is 1 or more), or a period that divides the steps exactly.
 - *A parameter equal to 0 without error*, or with an error of 1 or more: it has no small scale. The bias is lost, for instance,
   when the error is far larger than max(|x|, 1).

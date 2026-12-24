@@ -278,15 +278,15 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
 
     - A small argument (a length in metres, a capacitance) needs nothing: steps on its own scale are tried as well.
     - If ``func`` is a solver, tighten its tolerance, to about 1e-12 (1e-9 may do at order 1), or give ``gradient=``,
-      computed with a tight tolerance as well. The differences amplify the error of a loose one, first in the bias, and
-      a smaller step makes it worse.
+      computed with a tight tolerance as well. The differences amplify the error of a loose one, and a smaller step
+      makes it worse.
     - If ``func`` rounds its result, return the value before the rounding. If you cannot, and only if one standard
       deviation moves the result by at least 1000 units of its last digit (100 at order 1), take ``step=std``: a
       warning can then come back on a right result (``gradient_rtol=`` and ``hessian_rtol=`` set its threshold).
     - If ``func`` is expensive, give ``gradient=``. For n arguments, order 1 takes 4n + 1 calls of ``func`` and order 2
       takes 8n² + 4n + 1, and small arguments up to 2.5 times as many. With the gradient, order 2 takes 1 call
-      of ``func`` and 4n + 1 of ``gradient`` (up to twice as many for small arguments). The plain numbers
-      among the arguments count as well:
+      of ``func`` and 4n + 1 of ``gradient`` (up to twice as many for small arguments). An argument
+      without effect over the steps takes up to 8 more. The plain numbers among the arguments count as well:
       ``wrap(lambda l: f(l, 1e-6, 1.5))`` avoids them.
 
     A :class:`NumericalDerivativeWarning` says that a derivative is in doubt, and why; ``strict=True`` raises a
@@ -295,7 +295,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
     with the details of what follows.
 
     The derivatives given are trusted: they are never compared with ``func``, and a wrong gradient gives a wrong Γ, and
-    a wrong bias, without a message. Compare them once, at a point or two, with :func:`check_derivatives`
+    a wrong bias, without a message. Compare them once with :func:`check_derivatives`
     (``converged=True``).
     ``gradient(*floats)`` returns (n,) or (m, n), ``hessian(*floats)`` (n, n) or (m, n, n); at order 1 the Hessian is
     neither requested nor computed.
@@ -387,6 +387,30 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         except Exception:  # noqa: BLE001 (any error of the user's code; the small steps let it through)
             return (np.full(y.shape, np.nan),) * 3
 
+    def plateau(F, x: np.ndarray, i: int, h: float, sd: float, y, o: int) -> bool:
+        """The output o has the value y at x and at x_i ± h, and another one at one standard deviation. Is it a constant
+        that a straight line continues (max, clip, a median: the derivative 0 is right), on each side where it moves?
+
+        The line read just beyond x_i ± sd meets the constant at a corner, between h and sd from x_i; at h/2 beyond this
+        corner, the value must be on the line. Rounded values fail. So does an iteration that starts from the solution
+        at x, and returns it while the residual is below its tolerance: the line meets this value where the residual is
+        0; since the values do not move up to h, the tolerance spans more than h/2 beyond this point, and the value
+        there is still the constant."""
+        def at(side: float, c: float) -> float:
+            t = x.copy()
+            t[i] += side * c
+            return float(F(t)[0][o] - y[o])
+
+        for side in (1.0, -1.0):
+            move = at(side, sd)
+            if move != 0:
+                slope = (at(side, sd * (1.0 + 1.0 / _PAIR)) - move) * _PAIR / sd
+                corner = sd - move / slope if slope != 0 else math.inf
+                if not (h <= corner <= sd
+                        and abs(at(side, corner + 0.5 * h) - slope * 0.5 * h) <= 0.05 * h * abs(slope)):
+                    return False
+        return True
+
     def two_scales(F, x, h, K, y, rtol, jumps, sds) -> tuple:
         """The central differences along each coordinate, arrays (..., n): D, D2 at the second step, their jumps J and
         J2, the step kept, and the possible error of D. F(i, c) is the function whose differences along i are taken, c
@@ -399,7 +423,8 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
            difference (or the jump J, which should be halved), each by a tenth of the gap between h and K;
         3. there is a doubt, of the size of the gap, if they disagree and the replacement is refused; or if the slope
            between x_i - σ_i and x_i + σ_i, the range the error calculus is about, does not confirm the small step kept
-           (or the value that moves at no step, for any argument), beyond the curvature that σ_i explains.
+           (or the value that moves at no step, for any argument, unless it is a plateau of a piecewise linear
+           function), beyond the curvature that σ_i explains.
 
         For a smooth function halving h moves the difference by 3/4 of its error: a tenth is far below, and a gap that
         the halving does not see comes from the small steps (the tolerance of a solver, a rounding), not from h. For
@@ -437,6 +462,12 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
                     across, jump, _ = lenient(F(i, 0), x, i, sds[i], y)
                     off = np.abs(across - d) + flat * np.abs(jump)
                     off = off * ~(off <= 0.1 * gap + bend + 4.0 * (sds[i] / x[i]) ** 2 * np.abs(d))
+                    frozen = np.flatnonzero(flat & (off > 0))
+                    try:
+                        if len(frozen) and all(plateau(F(i, 0), x, i, h[i], sds[i], y, o) for o in frozen):
+                            off = np.where(flat, 0.0, off)
+                    except Exception:  # noqa: BLE001 (any error of the user's code: not confirmed)
+                        pass
                     doubt = np.where((flat | small) & (off > 0), np.fmax(off, gap), doubt)
             cols.append((d, d2, j, j2, kept, doubt))
         return tuple(np.stack(c, axis=-1) for c in zip(*cols))
