@@ -71,6 +71,16 @@ def test_the_former_name_is_refused_with_what_to_write(pair):
         assert exc.value.name == "means_value" and exc.value.obj is t      # Python then says: Did you mean: 'mean_value'?
 
 
+def test_at_the_first_order_the_message_does_not_correct_by_a_bias_that_was_not_computed():
+    """The bias and the mean value are None: s.value - s.bias would be a TypeError."""
+    m = ec.Model(order=1)
+    for s in (m.input(2.0, std=0.1).summary(), ec.complex_quantity(m.input(1.0, std=0.1), m.input(2.0, std=0.2)).summary()):
+        assert s.mean_value is None and s.bias is None
+        with pytest.raises(AttributeError, match=r"write mean_value, the same number.*None here.*Model\(order=2\)") as exc:
+            s.corrected_value
+        assert "s.bias" not in str(exc.value)
+
+
 @pytest.mark.parametrize("scale", [1.0, 0.01])
 def test_the_correction_of_the_message_is_right_at_any_scale(scale):
     """x² read with an error of variance scale: x² − scale is unbiased for the square of the true value."""

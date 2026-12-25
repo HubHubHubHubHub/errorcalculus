@@ -20,12 +20,13 @@ signatures, and says so below.
     `fmt="%s"`, `json.dumps` with `default=str`, `logging`, and every `str(q)` or `f"{q}"`. Write the numbers `q.value`, `q.std` and
     `q.bias` instead. To keep the former text, character for character: `f"{q.value!r} ± {q.std!r}"` at the first order,
     `f"{q.value!r} ± {q.std!r} [bias {q.bias!r}]"` at the second.
+    For a complex quantity, do this for `q.real` and `q.imag`: it has two standard deviations, and no `q.std`.
   - The text can have a power of ten, as `(1.462 ± 0.015)e+05`. A program that needs the numbers reads `q.value` and `q.std`.
-  - `Model.input` reads every printed text whose standard deviation is not zero, to about 5 % of the standard deviation. It refused those of
+  - `Model.input` reads every printed text of a real quantity whose standard deviation is not zero, to about 5 % of the standard deviation. It refused those of
     the former kind that had one exponent, such as `1.23 ± 4e-05`.
 - **The symmetry of a covariance is judged on the correlations**, by `Model.correlated`, `limits.fit_order(covariance=)` and the diffusion
-  of `BiasOperator`, as `Model.fitted` did already: two opposite correlations may differ by 1e-9, and are then averaged (1e-4 in `fitted`,
-  as before). The difference of two opposite covariances was compared with 1e-12 of the largest entry of the matrix.
+  of `BiasOperator`, as `Model.fitted` did already: two opposite correlations may differ by 1e-9, and are then averaged (1e-5 in `fitted`,
+  instead of 1e-4, which let one wrong entry multiply the variance of a sum of three parameters by 2.5). The difference of two opposite covariances was compared with 1e-12 of the largest entry of the matrix.
   - With quantities in very different units, a wrong covariance was accepted without a message, and averaged with its opposite. In
     `[[1e-12, 0.5], [0.05, 1e12]]` the two correlations are 0.5 and 0.05: this matrix is now refused with `CovarianceError`.
   - A right covariance was refused for the rounding errors of its computation, such as that of two predictions of a line fitted on the years

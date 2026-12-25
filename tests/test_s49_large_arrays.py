@@ -36,11 +36,11 @@ def test_the_shared_error_gives_the_biases_too():
 
 def test_the_help_of_input_array_gives_the_memory():
     said = " ".join(ec.Model.input_array.__doc__.split())
-    assert "8 n² bytes" in said and "800 MB for n = 10 000" in said and "twice as much with ``bias_breakdown=True``" in said
+    assert "8 n² bytes" in said and "800 MB for n = 10 000" in said and "twice as much with ``bias_breakdown=True``, three times if a bias is not 0" in said
     n = 200
-    for breakdown, times in ((False, 8), (True, 16)):
+    for breakdown, bias, times in ((False, 0.0, 8), (False, 0.01, 8), (True, 0.0, 16), (True, 0.01, 24)):
         m = ec.Model(order=2, bias_breakdown=breakdown)
-        for a in (m.input_array(np.ones(n), std=0.1, bias=0.0), 2 * m.input_array(np.ones(n), std=0.1, bias=0.0)):
+        for a in (m.input_array(np.ones(n), std=0.1, bias=bias), 2 * m.input_array(np.ones(n), std=0.1, bias=bias)):
             held = sum(x.nbytes for x in (a._S, a._B, a._K) if x is not None)
-            assert times * n ** 2 <= held <= times * n ** 2 + (8 * n ** 2 if breakdown else 0)
+            assert held == times * n ** 2
     assert re.search("Getting started", said)

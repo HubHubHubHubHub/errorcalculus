@@ -681,9 +681,10 @@ class Model:
         per element, independent of the others, and ``df`` is then a number or an array: the same s repeated in an array would
         give too many degrees of freedom to the results.
 
-        An array of n values, and each array computed from it, takes 8 n² bytes, twice as much with ``bias_breakdown=True``: 800 MB for
-        n = 10 000. Nothing warns of it. For a large image, declare one model for each block of pixels, or one error that serves for all
-        the pixels: see *Arrays and linear algebra* in the page *Getting started*.
+        An array of n values, and each array computed from it, takes 8 n² bytes, 800 MB for n = 10 000;
+        twice as much with ``bias_breakdown=True``, three times if a bias is not 0. Nothing warns of it. For a large image, declare
+        one model for each block of pixels, or one error that serves for all the pixels: see *Arrays and linear algebra* in the page
+        *Getting started*.
         """
         from ._array import QuantityArray
 
@@ -905,7 +906,7 @@ class Model:
         The matrix is taken as it is, never rescaled: whether it was multiplied by χ²/ν depends on the tool and on its
         options (see the page *From a fit to a result*, which also lists the wrong matrices that pass unseen). A variance of
         0 is accepted: a parameter without error. An asymmetry left by the rounding errors of an inversion is averaged out,
-        up to 1e-4 on the correlation matrix. Refused with :class:`CovarianceError`: a matrix that is not finite, not
+        up to 1e-5 on the correlation matrix. Refused with :class:`CovarianceError`: a matrix that is not finite, not
         symmetric, has a negative variance, or is so close to a singular one that the precision of the floats could spoil
         the variance of a combination of the parameters (the limit is approximate). Refused with :class:`InputError`: a
         missing matrix, and a parameter of a result that ended at its bound, that is, within 1e-4 of its standard deviation
@@ -1099,7 +1100,7 @@ _CHOL_MIN = 1e-8      # smallest Cholesky pivot² of the correlation matrix for 
 # Two opposite correlations may differ by this. Rounding leaves 4e-11 for the predictions of a line on calendar years; a matrix copied with a few
 # digits is above. A gap of 1e-4 can double the variance of a sum of three quantities, even if no two of them are nearly proportional.
 _SYMMETRY = 1e-9
-_SYMMETRY_FIT = 1e-4  # for the matrix of a fit, whose smallest eigenvalue is checked too
+_SYMMETRY_FIT = 1e-5  # for the matrix of a fit: np.polyfit leaves up to 1.4e-6 in a right matrix (degree 8, x from 20 to 100)
 
 
 def _asymmetric(C: np.ndarray, tol: float = _SYMMETRY) -> bool:
@@ -2707,8 +2708,9 @@ def _no_attribute(self, name: str):
     """``__getattr__`` of the summaries, for a name that they do not have: the one of ``mean_value`` until 0.8 gives what to write."""
     text = f"{type(self).__name__!r} object has no attribute {name!r}"
     if name == "corrected_value":
-        text = ("corrected_value was removed in 0.9.0: write mean_value, the same number, which is value + bias. To correct a result "
-                "computed from measurements, subtract the bias, both read on the summary s: s.value - s.bias")
+        text = "corrected_value was removed in 0.9.0: write mean_value, the same number, which is value + bias. "
+        text += ("It is None here: the bias needs Model(order=2)" if self.__dict__.get("bias") is None else
+                 "To correct a result computed from measurements, subtract the bias, both read on the summary s: s.value - s.bias")
     raise AttributeError(text)
 
 
