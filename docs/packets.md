@@ -7,7 +7,7 @@ around x, which form the *packet*.
 {func}`~errorcalculus.compare_methods` already simulates the variance and the bias of one number, for any distribution of the error, symmetric or not.
 The packet method accepts several outputs, a code that is itself random, and values computed elsewhere.
 It also splits the variance into two parts, and the first-order formula misses one of them. If the first order is enough, a
-{class}`~errorcalculus.Model` is faster. {doc}`bouleau-papers` has other examples.
+{class}`~errorcalculus.Model` is faster. {doc}`bouleau-papers` and {doc}`examples-published` have other examples.
 
 ## A first example: the bias of an angle
 
