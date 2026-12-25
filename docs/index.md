@@ -36,6 +36,7 @@ mean 0, as here. With `order=1`, only the standard deviations are computed.
 | a bias, and a doubt about its sign | [What the bias means](getting-started.md#what-the-bias-means-and-how-to-correct-by-it) |
 | a result, to check by a simulation | {doc}`comparison` |
 | an error too large for the first order | {doc}`packets`, then {doc}`bouleau-papers` |
+| measurements or a code, and a doubt about the tool | {doc}`examples-published` |
 | another package, to compare | [Other libraries](comparison.md#other-libraries) |
 
 ## The calculus
@@ -87,6 +88,7 @@ examples-differential-equation
 examples-carbon-dioxide
 examples-thermodynamics
 examples-mri
+examples-published
 ```
 
 ```{toctree}
