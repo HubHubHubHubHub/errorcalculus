@@ -230,7 +230,7 @@ class ComplexMethodResult:
     n_evaluations: int
     notes: tuple = ()
 
-    interval = refused("a complex output", "simulate one real part at a time, as in compare_methods(lambda x: f(x).real, [x])")[1]
+    interval = refused("a complex output", "simulate one real part at a time, as in compare_methods(lambda x: f(x).real, [x])")[0]
 
 
 class Comparison:
