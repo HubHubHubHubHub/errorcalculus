@@ -233,9 +233,7 @@ def test_a_matrix_that_is_not_symmetric_or_not_positive():
     refused("not symmetric", P, D)
     D[0, 1] = C[0, 1] * (1 + 1e-7)        # what an inversion can leave: the average is taken
     assert ec.covariance_matrix(ec.Model(order=1).fitted(P, D))[0, 1] == pytest.approx(C[0, 1] * (1 + 5e-8), rel=1e-12)
-    D[0, 1] = C[0, 1] + 5e-5 * np.sqrt(C[0, 0] * C[1, 1])                   # 5e-5 on the correlation: a wrong entry
-    refused("not symmetric.*centre", P, D)
-    D[0, 1] = C[0, 1] + 5e-6 * np.sqrt(C[0, 0] * C[1, 1])
+    D[0, 1] = C[0, 1] + 5e-5 * np.sqrt(C[0, 0] * C[1, 1])                   # 5e-5 on the correlation
     assert ec.Model(order=1).fitted(P, D)[0].std == pytest.approx(0.4, rel=1e-14)
     D = C.copy()
     D[0, 1] = D[1, 0] = 0.02              # a correlation above 1

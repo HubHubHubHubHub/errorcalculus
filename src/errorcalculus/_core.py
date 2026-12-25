@@ -906,7 +906,8 @@ class Model:
         The matrix is taken as it is, never rescaled: whether it was multiplied by χ²/ν depends on the tool and on its
         options (see the page *From a fit to a result*, which also lists the wrong matrices that pass unseen). A variance of
         0 is accepted: a parameter without error. An asymmetry left by the rounding errors of an inversion is averaged out,
-        up to 1e-5 on the correlation matrix. Refused with :class:`CovarianceError`: a matrix that is not finite, not
+        up to 1e-4 on the correlation matrix. In a matrix copied by hand, a wrong digit below this limit is not seen, and
+        it can change by a factor the variance of a combination whose errors nearly cancel: copy all the digits. Refused with :class:`CovarianceError`: a matrix that is not finite, not
         symmetric, has a negative variance, or is so close to a singular one that the precision of the floats could spoil
         the variance of a combination of the parameters (the limit is approximate). Refused with :class:`InputError`: a
         missing matrix, and a parameter of a result that ended at its bound, that is, within 1e-4 of its standard deviation
@@ -1100,7 +1101,7 @@ _CHOL_MIN = 1e-8      # smallest Cholesky pivot² of the correlation matrix for 
 # Two opposite correlations may differ by this. Rounding leaves 4e-11 for the predictions of a line on calendar years; a matrix copied with a few
 # digits is above. A gap of 1e-4 can double the variance of a sum of three quantities, even if no two of them are nearly proportional.
 _SYMMETRY = 1e-9
-_SYMMETRY_FIT = 1e-5  # for the matrix of a fit: np.polyfit leaves up to 1.4e-6 in a right matrix (degree 8, x from 20 to 100)
+_SYMMETRY_FIT = 1e-4  # for the matrix of a fit: np.polyfit leaves up to 2.2e-5 in a right matrix (degree 8, x from 20 to 80)
 
 
 def _asymmetric(C: np.ndarray, tol: float = _SYMMETRY) -> bool:

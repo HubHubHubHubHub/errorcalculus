@@ -25,8 +25,8 @@ signatures, and says so below.
   - `Model.input` reads every printed text of a real quantity whose standard deviation is not zero, to about 5 % of the standard deviation. It refused those of
     the former kind that had one exponent, such as `1.23 ± 4e-05`.
 - **The symmetry of a covariance is judged on the correlations**, by `Model.correlated`, `limits.fit_order(covariance=)` and the diffusion
-  of `BiasOperator`, as `Model.fitted` did already: two opposite correlations may differ by 1e-9, and are then averaged (1e-5 in `fitted`,
-  instead of 1e-4, which let one wrong entry multiply the variance of a sum of three parameters by 2.5). The difference of two opposite covariances was compared with 1e-12 of the largest entry of the matrix.
+  of `BiasOperator`, as `Model.fitted` did already: two opposite correlations may differ by 1e-9, and are then averaged (1e-4 in `fitted`,
+  as before, for the rounding errors of a fit). The difference of two opposite covariances was compared with 1e-12 of the largest entry of the matrix.
   - With quantities in very different units, a wrong covariance was accepted without a message, and averaged with its opposite. In
     `[[1e-12, 0.5], [0.05, 1e12]]` the two correlations are 0.5 and 0.05: this matrix is now refused with `CovarianceError`.
   - A right covariance was refused for the rounding errors of its computation, such as that of two predictions of a line fitted on the years

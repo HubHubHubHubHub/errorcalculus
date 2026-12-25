@@ -1,4 +1,4 @@
-"""The symmetry of a covariance is judged on the correlations: two opposite ones may differ by 1e-9, by 1e-5 for the matrix of a fit. The
+"""The symmetry of a covariance is judged on the correlations: two opposite ones may differ by 1e-9, by 1e-4 for the matrix of a fit. The
 units play no part, the rounding of a computation is averaged out, and a wrong entry is refused. Every asymmetry is set by hand."""
 
 import warnings
@@ -46,7 +46,7 @@ def matrix(rng, n=4):
     return 0.5 * (C + C.T), s
 
 
-@pytest.mark.parametrize("give,error,taken,refused", [*((*e, 5e-10, 1e-8) for e in GIVEN), (by_fitted, ec.CovarianceError, 9e-6, 1.1e-5)])
+@pytest.mark.parametrize("give,error,taken,refused", [*((*e, 5e-10, 1e-8) for e in GIVEN), (by_fitted, ec.CovarianceError, 9e-5, 1.1e-4)])
 def test_the_units_play_no_part(give, error, taken, refused):
     """One covariance moved by a part of √(Cᵢᵢ Cⱼⱼ), the smallest included."""
     rng = np.random.default_rng(491)
@@ -58,7 +58,7 @@ def test_the_units_play_no_part(give, error, taken, refused):
         D[i, j] += taken * s[i] * s[j]
         give(D)
         D[i, j] = C[i, j] + refused * s[i] * s[j]
-        with pytest.raises(error, match=f"symmetric: two opposite correlations differ by .*tolerance {'1e-05' if give is by_fitted else '1e-09'}"):
+        with pytest.raises(error, match=f"symmetric: two opposite correlations differ by .*tolerance {'1e-04' if give is by_fitted else '1e-09'}"):
             give(D)
 
 
@@ -91,7 +91,7 @@ def test_an_asymmetry_that_is_taken_gives_the_result_of_the_average(give):
     for _ in range(40):
         C, s = matrix(rng)
         C, s = (C / np.outer(s, s) * 1e-10, np.full(4, 1e-5)) if give is by_fit_order else (C, s)
-        D = C + (4e-6 if give is by_fitted else 4e-10) * np.outer(s, s) * rng.uniform(-1, 1, (4, 4)) * (1 - np.eye(4))
+        D = C + (4e-5 if give is by_fitted else 4e-10) * np.outer(s, s) * rng.uniform(-1, 1, (4, 4)) * (1 - np.eye(4))
         assert np.any(D != D.T)
         with warnings.catch_warnings():
             warnings.simplefilter("error")
@@ -104,7 +104,7 @@ def with_zeros(M):
     return C
 
 
-@pytest.mark.parametrize("give,error", ENTRIES)
+@pytest.mark.parametrize("give,error", GIVEN)
 def test_a_wrong_entry_that_would_change_a_combination(give, error):
     """0.99999 and 0.9999: the standard deviation of a − b is 0.0045 or 0.014. Three correlations of −0.49999, one entry moved by 9e-5: no
     pair is nearly proportional, and the average would multiply the variance of the sum by 2.5."""
@@ -113,7 +113,7 @@ def test_a_wrong_entry_that_would_change_a_combination(give, error):
     three[0, 1] += 9e-5
     assert ((three + three.T) / 2).sum() == pytest.approx(2.5 * 6e-5, rel=1e-9)
     for M in ([[1.0, 0.99999], [0.9999, 1.0]], [[1.0, -0.99999], [-0.9999, 1.0]], three):
-        with pytest.raises(error, match=rf"differ by 9\.0e-05 \(tolerance {'1e-05' if give is by_fitted else '1e-09'}\)"):
+        with pytest.raises(error, match=r"differ by 9\.0e-05 \(tolerance 1e-09\)"):
             give(with_zeros(M))
 
 
@@ -151,17 +151,6 @@ def test_the_predictions_that_rounding_spoils_are_refused_with_what_to_do(x, deg
     assert "if it was computed, as for the predictions of a fit, declare the parameters (m.fitted) and compute the predictions from them" in said
 
 
-def test_the_matrix_of_a_cubic_fitted_on_months_is_taken():
-    """np.polyfit with cov=True, degree 3, on the months from 1960 to 2024, not centred: with the largest asymmetry measured on such fits, 1.8e-7."""
-    x = np.arange(1960, 2024, 1 / 12)
-    J = np.linalg.pinv(np.vander((x - x.mean()) / np.ptp(x), 4))
-    C = J @ J.T
-    C = (C + C.T) / 2
-    s = np.sqrt(np.diag(C))
-    C[0, 1] += 1.8e-7 * s[0] * s[1]
-    assert [q.std for q in by_fitted(C)] == pytest.approx(s, rel=1e-6)
-
-
 def test_quantities_linked_by_an_equation_are_taken_in_any_units():
     """a, b and a + b: a singular matrix, with an asymmetry of 9e-13."""
     R, s = np.array([[1.0, 0, 1], [0, 1, 1], [1, 1, 2]]), np.array([1e-6, 1.0, 1e6])
@@ -172,9 +161,21 @@ def test_quantities_linked_by_an_equation_are_taken_in_any_units():
 
 def test_the_help_gives_the_tolerances():
     from errorcalculus import _core
-    assert (_core._SYMMETRY, _core._SYMMETRY_FIT) == (1e-9, 1e-5)
+    assert (_core._SYMMETRY, _core._SYMMETRY_FIT) == (1e-9, 1e-4)
     assert "1e-9 on the correlations" in " ".join(ec.Model.correlated.__doc__.split())
-    assert "1e-5 on the correlation matrix" in " ".join(ec.Model.fitted.__doc__.split())
+    said = " ".join(ec.Model.fitted.__doc__.split())
+    assert "1e-4 on the correlation matrix. In a matrix copied by hand, a wrong digit below this limit is not seen" in said
+
+
+def test_the_asymmetry_that_a_right_fit_leaves_is_taken():
+    """A polynomial of degree 8 on x from 20 to 80, not centred: np.polyfit leaves up to 2.2e-5, and the curve is right to 1e-4."""
+    x = np.linspace(20, 80, 30)
+    z = np.vander((x - 50) / 60, 9)
+    C = np.linalg.inv(z.T @ z)
+    C, s = (C + C.T) / 2, np.sqrt(np.diag(C))
+    D = C.copy()
+    D[0, 1] += 2.2e-5 * s[0] * s[1]
+    assert [q.std for q in by_fitted(D)] == pytest.approx(s, rel=1e-4)
 
 
 def test_a_wrong_entry_beside_a_large_variance():

@@ -263,7 +263,7 @@ def test_one_triangle_in_three_dimensions():
 
 
 @pytest.mark.parametrize("declare_by,taken,refused,tolerance", [(by_cov, 5e-10, 2e-9, "1e-09"), (by_corr, 5e-10, 2e-9, "1e-09"),
-                                                                (by_fitted, 9e-6, 2e-5, "1e-05")])
+                                                                (by_fitted, 9e-5, 2e-4, "1e-04")])
 def test_the_tolerances(declare_by, taken, refused, tolerance):
     declare_by([[1.0, 0.5], [0.5 + taken, 1.0]])
     assert f"tolerance {tolerance})" in refusal(lambda: declare_by([[1.0, 0.5], [0.5 + refused, 1.0]]))
