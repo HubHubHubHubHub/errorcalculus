@@ -251,3 +251,9 @@ def test_what_the_page_says_of_its_limits():
     for sentence in ("not against measurements on a scanner", "σ must be the same in the region and in the background",
                      "do not combine them as independent quantities", "They are means over the series of scans"):
         assert sentence in text(PAGE)
+
+
+def test_a_text_is_not_a_signal():
+    for call in (lambda: mri.rice_mean("3", 1.0), lambda: mri.rice_mean([3.0], "1"), lambda: mri.fitted_variance("3", 1.0, 4)):
+        with pytest.raises(ec.InputError, match="text"):
+            call()

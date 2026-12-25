@@ -157,6 +157,8 @@ def test_the_graduation():
         series = 12 / math.pi ** 2 * np.sum((-1.0) ** k / k ** 2 * np.exp(-2 * (math.pi * k / h) ** 2))
         assert rounded(lambda r, y: (r - y) ** 2, h) / (h ** 2 / 12) - 1 == pytest.approx(series, abs=1e-5)
         assert f"{-100 * series:.{1 if h == 2 else 0}f} % below" in written and written in said
+        between = rounded(lambda r, y: (r - y) ** 2, h, h / 2) / (h ** 2 / 12) - 1               # the mean midway between two graduations
+        assert between == pytest.approx(-series, rel=0.03) and "about as much above when the mean is midway" in said
     h, m = 0.1, 0.3                                                 # φ(y) = y³ + y², Y ~ N(0.3, 1)
     square = 9 * (m ** 4 + 6 * m ** 2 + 3) + 12 * (m ** 3 + 3 * m) + 4 * (m ** 2 + 1)
     assert rounded(lambda r, y: (r ** 3 + r ** 2 - y ** 3 - y ** 2) ** 2, h, m) == pytest.approx(h ** 2 / 12 * square, rel=0.01)

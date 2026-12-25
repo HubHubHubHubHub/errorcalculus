@@ -55,7 +55,7 @@ E[F(x+W)] - F(x) = E[E - F(x)].
 $$
 
 This split is classical ([Owen](references.md), section 8.2, p. 7). `odd` estimates E[O²], `even` estimates
-Var(E), and `bias` the mean of E − F(x). If F is linear or quadratic, E[O²] is the first-order variance Γ = ∇Fᵀ C ∇F. If F is linear, Var(E) is 0.
+Var(E), and `bias` the mean of E − F(x). If F is linear or quadratic, E[O²] is the first-order variance Γ = ∇Fᵀ C ∇F. If F is linear, Var(E) is 0, up to the rounding of the computer.
 Averaging over points drawn around x is the method of N. Bouleau ([Bouleau 2021](references.md), section 11.1, p. 249–251), for an error whose size goes to 0.
 
 ## An example with everything known
@@ -263,6 +263,8 @@ and the same for E.
 - **No warning taken for a proof.** The variance of 1/x does not exist for a normal error. With a standard deviation of 20 %, 98 % of the packets of 1000 pairs give no warning.
 - **A random code given as a function.** Its noise is counted in the variance. F is evaluated twice at 5 points (at x only below 100 pairs), and
   a `PacketWarning` says if they differ by more than 1 % of the standard deviation found.
+- **A very large F.** If F is 10¹⁴ + x, the computer rounds it to a multiple of 1/64. This error is the same each time, and gives no warning:
+  subtract from F a constant close to F(x).
 - **A seed fixed inside the code.** The noise is then frozen. With one point at a time, nothing can detect it. Draw from the `rng` that F receives.
 - **The same draws for all the points.** With `vectorized=True`, draw separate numbers for each point: `rng.random((50, x.shape[-1]))`, not
   `rng.random(50)[:, None]`.

@@ -329,9 +329,11 @@ def _real(r, what: str, power: str = "", shape: str = "") -> np.ndarray:
     """An array of its own of the real numbers ``r``; ``power`` and ``shape`` complete the messages (internal)."""
     _no_complex(r, what, advice=(power or "Give") + " the real part and the imaginary part as two real outputs, np.array([y.real, y.imag])")
     try:
+        if np.asarray(r).dtype.kind in "US":
+            raise TypeError
         return np.array(r, dtype=float)
     except (TypeError, ValueError) as exc:
-        raise InputError(f"{what} must be real numbers, in an array of a fixed shape{shape}") from exc
+        raise InputError(f"{what} must be real numbers, not a text, in an array of a fixed shape{shape}") from exc
 
 
 class _Calls:
@@ -529,6 +531,8 @@ def _packets(F, at, cov, std, noise, scales, pairs, gradient, seed, vectorized):
         raise InputError("vectorized must be True or False")
     if isinstance(pairs, bool) or not isinstance(pairs, numbers.Integral) or pairs < 3:
         raise InputError("pairs must be an integer of at least 3")
+    if not isinstance(at, (Quantity, QuantityArray)) and np.asarray(at, dtype=object).size and any(isinstance(v, str) for v in np.asarray(at, dtype=object).flat):
+        raise InputError("at must be a number or a vector of numbers, not a text")
     number, n = np.ndim(at) == 0, int(pairs)
     x = _point(at, max(np.size(at), 1))
     L = _spread(cov, std, x.size)
@@ -612,8 +616,9 @@ def packet(F, *, at, cov=None, std=None, noise=None, scale=1.0, pairs=1000, grad
     2·pairs + 6 evaluations: F is evaluated at x, and evaluated again at x and at four of the points x + W (at x only below 100 pairs, hence
     2·pairs + 2). If two values at one point differ by more than 1 % of the standard deviation found (that of the smallest scale in a
     scan), a :class:`~errorcalculus.PacketWarning` gives the difference: this noise is counted in the variance and in the bias. It comes from a
-    random code, from an iterative solver with a coarse tolerance, or from the rounding of an F much larger than its changes. A smaller noise gives no warning, nor one that rarely changes the output. The four points
+    random code, from an iterative solver with a coarse tolerance, or from a rounding that depends on the order of the points. A smaller noise gives no warning, nor one that rarely changes the output. The four points
     are taken in another order: a noise with a fixed seed is seen with ``vectorized=True``, where it depends on the place of the point, and not with one point at a time.
+    The rounding of an F much larger than its changes is usually the same each time, and is not seen: subtract from F a constant close to F(x).
 
     ``gradient``, the gradient of F at x (an array, or a function of x; for an output of shape q, the shape is q, then d),
     gives the first-order variance for comparison; for a random simulator, give the gradient of its mean, to compare with
@@ -687,6 +692,8 @@ def from_pairs(plus, minus, value=None, scale=1.0) -> Packet:
         raise NonFiniteError(f"the values of pair {np.argmax(bad)} are not finite")
     if value is not None:
         value = _real(value, "value")
+        if value.ndim == 0 and p.shape[:-1] == (1,):
+            value = value.reshape(1)
         if value.shape != p.shape[:-1]:
             raise InputError(f"value must have the shape of one output, {p.shape[:-1]}, got {value.shape}")
         if not np.all(np.isfinite(value)):

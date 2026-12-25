@@ -181,7 +181,7 @@ averages over Y. For one given value of Y, the reading is always the same, and a
 not exist.
 
 Even on average, the step must be small. For Y normal of variance 1, the mean square error of Y is 0.9 % below h²/12 for h = 2, and 35 % below
-for h = 4.
+for h = 4, when a graduation is at the mean of Y. It is about as much above when the mean is midway between two graduations.
 
 If the instrument always rounds down, the mean error is about −h/2 (remark 2, p. 9). This error is not symmetric, and `packets` refuses such a noise.
 

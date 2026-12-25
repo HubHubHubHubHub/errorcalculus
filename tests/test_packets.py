@@ -221,6 +221,29 @@ def test_from_pairs_refusals(plus, minus, message):
         from_pairs(plus, minus)
 
 
+def test_a_text_is_not_a_number():
+    for call in (lambda: packet(np.sin, at="2", std=0.1), lambda: packet(np.sum, at=["1", "2"], std=0.1), lambda: from_pairs(["1", "2", "3"], [1, 2, 3]),
+                 lambda: packet(lambda x: str(x), at=1.0, std=0.1)):
+        with pytest.raises(ec.InputError, match="number.*text|text.*number"):
+            call()
+
+
+def test_a_number_serves_as_the_value_of_a_single_output():
+    p, q = from_pairs([[1, 2, 4]], [[0, 1, 1]], value=1.0), from_pairs([[1, 2, 4]], [[0, 1, 1]], value=[1.0])
+    assert p.value.shape == p.bias.shape == (1,) and p.bias == q.bias and p.stderr["bias"] == q.stderr["bias"]
+
+
+def test_the_rounding_of_a_large_function_is_the_same_each_time():
+    """What the docstring and the page say: not seen by the two evaluations, and cured by subtracting a constant."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        p = packet(lambda x: 1e14 + x, at=0.0, std=0.02, pairs=4000, seed=0, vectorized=True)
+    good = packet(lambda x: x, at=0.0, std=0.02, pairs=4000, seed=0, vectorized=True)
+    assert p.variance / good.variance > 1.02 and abs(good.variance / 4e-4 - 1) < 0.1
+    for said in (" ".join(packet.__doc__.split()), text("packets.md")):
+        assert "subtract from F a constant close to F(x)" in said and "the same each time" in said
+
+
 def test_from_pairs_not_finite():
     with pytest.raises(ec.NonFiniteError, match=r"pair 1\b"):
         from_pairs([1, 2, 3], [1, np.nan, 3])

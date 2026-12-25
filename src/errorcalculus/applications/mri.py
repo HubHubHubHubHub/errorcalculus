@@ -80,6 +80,9 @@ def _numbers(x, sigma, what="signal") -> tuple:
     """The two arguments as arrays of real numbers, checked."""
     if _contains_quantity(x) or _contains_quantity(sigma):
         raise UnsupportedOperationError("numbers are expected here, not quantities (take .value)")
+    for v, name in ((x, what), (sigma, "sigma")):
+        if np.asarray(v).dtype.kind in "US":
+            raise InputError(f"{name} must be a number or an array of numbers, not a text")
     x, sigma = real_array(x, what), real_array(sigma, "sigma")
     for v, name, valid, rule, sign in ((x, what, x >= 0, "non-negative", ">="), (sigma, "sigma", sigma > 0, "positive", ">")):
         finite = np.isfinite(v)
