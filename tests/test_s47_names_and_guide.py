@@ -220,6 +220,7 @@ ROUNDED = [(by_cov, "cov", [[0.040, 0.0112], [0.011, 0.030]], "5.8e-03"), (by_co
 def test_a_rounded_matrix_is_refused_with_its_asymmetry_and_its_average(declare_by, name, M, gap):
     text = refusal(lambda: declare_by(M))
     assert text.startswith(f"{name} is not symmetric") and f" {gap} " in text and "(C + C.T) / 2" in text and (FIT in text) == (name == "pcov")
+    assert ("m.fitted" in text) == (name == "cov")
     a, b = declare_by(remedy(text, **{name: M}))
     scale = 0.2 * 0.3 ** 0.5 if name == "corr" else 1.0
     assert ec.covariance_matrix([a, b])[0, 1] == pytest.approx(scale * (M[0][1] + M[1][0]) / 2, rel=1e-12)

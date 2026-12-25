@@ -778,8 +778,9 @@ class Model:
         """Declare correlated inputs: one group, whose sources are the columns of a factor L, cov = L Lᵀ.
 
         Give either ``cov`` (n × n), or ``std`` (n) and ``corr`` (n × n). The matrix must be symmetric (up to 1e-4 on the correlations,
-        which leaves room for the rounding errors of a computation) and positive semidefinite; it is symmetrised, then
-        factorised on its correlation matrix: by Cholesky (the sparsest sharps) when every pivot² exceeds 1e-8, otherwise by the spectral decomposition, which
+        and to a tenth of 1 − |ρ| for two quantities nearly proportional, which leaves room for the rounding errors of a
+        computation) and positive semidefinite; it is symmetrised, then factorised on its correlation matrix: by Cholesky
+        (the sparsest sharps) when every pivot² exceeds 1e-8, otherwise by the spectral decomposition, which
         decides the rank r ≤ n (the eigenvalues greater than m·1e-15 are kept, m inputs of non-zero variance; one below
         -m·1e-15 is refused with :class:`CovarianceError`). An eigenvalue between the two is taken as 0: a combination of the
         inputs has no error. This is right for inputs linked by an equation (fractions of sum 1, ``np.cov`` of n readings
@@ -960,7 +961,7 @@ class Model:
                                   "parameter")
         d = np.sqrt(np.where(var == 0, 1.0, var))
         R = C / np.outer(d, d) + np.diag(1.0 * (var == 0))      # correlations; 1 for a parameter without error
-        if _asymmetric(C):
+        if _asymmetric(C, near=False):                      # nearly proportional: the smallest eigenvalue, below
             raise _not_symmetric(C, "pcov", "; if a fit gave it, the rounding errors have spoilt it: centre and scale "
                                  "the variable of the fit, (x - mean) / range")
         # Rounding each entry of R changes the variance of a combination by nε/λ at most, relative to it (λ the smallest
@@ -1097,13 +1098,40 @@ _CHOL_MIN = 1e-8      # smallest Cholesky pivot² of the correlation matrix for 
 
 
 _SYMMETRY = 1e-4      # two opposite correlations may differ by this: 1e-5 comes from rounding (a parabola on years), 1e-3 from a typing error
+_NEAR = 0.1           # and by this part of 1 − |ρ|, ρ their mean: the variance of the reduced difference, 2(1 − ρ), is then the same to 5 %
+                      # for the mean and for each of the two
 
 
-def _asymmetric(C: np.ndarray) -> bool:
-    """Whether two opposite correlations of a covariance matrix differ by more than _SYMMETRY: |Cᵢⱼ − Cⱼᵢ| is compared with √(Cᵢᵢ Cⱼⱼ), not
-    with the largest entry, beside which a covariance between quantities in small units would not be seen."""
+def _asymmetric(C: np.ndarray, near: bool = True) -> bool:
+    """Whether two opposite correlations ρ of a covariance matrix differ by more than _SYMMETRY, or than _NEAR (1 − |ρ|) if ``near``; a gap
+    of 1e-12 is always taken. |Cᵢⱼ − Cⱼᵢ| is compared with √(Cᵢᵢ Cⱼⱼ), not with the largest entry, beside which a covariance between
+    quantities in small units would not be seen."""
     u = np.sqrt(np.maximum(np.diag(C), 0))
-    return bool(np.any(np.abs(C - C.T) > _SYMMETRY * np.outer(u, u)))
+    one = np.outer(u, u)
+    allowed = _SYMMETRY * one
+    if near:
+        allowed = np.maximum(np.minimum(allowed, _NEAR * (one - np.abs(_symmetrise(C)))), 1e-12 * one)
+    return bool(np.any(np.abs(C - C.T) > allowed))
+
+
+def _asymmetry(C: np.ndarray) -> tuple[str, float, bool]:
+    """What follows "is not symmetric" in a refusal; the gap of two opposite correlations; whether their average can stand for them."""
+    v = np.diag(C)
+    if np.any(v < 0):
+        return ", nor positive semidefinite (a negative variance)", math.inf, False
+    if np.any(C[v == 0]) or np.any(C[:, v == 0]):
+        return ", nor positive semidefinite (a zero variance with a non-zero covariance)", math.inf, False
+    d = np.sqrt(np.where(v > 0, v, 1.0))
+    R = C / d[:, None] / d
+    gaps, room = np.abs(R - R.T), 1 - np.abs(R + R.T) / 2
+    far = np.max(gaps) > _SYMMETRY
+    i, j = np.unravel_index(np.argmax(gaps if far else gaps - _NEAR * room * (gaps > 0)), R.shape)
+    gap, left = float(gaps[i, j]), float(room[i, j])
+    if far:
+        return f": two opposite correlations differ by {gap:.1e} (tolerance {_SYMMETRY:.0e})", gap, gap <= _NEAR * left
+    return (f": the opposite correlations of the quantities {i} and {j} differ by {gap:.1e}, too much beside 1 - |ρ| = {left:.1e}: these two "
+            f"quantities are nearly proportional, and this gap changes the variance of their {'difference' if R[i, j] > 0 else 'sum'}, each "
+            "divided by its standard deviation"), gap, False
 
 
 def _not_symmetric(C: np.ndarray, name: str, fit: str = "") -> CovarianceError:
@@ -1112,17 +1140,19 @@ def _not_symmetric(C: np.ndarray, name: str, fit: str = "") -> CovarianceError:
     A triangle of zeros was not given: the average would divide the covariances by two. The average is advised below 0.015
     only: two roundings to two decimals of one correlation differ by 0.01 at most (0.02 is the next difference), and an
     average taken wrongly then changes a correlation by less than 0.0075."""
+    why, gap, average = _asymmetry(C)
+    text = f"{name} is not symmetric{why}"
+    if gap == math.inf:
+        return CovarianceError(text)
     if np.any(np.triu(C, 1)) != np.any(np.tril(C, -1)):
         return CovarianceError(f"{name} is not symmetric: one of its triangles is zero; if only the other was printed, give "
                                f"C + C.T - np.diag(np.diag(C)), with C = np.array({name})")
-    d = np.sqrt(np.where(np.diag(C) > 0, np.diag(C), 1.0))
-    R = C / d[:, None] / d
-    gap = np.max(np.abs(R - R.T))
-    if gap <= _SYMMETRY and np.min(np.diag(C)) <= 0:
-        return CovarianceError(f"{name} is not symmetric: a quantity whose variance is not positive has two opposite covariances that differ")
-    average = f"; if it was rounded, as in a table, give (C + C.T) / 2, with C = np.array({name})" if gap < 0.015 else ""
-    return CovarianceError(f"{name} is not symmetric: two opposite correlations differ by {gap:.1e} (tolerance {_SYMMETRY:.0e})"
-                           + average + fit)
+    if gap < 0.015:
+        text += (f"; if it was rounded, as in a table, give (C + C.T) / 2, with C = np.array({name})" if average else
+                 "; if it was copied from a table, take more digits")
+        if name == "cov":
+            text += "; if it was computed, as for the predictions of a fit, declare the parameters (m.fitted) and compute the predictions from them"
+    return CovarianceError(text + fit)
 
 
 def _factorize(C: np.ndarray) -> np.ndarray:

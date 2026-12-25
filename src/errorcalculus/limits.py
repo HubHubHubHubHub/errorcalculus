@@ -59,7 +59,7 @@ import numpy as np
 
 from . import _scope
 from ._array import QuantityArray
-from ._core import _SYMMETRY, Quantity, _asymmetric, _symmetrise
+from ._core import Quantity, _asymmetric, _asymmetry, _symmetrise
 from ._real import has_complex as _has_complex, refuse_complex as _no_complex
 from .compare import _fsum, _Inputs, _paired_variance
 from .errors import GermError, InputError, LimitWarning, NonFiniteError
@@ -1071,7 +1071,7 @@ def fit_order(scales, values, *, limit=None, covariance=None, rounding=None) -> 
         if C.shape != (m, m) or not np.all(np.isfinite(C)):
             raise InputError(f"covariance must be a finite matrix {m} × {m}")
         if _asymmetric(C):
-            raise InputError(f"covariance must be symmetric (tolerance {_SYMMETRY:.0e} on the correlations)")
+            raise InputError(f"covariance is not symmetric{_asymmetry(C)[0]}")
         C = _symmetrise(C)
     if limit is not None:
         if isinstance(limit, bool) or not isinstance(limit, numbers.Real) or not math.isfinite(limit):

@@ -40,6 +40,10 @@ def test_written_by_hand(args, text):
     assert f"{q:>60}" == text.rjust(60)
 
 
+def test_a_power_of_ten_as_in_the_changelog():
+    assert str(ec.Model(order=1).input(146200.0, std=1500.0)) == "(1.462 ± 0.015)e+05"
+
+
 def test_repr_keeps_every_digit():
     rng = random.Random(482)
     for _ in range(300):

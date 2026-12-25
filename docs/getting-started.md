@@ -175,7 +175,7 @@ print(g.bias)                          # 0.010000000000000002 = Γ[a, b]
 The parameters of a fit are correlated inputs: `m.fitted(*curve_fit(...))` declares them, see {doc}`from-a-fit`.
 Compute the predictions from these parameters, rather than declaring the covariance matrix of the predictions: with more predictions than
 parameters this matrix is singular, and its rounding errors can make `correlated` refuse it. The small asymmetry that rounding leaves in a
-covariance matrix, up to 1e-4 on the correlations, is averaged out.
+covariance matrix, up to 1e-4 on the correlations and less for two quantities nearly proportional, is averaged out.
 `correlated` and `fitted` return a list. To apply NumPy functions to it, declare the inputs with `as_array=True`, or write
 `np.exp(ec.array(p))`, `np.cumsum(ec.array(p))` for a list `p`: on the list itself, `np.exp` raises a `TypeError`, and
 `np.cumsum` gives a plain NumPy array of objects.
@@ -242,7 +242,7 @@ for row in image:                                          # one model for each 
     common += s.sharp["gain"]                              # one error: its effects add
     independent += s.gamma - s.sharp["gain"] ** 2          # independent errors: their variances add
 print(total / image.size)                                  # 11999.0, the mean over the image
-print(np.hypot(common, independent ** 0.5) / image.size)   # 6.1962730935619685
+print(round(np.hypot(common, independent ** 0.5) / image.size, 6))     # 6.196273
 ```
 
 If no result combines two pixels, one error of standard deviation 1 can serve for all of them. The array then takes 8 bytes for each

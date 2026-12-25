@@ -20,14 +20,20 @@ signatures, and says so below.
     `fmt="%s"`, `json.dumps` with `default=str`, `logging`, and every `str(q)` or `f"{q}"`. Write the numbers `q.value`, `q.std` and
     `q.bias` instead. To keep the former text, character for character: `f"{q.value!r} ± {q.std!r}"` at the first order,
     `f"{q.value!r} ± {q.std!r} [bias {q.bias!r}]"` at the second.
-  - `Model.input` reads every printed text whose standard deviation is not zero, to 5 % of the standard deviation. It refused those of
+  - The text can have a power of ten, as `(1.462 ± 0.015)e+05`. A program that needs the numbers reads `q.value` and `q.std`.
+  - `Model.input` reads every printed text whose standard deviation is not zero, to about 5 % of the standard deviation. It refused those of
     the former kind that had one exponent, such as `1.23 ± 4e-05`.
 - **The symmetry of a covariance is judged on the correlations**, by `Model.correlated`, `limits.fit_order(covariance=)` and the diffusion
-  of `BiasOperator`, as `Model.fitted` did already: |C_ij − C_ji| is compared with 1e-4 √(C_ii C_jj), and below, the two are averaged. It
-  was compared with 1e-12 of the largest entry of the matrix. With quantities in very different units, a wrong covariance was accepted without a
-  message, and averaged with its opposite: in `[[1e-12, 0.5], [0.05, 1e12]]` the two correlations are 0.5 and 0.05, and this matrix is now
-  refused with `CovarianceError`. On the other hand, a right covariance was refused for the rounding errors of its computation, such as that
-  of two predictions of a line fitted on the years 2000 to 2020: it is now accepted.
+  of `BiasOperator`, as `Model.fitted` did already: two opposite correlations may differ by 1e-4, and, except in `fitted`, by a tenth of
+  1 − |ρ|, ρ being their mean; the two are then averaged. The difference of two opposite covariances was compared with 1e-12 of the largest
+  entry of the matrix.
+  - With quantities in very different units, a wrong covariance was accepted without a message, and averaged with its opposite. In
+    `[[1e-12, 0.5], [0.05, 1e12]]` the two correlations are 0.5 and 0.05: this matrix is now refused with `CovarianceError`.
+  - A right covariance was refused for the rounding errors of its computation, such as that of two predictions of a line fitted on the years
+    2000 to 2020: it is now accepted.
+  - The predictions of a parabola at very close dates are still refused, because the rounding is not small beside 1 − |ρ|. So can be
+    more predictions than parameters: their matrix is singular, and its rounding can make an eigenvalue negative. Declare the parameters
+    with `fitted`, and compute the predictions from them.
 - A bias equal to half a unit of the last decimal written keeps its digit: `[bias 0.005]` beside `2.70 ± 0.15`, instead of `[bias 0.01]`, as a
   smaller one did already. A text that is read, then written again with the same format code, is now the same: `[bias 0.0005]`, written for a bias
   of 0.00049 with `.3f`, became `[bias 0.001]`.
