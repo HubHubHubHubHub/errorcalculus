@@ -25,6 +25,7 @@ import inspect
 import math
 import numbers
 import struct
+from collections.abc import Iterator, ValuesView
 from dataclasses import MISSING, dataclass, fields
 from types import MappingProxyType
 from typing import Callable, Literal, Mapping, TypeVar
@@ -579,7 +580,7 @@ class Model:
                                       "model with order=2")
             bias = read if read or self._order == 2 and read is not None else bias      # [bias 0] at order 1: nothing is lost
         v = _finite_real(value, "value", complex_input=True)
-        std, shape = _split(std)
+        std, shape = _split(std, variance)
         sigma = _std_arg(std, variance)
         nu = _df_arg(df)
         _once(shape, nu)
@@ -608,6 +609,9 @@ class Model:
 
         ``bias`` and ``name`` are those of :meth:`input`.
         """
+        if isinstance(values, (Iterator, ValuesView)):
+            raise InputError(f"the readings are not in an array nor in a list, but in an object of type {type(values).__name__}, which is read "
+                             "one value at a time: write m.readings(list(values))")
         if np.ma.is_masked(values):
             raise InputError("some readings are masked, and a model does not read masks: give values.compressed()")
         v = _real_array(_no_complex(values, "values"), "the readings")
@@ -676,6 +680,10 @@ class Model:
         elements: the mean of n readings of the same estimated ``std`` has the same ``df``. An array ``std`` holds one estimate
         per element, independent of the others, and ``df`` is then a number or an array: the same s repeated in an array would
         give too many degrees of freedom to the results.
+
+        An array of n values, and each array computed from it, takes 8 n² bytes, twice as much with ``bias_breakdown=True``: 800 MB for
+        n = 10 000. Nothing warns of it. For a large image, declare one model for each block of pixels, or one error that serves for all
+        the pixels: see *Arrays and linear algebra* in the page *Getting started*.
         """
         from ._array import QuantityArray
 
@@ -686,7 +694,7 @@ class Model:
         vals = _real_array(values, "values")
         if not np.all(np.isfinite(vals)):
             raise InputError("values must be finite")
-        std, shape = _split(std)
+        std, shape = _split(std, variance)
         if (std is None) == (variance is None):
             raise InputError("give exactly one of std= and variance=")
         if _holds_distribution(std):
@@ -1010,8 +1018,10 @@ def _text_and_spread(text: str, std, variance) -> str:
         return why
 
 
-def _split(std):
+def _split(std, variance):
     """(standard deviation, distribution or None) of the argument ``std`` of an independent input."""
+    if isinstance(variance, Distribution):
+        raise InputError(f"variance= takes a number; a distribution gives the standard deviation too: write std=ec.{variance!r}")
     return (std.std, std) if isinstance(std, Distribution) else (std, None)
 
 

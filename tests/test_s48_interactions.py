@@ -95,7 +95,7 @@ def test_which_inputs_are_named():
         assert f"the standard deviation of {names} is an estimate" in said(r(*q))[1][0]
     # a rectangular distribution whose limits are known with 50 degrees of freedom (GUM, H.1.3.4): taken as known too
     text = said(r(m.input(1.0, std=ec.rectangular(1), df=50, name="w")))[1][0]
-    assert "(df = 50)" in text and "to simulate the mean of normal readings, declare" in text and "any other input keeps its distribution" in text
+    assert "(df = 50)" in text and "from the distribution declared with it" in text and "student" not in text
 
 
 def test_the_lab_page_says_what_to_do_with_a_coarse_display():

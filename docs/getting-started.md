@@ -222,6 +222,40 @@ print(round(np.sqrt(np.sum(P.std ** 2)), 2))          # 7.97
 The last line adds the variances of the four hours as if their errors were independent: 7.97 Wh instead of 12.06 Wh,
 since the calibration error does not average out.
 
+For a large image treated by blocks, each model declares the common errors again. The standard deviations of the pixels are then
+right. For a sum over the image, the effects of a common error add from block to block, and the independent errors add by their
+variances:
+
+```python
+image = 1000.0 + np.arange(10_000.0).reshape(100, 100)     # counts, of standard deviation √count
+stds, total, common, independent = [], 0.0, 0.0, 0.0
+for row in image:                                          # one model for each row
+    m = ec.Model(order=1)
+    gain = m.input(2.0, std=0.001, name="gain")            # the same error for every pixel
+    light = gain * m.input_array(row, std=np.sqrt(row), name="count")
+    s = light.sum()
+    stds.append(light.std)
+    total += s.value
+    common += s.sharp["gain"]                              # one error: its effects add
+    independent += s.gamma - s.sharp["gain"] ** 2          # independent errors: their variances add
+print(total / image.size)                                  # 11999.0, the mean over the image
+print(np.hypot(common, independent ** 0.5) / image.size)   # 6.1962730935619685
+```
+
+If no result combines two pixels, one error of standard deviation 1 can serve for all of them. The array then takes 8 bytes for each
+pixel and each error:
+
+```python
+m = ec.Model(order=1)
+gain = m.input(2.0, std=0.001, name="gain")
+noise = m.input(0.0, std=1.0, name="noise")
+light = gain * (image + np.sqrt(image) * noise)
+print(np.allclose(light.std, stds))                        # True
+```
+
+The standard deviation of each pixel is right, and so is its bias at the second order. But the noises of two pixels are taken as
+equal: a sum, a mean, a difference or a filter of pixels is then wrong, without a message.
+
 ## Your own functions
 
 A function written with the functions of `errorcalculus` (or with the supported NumPy ufuncs) takes quantities as

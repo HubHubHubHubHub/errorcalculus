@@ -74,7 +74,7 @@ def test_a_half_width_of_zero_is_an_exact_input():
     (lambda m: ec.student(1.0, math.inf), "df"),
     (lambda m: m.input(1.0, std=ec.rectangular(1.0), variance=1.0), "exactly one"),
     (lambda m: m.input_array([1.0], std=ec.rectangular(1.0), variance=1.0), "exactly one"),
-    (lambda m: m.input(1.0, variance=ec.rectangular(1.0)), "variance must be a real number"),
+    (lambda m: m.input(1.0, variance=ec.rectangular(1.0)), r"write std=ec.rectangular\(1.0\)"),
     (lambda m: m.input_array([1.0, 2.0], std=[ec.rectangular(1.0), 0.1]), r"for different ones.*errorcalculus.array\(\[m.input"),
     (lambda m: m.input_array([1.0, 2.0], std=ec.rectangular(np.array([1.0, 2.0]))), r"half_width.*errorcalculus.array\(\[m.input"),
     (lambda m: ec.student([1.0, 2.0], 5), r"scale.*errorcalculus.array\(\[m.input"),

@@ -5,6 +5,11 @@ signatures, and says so below.
 
 ## Unreleased
 
+### Added
+
+- The help of `Model.input_array` gives the memory taken by an array of n values, 8 n² bytes, and *Getting started* shows two ways to treat a
+  large image: one model for each block of pixels, with the sum over the image, or one error that serves for all the pixels.
+
 ### Changed
 
 - **`print(q)`, `str(q)` and `f"{q}"` round** to two digits of the standard deviation, as `f"{q:.2u}"`: `2.70 ± 0.15 [bias 0.01]`
@@ -26,6 +31,9 @@ signatures, and says so below.
 - A bias equal to half a unit of the last decimal written keeps its digit: `[bias 0.005]` beside `2.70 ± 0.15`, instead of `[bias 0.01]`, as a
   smaller one did already. A text that is read, then written again with the same format code, is now the same: `[bias 0.0005]`, written for a bias
   of 0.00049 with `.3f`, became `[bias 0.001]`.
+- The messages of four refusals and warnings. `variance=ec.rectangular(a)` says to write `std=ec.rectangular(a)`; `m.readings` of a generator
+  says to write `list(values)`; the warning of a simulated interval advises `student` only for an input declared without a distribution;
+  and the last line of a budget is called "total of the lines" when an input is named `total`.
 
 ### Removed
 

@@ -53,7 +53,7 @@ class Budget:
         for r in (*self.lines, total):
             rows.append((r._label(), *("-" if v is None else f"{v:.3g}" for v in r[2:5]), "-" if r.df is None else f"{round(r.df, 1):g}",
                          "-" if r.share is None else f"{100 * r.share:.1f} %", "-" if r.bias is None else f"{r.bias:.3g}"))
-        rows[-1] = ("total", "", "", *rows[-1][3:])
+        rows[-1] = ("total of the lines" if any(r[0] == "total" for r in rows[:-1]) else "total", "", "", *rows[-1][3:])
         shown = [True] * 4 + [any(r.df < math.inf for r in self.lines), True, m._bb]
         w = [max(map(len, column)) for column in zip(*rows)]
         table = ["  ".join([r[0].ljust(w[0]), *(c.rjust(n) for c, n, s in zip(r[1:], w[1:], shown[1:]) if s)]) for r in rows]

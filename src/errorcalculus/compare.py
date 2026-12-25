@@ -113,6 +113,7 @@ class MethodResult:
     _values = None
     # for each estimate of a standard deviation (df=), which the simulation takes as known: (ν, the names of its inputs, their draws z)
     _estimated = ()
+    _shaped = frozenset()
 
     def interval(self, level: float = 0.95, *, shortest: bool = False) -> SimulatedInterval:
         """The coverage interval of the simulated values F(x̃) (``"monte_carlo"`` only), at the scale of the result: the
@@ -154,11 +155,15 @@ class MethodResult:
         if widening(min(found.level, 0.999999), float(ends.max())) > NEGLIGIBLE:
             names = [n for (_, ns, _), part in zip(self._estimated, parts) if part.max() >= 0.1 * parts.max() for n in ns]
             at = "" if self.scale == 1 else f" (at scale 1: multiply its half-width by √scale = {math.sqrt(self.scale):.4g})"
+            advice = ("to simulate the mean of normal readings, declare it as one input, with std=student(s, df) in the place of std=s, df=df, "
+                      "and no distribution= in the call (four readings at least); any other input keeps its distribution, and the simulation "
+                      "does not count its df")
+            if self._shaped.issuperset(names):
+                advice = ("a simulation draws such an input from the distribution declared with it, unless distribution= is given in the call, and "
+                          "does not count its df")
             _scope.warn(f"the standard deviation of {first_three(names)} is an estimate, which the simulation takes as known: this "
                         f"interval is too narrow. For Student's interval at first order, write q.interval({found.level:g}){at}, q being the "
-                        "result computed on the inputs; to simulate the mean of normal readings, declare it as one input, with "
-                        "std=student(s, df) in the place of std=s, df=df, and no distribution= in the call (four readings at least); any other input keeps its "
-                        "distribution, and the simulation does not count its df", IntervalWarning)
+                        f"result computed on the inputs; {advice}", IntervalWarning)
         return found
 
     def _shares(self, level: float) -> tuple[np.ndarray, np.ndarray]:
@@ -451,11 +456,14 @@ class _Inputs:
         self.distributions = _Declared((model._src_names[s], model._distributions.get(s)) for s in support)
         # the estimates: {e: (ν, the names of the groups, the columns of their sources)}
         self.estimates: dict = {}
+        self.shaped = set()                                 # the names of those declared with a distribution
         for g in sorted({model._src_group[s] for s in support} & set(model._df)):
             e, nu = model._df[g]
             _, names, columns = self.estimates.setdefault(e, (nu, [], []))
             names.append(f"{model._grp_names[g]} (df = {round(nu, 1):g})")
             columns += [col[s] for s in model._grp_sources[g] if s in col]
+            if any(s in model._distributions for s in model._grp_sources[g]):
+                self.shaped.add(names[-1])
         self.estimated = first_three([name for _, names, _ in self.estimates.values() for name in names])
         groups = sorted(set().union(*[q._z for q in uniq]))
         self.assumed = tuple(model._grp_names[g] for g in groups)
@@ -611,7 +619,7 @@ def _eval_points_raw(func, inp: _Inputs, X: np.ndarray, vectorized: bool, method
 _FLOAT_FIELDS = ("value", "variance", "bias", "gamma_estimate", "bias_estimate", "variance_stderr", "bias_stderr")
 
 
-def _checked(method, s, *, notes=(), n_eval=1, gradient=None, values=None, estimated=(), **fields) -> MethodResult:
+def _checked(method, s, *, notes=(), n_eval=1, gradient=None, values=None, estimated=(), shaped=(), **fields) -> MethodResult:
     """A MethodResult whose numbers are Python floats, all finite: an overflow raises NonFiniteError, never an inf
     returned silently (G17). ``s`` = scale."""
     out = {}
@@ -627,7 +635,7 @@ def _checked(method, s, *, notes=(), n_eval=1, gradient=None, values=None, estim
         raise NonFiniteError(f"{method}: the gradient is not finite (overflow)")
     r = MethodResult(method=method, scale=s, gradient=gradient, n_evaluations=int(n_eval), notes=tuple(notes), **out)
     if values is not None:
-        r.__dict__.update(_values=values, _estimated=estimated)                  # frozen: written once, here
+        r.__dict__.update(_values=values, _estimated=estimated, _shaped=frozenset(shaped))      # frozen: written once, here
     return r
 
 
@@ -851,7 +859,7 @@ def _monte_carlo(func, inp: _Inputs, s: float, distribution, n_samples, seed, ve
     return _checked("monte_carlo", s, value=F0, variance=var, bias=bias, gamma_estimate=var / s,
                     bias_estimate=bias / s, variance_stderr=var_se, bias_stderr=bias_se, n_eval=2 * P + 1,
                     notes=(*notes, *_taken_as_known(inp)), values=(Fp, Fm), estimated=tuple(
-                        (nu, names, z[columns].astype(np.float32)) for nu, names, columns in inp.estimates.values() if columns))
+                        (nu, names, z[columns].astype(np.float32)) for nu, names, columns in inp.estimates.values() if columns), shaped=inp.shaped)
 
 
 def _taylor2(func, inp: _Inputs, s: float) -> MethodResult:
