@@ -53,11 +53,13 @@ def test_the_costs_of_the_table():
                     "gradient": {"blocks": m, "pilot": k, "gradient_cost": c}}.get(method, {})
         assert cal._cost(method, n, d, True, d, **settings) == value
     # fewer measurements than quantities
-    c, words = cal.Calibration(np.random.default_rng(3).standard_normal((3, 5))), " ".join(page.split())
+    with pytest.warns(cal.CalibrationWarning, match="^X is read as 3 measurements of 5"):
+        c = cal.Calibration(np.random.default_rng(3).standard_normal((3, 5)))
+    words = " ".join(page.split())
     rows = {r.method: r.evaluations for r in c.options(gradient_cost=1).rows}
     assert rows["interpolation"] == 3 * 4 // 2 + 1 == 7 and rows["gradient"] == 3 * 2 + 6 * 3 + 1
     assert "count min(d, n − 1) for d in the cost of `\"gradient\"`, and of `\"interpolation\"` without `shape`" in words
-    assert "For a single quantity, `shape` says nothing" in words
+    assert "For a single quantity, `shape` says nothing" in words and "changes the draws of `\"blocks\"` and `\"reflection\"`" in words
 
 
 def test_the_errors_of_the_prose():
@@ -86,7 +88,9 @@ def test_the_simulations_of_the_prose():
         square(2 * q * np.sqrt((e**2).mean((0, 1)))) + 4 * q @ (e**3).mean((0, 1)) + ((e**4).mean((0, 1)) - (e**2).mean((0, 1))**2).sum())
     assert f"gives here {mean(rng.standard_normal((50_000, 6, 2)) * [1, 3], I):.1f} times the variance" in page
     R = 1.0 * (e := X * [1, 3]) - e.mean(1, keepdims=True)
-    assert "np.array([U, I])" in page and "variances, not standard deviations" in page
+    assert "A warning says so for a list with n ≤ d, and for an array without `shape` with n < d ≤ 30" in " ".join(page.split())
+    assert "the `bias` of an input of a `Model` is something else: the mean of its error" in " ".join(page.split())
+    assert "variances, not standard deviations" in page
     seen = []
     cal.Calibration([1.0, 2.0, 4.0]).variance(lambda x: seen.append(x.shape) or x**2, vectorized=True)
     cal.Calibration(X[0]).variance(lambda x: seen.append(x.shape) or square(x.T), vectorized=True)
