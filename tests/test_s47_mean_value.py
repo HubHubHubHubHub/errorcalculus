@@ -1,9 +1,8 @@
-"""The field ``mean_value`` of the summaries (value + s·A), and its former name ``corrected_value``: still readable, with a
-DeprecationWarning at the line of the user; the pickles of 0.6.0 are read."""
+"""The field ``mean_value`` of the summaries (value + s·A); its former name ``corrected_value`` is refused with what to write; the
+pickles of 0.6.0, which hold it, are read."""
 import base64
 import copy
 import dataclasses
-import inspect
 import pickle
 import warnings
 
@@ -62,17 +61,14 @@ def test_the_text_says_the_computation(pair):
         q.summary()
 
 
-def test_the_former_name_gives_the_same_number_with_a_warning_at_the_line_of_the_user(pair):
-    for t in pair:
-        with pytest.warns(DeprecationWarning) as rec:
-            old, line = t.corrected_value, inspect.currentframe().f_lineno
-        assert old is t.mean_value
-        assert len(rec) == 1 and (rec[0].filename, rec[0].lineno) == (__file__, line)
-        assert "is now called mean_value" in str(rec[0].message)
-    first = ec.Model(order=1).input(2.0, std=0.1).summary()
-    with pytest.warns(DeprecationWarning, match="is now called mean_value") as rec:
-        assert first.corrected_value is None
-    assert "subtract" not in str(rec[0].message)            # no bias at the first order
+def test_the_former_name_is_refused_with_what_to_write(pair):
+    for t in (*pair, ec.Model(order=1).input(2.0, std=0.1).summary()):
+        with pytest.raises(AttributeError, match="corrected_value was removed in 0.9.*: write mean_value, the same number"):
+            t.corrected_value
+        assert not hasattr(t, "corrected_value") and "corrected_value" not in dir(t)
+        with pytest.raises(AttributeError, match=f"^'{type(t).__name__}' object has no attribute 'means_value'$") as exc:
+            t.means_value
+        assert exc.value.name == "means_value" and exc.value.obj is t      # Python then says: Did you mean: 'mean_value'?
 
 
 @pytest.mark.parametrize("scale", [1.0, 0.01])
@@ -82,9 +78,9 @@ def test_the_correction_of_the_message_is_right_at_any_scale(scale):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ec.DegenerateFirstOrderWarning)
         s = q.summary(scale=scale)
-    with pytest.warns(DeprecationWarning, match="computed from measurements, subtract the bias") as rec:
+    with pytest.raises(AttributeError, match="computed from measurements, subtract the bias") as exc:
         s.corrected_value
-    formula = str(rec[0].message).rsplit(": ", 1)[1]
+    formula = str(exc.value).rsplit(": ", 1)[1]
     assert eval(formula, {"s": s, "q": q}) == pytest.approx(1.0 - scale, abs=1e-15)    # noqa: S307 - our own message
     for cls in (ec.ErrorSummary, ec.ComplexErrorSummary):
         assert f"subtract the bias: ``{formula}``" in " ".join(cls.__doc__.split())
@@ -111,5 +107,4 @@ def test_copies_and_pickles(pair):
         for v in (u, copy.copy(t), copy.deepcopy(t), pickle.loads(pickle.dumps(t))):
             assert _silent(lambda v=v: v == t and hash(v) == hash(t) and repr(v) == repr(t) and str(v) == str(t))
             assert vars(v) == vars(t)
-            with pytest.warns(DeprecationWarning):
-                assert v.corrected_value == t.mean_value
+            assert not hasattr(v, "corrected_value")

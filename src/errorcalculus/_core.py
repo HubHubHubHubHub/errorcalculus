@@ -2672,15 +2672,13 @@ def _new_div_number(x: Quantity, c: float) -> Quantity:
 # ======================================================================================================================
 # Error summary
 # ======================================================================================================================
-@property
-def _corrected_value(self):
-    """The name of ``mean_value`` until 0.6 (to remove in 0.9)."""
-    text = "corrected_value is now called mean_value (the same number), and the former name will be removed in 0.9"
-    if self.bias is not None:
-        text += (". It is value + bias. To correct a result computed from measurements, subtract the bias, both read on "
-                 "the summary s: s.value - s.bias")
-    _scope.warn(text, DeprecationWarning)
-    return self.mean_value
+def _no_attribute(self, name: str):
+    """``__getattr__`` of the summaries, for a name that they do not have: the one of ``mean_value`` until 0.8 gives what to write."""
+    text = f"{type(self).__name__!r} object has no attribute {name!r}"
+    if name == "corrected_value":
+        text = ("corrected_value was removed in 0.9.0: write mean_value, the same number, which is value + bias. To correct a result "
+                "computed from measurements, subtract the bias, both read on the summary s: s.value - s.bias")
+    raise AttributeError(text, name=name, obj=self)
 
 
 def _set_summary_state(self, state) -> None:
@@ -2712,7 +2710,7 @@ class ErrorSummary:
     mean_value: float | None
     assumed_zero_bias: tuple
     first_order_zero: bool = False
-    corrected_value = _corrected_value                       # no annotation: not a field
+    __getattr__ = _no_attribute
     __setstate__ = _set_summary_state
 
     def __str__(self) -> str:

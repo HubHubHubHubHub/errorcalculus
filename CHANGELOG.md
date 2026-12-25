@@ -24,6 +24,11 @@ signatures, and says so below.
   matrix, rounded or not, is accepted as before. If the asymmetry comes from the rounding errors of a computation, give
   `(C + C.T) / 2`.
 
+### Removed
+
+- `corrected_value`, the former name of `mean_value` in a summary, as announced in 0.7.0 and 0.8.0: it raises an `AttributeError` that says to
+  write `mean_value`, the same number. The summaries pickled by 0.6.0 are still read.
+
 ## 0.8.0 — 2026-12-25
 
 ### Added

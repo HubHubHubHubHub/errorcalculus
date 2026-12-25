@@ -36,7 +36,7 @@ from ._core import (
     _check_name,
     _check_integer_exponents,
     _const,
-    _corrected_value,
+    _no_attribute,
     _finite_real,
     _is_number,
     _new,
@@ -1165,7 +1165,7 @@ class ComplexErrorSummary:
     real: ErrorSummary
     imag: ErrorSummary
     assumed_zero_bias: tuple
-    corrected_value = _corrected_value                       # no annotation: not a field
+    __getattr__ = _no_attribute
     __setstate__ = _set_summary_state
 
     def __str__(self) -> str:
