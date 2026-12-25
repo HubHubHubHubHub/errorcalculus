@@ -84,8 +84,8 @@ _GUARANTEE = {
     "reflection": f"unbiased {_NORMAL}{{model}}{_DEGREE}; with few pairs, its risk is often above that of \"direct\"{_ONLY}",
     "control": f"unbiased {_NORMAL}{{model}} if F has a finite fourth moment (not checked), whatever its degree; its risk "
                f"may be above that of \"blocks\" for the same cost, or of \"direct\"{_ONLY}",
-    "gradient": f"unbiased {_NORMAL}of any covariance, if F and its gradient have finite fourth moments (not checked), even if the gradient is "
-                f"wrong; its risk may be above that of \"blocks\" for the same cost, or of \"direct\"{_ONLY}",
+    "gradient": f"unbiased {_NORMAL}of any covariance, if F has a finite fourth moment and the gradient given, "
+                f"even wrong, is at most a power of 1 + |x| (not checked); its risk may be above that of \"blocks\" for the same cost, or of \"direct\"{_ONLY}",
 }
 _CONDITIONS = {                                          # the same conditions in a few words, for the table of the options
     "direct": "independent measurements, any distribution",
@@ -877,7 +877,8 @@ class Calibration:
           F does, and returns an array of the shape of F(x) with a last axis of length d (the derivative itself if X is a
           sequence of numbers); with ``vectorized=True``, the points are on the last axis, after that of the d
           coordinates. ``gradient_cost`` is what a gradient costs in addition to a value of F, in evaluations of F:
-          each gradient is counted 1 + ``gradient_cost``. A wrong gradient creates no bias, but makes the estimate less precise in general. The
+          each gradient is counted 1 + ``gradient_cost``. A wrong gradient creates no bias, but makes the estimate less precise in general; one
+          that grows as an exponential can create one, since it is taken far from the measurements along an axis with small errors. The
           second derivatives come from differences on one side of the mean, with the same step for all the directions, √(n − 1)
           standard deviations of the measurements (their root mean square over the directions): 2.2 for n = 6, 7 for n = 50. This is
           true for errors of similar sizes only: with K and Pa, for instance, the step is that of the largest error, and it can be hundreds of

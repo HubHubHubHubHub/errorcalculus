@@ -168,7 +168,8 @@ Test files: `tests/test_calibration.py` (closed forms, identities, simulations) 
   methods: independent *normal* measurements, of covariance known up to a factor if `shape` is given, of any covariance
   otherwise. `"interpolation"`, `"simplex"` and `"reflection"`: also F a polynomial of degree at most 2, which must be declared
   (`quadratic=True`). One or two values of F (all the known ones with `outputs=`) are compared with a polynomial: a warning refutes the
-  declaration, no warning proves nothing. `"control"` and `"gradient"`: F, and the gradient given, with finite fourth moments. The program checks none of these conditions.
+  declaration, no warning proves nothing. `"control"` and `"gradient"`: F with a finite fourth moment; for `"gradient"`, also a
+  gradient at most equal to a power of 1 + |x|, since it is taken at points that can be far from the measurements. The program checks none of these conditions.
 - **The method is chosen without the values of F.** `options` and `plan` take no function. The measurements that `"pair"` and
   `"triplet"` move are drawn at random, independently of X: the order of the rows creates no bias. The pilot of `"control"` and
   `"gradient"` uses other draws, and never the values at the measurements.

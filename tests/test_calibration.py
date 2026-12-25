@@ -941,7 +941,9 @@ def test_the_guarantees_of_the_controls():
     c = cal.Calibration(data(), shape=np.eye(2))
     v = silent(c.variance, one(curved), "control", seed=1)
     w = silent(c.variance, one(curved), "gradient", gradient=curved_slope, gradient_cost=1, seed=1)
-    assert "finite fourth moment" in v.guarantee and "if F and its gradient have finite fourth moments" in w.guarantee
+    assert "finite fourth moment" in v.guarantee and "if F has a finite fourth moment and the gradient given, " in w.guarantee
+    # the gradient is taken far from the measurements along an axis with small errors: its moments there are not those of a measurement
+    assert "even wrong, is at most a power of 1 + |x| (not checked)" in w.guarantee
     assert all("normal measurements with the same distribution, " in g for g in (v.guarantee, w.guarantee))
     # "gradient" does not use the shape: its pilot cannot say whether "blocks", which uses it, would be better
     assert "shape is not used" in w.guarantee
