@@ -151,10 +151,13 @@ def rounded(f, h, mean=0.0, down=False):
 
 
 def test_a_gap_of_a_few_standard_errors_proves_nothing():
-    """For F(x) = x, the variance is Γ at every size; a gap of 2.7 standard errors is then due to the draws alone."""
-    p = packets.packet(lambda x: x, at=0.0, std=1.0, pairs=1000, seed=0, vectorized=True)
-    assert 2 < abs(p.variance - 1) / p.stderr["variance"] < 3
-    assert "The random draws alone can move a result by two or three standard errors" in text(PAGE)
+    """For F(x) = x, the variance is Γ at every size: these gaps, of 2.7 and 3.8 standard errors, are due to the draws alone."""
+    for seed, low, high in ((0, 2, 3), (200, 3.5, 4)):
+        p = packets.packet(lambda x: x, at=0.0, std=1.0, pairs=1000, seed=seed, vectorized=True)
+        assert low < abs(p.variance - 1) / p.stderr["variance"] < high
+    said = text(PAGE)
+    assert "for two reasons: the random draws, whose effect the standard error measures, and the size of the error" in said
+    assert "Where a result is further" not in said
 
 
 def test_the_graduation():
@@ -185,5 +188,5 @@ def test_the_sources_are_in_the_references():
     cited = set(re.findall(r"\[([^\]]+)\]\(references\.md\)", said))
     assert cited == {"Bouleau 2003b", "Bouleau 2005", "Bouleau 2007", "Bouleau 2021", "Bouleau and Chorro 2004"}
     assert all(f"**{name}.**" in references for name in cited)
-    for sentence in ("It does not contradict the statement, which is about the limit", "These are averages over Y"):
+    for sentence in ("The statements are about the limit, so the second difference does not contradict them", "These are averages over Y"):
         assert sentence in said
