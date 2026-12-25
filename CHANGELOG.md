@@ -45,8 +45,8 @@ signatures, and says so below.
     `f"{q.value!r} ± {q.std!r} [bias {q.bias!r}]"` at the second.
     For a complex quantity, do this for `q.real` and `q.imag`: it has two standard deviations, and no `q.std`.
   - The text can have a power of ten, as `(1.462 ± 0.015)e+05`. A program that needs the numbers reads `q.value` and `q.std`.
-  - `Model.input` reads every printed text of a real quantity whose standard deviation is not zero, to about 5 % of the standard deviation. It refused those of
-    the former kind that had one exponent, such as `1.23 ± 4e-05`.
+  - `Model.input` reads every printed text of a real quantity whose standard deviation is not zero, to about 5 % of the standard deviation. It still refuses
+    those of the former kind that have an exponent on one number only, such as `1.23 ± 4e-05`.
 - **The symmetry of a covariance is judged on the correlations**, by `Model.correlated`, `limits.fit_order(covariance=)` and the diffusion
   of `BiasOperator`, as `Model.fitted` did already: two opposite correlations may differ by 1e-9, and are then averaged (1e-4 in `fitted`,
   as before, for the rounding errors of a fit). The difference of two opposite covariances was compared with 1e-12 of the largest entry of the matrix.
@@ -54,7 +54,7 @@ signatures, and says so below.
     `[[1e-12, 0.5], [0.05, 1e12]]` the two correlations are 0.5 and 0.05: this matrix is now refused with `CovarianceError`.
   - A right covariance was refused for the rounding errors of its computation, such as that of two predictions of a line fitted on the years
     2000 to 2020: it is now accepted.
-  - The predictions of a parabola fitted on these years are still refused: rounding leaves an asymmetry of 6e-6. So can be more
+  - The predictions of a parabola fitted on these years are still refused in most cases: rounding leaves an asymmetry of up to 1e-5. So can be more
     predictions than parameters: their matrix is singular, and its rounding can make an eigenvalue negative. Declare the parameters with
     `fitted`, and compute the predictions from them.
 - A bias equal to half a unit of the last decimal written keeps its digit: `[bias 0.005]` beside `2.70 ± 0.15`, instead of `[bias 0.01]`, as a

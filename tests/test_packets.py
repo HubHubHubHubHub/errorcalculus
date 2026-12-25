@@ -392,8 +392,7 @@ def test_a_value_that_is_not_finite_stops_and_gives_the_point(vectorized):
     ({"std": 1, "pairs": 2}, ec.InputError, "pairs"), ({"std": 1, "pairs": 10.0}, ec.InputError, "pairs"),
     ({"std": 1, "scale": 0}, ec.InputError, "scale"), ({"std": 1, "vectorized": 1}, ec.InputError, "vectorized"),
     ({"std": 1, "distribution": "uniform"}, ec.InputError, r"Law\.uniform\(dim=2\).*names.*compare_methods"),
-    ({"std": 1, "distribution": lambda rng, shape: rng.standard_normal(shape)}, ec.InputError, r"Law\.from_sampler"),
-    ({"std": 1, "distribution": ec.rectangular(1.0)}, ec.InputError, r"Law\.uniform"), ({"std": 1, "distribution": Law.normal(dim=3)}, ec.InputError, "dimension 3"),
+    ({"std": 1, "distribution": lambda rng, shape: rng.standard_normal(shape)}, ec.InputError, r"Law\.from_sampler\(function, dim=2, symmetric=True, reduced=True\)"), ({"std": 1, "distribution": Law.normal(dim=3)}, ec.InputError, "dimension 3"),
     ({"std": 1, "distribution": Law.exponential(dim=2)}, ec.InputError, "compare_methods"),
     ({"std": 1, "distribution": Law.normal(dim=2, std=2.0)}, ec.InputError, "reduced"),
     ({"std": 1, "gradient": [1, 2, 3]}, ec.InputError, r"\(2,\)"), ({"std": 1, "gradient": lambda x: 1.0}, ec.InputError, r"\(2,\)"),
@@ -696,7 +695,7 @@ def test_a_noisy_code_given_as_a_function(vectorized):
     own = np.random.default_rng(3)
     kw = dict(at=1.0, std=0.2, seed=0, vectorized=vectorized)
     (told,), p = said_by(lambda x: x + 0.5 * own.standard_normal(np.shape(x)), **kw)
-    assert TWO in told and 'RandomFunction(F, estimand="mean")' in told and "smaller tolerance" in told and "is random" not in told
+    assert TWO in told and 'RandomFunction(lambda x, rng: F(x), estimand="mean")' in told and "smaller tolerance" in told and "is random" not in told
     assert "counted in the variance and in the bias" in told and p.variance == pytest.approx(0.04 + 0.25, rel=0.15)
     (told,), p = said_by(lambda x: np.stack([x, x + 0.5 * own.standard_normal(np.shape(x))]), **kw)
     assert TWO + ": for the output [1], they differ by" in told and p.variance[0] == pytest.approx(0.04, rel=0.2)
@@ -1120,3 +1119,60 @@ def test_the_distribution_is_an_argument_of_packet_and_of_scan():
         assert "distribution" in names and "noise" not in names
     p = packet(np.sin, at=1.0, std=0.1, distribution=Law.uniform(), pairs=50, seed=0, vectorized=True)
     assert np.array_equal(p.plus, np.sin(1.0 + 0.1 * p.draws[0])) and not hasattr(p, "noise")
+
+
+@pytest.mark.parametrize("d", [ec.rectangular(0.2), ec.triangular(0.3), ec.u_shaped(0.1), ec.student(0.05, 12)])
+def test_a_distribution_of_model_input_is_refused_with_what_to_write(d):
+    """The forms of ``Model.input``: the code of the message is run, and gives the variance of (1 + W₁)² + W₂."""
+    def f(x):
+        return (1 + x[0]) ** 2 + x[1]
+
+    for kw in ({"std": d}, {"std": 0.1, "distribution": d}, {"std": [d, d]}):
+        with pytest.raises(ec.InputError, match="write std=.*, distribution=") as e:
+            packet(f, at=[0.0, 0.0], **kw)
+        code = str(e.value).split("write ")[1]
+        given = eval(f"dict({code})", {"errorcalculus": ec, "np": np})
+        q = packet(f, at=[0.0, 0.0], pairs=40_000, seed=3, vectorized=True, **given)
+        draws = d.std * d.draw(np.random.default_rng(5), 400_000)
+        assert np.all(np.asarray(given["std"]) == d.std)
+        assert q.variance == pytest.approx(np.var((1 + draws) ** 2) + d.std ** 2, rel=0.03)
+    with pytest.raises(ec.InputError, match="each component"):
+        packet(f, at=[0.0, 0.0], std=[ec.rectangular(1.0), ec.triangular(1.0)])
+
+
+def test_the_advice_for_a_sampler_is_enough():
+    """What the refusal of a function (rng, shape) says to write is accepted, and a wrong declaration names the distribution."""
+    law = Law.from_sampler(lambda rng, shape: rng.standard_normal(shape), dim=2, symmetric=True, reduced=True)
+    assert packet(lambda x: x[0], at=[0.0, 0.0], std=1.0, distribution=law, pairs=100, seed=0, vectorized=True).variance > 0
+    with pytest.raises(ec.InputError, match=r"symmetric=True.*from_sampler"):
+        packet(lambda x: x[0], at=[0.0, 0.0], std=1.0, distribution=Law.from_sampler(lambda rng, shape: rng.standard_normal(shape), dim=2))
+    for kw, word in (({"symmetric": True}, "symmetric"), ({"symmetric": True, "centred": True}, "centred")):
+        shift = 1.0 if word == "centred" else 0.0
+        bad = Law.from_sampler(lambda rng, shape: rng.exponential(size=shape) - 1 + shift, reduced=True, **kw)
+        with pytest.raises(ec.GermError, match=f"the distribution is declared {word}"):
+            packet(np.exp, at=0.0, std=0.1, distribution=bad, pairs=10, seed=0)
+
+
+def test_quantities_given_in_place_of_numbers():
+    m = ec.Model(order=1)
+    a, v = m.input(1.0, std=0.1), m.input_array([1.0, 2.0], std=0.1)
+    for at in (a, v, [a, 2.0]):
+        with pytest.raises(ec.InputError, match=r"at must hold numbers, not quantities: write \.value .*std= or cov="):
+            packet(lambda x: x, at=at, std=0.1)
+    with pytest.raises(ec.InputError, match="value must hold numbers, not quantities"):
+        from_pairs([1.0, 2.0, 3.0], [0.0, 1.0, 2.0], value=a)
+
+
+def test_the_advice_for_a_noisy_function_is_run():
+    own = np.random.default_rng(3)
+
+    def F(x):
+        return x ** 2 / 2 + 0.05 * own.standard_normal(np.shape(x))
+
+    kw = dict(at=1.0, std=0.1, seed=0, pairs=20_000, vectorized=True)
+    (told,), noisy = said_by(F, **kw)
+    advice = re.search(r"limits\.(RandomFunction\(.*?\)), estimand", told.replace(', estimand="mean")', '), estimand'))
+    assert advice
+    q = packet(RandomFunction(lambda x, rng: F(x), estimand="mean"), **kw)
+    exact = 0.01 + 0.0001 / 2                                                # x²/2 at 1: x + W²/2, of variance 0.01 + σ⁴/2
+    assert abs(q.variance - exact) < 4 * q.stderr["variance"] and noisy.variance > exact + 0.002

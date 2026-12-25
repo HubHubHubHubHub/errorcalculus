@@ -1704,21 +1704,21 @@ def _tail(u) -> float:
     return math.sqrt(max(kappa - 1.0, 0.0) / u.size)
 
 
-def _check_declared(noise, Z, reduction) -> None:
-    """A law given by a sampler has declared properties: check them on the draws (a check, not a proof)."""
+def _check_declared(noise, Z, reduction, what="noise") -> None:
+    """A law given by a sampler has declared properties: check them on the draws (a check, not a proof). ``what``: its name in the messages."""
     if noise is None or noise.has_quadrature:
         return
     n = Z.shape[1]
     for j, z in enumerate(Z):
         se = float(np.std(z, ddof=1)) / math.sqrt(n)
         if noise.centred and abs(float(np.mean(z))) > _DECLARED * se:
-            raise GermError(f"the noise is declared centred, but the empirical mean of coordinate {j} is "
+            raise GermError(f"the {what} is declared centred, but the empirical mean of coordinate {j} is "
                             f"{float(np.mean(z)):.3g}, more than {_DECLARED:g} standard errors from 0")
         if reduction == "pairs":
             z3 = z ** 3
             se3 = float(np.std(z3, ddof=1)) / math.sqrt(n)
             if abs(float(np.mean(z3))) > _DECLARED * se3:
-                raise GermError(f"the noise is declared symmetric, but the empirical third moment of coordinate {j} "
+                raise GermError(f"the {what} is declared symmetric, but the empirical third moment of coordinate {j} "
                                 f"is {float(np.mean(z3)):.3g}, more than {_DECLARED:g} standard errors from 0: antithetic "
                                 "pairs would simulate the symmetrised law")
 

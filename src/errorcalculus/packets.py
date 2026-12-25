@@ -44,8 +44,9 @@ from typing import Any
 import numpy as np
 
 from . import _scope
-from ._array import QuantityArray
+from ._array import QuantityArray, _contains_quantity
 from ._core import Quantity, _asymmetric, _factorize, _float_array, _not_symmetric, _symmetrise
+from ._distributions import Distribution
 from ._real import _has_text
 from ._real import refuse_complex as _no_complex
 from .errors import CovarianceError, GermError, InputError, NonFiniteError, PacketWarning
@@ -63,6 +64,8 @@ _REPEATS = 10                # points at the same x that show whether a vectoris
 _TWICE, _FROM = 5, 100       # points where a function is evaluated twice, from this number of pairs on; below, x only
 _SEEN = 0.01                 # two values that should be equal are different beyond this fraction of the standard deviation of F(x + W) − F(x)
 _CONSTANT = "A constant output must be extended to all the points, for example np.full(x.shape[-1], 20.0)"
+_DRAWS = {"triangular": "6**0.5 * (rng.random(shape) + rng.random(shape) - 1)",       # the distributions of Model.input, as a Law
+          "u_shaped": "2**0.5 * np.sin(2 * np.pi * rng.random(shape))", "student": "{}**0.5 * rng.standard_t({}, shape)"}
 _DOMAIN = "give a bounded distribution, or, for a positive quantity, write F as a function of log x"
 
 
@@ -317,7 +320,7 @@ def _warn(est, se, scale, zero, n, estimand, twice) -> None:
     if np.any(unknown):
         text.append(f"the variance is known to ± {_UNKNOWN * 100:.0f} % or worse{_some(unknown)}: " + (
             "take more pairs" if estimand is None else "the internal noise of the simulator may be large compared with the effect of the error: "
-            "take more pairs, or more draws in each run") +
+            "take more pairs, or make each run longer") +
             ". If this remains with many pairs, the variance may not exist, for example when a denominator comes near 0")
     if text:
         _scope.warn(f"packet at scale {scale:.6g}: " + "; ".join(text), PacketWarning)
@@ -328,6 +331,8 @@ def _warn(est, se, scale, zero, n, estimand, twice) -> None:
 # ======================================================================================================================
 def _real(r, what: str, power: str = "", shape: str = "") -> np.ndarray:
     """An array of its own of the real numbers ``r``; ``power`` and ``shape`` complete the messages (internal)."""
+    if _contains_quantity(r):
+        raise InputError(f"{what} must hold numbers, not quantities: write .value of a quantity, or .values of an array")
     _no_complex(r, what, advice=(power or "Give") + " the real part and the imaginary part as two real outputs, np.array([y.real, y.imag])")
     try:
         if _has_text(r):
@@ -455,6 +460,25 @@ def _check_shared(runs, call, x, seed, std) -> None:
                          "rng.random((50, x.shape[-1])) instead of rng.random(50)[:, None]")
 
 
+def _refuse_distribution(std, distribution, d) -> None:
+    """A distribution as :meth:`Model.input` takes it, refused with the code to write (internal)."""
+    items = list(std) if isinstance(std, (list, tuple)) else [std]
+    found = [a for a in (*items, distribution) if isinstance(a, Distribution)]
+    if not found:
+        return
+    first = found[0]
+    if any(a.name != first.name or a.args[1:] != first.args[1:] for a in found):
+        raise InputError("std= takes numbers here, and distribution= one Law: draw each component in the function of errorcalculus.limits.Law.from_sampler")
+    size = [a.std if isinstance(a, Distribution) else a for a in items] if len(items) > 1 else first.std
+    if first.name == "rectangular":
+        law = f"errorcalculus.limits.Law.uniform(dim={d})"
+    else:
+        nu = first.args[-1]
+        law = (f"errorcalculus.limits.Law.from_sampler(lambda rng, shape: {_DRAWS[first.name].format((nu - 2) / nu, nu)}, "
+               f"dim={d}, symmetric=True, reduced=True)")
+    raise InputError(f"std= takes numbers here, and distribution= a Law of variance 1. For {first!r}, write std={size!r}, distribution={law}")
+
+
 def _spread(cov, std, d) -> np.ndarray:
     """L, with W = L z: the vector of the standard deviations, or a matrix d × k with cov = L Lᵀ, k its rank."""
     if (cov is None) == (std is None):
@@ -485,16 +509,16 @@ def _reduced_law(distribution, k) -> Law:
         return Law.normal(dim=k)
     if not isinstance(distribution, Law):
         raise InputError(f"distribution must be a Law, as errorcalculus.limits.Law.uniform(dim={k}); a function (rng, shape) -> z is given as "
-                         "Law.from_sampler(function, …). The names, as \"uniform\", are those of compare_methods")
+                         f"Law.from_sampler(function, dim={k}, symmetric=True, reduced=True). The names, as \"uniform\", are those of compare_methods")
     if distribution.dim != k:
         raise InputError(f"the distribution has dimension {distribution.dim}, and the error of x needs {k}: one component per coordinate with std=, "
-                         "as many as the rank of the matrix with cov=")
+                         f"as many as the rank of the matrix with cov=. Write dim={k}")
     if not distribution.symmetric:
         raise InputError("the distribution must be symmetric (z and −z of the same distribution): otherwise F(x − W) is not a value of the "
-                         "simulation, and the odd and even parts do not add up to the variance. For another distribution, "
+                         "simulation, and the odd and even parts do not add up to the variance. If it is, declare symmetric=True in Law.from_sampler. For another distribution, "
                          "compare_methods, with distribution=, simulates the variance and the bias")
     if not distribution.reduced:
-        raise InputError("the distribution must be reduced (mean 0, variance 1, no correlation): its size belongs to cov= or std=")
+        raise InputError("the distribution must be reduced (mean 0, variance 1, no correlation): its size belongs to cov= or std=. If it is, declare reduced=True in Law.from_sampler")
     return distribution
 
 
@@ -532,17 +556,21 @@ def _packets(F, at, cov, std, distribution, scales, pairs, gradient, seed, vecto
         raise InputError("vectorized must be True or False")
     if isinstance(pairs, bool) or not isinstance(pairs, numbers.Integral) or pairs < 3:
         raise InputError("pairs must be an integer of at least 3")
-    if not isinstance(at, (Quantity, QuantityArray)) and _has_text(at):
+    if not _contains_quantity(at) and _has_text(at):
         raise InputError("at must be a number or a vector of numbers, not a text")
+    if _contains_quantity(at):
+        raise InputError("at must hold numbers, not quantities: write .value of a quantity, or .values of an array, and give the errors as std= or cov=")
     number, n = np.ndim(at) == 0, int(pairs)
     x = _point(at, max(np.size(at), 1))
+    if cov is None:
+        _refuse_distribution(std, distribution, x.size)
     L = _spread(cov, std, x.size)
     law = _reduced_law(distribution, L.shape[-1])
     s_z, s_check, *streams = _seed_sequence(seed).spawn(5)
     if not law.has_quadrature:
         draws = law.sample(_DECLARED_DRAWS, rng=np.random.default_rng(s_check))
         try:
-            _check_declared(law, draws, "pairs")
+            _check_declared(law, draws, "pairs", "distribution")
             _check_reduced(draws)
         except GermError as exc:
             raise GermError(f"{exc}. This can happen by chance: the declaration is wrong if another seed is refused too") from None
@@ -575,7 +603,7 @@ def _packets(F, at, cov, std, distribution, scales, pairs, gradient, seed, vecto
         gap = _difference(np.concatenate([ref, plus[..., :k]], axis=-1), values(points[:, ::-1])[..., ::-1], std)
         if gap:
             text = (f"F gave two different values at the same point: {gap}. This noise is counted in the variance and in the bias. For a random "
-                    "code, use limits.RandomFunction(F, estimand=\"mean\"); for an iterative solver, a smaller tolerance; if it is the rounding of a "
+                    "code, use limits.RandomFunction(lambda x, rng: F(x), estimand=\"mean\"); for an iterative solver, a smaller tolerance; if it is the rounding of a "
                     "large F, write F without its large constant")
     elif estimand == "path":
         gap = _difference(one, again, std)

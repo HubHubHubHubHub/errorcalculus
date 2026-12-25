@@ -436,3 +436,12 @@ def test_invalid_numbers_of_scans_and_coils():
         mri.fitted_variance([1.0, 2.0], 1.0, 5)
     with pytest.raises(ec.UnsupportedOperationError, match="numbers"):
         mri.fitted_variance(ec.Model(order=1).input(1.0, std=0.1), 1.0, 5)
+
+
+def test_the_advice_for_an_array_of_quantities():
+    m = ec.Model(order=1)
+    a, q = m.input_array([1.0, 2.0], std=0.1), m.input(1.0, std=0.1)
+    with pytest.raises(ec.UnsupportedOperationError, match=r"\.value of a quantity, or \.values of an array"):
+        mri.rice_variance(a, 1.0)
+    assert mri.rice_variance(a.values, 1.0).shape == (2,) and mri.rice_variance(q.value, 1.0) > 0
+    assert "*Examples: the magnitude of an MRI signal*" in " ".join(mri.__doc__.split())

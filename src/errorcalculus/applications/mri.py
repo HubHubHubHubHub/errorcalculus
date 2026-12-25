@@ -8,7 +8,7 @@ and standard deviation σ each. Its magnitude R has the distribution of Rice. Wi
 
 where I₀ and I₁ are modified Bessel functions (Xie et al. 2026, eq. (4) to (7); see the references of the documentation).
 Without signal the mean is σ√(π/2) = 1.25 σ, not 0, and the variance (2 − π/2) σ² = 0.43 σ². For a large t they tend to
-ν + σ²/(2ν), which the bias A of the calculus gives, and to σ², which Γ gives: the page *The magnitude of an MRI signal* of
+ν + σ²/(2ν), which the bias A of the calculus gives, and to σ², which Γ gives: the page *Examples: the magnitude of an MRI signal* of
 the documentation shows from which t on this is enough.
 
 Everywhere σ is the standard deviation of ONE part. That of the complex noise, the root of its mean square, is √2 σ.
@@ -79,7 +79,7 @@ def _signal(r) -> tuple:
 def _numbers(x, sigma, what="signal") -> tuple:
     """The two arguments as arrays of real numbers, checked."""
     if _contains_quantity(x) or _contains_quantity(sigma):
-        raise UnsupportedOperationError("numbers are expected here, not quantities (take .value)")
+        raise UnsupportedOperationError("numbers are expected here, not quantities: take .value of a quantity, or .values of an array")
     for v, name in ((x, what), (sigma, "sigma")):
         if _has_text(v):
             raise InputError(f"{name} must be a number or an array of numbers, not a text")
