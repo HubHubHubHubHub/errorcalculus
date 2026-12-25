@@ -150,6 +150,13 @@ def rounded(f, h, mean=0.0, down=False):
     return np.sum(w * f(h * (np.floor(y / h) if down else np.round(y / h)), y)) / np.sum(w)
 
 
+def test_a_gap_of_a_few_standard_errors_proves_nothing():
+    """For F(x) = x, the variance is Γ at every size; a gap of 2.7 standard errors is then due to the draws alone."""
+    p = packets.packet(lambda x: x, at=0.0, std=1.0, pairs=1000, seed=0, vectorized=True)
+    assert 2 < abs(p.variance - 1) / p.stderr["variance"] < 3
+    assert "The random draws alone can move a result by two or three standard errors" in text(PAGE)
+
+
 def test_the_graduation():
     said = text(PAGE)
     for h, written in ((2, "0.9 % below h²/12 for h = 2"), (4, "35 % below for h = 4")):

@@ -221,3 +221,12 @@ def real_array(o, what: str, error: type = InputError) -> np.ndarray:
 def real_float(o, what: str, error: type = InputError) -> float:
     """``float(o)``, a complex refused first."""
     return float(refuse_complex(o, what, error))
+
+
+def _has_text(v) -> bool:
+    """Does ``v`` hold a text, also in an array of objects? NumPy would read "3" as the number 3 (internal)."""
+    try:
+        a = np.asarray(v)
+    except ValueError:                                                      # lists of different lengths: refused by the conversion
+        return False
+    return a.dtype.kind in "US" or a.dtype == object and any(isinstance(x, (str, bytes)) for x in a.flat)

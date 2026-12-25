@@ -254,6 +254,6 @@ def test_what_the_page_says_of_its_limits():
 
 
 def test_a_text_is_not_a_signal():
-    for call in (lambda: mri.rice_mean("3", 1.0), lambda: mri.rice_mean([3.0], "1"), lambda: mri.fitted_variance("3", 1.0, 4)):
+    for call in (lambda: mri.rice_mean(np.array("3", dtype=object), 1.0), lambda: mri.rice_mean("3", 1.0), lambda: mri.rice_mean([3.0], "1"), lambda: mri.fitted_variance("3", 1.0, 4)):
         with pytest.raises(ec.InputError, match="text"):
             call()

@@ -5,8 +5,8 @@ smaller. For a smooth function F, the variance and the bias of F(x + √s W), di
 limits are the numbers of the calculus. {doc}`packets` computes the variance and the bias for an error of a given size, without a derivative,
 and its function `scan` makes this error smaller.
 
-This page takes three published statements and compares them with the results for an error of a given size. Where a result differs from Γ
-by more than its standard error, the difference comes from the size of the error. It does not contradict the statement, which is about the limit. For the papers, the page numbers
+This page takes three published statements and compares them with the results for an error of a given size. The random draws alone can move a result by two or three standard errors.
+Where a result is further from Γ, the difference comes from the size of the error. It does not contradict the statement, which is about the limit. For the papers, the page numbers
 are those of the arXiv preprints, unless the journal is named.
 
 ## A portfolio insensitive to the volatility

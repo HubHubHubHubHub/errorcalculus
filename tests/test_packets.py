@@ -223,7 +223,8 @@ def test_from_pairs_refusals(plus, minus, message):
 
 def test_a_text_is_not_a_number():
     for call in (lambda: packet(np.sin, at="2", std=0.1), lambda: packet(np.sum, at=["1", "2"], std=0.1), lambda: from_pairs(["1", "2", "3"], [1, 2, 3]),
-                 lambda: packet(lambda x: str(x), at=1.0, std=0.1)):
+                 lambda: packet(lambda x: str(x), at=1.0, std=0.1), lambda: from_pairs(np.array(["1", "2", "3"], dtype=object), [1, 2, 3]),
+                 lambda: packet(lambda x: np.array(str(x), dtype=object), at=1.0, std=0.1)):
         with pytest.raises(ec.InputError, match="number.*text|text.*number"):
             call()
 
@@ -234,14 +235,16 @@ def test_a_number_serves_as_the_value_of_a_single_output():
 
 
 def test_the_rounding_of_a_large_function_is_the_same_each_time():
-    """What the docstring and the page say: not seen by the two evaluations, and cured by subtracting a constant."""
+    """What the docstring and the page say: not seen by the two evaluations; a constant subtracted from the value of F comes too late, F must
+    be written without it."""
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         p = packet(lambda x: 1e14 + x, at=0.0, std=0.02, pairs=4000, seed=0, vectorized=True)
     good = packet(lambda x: x, at=0.0, std=0.02, pairs=4000, seed=0, vectorized=True)
-    assert p.variance / good.variance > 1.02 and abs(good.variance / 4e-4 - 1) < 0.1
+    late = packet(lambda x: (1e14 + x) - 1e14, at=0.0, std=0.02, pairs=4000, seed=0, vectorized=True)
+    assert p.variance / good.variance > 1.02 and abs(good.variance / 4e-4 - 1) < 0.1 and late.variance == p.variance
     for said in (" ".join(packet.__doc__.split()), text("packets.md")):
-        assert "subtract from F a constant close to F(x)" in said and "the same each time" in said
+        assert "write F without its large constant" in said and "comes too late" in said and "the same each time" in said
 
 
 def test_from_pairs_not_finite():
@@ -757,7 +760,7 @@ def test_a_constant_added_to_f_hides_nothing(offset):
     own = np.random.default_rng(31)
     for s in range(5):
         told, p = said_by(lambda x: offset + x + 1e-4 * own.normal(size=x.shape), seed=s, **kw)
-        assert TWO in told[0] and "subtract" in told[0] and p.variance > 1e-9
+        assert TWO in told[0] and "without its large constant" in told[0] and p.variance > 1e-9
         with pytest.raises(ec.GermError, match="not reproducible.*they differ by .* % of the standard deviation"):
             packet(RandomFunction(lambda x, rng: offset + x + 1e-4 * own.normal(size=x.shape), estimand="path"), seed=s, **kw)
         frozen = RandomFunction(lambda x, rng: offset + x + 1e-4 * np.random.default_rng(0).normal(size=x.shape), estimand="mean")
@@ -774,7 +777,7 @@ def test_the_rounding_of_f_is_seen_when_it_matters():
     """1e9 + x, with an effect of the size of the last digit of 1e9: a sum in another order moves F by as much."""
     signs = itertools.cycle([1.0, -1.0])
     told, _ = said_by(lambda x: 1e9 + (x + 1.2e-7 * next(signs)), at=0.0, std=1e-6, pairs=1000, seed=0, vectorized=True)
-    assert TWO in told[0] and "if it is the rounding of a large F, subtract from F a constant close to F(x)" in told[0]
+    assert TWO in told[0] and "if it is the rounding of a large F, write F without its large constant" in told[0]
 
 
 def test_a_noisy_code_with_few_possible_values():

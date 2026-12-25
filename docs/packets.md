@@ -264,7 +264,7 @@ and the same for E.
 - **A random code given as a function.** Its noise is counted in the variance. F is evaluated twice at 5 points (at x only below 100 pairs), and
   a `PacketWarning` says if they differ by more than 1 % of the standard deviation found.
 - **A very large F.** If F is 10¹⁴ + x, the computer rounds it to a multiple of 1/64. This error is the same each time, and gives no warning:
-  subtract from F a constant close to F(x).
+  write F without its large constant, here x. To subtract 10¹⁴ from the value of F comes too late: the digits are already lost.
 - **A seed fixed inside the code.** The noise is then frozen. With one point at a time, nothing can detect it. Draw from the `rng` that F receives.
 - **The same draws for all the points.** With `vectorized=True`, draw separate numbers for each point: `rng.random((50, x.shape[-1]))`, not
   `rng.random(50)[:, None]`.

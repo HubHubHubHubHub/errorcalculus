@@ -27,7 +27,7 @@ import numpy as np
 from .._array import QuantityArray, _as_qa, _contains_quantity, _engine, _model_of, array
 from .._core import Quantity
 from .._functions import wrap
-from .._real import real_array
+from .._real import _has_text, real_array
 from ..errors import DomainError, InputError, NonDifferentiableError, UnsupportedOperationError
 
 __all__ = ["rice_mean", "rice_second_moment", "rice_variance", "signal_from_mean", "fitted_variance", "FittedVariance"]
@@ -81,7 +81,7 @@ def _numbers(x, sigma, what="signal") -> tuple:
     if _contains_quantity(x) or _contains_quantity(sigma):
         raise UnsupportedOperationError("numbers are expected here, not quantities (take .value)")
     for v, name in ((x, what), (sigma, "sigma")):
-        if np.asarray(v).dtype.kind in "US":
+        if _has_text(v):
             raise InputError(f"{name} must be a number or an array of numbers, not a text")
     x, sigma = real_array(x, what), real_array(sigma, "sigma")
     for v, name, valid, rule, sign in ((x, what, x >= 0, "non-negative", ">="), (sigma, "sigma", sigma > 0, "positive", ">")):
