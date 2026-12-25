@@ -417,7 +417,7 @@ def test_the_symmetry_of_the_covariance_is_judged_in_each_unit():
             return np.array([[1, 0, 0], [0, 1, a], [0, b, 1]]) * np.outer(u, u)
 
         kw = dict(at=np.zeros(3), pairs=100, seed=0, vectorized=True)
-        for a, b in ((1.0, 0.0), (0.5, 0.5 + 1e-3), (0.0, 1e-3), (0.5, 0.05)):
+        for a, b in ((1.0, 0.0), (0.5, 0.5 + 1e-3), (0.0, 1e-3), (0.5, 0.05), (0.99999, 0.9999), (-0.9999, -0.99999)):
             with pytest.raises(ec.CovarianceError, match="not symmetric"):
                 packet(lambda x: x[0], cov=with_correlations(a, b), **kw)
         with pytest.raises(ec.CovarianceError, match="semidefinite"):
@@ -425,6 +425,8 @@ def test_the_symmetry_of_the_covariance_is_judged_in_each_unit():
         p = packet(lambda x: (x[1] - x[2]) / unit, cov=with_correlations(0.5, 0.5 + 1e-5), gradient=[0, 1 / unit, -1 / unit], **kw)
         assert p.first_order == pytest.approx(1 - 1e-5, rel=1e-9) and p.noise.shape == (3, 100)
         assert packet(lambda x: x[0], cov=with_correlations(1.0, 1.0), **kw).noise.shape == (2, 100)               # the rank
+        for a, b in ((0.999, 0.999 + 9e-5), (0.99999, 0.99999 + 5e-13)):                                       # 9 % of 1 − ρ; rounding
+            assert packet(lambda x: x[0], cov=with_correlations(a, b), **kw).noise.shape == (3, 100)
     with pytest.raises(ec.CovarianceError, match="zero variance"):
         packet(lambda x: x[0], at=[0.0, 0.0], cov=[[1, 0.1], [0.1, 0]])
 
