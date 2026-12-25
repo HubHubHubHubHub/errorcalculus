@@ -157,8 +157,8 @@ def test_the_conditions_of_the_methods():
     # the packet: a symmetric distribution
     from errorcalculus import InputError
     with pytest.raises(InputError, match="must be symmetric"):
-        packets.packet(lambda x: x, at=0.0, std=1.0, noise=Law.exponential())
-    assert "| inputs that are not normal, with a symmetric distribution | `packet(…, noise=…)` |" in words
+        packets.packet(lambda x: x, at=0.0, std=1.0, distribution=Law.exponential())
+    assert "| inputs that are not normal, with a symmetric distribution | `packet(…, distribution=…)` |" in words
     assert "or for errors that are symmetric but not normal" in words
     assert "A distribution that is not symmetric is refused: simulate it with {func}`~errorcalculus.compare_methods`" in words
 
@@ -237,7 +237,7 @@ def test_ishigami(page):
     assert "are printed as S₁ = 0.3138, S₂ = 0.4424 and S₃ = 0" in words and "The closed form gives 0.3139 for S₁" in words
     assert f"The first order gives {100 * pi**2 / 3 / variance:.0f} % of the variance" in words and "gives 24 %" in words
     settings = dict(at=np.zeros(3), std=pi / np.sqrt(3), pairs=200_000, seed=0, vectorized=True)
-    g = packets.packet(ns["ishigami"], noise=Law.uniform(dim=3), **settings)
+    g = packets.packet(ns["ishigami"], distribution=Law.uniform(dim=3), **settings)
     share = g.even / g.variance
     assert f"variance {g.variance:.2f} ± {g.stderr['variance']:.2f}, even part {share:.3f}, first order {pi**2 / 3:.2f}" in words
     O, E = (g.plus - g.minus) / 2, (g.plus + g.minus) / 2                                  # the standard error of the share

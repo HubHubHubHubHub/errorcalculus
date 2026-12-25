@@ -1336,7 +1336,7 @@ def test_a_shape_nearly_symmetric():
             for method, k in (("blocks", {}), ("simplex", {"quadratic": True}), ("interpolation", {"quadratic": True})):
                 f = lambda x: square(x / units)
                 assert a.variance(f, method, seed=1, **k).variance == b.variance(f, method, seed=1, **k).variance
-        for C, words in (([[1.0, 0.5], [0.5 + 1e-8, 1.0]], r"shape is not symmetric: .*tolerance 1e-9.*give \(C \+ C.T\) / 2"),
+        for C, words in (([[1.0, 0.5], [0.5 + 1e-8, 1.0]], r"shape is not symmetric: .*tolerance 1e-09.*give \(C \+ C.T\) / 2"),
                          # the average would change the variance of the difference of the two errors by a factor 5
                          ([[1.0, 0.99999], [0.9999, 1.0]], "shape is not symmetric"), ([[1.0, -0.9999], [-0.99999, 1.0]], "shape is not symmetric"),
                          ([[1.0, 0.0], [2e-9, 1.0]], "one of its triangles is zero"), ([[1.0, 1.0], [1.0, 1.0]], "symmetric and positive definite"),

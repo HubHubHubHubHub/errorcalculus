@@ -28,7 +28,7 @@ def refraction(alpha):
     return np.degrees(np.arcsin(np.sin(np.radians(alpha)) / 1.5))
 
 for delta in (10, 1):
-    r = packets.packet(refraction, at=80.0, std=delta / np.sqrt(3), noise=Law.uniform(), pairs=2000, seed=0, vectorized=True)
+    r = packets.packet(refraction, at=80.0, std=delta / np.sqrt(3), distribution=Law.uniform(), pairs=2000, seed=0, vectorized=True)
     print(f"± {delta}°: bias {r.bias:.5f} ± {r.stderr['bias']:.5f}, standard deviation {r.std:.4f} ± {r.stderr['std']:.4f}")
 ```
 
@@ -37,7 +37,7 @@ for delta in (10, 1):
 ± 1°: bias -0.00252 ± 0.00005, standard deviation 0.0895 ± 0.0009
 ```
 
-`std` is the size of the error, δ/√3 for a uniform distribution, and `noise` its distribution, of variance 1. Each estimate is given with its
+`std` is the size of the error, δ/√3 for a uniform distribution, and `distribution` its distribution, scaled to a variance of 1. Each estimate is given with its
 standard error. The exact biases are −0.2462° and −0.00247°. The formula of the exercise, −(δ²/6) ((n² − 1)/n²) tan β (1 + tan² β) in
 radians, for the index n and the angle of refraction β, gives −0.2472° and −0.00247°.
 
@@ -111,14 +111,14 @@ linear, the standard error of the variance, divided by the variance, is about �
 It can be much larger for a very curved function; a `PacketWarning` says when
 it exceeds 30 % of the variance. It does not include the error of a badly known covariance.
 
-The default distribution is normal. Another symmetric one, given by `noise=`, can change the result:
+The default distribution is normal. Another symmetric one, given by `distribution=`, can change the result:
 
 ```python
 def G(x):
     return x[0] * np.exp(x[1])
 
-for noise in (Law.normal(dim=2), Law.uniform(dim=2)):
-    q = packets.packet(G, at=[1.0, 0.0], std=[0.1, 0.8], noise=noise, pairs=50_000, seed=1, vectorized=True)
+for z in (Law.normal(dim=2), Law.uniform(dim=2)):
+    q = packets.packet(G, at=[1.0, 0.0], std=[0.1, 0.8], distribution=z, pairs=50_000, seed=1, vectorized=True)
     print(f"{q.variance:.3f} ± {q.stderr['variance']:.3f}")
 ```
 

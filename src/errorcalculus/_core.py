@@ -1138,7 +1138,7 @@ def _not_symmetric(C: np.ndarray, name: str, tol: float = _SYMMETRY, fit: str = 
                                f"C + C.T - np.diag(np.diag(C)), with C = np.array({name})")
     if gap < 0.015:
         why += f"; if it was rounded, as in a table, give (C + C.T) / 2, with C = np.array({name})"
-        if name == "cov":
+        if name == "cov" and not fit:
             why += "; if it was computed, as for the predictions of a fit, declare the parameters (m.fitted) and compute the predictions from them"
     return CovarianceError(f"{name} is not symmetric{why}{fit}")
 

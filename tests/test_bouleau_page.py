@@ -178,8 +178,8 @@ def test_the_graduation():
 
 def test_a_noise_that_is_not_symmetric_is_refused():
     with pytest.raises(InputError, match="must be symmetric"):
-        packets.packet(np.sin, at=1.0, std=0.1, noise=Law.uniform(low=-1, high=0), vectorized=True)
-    assert "`packets` refuses such a noise" in text(PAGE)
+        packets.packet(np.sin, at=1.0, std=0.1, distribution=Law.uniform(low=-1, high=0), vectorized=True)
+    assert "`packets` refuses such a distribution" in text(PAGE)
 
 
 # --- the sources ------------------------------------------------------------------------------------------------------

@@ -45,7 +45,7 @@ import numpy as np
 
 from . import _scope
 from ._array import QuantityArray
-from ._core import Quantity, _factorize, _float_array, _not_symmetric, _symmetrise
+from ._core import Quantity, _asymmetric, _factorize, _float_array, _not_symmetric, _symmetrise
 from ._real import _has_text
 from ._real import refuse_complex as _no_complex
 from .errors import CovarianceError, GermError, InputError, NonFiniteError, PacketWarning
@@ -57,13 +57,13 @@ __all__ = ["packet", "scan", "from_pairs", "Packet", "Scan"]
 _PARTS = ("odd", "even", "variance", "std", "bias", "affine_defect")
 _RATES = ("odd", "even", "variance", "bias")
 _UNKNOWN = 0.3               # a standard error above this fraction of the variance is warned
-_DECLARED_DRAWS = 10_000     # draws (no evaluation of F) that check the declared properties of a noise given by a sampler
+_DECLARED_DRAWS = 10_000     # draws (no evaluation of F) that check the declared properties of a distribution given by a sampler
 _SHOWN = 10                  # outputs printed
 _REPEATS = 10                # points at the same x that show whether a vectorised simulator shares its draws, or uses its generator
 _TWICE, _FROM = 5, 100       # points where a function is evaluated twice, from this number of pairs on; below, x only
 _SEEN = 0.01                 # two values that should be equal are different beyond this fraction of the standard deviation of F(x + W) − F(x)
 _CONSTANT = "A constant output must be extended to all the points, for example np.full(x.shape[-1], 20.0)"
-_DOMAIN = "give a bounded noise, or, for a positive quantity, write F as a function of log x"
+_DOMAIN = "give a bounded distribution, or, for a positive quantity, write F as a function of log x"
 
 
 # ======================================================================================================================
@@ -95,7 +95,7 @@ class Packet:
     59 % of the packets of 10 pairs, 84 % for 100, 93 % for 1000.
 
     ``evaluations`` counts the calls of F, a point of a vectorised call counting for one (0 for :func:`from_pairs`). ``plus`` and
-    ``minus`` are the values F(x + W) and F(x − W), the pairs on the last axis and in the same order, and ``noise`` the draws z, of shape
+    ``minus`` are the values F(x + W) and F(x − W), the pairs on the last axis and in the same order, and ``draws`` the values of z, of shape
     (k, pairs). ``estimand`` is that of a random simulator, None for a function; under ``"mean"``, ``plus`` and ``minus``
     have a first axis more, for the two runs of the simulator, and ``value`` is the mean of the runs at x.
     """
@@ -115,7 +115,7 @@ class Packet:
     estimand: str | None
     plus: np.ndarray
     minus: np.ndarray
-    noise: np.ndarray | None
+    draws: np.ndarray | None
 
     def __post_init__(self):
         _freeze_fields(self)
@@ -291,7 +291,7 @@ def _packet(plus, minus, at_x, z, *, scale, value, first_order, evaluations, est
                   stderr=_FrozenMap({name: out(se[name]) for name in _PARTS if name in se}),
                   value=None if value is None else out(value), first_order=None if first_order is None else out(first_order),
                   scale=scale, pairs=plus.shape[-1], evaluations=evaluations, estimand=estimand, plus=plus, minus=minus,
-                  noise=z)
+                  draws=z)
 
 
 def _some(bad) -> str:
@@ -472,37 +472,34 @@ def _spread(cov, std, d) -> np.ndarray:
                                   "deviations, std=")
         if not np.all(np.isfinite(C)):
             raise CovarianceError("cov must be finite")
-        # Judged on the correlations. The rounding of a covariance computed from a fit on years is about 1e-11 for a line. A larger tolerance
-        # is not safe: between three quantities whose sum is nearly certain, 1e-4 can double the variance of this sum.
-        u = np.sqrt(np.maximum(np.diag(C), 0))
-        if np.any(np.abs(C - C.T) > 1e-9 * np.outer(u, u)):
-            raise _not_symmetric(C, "cov", "1e-9", "; if it was computed from a fit, centre the variable of the fit, x - mean, and "
-                                 "compute it again")
+        if _asymmetric(C):
+            raise _not_symmetric(C, "cov", fit="; if it was computed from a fit, centre the variable of the fit, x - mean, and compute it again")
         L = _factorize(_symmetrise(C))
     if not np.any(L):
         raise InputError("x has no error: every variance is 0")
     return L
 
 
-def _noise(noise, k) -> Law:
-    if noise is None:
+def _reduced_law(distribution, k) -> Law:
+    if distribution is None:
         return Law.normal(dim=k)
-    if not isinstance(noise, Law):
-        raise InputError("noise must be a Law, as errorcalculus.limits.Law.uniform(dim=2)")
-    if noise.dim != k:
-        raise InputError(f"the noise has dimension {noise.dim}, and the error of x needs {k}: one component per coordinate with std=, "
+    if not isinstance(distribution, Law):
+        raise InputError(f"distribution must be a Law, as errorcalculus.limits.Law.uniform(dim={k}); a function (rng, shape) -> z is given as "
+                         "Law.from_sampler(function, …). The names, as \"uniform\", are those of compare_methods")
+    if distribution.dim != k:
+        raise InputError(f"the distribution has dimension {distribution.dim}, and the error of x needs {k}: one component per coordinate with std=, "
                          "as many as the rank of the matrix with cov=")
-    if not noise.symmetric:
-        raise InputError("the noise must be symmetric (z and −z of the same distribution): otherwise F(x − W) is not a value of the "
+    if not distribution.symmetric:
+        raise InputError("the distribution must be symmetric (z and −z of the same distribution): otherwise F(x − W) is not a value of the "
                          "simulation, and the odd and even parts do not add up to the variance. For another distribution, "
                          "compare_methods, with distribution=, simulates the variance and the bias")
-    if not noise.reduced:
-        raise InputError("the noise must be reduced (mean 0, variance 1, no correlation): its size belongs to cov= or std=")
-    return noise
+    if not distribution.reduced:
+        raise InputError("the distribution must be reduced (mean 0, variance 1, no correlation): its size belongs to cov= or std=")
+    return distribution
 
 
 def _check_reduced(Z) -> None:
-    """A noise declared reduced: the empirical covariance of its draws, on the last axis, against the identity (internal). An entry
+    """A distribution declared reduced: the empirical covariance of its draws, on the last axis, against the identity (internal). An entry
     is refused if it is both more than 0.1 and more than 6 of its standard errors away: a check, not a proof."""
     n, z2 = Z.shape[1], Z * Z
     C = Z @ Z.T / n
@@ -510,7 +507,7 @@ def _check_reduced(Z) -> None:
     wrong = (gap > 0.1) & (gap > 6 * se)
     if np.any(wrong):
         i, j = np.unravel_index(np.argmax(np.where(wrong, gap, 0)), C.shape)
-        raise GermError(f"the noise is declared reduced, but its empirical covariance has the entry {C[i, j]:.3g} at [{i}, {j}], instead of {int(i == j)}: "
+        raise GermError(f"the distribution is declared reduced, but its empirical covariance has the entry {C[i, j]:.3g} at [{i}, {j}], instead of {int(i == j)}: "
                         "give draws of variance 1 without correlation, and put the size and the correlations in std= or cov=")
 
 
@@ -526,7 +523,7 @@ def _first_order(gradient, x, number, L, shape) -> np.ndarray:
     return np.sum((g * L if L.ndim == 1 else g @ L) ** 2, axis=-1)
 
 
-def _packets(F, at, cov, std, noise, scales, pairs, gradient, seed, vectorized):
+def _packets(F, at, cov, std, distribution, scales, pairs, gradient, seed, vectorized):
     """The packets at each of the scales, from the same draws, Γ at the scale 1 and the number of evaluations."""
     estimand = F.estimand if isinstance(F, RandomFunction) else None
     if estimand is None and not callable(F):
@@ -540,16 +537,16 @@ def _packets(F, at, cov, std, noise, scales, pairs, gradient, seed, vectorized):
     number, n = np.ndim(at) == 0, int(pairs)
     x = _point(at, max(np.size(at), 1))
     L = _spread(cov, std, x.size)
-    noise = _noise(noise, L.shape[-1])
+    law = _reduced_law(distribution, L.shape[-1])
     s_z, s_check, *streams = _seed_sequence(seed).spawn(5)
-    if not noise.has_quadrature:
-        draws = noise.sample(_DECLARED_DRAWS, rng=np.random.default_rng(s_check))
+    if not law.has_quadrature:
+        draws = law.sample(_DECLARED_DRAWS, rng=np.random.default_rng(s_check))
         try:
-            _check_declared(noise, draws, "pairs")
+            _check_declared(law, draws, "pairs")
             _check_reduced(draws)
         except GermError as exc:
             raise GermError(f"{exc}. This can happen by chance: the declaration is wrong if another seed is refused too") from None
-    z = noise.sample(n, rng=np.random.default_rng(s_z))
+    z = law.sample(n, rng=np.random.default_rng(s_z))
     W = L[:, None] * z if L.ndim == 1 else L @ z
     other, streams = streams[2], [None] if estimand is None else streams[:2 if estimand == "mean" else 1]
     calls = _Calls(F, vectorized)
@@ -600,16 +597,16 @@ def _packets(F, at, cov, std, noise, scales, pairs, gradient, seed, vectorized):
 # ======================================================================================================================
 # Public functions
 # ======================================================================================================================
-def packet(F, *, at, cov=None, std=None, noise=None, scale=1.0, pairs=1000, gradient=None, seed=None,
+def packet(F, *, at, cov=None, std=None, distribution=None, scale=1.0, pairs=1000, gradient=None, seed=None,
            vectorized=False) -> Packet:
     """The variance of F(x + W), split into its odd and even parts, and the bias, from ``pairs`` pairs of values of F.
 
     ``at`` is the point x, a number or a vector of d numbers. The error W = √scale·L z has mean 0; give either ``cov``, its
     covariance matrix L Lᵀ (d × d, singular or not), or ``std``, the standard deviations of independent errors (one number serves for all).
-    ``noise`` is the distribution of z, a :class:`~errorcalculus.limits.Law` that is symmetric and reduced (mean 0,
+    ``distribution`` is that of z, a :class:`~errorcalculus.limits.Law` that is symmetric and reduced (mean 0,
     variance 1, no correlation), normal by default. What a sampler declares is checked on 10 000 separate draws, and an error of
-    less than 10 % on a variance is not seen; a distribution with very heavy tails can be refused wrongly (Student with 3 degrees of freedom, in dimension 20: about 6 % of the seeds). The dimension of the noise is d with ``std``, the rank of the matrix with ``cov``.
-    With ``cov`` and a noise that is not normal, the distribution of W depends on L, which is the Cholesky factor of ``cov`` (for a
+    less than 10 % on a variance is not seen; a distribution with very heavy tails can be refused wrongly (Student with 3 degrees of freedom, in dimension 20: about 6 % of the seeds). The dimension of the distribution is d with ``std``, the rank of the matrix with ``cov``.
+    With ``cov`` and a distribution that is not normal, the distribution of W depends on L, which is the Cholesky factor of ``cov`` (for a
     singular matrix, or nearly so, a factor from its eigenvectors): with ``std``, each coordinate has the distribution of its own component.
     A distribution that is not symmetric is refused: see :func:`~errorcalculus.compare_methods`.
 
@@ -658,10 +655,10 @@ def packet(F, *, at, cov=None, std=None, noise=None, scale=1.0, pairs=1000, grad
 
     2·pairs independent draws of F(x + W) cost the same, and often give a more precise variance: for many pairs, the standard error from the
     pairs is about √2 times larger at most, which a linear F reaches. That of the bias is smaller if ``even`` is smaller than ``odd``."""
-    return _packets(F, at, cov, std, noise, [_check_one_scale(scale)], pairs, gradient, seed, vectorized)[0][0]
+    return _packets(F, at, cov, std, distribution, [_check_one_scale(scale)], pairs, gradient, seed, vectorized)[0][0]
 
 
-def scan(F, *, at, scales, cov=None, std=None, noise=None, pairs=1000, gradient=None, seed=None, vectorized=False) -> Scan:
+def scan(F, *, at, scales, cov=None, std=None, distribution=None, pairs=1000, gradient=None, seed=None, vectorized=False) -> Scan:
     """:func:`packet` for the error W made smaller, at each of the ``scales`` (at least two, decreasing: [1, 0.25, 0.0625] divides W by 1, 2
     and 4), with the same draws. The other arguments are those of :func:`packet`.
 
@@ -670,7 +667,7 @@ def scan(F, *, at, scales, cov=None, std=None, noise=None, pairs=1000, gradient=
     scale at which the variance divided by the scale is already Γ, within the standard errors, is one where the first order is enough
     for the variance. This describes the scales asked for; :func:`errorcalculus.limits.emergence` estimates the limits themselves."""
     s = _check_scales(scales, least=2, geometric=False).tolist()
-    return Scan(*_packets(F, at, cov, std, noise, s, pairs, gradient, seed, vectorized))
+    return Scan(*_packets(F, at, cov, std, distribution, s, pairs, gradient, seed, vectorized))
 
 
 def from_pairs(plus, minus, value=None, scale=1.0) -> Packet:

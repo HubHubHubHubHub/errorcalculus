@@ -9,7 +9,7 @@ numbers. In several of them these two modules bring little, and the page says wh
 | a few independent readings; F far from linear | the estimator of your field if it has one; otherwise `"blocks"` if the readings are normal, `"direct"` if not | [Catches at sea](#catches-at-sea) |
 | an estimate and a covariance, at a point where the derivatives vanish | `packets.packet(F, at=…, cov=…)` | [Comparison loss](#a-comparison-loss-estimated-at-zero) |
 | a code that is itself random | `packet` on a `RandomFunction` | [A slab](#a-slab-and-a-random-solver) |
-| inputs that are not normal, with a symmetric distribution | `packet(…, noise=…)` | [The Ishigami function](#the-ishigami-function) |
+| inputs that are not normal, with a symmetric distribution | `packet(…, distribution=…)` | [The Ishigami function](#the-ishigami-function) |
 
 ## Resistance and reactance from five readings
 
@@ -131,7 +131,7 @@ def solver(xi, rng):
     return (rng.random((10, xi.shape[-1])) < t).mean(axis=0)
 
 code = RandomFunction(solver, estimand="mean")
-r = packets.packet(code, at=np.zeros(3), std=1 / np.sqrt(3), noise=Law.uniform(dim=3), pairs=100_000, seed=0, vectorized=True)
+r = packets.packet(code, at=np.zeros(3), std=1 / np.sqrt(3), distribution=Law.uniform(dim=3), pairs=100_000, seed=0, vectorized=True)
 print(r)
 print(f"mean {r.value + r.bias:.4f}")
 ```
@@ -167,8 +167,8 @@ x₂, and its share is S₂.
 def ishigami(x):
     return np.sin(x[0]) + 7 * np.sin(x[1])**2 + 0.1 * x[2]**4 * np.sin(x[0])
 
-for noise in (Law.uniform(dim=3), Law.normal(dim=3)):
-    g = packets.packet(ishigami, at=np.zeros(3), std=np.pi / np.sqrt(3), noise=noise, pairs=200_000, seed=0, vectorized=True,
+for z in (Law.uniform(dim=3), Law.normal(dim=3)):
+    g = packets.packet(ishigami, at=np.zeros(3), std=np.pi / np.sqrt(3), distribution=z, pairs=200_000, seed=0, vectorized=True,
                        gradient=lambda x: np.array([1.0, 0.0, 0.0]))
     print(f"variance {g.variance:.2f} ± {g.stderr['variance']:.2f}, even part {g.even / g.variance:.3f}, first order {g.first_order:.2f}")
 ```
@@ -180,5 +180,5 @@ variance 69.88 ± 1.92, even part 0.088, first order 3.29
 
 **What it shows.** With the uniform distribution, the share of the even part is S₂ to 0.001, its standard error. The first
 order gives 24 % of the variance. The second line is the default, a normal distribution with the same standard deviations: the
-variance is five times larger. State the distribution of the errors with `noise=`. A quadrature is more precise
+variance is five times larger. State the distribution of the errors with `distribution=`. A quadrature is more precise
 than any draw here: the case is a check, not a use.

@@ -178,13 +178,13 @@ The exact value is 2 + 4a = 2.04. With one θ common to all the measurements, a 
 The packet method is for a random error. A value Y rounded to the nearest graduation of an instrument has an error that is a function of Y.
 [Bouleau 2007](references.md), Theorem 4, p. 7–8, shows that this error acts like a uniform noise when the step h of the graduation is small. If
 Y has a regular density, the mean square error of φ(Y) is then close to h² E[φ′(Y)²]/12, and its mean error to h² E[φ″(Y)]/24. These are
-averages over Y. For one given value of Y, the reading is always the same, and a packet with a uniform noise would give a variance that does
+averages over Y. For one given value of Y, the reading is always the same, and a packet with a uniform error would give a variance that does
 not exist.
 
 Even on average, the step must be small. For Y normal of variance 1, the mean square error of Y is 0.9 % below h²/12 for h = 2, and 35 % below
 for h = 4, when a graduation is at the mean of Y. It is about as much above when the mean is midway between two graduations.
 
-If the instrument always rounds down, the mean error is about −h/2 (remark 2, p. 9). This error is not symmetric, and `packets` refuses such a noise.
+If the instrument always rounds down, the mean error is about −h/2 (remark 2, p. 9). This error is not symmetric, and `packets` refuses such a distribution.
 
 For a graduation, use {func}`~errorcalculus.limits.weak_limits`, with the example of section 5 of {doc}`tutorial-limits`.
 ```

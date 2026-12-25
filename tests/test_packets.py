@@ -4,6 +4,7 @@ Oracles: closed forms, exact enumeration of a discrete noise (every draw of a sm
 estimate without any sampling error), explicit leave-one-out loops, and repeated small packets against closed forms
 (criterion: 4 standard errors)."""
 
+import inspect
 import itertools
 import math
 import pickle
@@ -69,7 +70,7 @@ def test_ishigami():
     t = math.pi * u
     odd = np.sum(w * np.sin(t) ** 2) / 2 * np.sum(w * (1 + 0.1 * t ** 4) ** 2) / 2
     assert (round(odd, 4), 49 / 8) == (7.7196, 6.125)
-    p = packet(f, at=[0, 0, 0], std=math.pi / math.sqrt(3), noise=Law.uniform(dim=3), pairs=50_000, seed=4,
+    p = packet(f, at=[0, 0, 0], std=math.pi / math.sqrt(3), distribution=Law.uniform(dim=3), pairs=50_000, seed=4,
                vectorized=True)
     near(p, odd=odd, even=6.125, variance=odd + 6.125, bias=3.5)
 
@@ -100,8 +101,8 @@ def test_singular_covariance():
 
     p = packet(f, at=[1.0, 1.0], cov=np.ones((2, 2)), pairs=4000, seed=7, gradient=[3, 0])
     near(p, odd=9)
-    assert p.noise.shape == (1, 4000) and p.first_order == pytest.approx(9)
-    q = packet(f, at=[1.0, 1.0], cov=np.ones((2, 2)), pairs=4000, seed=7, noise=Law.uniform(dim=1))
+    assert p.draws.shape == (1, 4000) and p.first_order == pytest.approx(9)
+    q = packet(f, at=[1.0, 1.0], cov=np.ones((2, 2)), pairs=4000, seed=7, distribution=Law.uniform(dim=1))
     near(q, odd=9)
 
 
@@ -122,8 +123,8 @@ def test_unbiased_for_every_number_of_pairs():
         chosen = np.array(draw).T
         noise = Law.from_sampler(lambda rng, shape: chosen if shape == (2, 3) else 2.0 * rng.integers(0, 2, shape) - 1,
                                  dim=2, centred=True, symmetric=True, reduced=True)
-        p = packet(f, at=[0.0, 0.0], std=1, noise=noise, pairs=3, seed=0)
-        assert np.array_equal(p.noise, chosen)
+        p = packet(f, at=[0.0, 0.0], std=1, distribution=noise, pairs=3, seed=0)
+        assert np.array_equal(p.draws, chosen)
         found.append((p.odd, p.even, p.variance, p.bias, p.affine_defect))
     exact = (odd, even, odd + even, np.mean(values) - f([0, 0]), np.var(values) - slope @ slope)
     np.testing.assert_allclose(np.mean(found, axis=0), exact, atol=1e-13)
@@ -146,7 +147,7 @@ def test_affine_defect_and_its_standard_error():
     O, E = (p.plus - p.minus) / 2, (p.plus + p.minus) / 2
 
     def defect(k):
-        o, e, z = O[k], E[k], p.noise[:, k]
+        o, e, z = O[k], E[k], p.draws[:, k]
         a, m = o * z, o.size
         cross = sum(a[:, i] @ a[:, j] for i in range(m) for j in range(m) if i != j) / (m * (m - 1))
         return np.mean(o * o) + np.var(e, ddof=1) - cross
@@ -179,7 +180,7 @@ def test_from_pairs_frozen_values():
                       (p.stderr["even"], [0.1162325255683623, 0.17910473735902244]),
                       (p.stderr["variance"], [1.189023306588694, 0.5691465345390216])):
         np.testing.assert_allclose(got, want, rtol=1e-12)
-    assert (p.pairs, p.evaluations, p.value, p.bias, p.affine_defect, p.noise) == (6, 0, None, None, None, None)
+    assert (p.pairs, p.evaluations, p.value, p.bias, p.affine_defect, p.draws) == (6, 0, None, None, None, None)
     assert set(p.stderr) == {"odd", "even", "variance", "std"}
 
 
@@ -279,7 +280,7 @@ def test_the_points_where_a_function_is_evaluated_twice(vectorized):
             return x[0]
 
         s = scan(f, at=[2.0, 1.0], std=0.1, scales=[1, 0.25], pairs=pairs, seed=0, vectorized=vectorized)
-        z = s.packets[0].noise
+        z = s.packets[0].draws
         points = [[2.0, 1.0]] + [[2 + 0.05 * a, 1 + 0.05 * b] for a, b in z[:, :4].T]
         np.testing.assert_allclose(seen[-again:], points[:again][::-1], rtol=1e-14)
         assert len(seen) == s.evaluations == 1 + 4 * pairs + again
@@ -390,9 +391,11 @@ def test_a_value_that_is_not_finite_stops_and_gives_the_point(vectorized):
     ({"cov": [[1, 2], [2, 1]]}, ec.CovarianceError, "semidefinite"), ({"cov": [[1, np.nan], [0, 1]]}, ec.CovarianceError, "finite"),
     ({"std": 1, "pairs": 2}, ec.InputError, "pairs"), ({"std": 1, "pairs": 10.0}, ec.InputError, "pairs"),
     ({"std": 1, "scale": 0}, ec.InputError, "scale"), ({"std": 1, "vectorized": 1}, ec.InputError, "vectorized"),
-    ({"std": 1, "noise": "normal"}, ec.InputError, "Law"), ({"std": 1, "noise": Law.normal(dim=3)}, ec.InputError, "dimension 3"),
-    ({"std": 1, "noise": Law.exponential(dim=2)}, ec.InputError, "compare_methods"),
-    ({"std": 1, "noise": Law.normal(dim=2, std=2.0)}, ec.InputError, "reduced"),
+    ({"std": 1, "distribution": "uniform"}, ec.InputError, r"Law\.uniform\(dim=2\).*names.*compare_methods"),
+    ({"std": 1, "distribution": lambda rng, shape: rng.standard_normal(shape)}, ec.InputError, r"Law\.from_sampler"),
+    ({"std": 1, "distribution": ec.rectangular(1.0)}, ec.InputError, r"Law\.uniform"), ({"std": 1, "distribution": Law.normal(dim=3)}, ec.InputError, "dimension 3"),
+    ({"std": 1, "distribution": Law.exponential(dim=2)}, ec.InputError, "compare_methods"),
+    ({"std": 1, "distribution": Law.normal(dim=2, std=2.0)}, ec.InputError, "reduced"),
     ({"std": 1, "gradient": [1, 2, 3]}, ec.InputError, r"\(2,\)"), ({"std": 1, "gradient": lambda x: 1.0}, ec.InputError, r"\(2,\)"),
     ({"std": 1, "gradient": [1, np.nan]}, ec.NonFiniteError, "gradient"),
     ({"std": 1, "seed": np.random.default_rng(1)}, ec.InputError, "seed")])
@@ -423,8 +426,8 @@ def test_the_symmetry_of_the_covariance_is_judged_in_each_unit():
         with pytest.raises(ec.CovarianceError, match="semidefinite"):
             packet(lambda x: x[0], cov=with_correlations(1.1, 1.1), **kw)
         p = packet(lambda x: (x[1] - x[2]) / unit, cov=with_correlations(0.5, 0.5 + 5e-10), gradient=[0, 1 / unit, -1 / unit], **kw)
-        assert p.first_order == pytest.approx(1 - 5e-10, rel=1e-11) and p.noise.shape == (3, 100)
-        assert packet(lambda x: x[0], cov=with_correlations(1.0, 1.0), **kw).noise.shape == (2, 100)               # the rank
+        assert p.first_order == pytest.approx(1 - 5e-10, rel=1e-11) and p.draws.shape == (3, 100)
+        assert packet(lambda x: x[0], cov=with_correlations(1.0, 1.0), **kw).draws.shape == (2, 100)               # the rank
         C = np.full((3, 3), -0.49999) + 1.49999 * np.eye(3)                     # each pair is far from ±1, the three together are not:
         C[0, 1] += 9e-5                                                         # the variance of the sum of the three would be 2.5 times larger
         with pytest.raises(ec.CovarianceError, match="not symmetric"):
@@ -456,9 +459,9 @@ def test_a_covariance_spoilt_by_the_rounding_is_refused_with_the_remedy():
     C = predictions(years - 2010, 2)
     spoilt = C.copy()
     spoilt[0, 1] += 1e-6 * np.sqrt(C[0, 0] * C[1, 1])                # placed by hand: the rounding depends on the machine
-    with pytest.raises(ec.CovarianceError, match=r"not symmetric.*tolerance 1e-9.*x - mean"):
+    with pytest.raises(ec.CovarianceError, match=r"not symmetric.*tolerance 1e-09.*x - mean"):
         packet(lambda x: x[0], cov=spoilt, **kw)
-    assert packet(lambda x: x[0], cov=C, **kw).noise.shape == (3, 100)
+    assert packet(lambda x: x[0], cov=C, **kw).draws.shape == (3, 100)
 
 
 def test_a_variance_is_accepted_for_a_number():
@@ -470,7 +473,7 @@ def test_a_variance_is_accepted_for_a_number():
 def test_a_noise_declared_symmetric_by_mistake():
     noise = Law.from_sampler(lambda rng, shape: rng.exponential(size=shape) - 1, centred=True, symmetric=True, reduced=True)
     with pytest.raises(ec.GermError, match="symmetric"):
-        packet(np.exp, at=0.0, std=0.1, noise=noise, pairs=10, seed=0)
+        packet(np.exp, at=0.0, std=0.1, distribution=noise, pairs=10, seed=0)
 
 
 def declared(sample, dim=1):
@@ -485,22 +488,22 @@ def test_a_noise_declared_reduced_by_mistake():
     for sample, entry in ((lambda rng, shape: rng.standard_t(5, size=shape), "1\\.[5-9]"), (lambda rng, shape: rng.uniform(-1, 1, shape), "0\\.33"),
                           (lambda rng, shape: rng.laplace(size=shape), "(2 |[12]\\.)")):
         with pytest.raises(ec.GermError, match="declared reduced.*" + entry):
-            packet(lambda x: x, at=0.0, std=1.0, noise=declared(sample), seed=0, vectorized=True)
+            packet(lambda x: x, at=0.0, std=1.0, distribution=declared(sample), seed=0, vectorized=True)
     with pytest.raises(ec.GermError, match=r"declared reduced.*\[[01], [01]\]"):
-        packet(lambda x: x[0], at=[0.0, 0.0], std=1.0, noise=declared(correlated, 2), seed=0, vectorized=True)
+        packet(lambda x: x[0], at=[0.0, 0.0], std=1.0, distribution=declared(correlated, 2), seed=0, vectorized=True)
 
 
 def test_the_refusal_of_a_noise_says_that_it_can_be_chance():
     for sample in (lambda rng, shape: 2 * rng.standard_normal(shape), lambda rng, shape: rng.exponential(size=shape) - 1):
         with pytest.raises(ec.GermError, match="declared .*This can happen by chance.*another seed"):
-            packet(lambda x: x, at=0.0, std=1.0, noise=declared(sample), seed=0, vectorized=True)
+            packet(lambda x: x, at=0.0, std=1.0, distribution=declared(sample), seed=0, vectorized=True)
 
 
 def test_a_reduced_noise_with_heavier_tails_is_accepted():
     """Only the check of the covariance is replayed on many seeds; a whole packet passes with each distribution."""
     from errorcalculus.packets import _check_reduced
     for sample in (lambda rng, shape: rng.laplace(scale=math.sqrt(0.5), size=shape), lambda rng, shape: rng.standard_t(5, size=shape) * math.sqrt(0.6)):
-        packet(lambda x: x[0], at=np.zeros(20), std=1.0, noise=declared(sample, 20), seed=0, vectorized=True)
+        packet(lambda x: x[0], at=np.zeros(20), std=1.0, distribution=declared(sample, 20), seed=0, vectorized=True)
         for s in range(60):
             _check_reduced(sample(np.random.default_rng(s), (20, 10_000)))
 
@@ -520,7 +523,7 @@ def test_scan():
     for r in s.packets:
         one = packet(square, at=[ROOT_HALF, 0], std=1, scale=r.scale, pairs=300, seed=1, vectorized=True)
         assert (one.odd, one.even, one.bias, dict(one.stderr)) == (r.odd, r.even, r.bias, dict(r.stderr))
-        assert np.array_equal(one.noise, r.noise) and one.evaluations == r.evaluations == 606
+        assert np.array_equal(one.draws, r.draws) and one.evaluations == r.evaluations == 606
     assert s.packets[1].first_order == pytest.approx(0.5)
 
 
@@ -893,7 +896,7 @@ def test_the_warning_of_30_percent_names_the_internal_noise():
 
 def test_a_power_of_a_negative_number():
     for f, at in ((lambda x: x ** 2.5, 1.0), (lambda x: float(x[0]) ** 2.5, [1.0, 0.0])):
-        with pytest.raises(ec.InputError, match=r"at the point \[?-\d.*non-integer power of a negative number.*bounded noise.*log x"):
+        with pytest.raises(ec.InputError, match=r"at the point \[?-\d.*non-integer power of a negative number.*bounded distribution.*log x"):
             packet(f, at=at, std=1.0, seed=0)
     with np.errstate(invalid="ignore"), pytest.raises(ec.NonFiniteError, match="at the point -.*non-integer power"):
         packet(lambda x: x ** 2.5, at=1.0, std=1.0, seed=0, vectorized=True)
@@ -943,7 +946,7 @@ def test_results_are_read_only_and_pickle():
     s = scan(np.exp, at=1.0, std=0.1, scales=[1, 0.5], pairs=20, seed=0)
     with pytest.raises(AttributeError):
         p.odd = 1
-    for a in (p.odd, p.plus, p.minus, p.noise, p.stderr["odd"], p.value):
+    for a in (p.odd, p.plus, p.minus, p.draws, p.stderr["odd"], p.value):
         with pytest.raises(ValueError):
             a[0] = 0
     with pytest.raises(TypeError):
@@ -1056,7 +1059,7 @@ def test_a_scan_does_not_converge_to_the_first_order():
 
 def test_what_is_said_of_the_moments_and_of_the_interval():
     """The interval contains the exact value for every seed with x and a noise ±1: "less often than 95 %" holds for the examples only."""
-    p = packet(lambda x: x, at=0.0, std=1.0, noise=Law.signs(), pairs=3, seed=0)
+    p = packet(lambda x: x, at=0.0, std=1.0, distribution=Law.signs(), pairs=3, seed=0)
     assert (p.variance, p.stderr["variance"]) == (1, 0)
     said, help_ = text(PAGE), " ".join(Packet.__doc__.split())
     assert "fourth moment" in said and "fourth moment" in help_ and "can contain the exact value less often than 95 %" in said and "for instance" in help_
@@ -1108,3 +1111,12 @@ def test_the_covariance_of_two_outputs_of_a_random_simulator(page):
     O, E = (t.plus - t.minus) / 2, (t.plus + t.minus) / 2
     covariance = np.mean(O[0, 0] * O[1, 1]) + np.cov(E[0, 0], E[1, 1])[0, 1]
     assert covariance == pytest.approx(-t.variance[0], abs=1e-4)              # the internal noise would add 0.0045
+
+
+def test_the_distribution_is_an_argument_of_packet_and_of_scan():
+    """The name of the rest of the library, and the draws of the result under a name of their own."""
+    for f in (packet, scan):
+        names = inspect.signature(f).parameters
+        assert "distribution" in names and "noise" not in names
+    p = packet(np.sin, at=1.0, std=0.1, distribution=Law.uniform(), pairs=50, seed=0, vectorized=True)
+    assert np.array_equal(p.plus, np.sin(1.0 + 0.1 * p.draws[0])) and not hasattr(p, "noise")

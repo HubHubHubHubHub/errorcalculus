@@ -51,7 +51,7 @@ import numpy as np
 
 from . import _scope
 from ._array import QuantityArray
-from ._core import Quantity, _not_symmetric, _symmetrise
+from ._core import Quantity, _asymmetric, _not_symmetric, _symmetrise
 from ._real import real_array, refuse_complex
 from .errors import CalibrationWarning, InputError, NonFiniteError
 from .limits import RandomFunction, _freeze_fields, _FrozenMap, _reduce_frozen, _seed_sequence
@@ -718,8 +718,8 @@ class Calibration:
                 f". X has one measurement per row: if its {d} columns are the measurements, give X.T" if C.shape == (self.n, self.n) else ""))
         s = np.sqrt(np.abs(np.diag(C)))
         if np.all(np.isfinite(C)) and np.all(np.diag(C) > 0):
-            if np.any(np.abs(C - C.T) > 1e-9 * np.outer(s, s)):                  # on the correlations: more could change a combination a lot
-                raise _not_symmetric(C, "shape", "1e-9")
+            if _asymmetric(C):
+                raise _not_symmetric(C, "shape")
             C = _symmetrise(C)
             if np.linalg.eigvalsh(C / np.outer(s, s))[0] > 8 * d * np.finfo(float).eps:
                 return C
