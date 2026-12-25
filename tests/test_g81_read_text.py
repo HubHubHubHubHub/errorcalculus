@@ -171,6 +171,7 @@ def test_a_small_bias_written_again_the_same():
         q = m.input(0, std=0.391, bias=b)
         assert format(q, ".3f") == format(m.input(text), ".3f") == text
     assert f"{m.input(1.0, std=0.15, bias=0.005)}" == "1.00 ± 0.15 [bias 0.005]"
+    assert f"{m.input(1.0, std=0.15, bias=0.015)}" == "1.00 ± 0.15 [bias 0.01]"      # the float is below 0.015, and is rounded as it is
     assert f"{m.input(12345.0, std=678.0, bias=5.0):.2u}" == "(1.234 ± 0.068)e+04 [bias 5e+00]"
 
 

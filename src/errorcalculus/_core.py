@@ -2688,7 +2688,7 @@ def _no_attribute(self, name: str):
     if name == "corrected_value":
         text = ("corrected_value was removed in 0.9.0: write mean_value, the same number, which is value + bias. To correct a result "
                 "computed from measurements, subtract the bias, both read on the summary s: s.value - s.bias")
-    raise AttributeError(text, name=name, obj=self)
+    raise AttributeError(text)
 
 
 def _set_summary_state(self, state) -> None:
