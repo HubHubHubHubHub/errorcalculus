@@ -425,9 +425,9 @@ def test_the_table_of_the_page():
     U = stdtrit(4, 0.975) * 2 * np.abs(square[0]) * square[1]
     rates = {"the mean of 3 normal readings": held(x, 1.0, u, 2),
              "the sum of two means, of 4 and 6 readings of the same scatter": held(a[0] + b[0], 0.0, np.sqrt(v), v ** 2 / (a[1] ** 4 / 3 + b[1] ** 4 / 5)),
-             "the mean of 3 readings, plus a rectangular error twice as large":
+             "the mean of 3 readings, plus a rectangular error with twice the standard deviation of this mean":
                  held(x + known, 1.0, np.sqrt(u ** 2 + 4), (u ** 2 + 4) ** 2 / (u ** 4 / 2)),
-             "the mean of 2 readings, plus a known normal error half as large": known_too(2, 0.5),
+             "the mean of 2 readings, plus a known normal error with half the standard deviation of this mean": known_too(2, 0.5),
              "the mean of 3 readings, plus the same": known_too(3, 0.5),
              "the sum of the means of 2 and of 20 readings of the same scatter": held(c[0] + d[0], 0.0, np.sqrt(w), w ** 2 / (c[1] ** 4 + d[1] ** 4 / 19)),
              "exp(x), x being the mean of 5 readings; the mean has the standard deviation 0.3":

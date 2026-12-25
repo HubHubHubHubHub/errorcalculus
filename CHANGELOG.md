@@ -107,7 +107,8 @@ signatures, and says so below.
 ### Fixed
 
 - `Model.correlated(..., names=["c0", "c1"])` without `group=` raised `DuplicateNameError` in a new model: the default name of the
-  group now leaves the names given.
+  group now leaves the names given. It also leaves those of the inputs already declared, such as `c0[0]`.
+- `interval` on the simulation of a complex output raised a bare `AttributeError`. The refusal now says to simulate one real part at a time.
 
 ## 0.7.1 — 2026-12-24
 
