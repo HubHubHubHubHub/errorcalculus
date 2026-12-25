@@ -80,7 +80,11 @@ def test_the_simulations_of_the_prose():
         square(2 * q * np.sqrt((e**2).mean((0, 1)))) + 4 * q @ (e**3).mean((0, 1)) + ((e**4).mean((0, 1)) - (e**2).mean((0, 1))**2).sum())
     assert f"gives here {mean(rng.standard_normal((50_000, 6, 2)) * [1, 3], I):.1f} times the variance" in page
     R = 1.0 * (e := X * [1, 3]) - e.mean(1, keepdims=True)
-    assert "np.array([U, I])" in page and "variances, not standard deviations" in page and not np.any(cal._rounding(e))
+    assert "np.array([U, I])" in page and "variances, not standard deviations" in page
+    seen = []
+    cal.Calibration([1.0, 2.0, 4.0]).variance(lambda x: seen.append(x.shape) or x**2, vectorized=True)
+    cal.Calibration(X[0]).variance(lambda x: seen.append(x.shape) or square(x.T), vectorized=True)
+    assert seen[0] == (3,) and seen[2] == (2, 6) and "an array (d, k), or (k,) if X is a list of numbers" in " ".join(page.split())
     told = np.mean(cal._improbable(I, np.swapaxes(R, 1, 2) @ R, 6)[:, 0, 1] * 2 < cal._CONTRADICTED)
     assert 0 < told < 0.01 and "less than once in 100 times" in " ".join(page.split())
     assert f"{mean((rng.random((50_000, 6, 2)) - 0.5) * 12**0.5, None):.1f} times the variance for uniform" in page

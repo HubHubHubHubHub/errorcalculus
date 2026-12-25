@@ -61,6 +61,7 @@ __all__ = ["Calibration", "VarianceEstimate", "Options", "MethodOption", "plan",
 _TWICE, _FROM = 5, 100                                   # F is evaluated again at 5 points, from 100 evaluations on; at 1 below
 _ROUNDING = 8 * np.finfo(float).eps                      # a relative gap between two values of F that is not a noise
 _CONTRADICTED = 1e-4                                     # the largest rate of false alarms of the check of the shape
+_SERIES, _CONFIRMED = 3000, 0.004                        # rounded readings: the series simulated, and the largest share as extreme
 _PILOT = 4                                               # the default number of blocks of a pilot
 _KEY = 6513004                                           # the module's own draws (:func:`_draws`)
 _TARGET = "variance of F over one measurement (not of the mean of the {} measurements of {})"
@@ -413,25 +414,62 @@ def _misfit(C, S, k):
         T = np.abs(a - b) / np.sqrt((a + b)**2 - 4 * r**2 * a * b)
         x = np.maximum(1 - T, 0) / 2
         sizes = 2 * np.exp(h * np.log(x * (1 - x)) + math.lgamma(2 * h) - 2 * math.lgamma(h)) / (h * (1 - 2 * x))
-        both = np.clip(4 * w * (a * b - S**2) / (a + b - 2 * r * S)**2, 0, 1) ** (h - 0.5)
+        W = 4 * w * (a * b - S**2) / (a + b - 2 * r * S)**2
+        both = np.clip(np.where(W < 1e-9, 0, W), 0, 1) ** (h - 0.5)              # points on one line, to the rounding errors
     return tuple(np.where(np.isnan(p) | (np.eye(len(C)) > 0), 1.0, np.minimum(p, 1.0)) for p in (sizes, both))
 
 
-def _rounding(X):
-    """What the rounding of the readings hides in the sum of the squares of the residuals of each column: (n − 1)g²/12 if some readings are
-    equal, g the smallest gap between two that differ; 0 if none are, or if all are."""
-    gaps = np.diff(np.sort(X, axis=-2), axis=-2)
-    g = np.min(np.where(gaps > 0, gaps, np.inf), -2)
-    return np.where(np.any(gaps == 0, -2) & (g < np.inf), (X.shape[-2] - 1) * g**2 / 12, 0.0)
-
-
 def _improbable(C, S, n):
-    """The lower of the two bounds of :func:`_misfit`; 1 for a coordinate that does not vary, on which nothing is judged. For n = 3, the
-    sizes only: the criterion of sphericity then sees three points on one line, which rounded readings often give."""
-    sizes, both = _misfit(C, S, n - 1)
+    """The lower of the two bounds of :func:`_misfit`; 1 for a coordinate that does not vary, on which nothing is judged."""
     v = np.diagonal(S, axis1=-2, axis2=-1)
     still = np.minimum(v[..., None], v[..., None, :]) == 0
-    return np.where(still, 1.0, np.minimum(sizes, both) if n > 3 else sizes)
+    return np.where(still, 1.0, np.minimum(*_misfit(C, S, n - 1)))
+
+
+def _step_of_the_readings(x):
+    """The largest step of which all the gaps between the readings x of a quantity are multiples, to 1e-6 of their range (algorithm of
+    Euclid). For readings that are not rounded, it is 0 or very small."""
+    u = np.unique(x)
+    gaps, tiny = np.diff(u), 1e-6 * (u[-1] - u[0])
+    gaps = gaps[gaps > tiny]
+    while len(gaps):
+        g = gaps.min()
+        rest = np.abs(gaps - g * np.round(gaps / g))
+        rest = rest[rest > tiny]
+        if len(rest) == 0:
+            return g
+        gaps = np.append(np.unique(rest), g)
+    return 0.0
+
+
+def _confirmed(X, C, p):
+    """Whether readings rounded like those of X would give a probability as low as ``p``, the lowest of :func:`_improbable`, in less than
+    a share ``_CONFIRMED`` of the cases if C were right; and whether they are rounded. With few readings, or a step as large as the
+    errors, points on a line and equal readings are ordinary, and the distributions of :func:`_misfit` do not hold.
+
+    The series have the size and the mean of X, normal errors of covariance s²C, and each quantity is rounded to its step. s² comes
+    from the variances alone: the rounding would make it much too large through the inverse of a C with strong correlations. The draws are
+    always the same; F and the seed of the user play no part."""
+    n, d = X.shape
+    size = np.sqrt(np.mean(X.var(0, ddof=1) / np.diag(C)))
+    step = np.array([_step_of_the_readings(x) for x in X.T])
+    step = np.where(step > 1e-3 * size * np.sqrt(np.diag(C)), step, 0.0)
+    if not np.any(step):
+        return True, False
+    rng, on = np.random.default_rng(_KEY), step > 0
+    L, c = size * np.linalg.cholesky(C).T, X.mean(0) - X[0]
+    many = min(_SERIES, max(250, 4_000_000 // (n * d)))  # fewer series for many readings, in groups of at most about 10⁶ numbers
+    group = min(500, max(1, 1_000_000 // (n * d)))
+    seen = 0
+    for k in range(0, many, group):
+        Z = c + rng.standard_normal((min(group, many - k), n, d)) @ L
+        Z[..., on] = step[on] * np.round(Z[..., on] / step[on])
+        R = _centred(Z - Z[:, :1])[1]                    # exactly 0 for a column of equal readings
+        low = np.min(_improbable(C, np.swapaxes(R, 1, 2) @ R, n), (1, 2))
+        seen += np.count_nonzero(low <= p * (1 + 1e-6))
+        if seen >= _CONFIRMED * many:
+            return False, True
+    return True, True
 
 
 def _unstable(W, n):
@@ -597,11 +635,14 @@ class Calibration:
     They are taken as independent normal vectors with the same mean and the same covariance, both unknown. If the
     covariance is known up to a factor (equal and independent noises on every coordinate: ``shape=np.eye(d)``), give it as
     ``shape``, a symmetric positive definite matrix of variances and covariances, not standard deviations (a number in
-    dimension 1): only its factor is then estimated, with d(n − 1) degrees of freedom instead of n − 1. A wrong shape makes the estimates of the methods that use it wrong, by any
-    factor: ``np.eye(d)`` with two different units, for instance. A :class:`~errorcalculus.CalibrationWarning` comes when the variances
-    or the correlation of two coordinates of X would be so far from C less than once in 10 000 for normal measurements. For readings
-    rounded to a step up to twice the error, false alarms stay below 1 in 200 in simulations (1 in 100 for four measurements of five
-    quantities, 5 in 100 if C has correlations of 0.8); for errors far from normal (exponential, Student), they can reach a few in 100.
+    dimension 1): only its factor is then estimated, with d(n − 1) degrees of freedom instead of n − 1. A wrong shape makes the
+    estimates of the methods that use it wrong, by any factor: ``np.eye(d)`` with two different units, for instance. A :class:`~errorcalculus.CalibrationWarning` comes when the variances
+    or the correlation of two coordinates of X would be so far from C less than once in 10 000 for normal measurements. If the
+    readings are rounded (all the gaps between those of a quantity are multiples of one step), the warning comes only if a simulation of
+    normal readings of covariance proportional to C, rounded in the same way, gives such a gap less than 4 times in 1000. For
+    3 to 20 measurements of 2 to 5 quantities, correlations up to 0.9 and steps up to twice the error, false alarms stayed below 1 in 200. The
+    price: with few rounded readings, a wrong correlation is seldom seen. For errors far from normal (exponential, Student), false alarms
+    can reach several in 100.
     Another warning names a quantity that does not vary in X. No warning proves
     nothing: for d = 2 and n = 6, ``np.eye(2)`` is seen in 37 % of the cases when one error is 10 times the other, and nearly always when it is 100 times.
     C must not be computed from these measurements: neither their covariance (a warning says
@@ -682,14 +723,17 @@ class Calibration:
                 _scope.warn(f"{', '.join(still)} do{'es' * (len(still) == 1)} not vary in X: the variance in X is 0, though shape= gives an error. "
                             "The display of the instrument may be too coarse to show it. The shape is not checked there. A quantity "
                             "without error must not be in X", CalibrationWarning)
-            p = _improbable(C, S + np.diag(_rounding(self.X)), self.n)
-            if self.d * (self.d - 1) * np.min(p) < _CONTRADICTED:                   # two bounds for each of d(d − 1)/2 pairs
+            p = _improbable(C, S, self.n)
+            varies = np.flatnonzero(t > 0)
+            if self.d * (self.d - 1) * np.min(p) < _CONTRADICTED and (                 # two bounds for each of d(d − 1)/2 pairs
+                    told := _confirmed(self.X[:, varies], C[np.ix_(varies, varies)], np.min(p)))[0]:
                 i, j = np.unravel_index(np.argmin(p), p.shape)
                 i, j = (i, j) if S[i, i] / C[i, i] <= S[j, j] / C[j, j] else (j, i)
                 q = S[i, j] / (t[i] * t[j])
                 _scope.warn(f"shape= does not match the measurements: in X, the variance of x[{i}] is {S[i, i] / S[j, j]:.3g} times that of "
                             f"x[{j}], and their correlation is {q:.3g}; with this C, {C[i, i] / C[j, j]:.3g} times and {C[i, j] / (s[i] * s[j]):.3g}. "
-                            "For independent normal measurements such a gap comes less than once in 10 000; it is less rare for errors far from "
+                            "For independent normal measurements such a gap comes less than "
+                            f"{'4 times in 1000 for readings rounded as these' if told[1] else 'once in 10 000'}; it is less rare for errors far from "
                             "normal. The estimates that use C may be wrong by any factor. np.eye(d) says: the same unit and the same error for every quantity, "
                             "and no correlation. Give the covariance of the errors up to a factor (variances, not standard deviations), from "
                             "another source, or Calibration(X) without shape", CalibrationWarning)

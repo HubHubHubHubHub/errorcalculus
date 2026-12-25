@@ -37,7 +37,7 @@ small on average: here 0.80 times the true one for n = 3 and 0.89 for n = 6.
 
 **One measurement per row.** If each quantity has its own list, U and I, give `Calibration(np.column_stack([U, I]))`. `[U, I]`, as for
 `np.cov`, would be read as two measurements; a warning says so for a list with n ≤ d. `np.array([U, I])` gives none: read "n measurements
-of d quantities" in the result. Quantities measured separately, not together, go in a {class}`~errorcalculus.Model`.
+of d quantities" in the result. Quantities measured separately go in a {class}`~errorcalculus.Model`.
 
 We drew the measurements ourselves, around q = (√½, 0), with independent normal errors of standard deviation σ = 1: the answer is 6.
 Since F is a polynomial of degree 2, a better estimate exists:
@@ -67,7 +67,7 @@ warning comes less than once in 100 times. Without a reason to know C, give `Cal
 
 **The standard error.** `"direct"` also gives `stderr`, here 1.01 ± 0.41 for the variance. It is most often too small. For this F, the
 interval estimate ± 2 standard errors held the true variance in 62 % of simulated series for n = 6 and 83 % for n = 50, instead of
-95 %. The other methods give none: we have none that is proved right.
+95 %. The other methods give none: no formula is proved.
 
 ## Why not simulate with the estimated parameters?
 
@@ -85,7 +85,7 @@ print((odd + 5 / 9 * even).mean().round(2))                    # 5.97
 ```
 
 The exact means are 8.13 and 6. More points do not help: the error comes from the six measurements, whose mean is not q and whose
-variance is not σ². In detail:
+variance is not σ².
 
 | Errors | Quantity | Value, or mean |
 |---|---|---|
@@ -119,9 +119,9 @@ a few extra blocks, the *pilot*.
 | `"control"` | a polynomial from values of F, a pilot, and blocks | (d + 1)(d + 2)/2 + (m + 5)·n | `shape`; F nearly quadratic to be useful |
 | `"gradient"` | the same, from the gradient of F | (d + 1)(1 + c) + (m + 5)·n | the gradient, of cost c; F nearly quadratic to be useful |
 
-Details: {meth}`~errorcalculus.calibration.Calibration.variance`. With `vectorized=True`, F receives k points, an array (d, k), and
-returns k values on the last axis. Several outputs are treated one by one. One to five more evaluations check F, and a warning gives any
-gap above 1 % of the standard deviation:
+Details: {meth}`~errorcalculus.calibration.Calibration.variance`. With `vectorized=True`, F receives k points, an array (d, k), or
+(k,) if X is a list of numbers, and returns k values on the last axis. Several outputs are treated one by one. One to five more
+evaluations check F, and a warning gives any gap above 1 % of the standard deviation:
 
 - **F must have no noise of its own.** A random code, or the tolerance of an iterative solver, would count in the variance.
   A smaller noise passes. One point misses a large normal noise about 1 time in 100, discrete outputs (counts, rounded values) far more
@@ -229,7 +229,7 @@ which the curvature of F changes: on sin(1.3 x₁) + cos(x₂), in the example, 
 
 - **The measurements are not independent**: a time series, an instrument that drifts. With a correlation of 0.9 between successive
   measurements (0.9ᵏ at k steps), `"direct"` gives on average 32 % of the variance for n = 6 in the example, and 80 % for n = 50.
-  An error common to all the measurements, such as that of the certificate of the instrument, is not counted at all. Nothing detects either.
+  An error common to all the measurements, such as that of the certificate of the instrument, is not counted. Nothing detects either.
 - **The measurements are not normal**: only `"direct"` keeps its guarantee. In the example with six measurements, `"interpolation"` gives on average
   1.5 times the variance for uniform errors, and 0.47 times for exponential ones.
 - **More measurements are cheap.** In the example, `"direct"` with twelve measurements has an error of 79 %, against 89 % for

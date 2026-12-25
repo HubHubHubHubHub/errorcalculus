@@ -1390,7 +1390,7 @@ def test_a_quantity_that_does_not_vary():
     assert len(w) == 2 and "x[0] does not vary" in str(w[0].message) and "x[1] is" in str(w[1].message) and "that of x[2]" in str(w[1].message)
 
 
-def test_rounded_readings_do_not_contradict_a_right_shape():
+def test_rounded_readings_and_the_shape():
     rng = np.random.default_rng(67)
 
     def told(X, C):
@@ -1398,27 +1398,51 @@ def test_rounded_readings_do_not_contradict_a_right_shape():
             warnings.simplefilter("always")
             cal.Calibration(X, shape=C)
         return any("does not match" in str(m.message) for m in w)
-    for step, n, d in ((1, 4, 5), (2, 6, 2)):           # 24 % and 13 % of false alarms if the rounding is ignored
-        assert np.mean([told(step * np.round((rng.uniform(0, 50, d) + rng.standard_normal((n, d))) / step), np.eye(d)) for _ in range(500)]) < 0.02
-    X = np.array([[1.0, 2.0], [1.0, 3.0], [2.0, 3.0], [4.0, 5.0]])
-    np.testing.assert_allclose(cal._rounding(X), [3 / 12, 3 / 12])
-    np.testing.assert_allclose(cal._rounding(X * [0.1, 100] + [0, 0.5]), [3 * 0.01 / 12, 3 * 1e4 / 12])
-    np.testing.assert_array_equal(cal._rounding(np.column_stack([U, CURRENT, np.ones(5)])), 0)      # no reading repeated, or no other one
 
-    def rate(n, d, step, size=1.0, rho=0.0, many=20_000):
-        C = (1 - rho) * np.eye(d) + rho
-        X = rng.uniform(0, 50, (many, 1, d)) + rng.standard_normal((many, n, d)) @ np.linalg.cholesky(C).T
-        X = (step * np.round(X / step) if step else X) * np.where(np.arange(d) == 1, size, 1.0)
-        R = cal._centred(X)[1] * (np.ptp(X, axis=1, keepdims=True) > 0)
-        S = np.swapaxes(R, 1, 2) @ R + cal._rounding(X)[:, None] * np.eye(d)
-        return np.mean(d * (d - 1) * cal._improbable(C, S, n).min((1, 2)) < cal._CONTRADICTED)
-    for n, d, step in itertools.product((3, 4, 5, 6, 10), (2, 3, 5), (0, 0.5, 1, 2)):
-        assert rate(n, d, step) < (0.01 if (n, d, step) == (4, 5, 0.5) else 0.005), (n, d, step)
-    assert rate(4, 5, 1, rho=0.8) < 0.06                # the worst case that the help gives
-    for step, low in ((0, 0.96), (1, 0.96), (2, 0.85)):
-        assert rate(6, 2, step, 30) > low, step
-    text = " ".join(cal.Calibration.__doc__.split())
-    assert "1 in 100 for four measurements of five quantities" in text and "5 in 100 if C has correlations of 0.8" in text
+    def rate(n, d, step, rho=0.0, true=0.0, size=1.0, many=300):
+        # readings of step ``step`` for errors of 1, of correlation ``true``; the shape declared has the correlation ``rho``
+        L = np.linalg.cholesky((1 - true) * np.eye(d) + true).T
+        X = step * np.round((rng.uniform(0, 50, (many, 1, d)) + rng.standard_normal((many, n, d)) @ L) / step)
+        return np.mean([told(x, (1 - rho) * np.eye(d) + rho) for x in X * np.where(np.arange(d) == 1, size, 1.0)])
+    # a right shape: without the simulation, 24, 17, 4, 12, 38 and 65 % of false alarms
+    for n, d, step, rho in ((4, 5, 1, 0), (6, 3, 2, 0.8), (20, 2, 2, 0.9), (20, 5, 2, 0.9), (4, 3, 1, 0.9), (3, 3, 1, 0.9)):
+        assert rate(n, d, step, rho, rho) < 0.02, (n, d, step, rho)
+    # a wrong one is still seen: two equal columns, a strong correlation, other units
+    assert told(np.column_stack([[-1, -1, 0, 0, 1, 1]] * 2), np.eye(2))
+    assert not told(np.column_stack([[-1, 0, 0, 1]] * 2), np.eye(2))                # four such points are ordinary
+    X = np.round(rng.standard_normal((300, 6, 2)) @ np.linalg.cholesky([[1, 0.99], [0.99, 1]]).T)
+    assert np.mean([told(x, np.eye(2)) for x in X]) > 0.28
+    assert rate(20, 2, 1, true=0.99) > 0.9 and rate(6, 2, 1, size=100) > 0.95 and rate(10, 2, 2, size=10) > 0.9
+    # the case of the message, and draws that do not depend on the seed of the user
+    with pytest.warns(ec.CalibrationWarning, match="less than 4 times in 1000 for readings rounded as these"):
+        cal.Calibration(np.column_stack([[-1, -1, 0, 0, 1, 1]] * 2), shape=np.eye(2))
+    with pytest.warns(ec.CalibrationWarning, match="less than once in 10 000"):
+        cal.Calibration(data(8, 2, 68) * [1, 1e4], shape=np.eye(2))
+    np.random.seed(3)
+    state = np.random.get_state()[1].copy()
+    assert [told(x, np.eye(2)) for x in X[:20]] == [told(x, np.eye(2)) for x in X[:20]]
+    np.testing.assert_array_equal(np.random.get_state()[1], state)
+
+
+def test_the_step_of_the_readings():
+    for x, step in (([0, 2, 5], 1), ([0.1, 0.3, 0.8, 0.3], 0.1), ([101325.4, 101325.0, 101326.0], 0.2), ([-6.0, 0, 15], 3)):
+        assert cal._step_of_the_readings(np.array(x, float)) == pytest.approx(step, rel=1e-6)
+    x = np.random.default_rng(69).standard_normal((50, 6))                # not rounded: no step, or a very small one
+    assert max(cal._step_of_the_readings(row) for row in x) < 0.05 and np.mean([cal._step_of_the_readings(row) < 1e-3 for row in x]) > 0.9
+    # points on one line have the probability 0, whatever the rounding errors of the step
+    x = np.array([-1.0, 0, 0, 1, 2, 5])
+    for step in (0.1, 0.3, 0.7, 1.1, 1 / 3):
+        R = cal._centred(np.column_stack([step * x, 2 - 3 * step * x]))[1]
+        assert cal._improbable(np.diag([1.0, 9.0]), R.T @ R, 6)[0, 1] == 0
+        # and the unit of the readings does not change the decision, though the readings simulated are often all equal in one column
+        for n in (5, 6, 7):
+            X = step * np.column_stack([np.resize([0.0, 2, 2], n), np.r_[0.0, np.full(n - 1, 200.0)]])
+            with pytest.warns(ec.CalibrationWarning, match="4 times in 1000"):
+                cal.Calibration(X, shape=np.eye(2))
+    # many readings: fewer series, in small groups
+    X = np.round(np.random.default_rng(70).standard_normal((3000, 4))) * [1, 1, 1, 1.5]
+    with pytest.warns(ec.CalibrationWarning, match="does not match"):
+        cal.Calibration(X, shape=np.eye(4))
 
 
 def test_the_words_on_the_shape_and_on_the_standard_deviation():
