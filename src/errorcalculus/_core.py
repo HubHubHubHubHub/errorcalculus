@@ -621,7 +621,8 @@ class Model:
         if v.ndim > 1:
             raise InputError("readings takes the readings of one quantity. For quantities read together, one row each, write "
                              "`m.correlated(data.mean(axis=1), cov=np.cov(data) / data.shape[1], df=data.shape[1] - 1)`; for "
-                             "quantities read separately, `[m.readings(row) for row in data]`")
+                             "quantities read separately, `[m.readings(row) for row in data]`. Here data is values; if each row "
+                             "is instead one measurement of all the quantities, as in Calibration, data is values.T")
         if n < 2:
             raise InputError(f"at least two readings are needed to estimate a standard deviation, got {n}: for one reading, write "
                              "input(value, std=...), with the standard deviation of a certificate or of earlier readings")

@@ -445,3 +445,12 @@ def test_the_advice_for_an_array_of_quantities():
         mri.rice_variance(a, 1.0)
     assert mri.rice_variance(a.values, 1.0).shape == (2,) and mri.rice_variance(q.value, 1.0) > 0
     assert "*Examples: the magnitude of an MRI signal*" in " ".join(mri.__doc__.split())
+
+
+def test_the_help_warns_near_the_mean_of_the_noise():
+    """The example of the help: two orders are not enough where the derivative has no limit."""
+    said = " ".join(mri.signal_from_mean.__doc__.split())
+    q = mri.signal_from_mean(ec.Model(order=2).input(1.2534, std=0.01, bias=0.0), 1.0)
+    assert f"for σ = 1, a mean of 1.2534 ± 0.01 gives {q.value:.2f} ± {q.std:.2f} with a bias of −{-q.bias:.0f}" in said
+    far = mri.signal_from_mean(ec.Model(order=2).input(1.3, std=0.01, bias=0.0), 1.0)                      # 5 standard deviations above
+    assert abs(far.bias) < 0.1 * far.std and "by several of its standard deviations" in said

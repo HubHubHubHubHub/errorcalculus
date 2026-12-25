@@ -1088,7 +1088,7 @@ def test_the_even_part_with_few_pairs():
     """The shares that the help gives for exp(x) and an error 0.2: even = E cosh² − (E cosh)²."""
     exact = (1 + math.exp(0.08)) / 2 - math.exp(0.04)
     said = " ".join(Packet.__doc__.split())
-    for n, written in ((10, "59 % of the packets of 10 pairs"), (100, "84 % for 100"), (1000, "93 % for 1000")):
+    for n, written in ((10, "59 % of the packets of 10 pairs"), (100, "83 % for 100"), (1000, "93 % for 1000")):
         ps = [packet(np.exp, at=0.0, std=0.2, pairs=n, seed=s, vectorized=True) for s in range(2000)]
         low = np.mean([p.even + 2 * p.stderr["even"] < exact for p in ps])
         share = np.mean([abs(p.even - exact) <= 2 * p.stderr["even"] for p in ps])
@@ -1205,6 +1205,11 @@ def test_a_function_of_several_arguments_is_answered_with_what_to_write():
     with pytest.raises(ec.InputError, match="two arguments, the point x and a numpy Generator"):
         packet(RandomFunction(lambda x: x, estimand="mean"), at=1.0, std=0.1)
     assert packet(math.exp, at=1.0, std=0.1, pairs=20, seed=0).variance > 0 and calls
+    unknown = functools.partial(math.exp)
+    unknown.__signature__ = "?"                                                          # as math.log in some versions of Python
+    with pytest.raises((TypeError, ValueError)):
+        inspect.signature(unknown)
+    assert packet(unknown, at=1.0, std=0.1, pairs=20, seed=0).variance > 0 and packet(math.log, at=1.0, std=0.1, pairs=20, seed=0).variance > 0
 
 
 def test_the_error_of_the_function_itself_is_not_hidden():
@@ -1213,3 +1218,10 @@ def test_the_error_of_the_function_itself_is_not_hidden():
 
     with pytest.raises(TypeError, match="real number"):
         packet(wrong, at=1.0, std=0.1)
+
+
+def test_the_quantities_of_an_array_of_objects_are_named():
+    m = ec.Model(order=1)
+    for at in (np.array([m.input(1.0, std=0.1), 2.0], dtype=object), np.array(m.input(1.0, std=0.1), dtype=object)):
+        with pytest.raises(ec.InputError, match=r"at must hold numbers, not quantities: write \.value"):
+            packet(np.sum, at=at, std=0.1)

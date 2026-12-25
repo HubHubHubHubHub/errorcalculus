@@ -161,7 +161,9 @@ def signal_from_mean(mean, sigma, *, below="raise"):
     """The signal whose magnitude has this mean: the inverse of :func:`rice_mean`, for the same arguments.
 
     Exact if ``mean`` is the exact mean. For the average of n measured magnitudes the result has a bias of order 1/n, which
-    a second-order model gives, and which grows when the signal vanishes. The equation is that of the correction of Koay and
+    a second-order model gives, and which grows when the signal vanishes. Near σ√(π/2), the mean of the noise alone, the derivative has no
+    limit, and the two orders are not enough: for σ = 1, a mean of 1.2534 ± 0.01 gives 0.02 ± 0.96 with a bias of −28. Use the
+    result only for a mean above σ√(π/2) by several of its standard deviations. The equation is that of the correction of Koay and
     Basser, as written by St-Jean et al. (2020, eq. (B.1) and (B.5), N = 1); it is solved here by Newton's method.
 
     No signal gives a mean below σ√(π/2), that of the noise alone. An average with little or no signal falls there by chance.

@@ -1883,3 +1883,20 @@ def test_a_noise_that_takes_two_values_is_often_missed():
     assert missed["normal"] < 0.02 * many and missed["two"] == pytest.approx(0.5 * many, abs=0.05 * many)
     text = " ".join(cal.Calibration.variance.__doc__.split())
     assert "about 1 time in 100 if it is normal" in text and "1 time in 2" in text
+
+
+def test_a_plan_without_any_method_says_so():
+    empty, some = str(cal.plan(5, 2, ratio=1, budget=3)), str(cal.plan(5, 2, ratio=1, budget=30))
+    assert empty.endswith("no method within this budget: without budget=, the table is complete")
+    assert "no method" not in some + str(cal.plan(5, 2, ratio=1)) and cal.plan(5, 2, ratio=1, budget=3).rows == ()
+
+
+def test_the_advice_of_readings_on_the_table_of_a_calibration():
+    """X has one measurement per row; m.readings asks for one quantity per row: the message says which one to give."""
+    X = np.random.default_rng(1).normal([28.0, 15.0], [3.0, 0.5], size=(5, 2))
+    m, c = ec.Model(order=1), cal.Calibration(X)
+    with pytest.raises(ec.InputError, match=r"if each row is instead one measurement of all the quantities, as in Calibration, data is values\.T"):
+        m.readings(X)
+    data = X.T                                                                                               # the advice
+    q = m.correlated(data.mean(axis=1), cov=np.cov(data) / data.shape[1], df=data.shape[1] - 1)
+    assert [a.value for a in q] == pytest.approx(c.mean) and [a.std for a in q] == pytest.approx(np.sqrt(np.diag(c.cov) / 5))

@@ -95,7 +95,7 @@ class Packet:
     error is itself badly known, and ± 2 standard errors often contain the exact value less often than 95 %: for instance, for
     the variance of x₁·exp(x₂) at (1, 0), with standard deviations 0.1 and 0.3: 81 % of the packets of 10 pairs, 88 % for 30, 92 % for 100, 95 % for 1000. This is worst for
     ``even`` when F is nearly linear: it is then most often too small, and its standard error too. For exp(x) at 0, with a standard deviation 0.2:
-    59 % of the packets of 10 pairs, 84 % for 100, 93 % for 1000.
+    59 % of the packets of 10 pairs, 83 % for 100, 93 % for 1000.
 
     ``evaluations`` counts the calls of F, a point of a vectorised call counting for one (0 for :func:`from_pairs`). ``plus`` and
     ``minus`` are the values F(x + W) and F(x − W), the pairs on the last axis and in the same order, and ``draws`` the values of z, of shape
@@ -557,6 +557,8 @@ def _packets(F, at, cov, std, distribution, scales, pairs, gradient, seed, vecto
         raise InputError("vectorized must be True or False")
     if isinstance(pairs, bool) or not isinstance(pairs, numbers.Integral) or pairs < 3:
         raise InputError("pairs must be an integer of at least 3")
+    if isinstance(at, np.ndarray) and at.dtype == object:
+        at = at.tolist()
     if not _contains_quantity(at) and _has_text(at):
         raise InputError("at must be a number or a vector of numbers, not a text")
     if _contains_quantity(at):

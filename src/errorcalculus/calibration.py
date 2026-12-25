@@ -1188,6 +1188,8 @@ class Plan:
         for r in self.rows:
             lines.append(f"{r.covariance:12s}{r.method:15s}{r.evaluations:12d}{100 * np.sqrt(r.risk):9.0f} %  "
                          + ", ".join(f"{k}={v}" for k, v in r.settings.items()))
+        if not self.rows:
+            lines.append("no method within this budget: without budget=, the table is complete")
         return "\n".join(line.rstrip() for line in lines)
 
 
