@@ -4,6 +4,7 @@ Oracles: closed forms, exact enumeration of a discrete noise (every draw of a sm
 estimate without any sampling error), explicit leave-one-out loops, and repeated small packets against closed forms
 (criterion: 4 standard errors)."""
 
+import functools
 import inspect
 import itertools
 import math
@@ -16,6 +17,7 @@ import pytest
 from _pages import run, text
 
 import errorcalculus as ec
+import errorcalculus.calibration
 from errorcalculus.limits import Law, RandomFunction
 from errorcalculus.packets import Packet, from_pairs, packet, scan
 
@@ -1138,6 +1140,8 @@ def test_a_distribution_of_model_input_is_refused_with_what_to_write(d):
         assert q.variance == pytest.approx(np.var((1 + draws) ** 2) + d.std ** 2, rel=0.03)
     with pytest.raises(ec.InputError, match="each component"):
         packet(f, at=[0.0, 0.0], std=[ec.rectangular(1.0), ec.triangular(1.0)])
+    with pytest.raises(ec.InputError, match=r"must be a Law, as errorcalculus\.limits\.Law\.uniform\(dim=1\)"):       # the size stays in cov=
+        packet(f, at=[0.0, 0.0], cov=np.ones((2, 2)), distribution=ec.rectangular(1.0))
 
 
 def test_the_advice_for_a_sampler_is_enough():
@@ -1176,3 +1180,36 @@ def test_the_advice_for_a_noisy_function_is_run():
     q = packet(RandomFunction(lambda x, rng: F(x), estimand="mean"), **kw)
     exact = 0.01 + 0.0001 / 2                                                # x²/2 at 1: x + W²/2, of variance 0.01 + σ⁴/2
     assert abs(q.variance - exact) < 4 * q.stderr["variance"] and noisy.variance > exact + 0.002
+
+
+def test_a_function_of_several_arguments_is_answered_with_what_to_write():
+    """F receives the point as one argument: refused before any call, for a function and for a simulator."""
+    X = np.random.default_rng(0).normal(size=(6, 2))
+    calls = []
+
+    def product(u, v):
+        calls.append(1)
+        return u * v
+
+    for run_it in (lambda F: packet(F, at=[1.0, 2.0], std=0.1, pairs=20, seed=0), lambda F: scan(F, at=[1.0, 2.0], std=0.1, scales=[1, 0.25], pairs=20, seed=0),
+                   lambda F: ec.calibration.Calibration(X).variance(F)):
+        with pytest.raises(ec.InputError, match=r"F receives one argument, the point x.*lambda x: F\(x\[0\], x\[1\]\)"):
+            run_it(product)
+        with pytest.raises(ec.InputError, match="F receives one argument, the point x"):
+            run_it(lambda: 1.0)
+        run_it(lambda x: product(x[0], x[1]))                                            # the advice
+        run_it(lambda x, k=2.0: k * x[0])
+        run_it(functools.partial(lambda k, x: k * x[0], 2.0))
+        run_it(lambda *a: a[0][0])
+        run_it(np.sum)
+    with pytest.raises(ec.InputError, match="two arguments, the point x and a numpy Generator"):
+        packet(RandomFunction(lambda x: x, estimand="mean"), at=1.0, std=0.1)
+    assert packet(math.exp, at=1.0, std=0.1, pairs=20, seed=0).variance > 0 and calls
+
+
+def test_the_error_of_the_function_itself_is_not_hidden():
+    def wrong(x):
+        return math.log(x, "e")
+
+    with pytest.raises(TypeError, match="real number"):
+        packet(wrong, at=1.0, std=0.1)

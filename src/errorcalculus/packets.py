@@ -47,7 +47,7 @@ from . import _scope
 from ._array import QuantityArray, _contains_quantity
 from ._core import Quantity, _asymmetric, _factorize, _float_array, _not_symmetric, _symmetrise
 from ._distributions import Distribution
-from ._real import _has_text
+from ._real import _check_arguments, _has_text
 from ._real import refuse_complex as _no_complex
 from .errors import CovarianceError, GermError, InputError, NonFiniteError, PacketWarning
 from .limits import (Law, RandomFunction, _check_declared, _check_one_scale, _check_scales, _freeze_fields, _FrozenMap,
@@ -552,6 +552,7 @@ def _packets(F, at, cov, std, distribution, scales, pairs, gradient, seed, vecto
     estimand = F.estimand if isinstance(F, RandomFunction) else None
     if estimand is None and not callable(F):
         raise InputError("F must be a callable, or a RandomFunction")
+    _check_arguments(F if estimand is None else F.func, estimand is not None)
     if not isinstance(vectorized, bool):
         raise InputError("vectorized must be True or False")
     if isinstance(pairs, bool) or not isinstance(pairs, numbers.Integral) or pairs < 3:

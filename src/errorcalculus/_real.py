@@ -14,6 +14,7 @@ the number under it would enter the calculus.
 from __future__ import annotations
 
 import collections
+import inspect
 from collections.abc import Mapping, Sequence
 from itertools import islice
 
@@ -221,6 +222,23 @@ def real_array(o, what: str, error: type = InputError) -> np.ndarray:
 def real_float(o, what: str, error: type = InputError) -> float:
     """``float(o)``, a complex refused first."""
     return float(refuse_complex(o, what, error))
+
+
+def _check_arguments(f, simulator: bool = False) -> None:
+    """Refuses, before any call, a function that cannot be called as f(x), or f(x, rng) for a simulator (internal). A function
+    whose signature Python does not know is accepted."""
+    try:
+        signature = inspect.signature(f)
+    except (TypeError, ValueError):
+        return
+    try:
+        signature.bind(*(None,) * (1 + simulator))
+    except TypeError:
+        if simulator:
+            raise InputError("the function of a RandomFunction receives two arguments, the point x and a numpy Generator: write def F(x, rng)") from None
+        n = sum(p.default is p.empty and p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD) for p in signature.parameters.values())
+        raise InputError("F receives one argument, the point x" + ("" if n < 2 else
+                         f", and this function asks for {n}: write lambda x: F({', '.join(f'x[{i}]' for i in range(n))})")) from None
 
 
 def _has_text(v) -> bool:

@@ -52,7 +52,7 @@ import numpy as np
 from . import _scope
 from ._array import QuantityArray
 from ._core import Quantity, _asymmetric, _not_symmetric, _symmetrise
-from ._real import real_array, refuse_complex
+from ._real import _check_arguments, real_array, refuse_complex
 from .errors import CalibrationWarning, InputError, NonFiniteError
 from .limits import RandomFunction, _freeze_fields, _FrozenMap, _reduce_frozen, _seed_sequence
 
@@ -918,6 +918,8 @@ class Calibration:
                              "example the average of enough runs")
         if not callable(F) and not (F is None and method == "direct" and outputs is not None):
             raise InputError("F must be a callable: F(x) -> number, or array of a fixed shape (None for \"direct\" with outputs= only)")
+        if F is not None:
+            _check_arguments(F)
         if method not in _METHODS:
             raise InputError(f"method must be one of {', '.join(map(repr, _METHODS))}, got {method!r}")
         missing = _missing(method, self.n, self.d, self._L is not None)
