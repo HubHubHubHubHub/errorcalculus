@@ -52,6 +52,12 @@ def test_the_costs_of_the_table():
         settings = {"blocks": {"blocks": m}, "reflection": {"pairs": N}, "control": {"blocks": m, "pilot": k},
                     "gradient": {"blocks": m, "pilot": k, "gradient_cost": c}}.get(method, {})
         assert cal._cost(method, n, d, True, d, **settings) == value
+    # fewer measurements than quantities
+    c, words = cal.Calibration(np.random.default_rng(3).standard_normal((3, 5))), " ".join(page.split())
+    rows = {r.method: r.evaluations for r in c.options(gradient_cost=1).rows}
+    assert rows["interpolation"] == 3 * 4 // 2 + 1 == 7 and rows["gradient"] == 3 * 2 + 6 * 3 + 1
+    assert "count min(d, n − 1) for d in the cost of `\"gradient\"`, and of `\"interpolation\"` without `shape`" in words
+    assert "For a single quantity, `shape` says nothing" in words
 
 
 def test_the_errors_of_the_prose():
