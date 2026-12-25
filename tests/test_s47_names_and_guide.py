@@ -212,8 +212,7 @@ def by_fitted(M):
 
 
 FIT = "centre and scale the variable of the fit"
-ROUNDED = [(by_cov, "cov", [[0.03177108, 0.00575443], [0.00575441, 0.03044212]], "6.4e-07"),           # as published
-           (by_cov, "cov", [[0.040, 0.0112], [0.011, 0.030]], "5.8e-03"), (by_corr, "corr", [[1.0, 0.5], [0.501, 1.0]], "1.0e-03"),
+ROUNDED = [(by_cov, "cov", [[0.040, 0.0112], [0.011, 0.030]], "5.8e-03"), (by_corr, "corr", [[1.0, 0.5], [0.501, 1.0]], "1.0e-03"),
            (by_corr, "corr", [[1.0, 0.51], [0.5, 1.0]], "1.0e-02"), (by_fitted, "pcov", [[0.040, 0.0112], [0.011, 0.030]], "5.8e-03")]
 
 
@@ -261,11 +260,12 @@ def test_one_triangle_in_three_dimensions():
     assert "triangle" not in refusal(lambda: ec.Model(order=1).correlated([1.0, 2.0, 3.0], cov=M))
 
 
-def test_the_tolerances_are_unchanged():
-    by_cov([[1.0, 0.5], [0.5 + 5e-13, 1.0]])
-    assert "tolerance 1e-12)" in refusal(lambda: by_cov([[1.0, 0.5], [0.5 + 2e-12, 1.0]]))
-    by_fitted([[1.0, 0.5], [0.5 + 9e-5, 1.0]])
-    assert "tolerance 1e-4)" in refusal(lambda: by_fitted([[1.0, 0.5], [0.5 + 2e-4, 1.0]]))
+@pytest.mark.parametrize("declare_by", [by_cov, by_corr, by_fitted])
+def test_one_tolerance(declare_by):
+    declare_by([[1.0, 0.5], [0.5 + 9e-5, 1.0]])
+    assert "tolerance 1e-04)" in refusal(lambda: declare_by([[1.0, 0.5], [0.5 + 2e-4, 1.0]]))
+    a, b = by_cov([[0.03177108, 0.00575443], [0.00575441, 0.03044212]])         # as published
+    assert ec.covariance_matrix([a, b])[0, 1] == pytest.approx(0.00575442, rel=1e-12)
 
 
 @pytest.mark.filterwarnings("error")

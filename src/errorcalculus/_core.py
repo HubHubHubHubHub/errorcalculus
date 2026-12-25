@@ -777,8 +777,8 @@ class Model:
                    as_array=False):
         """Declare correlated inputs: one group, whose sources are the columns of a factor L, cov = L Lᵀ.
 
-        Give either ``cov`` (n × n), or ``std`` (n) and ``corr`` (n × n). The matrix must be symmetric (to 1e-12
-        on the correlations; for a rounded matrix C, give (C + C.T) / 2) and positive semidefinite; it is symmetrised, then
+        Give either ``cov`` (n × n), or ``std`` (n) and ``corr`` (n × n). The matrix must be symmetric (up to 1e-4 on the correlations,
+        which leaves room for the rounding errors of a computation) and positive semidefinite; it is symmetrised, then
         factorised on its correlation matrix: by Cholesky (the sparsest sharps) when every pivot² exceeds 1e-8, otherwise by the spectral decomposition, which
         decides the rank r ≤ n (the eigenvalues greater than m·1e-15 are kept, m inputs of non-zero variance; one below
         -m·1e-15 is refused with :class:`CovarianceError`). An eigenvalue between the two is taken as 0: a combination of the
@@ -836,7 +836,7 @@ class Model:
         if not np.all(np.isfinite(C)):
             raise CovarianceError("the covariance matrix must be finite")
         if _asymmetric(C):
-            raise _not_symmetric(C, "corr" if cov is None else "cov", "1e-12")
+            raise _not_symmetric(C, "corr" if cov is None else "cov")
         C = _symmetrise(C)
         L = _factorize(C)
         bs, declared = self._bias_arg(bias, n)
@@ -960,8 +960,8 @@ class Model:
                                   "parameter")
         d = np.sqrt(np.where(var == 0, 1.0, var))
         R = C / np.outer(d, d) + np.diag(1.0 * (var == 0))      # correlations; 1 for a parameter without error
-        if np.max(np.abs(R - R.T), initial=0.0) > 1e-4:
-            raise _not_symmetric(C, "pcov", "1e-4", "; if a fit gave it, the rounding errors have spoilt it: centre and scale "
+        if _asymmetric(C):
+            raise _not_symmetric(C, "pcov", "; if a fit gave it, the rounding errors have spoilt it: centre and scale "
                                  "the variable of the fit, (x - mean) / range")
         # Rounding each entry of R changes the variance of a combination by nε/λ at most, relative to it (λ the smallest
         # eigenvalue of R): beyond 10 %, the covariances that should cancel in that combination are lost.
@@ -1096,14 +1096,17 @@ def _real_array(o, what: str, shape=None) -> np.ndarray:
 _CHOL_MIN = 1e-8      # smallest Cholesky pivot² of the correlation matrix for the Cholesky factor to be kept
 
 
+_SYMMETRY = 1e-4      # two opposite correlations may differ by this: 1e-5 comes from rounding (a parabola on years), 1e-3 from a typing error
+
+
 def _asymmetric(C: np.ndarray) -> bool:
-    """Whether two opposite correlations of a covariance matrix differ by more than 1e-12: |Cᵢⱼ − Cⱼᵢ| is compared with √(Cᵢᵢ Cⱼⱼ), not
+    """Whether two opposite correlations of a covariance matrix differ by more than _SYMMETRY: |Cᵢⱼ − Cⱼᵢ| is compared with √(Cᵢᵢ Cⱼⱼ), not
     with the largest entry, beside which a covariance between quantities in small units would not be seen."""
     u = np.sqrt(np.maximum(np.diag(C), 0))
-    return bool(np.any(np.abs(C - C.T) > 1e-12 * np.outer(u, u)))
+    return bool(np.any(np.abs(C - C.T) > _SYMMETRY * np.outer(u, u)))
 
 
-def _not_symmetric(C: np.ndarray, name: str, tolerance: str, fit: str = "") -> CovarianceError:
+def _not_symmetric(C: np.ndarray, name: str, fit: str = "") -> CovarianceError:
     """The refusal of a matrix, given as the argument ``name``, with the matrix to give when one can be told.
 
     A triangle of zeros was not given: the average would divide the covariances by two. The average is advised below 0.015
@@ -1115,8 +1118,10 @@ def _not_symmetric(C: np.ndarray, name: str, tolerance: str, fit: str = "") -> C
     d = np.sqrt(np.where(np.diag(C) > 0, np.diag(C), 1.0))
     R = C / d[:, None] / d
     gap = np.max(np.abs(R - R.T))
+    if gap <= _SYMMETRY and np.min(np.diag(C)) <= 0:
+        return CovarianceError(f"{name} is not symmetric: a quantity whose variance is not positive has two opposite covariances that differ")
     average = f"; if it was rounded, as in a table, give (C + C.T) / 2, with C = np.array({name})" if gap < 0.015 else ""
-    return CovarianceError(f"{name} is not symmetric: two opposite correlations differ by {gap:.1e} (tolerance {tolerance})"
+    return CovarianceError(f"{name} is not symmetric: two opposite correlations differ by {gap:.1e} (tolerance {_SYMMETRY:.0e})"
                            + average + fit)
 
 

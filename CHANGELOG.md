@@ -23,11 +23,11 @@ signatures, and says so below.
   - `Model.input` reads every printed text whose standard deviation is not zero, to 5 % of the standard deviation. It refused those of
     the former kind that had one exponent, such as `1.23 ± 4e-05`.
 - **The symmetry of a covariance is judged on the correlations**, by `Model.correlated`, `limits.fit_order(covariance=)` and the diffusion
-  of `BiasOperator`: |C_ij − C_ji| is compared with 1e-12 √(C_ii C_jj). It was compared with the largest entry of the matrix: with
-  quantities in very different units, a wrong covariance was accepted without a message, and averaged with its opposite. In
-  `[[1e-12, 0.5], [0.05, 1e12]]` the two correlations are 0.5 and 0.05: this matrix is now refused with `CovarianceError`. A symmetric
-  matrix, rounded or not, is accepted as before. If the asymmetry comes from the rounding errors of a computation, give
-  `(C + C.T) / 2`.
+  of `BiasOperator`, as `Model.fitted` did already: |C_ij − C_ji| is compared with 1e-4 √(C_ii C_jj), and below, the two are averaged. It
+  was compared with 1e-12 of the largest entry of the matrix. With quantities in very different units, a wrong covariance was accepted without a
+  message, and averaged with its opposite: in `[[1e-12, 0.5], [0.05, 1e12]]` the two correlations are 0.5 and 0.05, and this matrix is now
+  refused with `CovarianceError`. On the other hand, a right covariance was refused for the rounding errors of its computation, such as that
+  of two predictions of a line fitted on the years 2000 to 2020: it is now accepted.
 - A bias equal to half a unit of the last decimal written keeps its digit: `[bias 0.005]` beside `2.70 ± 0.15`, instead of `[bias 0.01]`, as a
   smaller one did already. A text that is read, then written again with the same format code, is now the same: `[bias 0.0005]`, written for a bias
   of 0.00049 with `.3f`, became `[bias 0.001]`.
