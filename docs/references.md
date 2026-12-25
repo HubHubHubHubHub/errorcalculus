@@ -40,7 +40,14 @@
   uncertainty quantification in Monte Carlo radiation transport applications", preprint submitted to
   *Journal of Quantitative Spectroscopy & Radiative Transfer*, SAND2024-06809J, 28 May 2024,
   <https://www.osti.gov/servlets/purl/2369212>. Eq. (8)–(10) and Theorem 3.3, p. 7: the variance of the output of a
-  random solver, minus the mean of its internal variance, without bias.
+  random solver, minus the mean of its internal variance, without bias. Eq. (21) and (23), Table 1 and section 5.2.1,
+  p. 10–11: the transmission of a slab of three layers, its mean and its variance.
+- **Pennington 1996.** M. Pennington, "Estimating the mean and variance from highly skewed marine data", *Fishery Bulletin*
+  94(3), 498–505, 1996. Eq. (2) and (3), p. 499: the unbiased estimator of minimum variance of the variance of a log-normal
+  distribution; Table 1, p. 501: 50 artificial values, and the estimates.
+- **Le Gratiet et al. 2016.** L. Le Gratiet, S. Marelli, B. Sudret, "Metamodel-based sensitivity analysis: polynomial chaos
+  expansions and Gaussian processes", preprint arXiv:1606.04273, 2016. Eq. (63) and (64), p. 20: the Ishigami function and its
+  first-order Sobol' indices.
 - **Landau and Lifshitz.** L. D. Landau, E. M. Lifshitz, *Statistical Physics*, Part 1, 3rd edition, Pergamon,
   Oxford, 1980, § 112 (fluctuations of the fundamental thermodynamic quantities).
 - **Paris 2016.** M. G. A. Paris, "Achieving the Landau bound to precision of quantum thermometry in systems with
@@ -73,12 +80,13 @@
   5.1.2, note: the higher-order terms of the combined variance, with third derivatives. 3.2.4, 4.2.3, 4.2.4, 4.3.3,
   4.3.4, 4.3.7, 4.3.9: from the data to a standard uncertainty; 4.1.4: the result is reported as f(x), without the bias;
   F.2.4.4: a correction that depends on the uncertainty of an input; G.3.2 and Table G.2: Student's t; G.4.1: effective
-  degrees of freedom; H.1: the calibration of an end gauge.
+  degrees of freedom; H.1: the calibration of an end gauge; H.2, Tables H.2 to H.4, p. 86–88: resistance and reactance
+  from five simultaneous readings.
   <https://www.bipm.org/documents/20126/2071204/JCGM_100_2008_E.pdf>
 - **JCGM 101.** JCGM 101:2008, *Evaluation of measurement data — Supplement 1 to the "Guide to the expression of
   uncertainty in measurement" — Propagation of distributions using a Monte Carlo method*. 7.6: the standard
   uncertainty from the centred sample variance (divisor M − 1). 6.4: the distributions of the inputs, 6.4.6: arcsine, 6.4.9:
-  Student's t; 7.7: coverage intervals, symmetric and shortest; 9.2 to 9.5: the examples, 9.4 and F.1: comparison loss; 9.5: gauge block. <https://www.bipm.org/documents/20126/2071204/JCGM_101_2008_E.pdf>
+  Student's t; 7.7: coverage intervals, symmetric and shortest; 9.2 to 9.5: the examples, 9.4 and F.1: comparison loss (Table 8, p. 45; Table 9, p. 48); 9.5: gauge block. <https://www.bipm.org/documents/20126/2071204/JCGM_101_2008_E.pdf>
 - **Pázman and Denis 1999.** A. Pázman, J.-B. Denis, "Bias of LS estimators in nonlinear regression models with
   constraints. Part I: General case", *Applications of Mathematics* 44(5), 359–374, 1999, <http://dml.cz/dmlcz/133891>.
   Eq. (14), p. 365: the bias of the least-squares estimates (without constraint, the formula of M. J. Box, 1971);
