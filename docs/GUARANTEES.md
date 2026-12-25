@@ -168,7 +168,7 @@ Test files: `tests/test_calibration.py` (closed forms, identities, simulations) 
   methods: independent *normal* measurements, of covariance known up to a factor if `shape` is given, of any covariance
   otherwise. `"interpolation"`, `"simplex"` and `"reflection"`: also F a polynomial of degree at most 2, which must be declared
   (`quadratic=True`). One or two values of F (all the known ones with `outputs=`) are compared with a polynomial: a warning refutes the
-  declaration, no warning proves nothing. `"gradient"`: F three times continuously differentiable with bounded third derivatives. The program checks none of these conditions.
+  declaration, no warning proves nothing. `"control"` and `"gradient"`: F, and the gradient given, with finite fourth moments. The program checks none of these conditions.
 - **The method is chosen without the values of F.** `options` and `plan` take no function. The measurements that `"pair"` and
   `"triplet"` move are drawn at random, independently of X: the order of the rows creates no bias. The pilot of `"control"` and
   `"gradient"` uses other draws, and never the values at the measurements.
@@ -184,8 +184,8 @@ Test files: `tests/test_calibration.py` (closed forms, identities, simulations) 
 - **An estimate of 0** comes with a warning: it is not a proof that the variance is 0.
 - **The units of the coordinates** do not change the estimates, except for `"gradient"`, whose risk (not its mean) depends on them.
 - **The draws** have their own key: they are independent of those of `numpy.random.default_rng` with the same seed.
-- **How X is read.** One measurement per row. A list of n sequences with n ≤ d, or an array with n < d ≤ 30 without `shape`, gives a `CalibrationWarning` that begins with
-  "X is read as" and says how to silence it. Not detected: an array with one row per quantity and more than 30 readings, or as many readings as quantities.
+- **How X is read.** One measurement per row. A list of n sequences with n ≤ d, or an array with n < d without `shape`, gives a `CalibrationWarning` that begins with
+  "X is read as" and says how to silence it. Not detected: an array with one row per quantity and as many readings as quantities, or fewer.
 - **`shape`** may be asymmetric up to 1e-9 on the correlations (the rule of `packets`): its symmetric part is used, exactly. Beyond, it is refused.
 - **A wrong `shape`** gives a warning if it is proportional to the covariance of the same measurements, or if the variances or the correlation of
   two coordinates are so far from it less than once in 10 000 for normal measurements. For rounded readings, a simulation of normal readings

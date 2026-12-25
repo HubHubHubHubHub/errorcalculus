@@ -88,7 +88,7 @@ def test_the_simulations_of_the_prose():
         square(2 * q * np.sqrt((e**2).mean((0, 1)))) + 4 * q @ (e**3).mean((0, 1)) + ((e**4).mean((0, 1)) - (e**2).mean((0, 1))**2).sum())
     assert f"gives here {mean(rng.standard_normal((50_000, 6, 2)) * [1, 3], I):.1f} times the variance" in page
     R = 1.0 * (e := X * [1, 3]) - e.mean(1, keepdims=True)
-    assert "A warning says so for a list with n ≤ d, and for an array without `shape` with n < d ≤ 30" in " ".join(page.split())
+    assert "A warning says so for a list with n ≤ d, and for an array without `shape` with n < d;" in " ".join(page.split())
     assert "the `bias` of an input of a `Model` is something else: the mean of its error" in " ".join(page.split())
     assert "variances, not standard deviations" in page
     seen = []

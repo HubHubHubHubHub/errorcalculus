@@ -37,7 +37,7 @@ average (the `bias` of an input of a `Model` is something else: the mean of its 
 times the true one for n = 3 and 0.89 for n = 6.
 
 **One measurement per row.** If each quantity has its own list, U and I, give `Calibration(np.column_stack([U, I]))`. `[U, I]`, as for
-`np.cov`, would be read as two measurements. A warning says so for a list with n ≤ d, and for an array without `shape` with n < d ≤ 30;
+`np.cov`, would be read as two measurements. A warning says so for a list with n ≤ d, and for an array without `shape` with n < d;
 otherwise, read "n measurements of d quantities" in the result. Quantities measured separately go in a {class}`~errorcalculus.Model`.
 
 We drew the measurements ourselves, around q = (√½, 0), with independent normal errors of standard deviation σ = 1: the answer is 6.
@@ -122,7 +122,7 @@ a few extra blocks, the *pilot*.
 | `"control"` | a polynomial from values of F, a pilot, and blocks | (d + 1)(d + 2)/2 + (m + 5)·n | `shape`; F nearly quadratic to be useful |
 | `"gradient"` | the same, from the gradient of F | (d + 1)(1 + c) + (m + 5)·n | the gradient, of cost c; F nearly quadratic to be useful |
 
-With n ≤ d, count min(d, n − 1) for d in the cost of `"gradient"`, and of `"interpolation"` without `shape`.
+All but `"direct"` need n ≥ 3. With n ≤ d, count min(d, n − 1) for d in the cost of `"gradient"`, and of `"interpolation"` without `shape`.
 
 Details: {meth}`~errorcalculus.calibration.Calibration.variance`. With `vectorized=True`, F receives k points, an array (d, k), or
 (k,) if X is a list of numbers, and returns k values on the last axis. Several outputs are treated one by one. One to five more

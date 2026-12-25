@@ -65,7 +65,7 @@ _SERIES, _CONFIRMED = 3000, 0.004                        # rounded readings: the
 _PILOT = 4                                               # the default number of blocks of a pilot
 _KEY = 6513004                                           # the module's own draws (:func:`_draws`)
 _TARGET = "variance of F over one measurement (not of the mean of the {} measurements of {})"
-_NORMAL = "for independent normal measurements "
+_NORMAL = "for independent normal measurements with the same distribution, "
 _ONLY = '. Outside this normal model, only "direct" keeps its guarantee'
 _KNOWN = "of covariance σ²C, C the given shape"
 _DEGREE = " and F a polynomial of degree at most 2 (declared, not checked)"
@@ -84,8 +84,8 @@ _GUARANTEE = {
     "reflection": f"unbiased {_NORMAL}{{model}}{_DEGREE}; with few pairs, its risk is often above that of \"direct\"{_ONLY}",
     "control": f"unbiased {_NORMAL}{{model}} if F has a finite fourth moment (not checked), whatever its degree; its risk "
                f"may be above that of \"blocks\" for the same cost, or of \"direct\"{_ONLY}",
-    "gradient": f"unbiased {_NORMAL}of any covariance if F is three times continuously differentiable with bounded third derivatives (not checked); its risk may be "
-                f"above that of \"blocks\" for the same cost, or of \"direct\"{_ONLY}",
+    "gradient": f"unbiased {_NORMAL}of any covariance, if F and its gradient have finite fourth moments (not checked), even if the gradient is "
+                f"wrong; its risk may be above that of \"blocks\" for the same cost, or of \"direct\"{_ONLY}",
 }
 _CONDITIONS = {                                          # the same conditions in a few words, for the table of the options
     "direct": "independent measurements, any distribution",
@@ -110,7 +110,8 @@ _SETTINGS = {"direct": ("outputs",), "pair": ("outputs",), "triplet": ("outputs"
 def _missing(method, n, d, known) -> str | None:
     """What prevents a method, for n measurements in dimension d."""
     if method != "direct" and n < 3:
-        return 'at least 3 measurements are needed (with 2, use "direct")'
+        return ('at least 3 measurements are needed (with 2, use "direct")'
+                + (f". X is read as {n} measurements of {d} quantities, one per row" if n < d else ""))
     if method in ("pair", "simplex", "control") and not known:
         return ("the covariance must be known up to a factor (shape=)"
                 + {"pair": ': with a free covariance, a pair cannot move; use "triplet" or "blocks"',
@@ -638,7 +639,7 @@ class Calibration:
     """n measurements of the input of a function, one per row of ``X`` (n rows, d columns; a sequence of n numbers for a
     single coordinate, and F then receives a number). With one sequence per quantity, give ``np.column_stack([U, I])``, not
     ``[U, I]`` or ``np.array([U, I])``, as to ``np.cov``: they are read as two measurements. A :class:`~errorcalculus.CalibrationWarning`
-    says it for a list with n ≤ d, and for an array without ``shape`` with n < d ≤ 30 (with more quantities, n < d is ordinary).
+    says it for a list with n ≤ d, and for an array without ``shape`` with n < d.
     In the other cases, only the words "n measurements of d quantities" in the result tell how X was read. If X is right, silence the warning by
     ``warnings.filterwarnings("ignore", "X is read as")``.
 
@@ -688,7 +689,7 @@ class Calibration:
             raise InputError("the measurements must be finite")
         X.setflags(write=False)
         self.X, (self.n, self.d) = X, X.shape
-        if rows and self.n <= self.d or shape is None and self.n < self.d <= 30:     # n < d is ordinary in high dimension
+        if rows and self.n <= self.d or shape is None and self.n < self.d:
             _scope.warn(f"X is read as {self.n} measurements of {self.d} quantities, one per row. If each row holds the measurements of one "
                         "quantity, as for np.cov, give X.T (np.column_stack(X) for a list). If X is right, silence this warning: "
                         "`warnings.filterwarnings(\"ignore\", \"X is read as\")`", CalibrationWarning)
@@ -886,8 +887,8 @@ class Calibration:
           similar sizes.
 
         F must give the same value twice at the same point: a noise of its own (a random code, the tolerance of a solver) would be
-        counted in the variance. The numbers of evaluations above are those of the estimate. For the methods that do not declare
-        ``quadratic``, F is evaluated again at one of its points, or at five in another order from 100 evaluations on. All the
+        counted in the variance. The numbers of evaluations above are those of the estimate. For the methods that do not need
+        ``quadratic=True`` (they ignore it), F is evaluated again at one of its points, or at five in another order from 100 evaluations on. All the
         evaluations that check F are counted in the result. A
         :class:`~errorcalculus.CalibrationWarning` gives the gap if two values differ by more than 1 % of the standard deviation
         of F. An error that is the same at each call is not seen (a solver that always starts from the same
@@ -906,7 +907,7 @@ class Calibration:
         at once, on the last axis (shape (d, k), or (k,)), and returns its values with the points on the last axis.
         ``outputs`` gives the values of F at the measurements when they are already known, one per row of X (first axis), with all
         their digits; they are not computed again, nor counted, except for the check, which sees the last row (or five, see above) and not the
-        order of the others. ``"direct"`` accepts ``None`` for F, and then evaluates and checks nothing; ``"simplex"`` and ``"reflection"`` refuse
+        order of the others. ``"direct"`` accepts ``None`` for F, and then evaluates and checks nothing, not even that the rows of ``outputs`` are the measurements; ``"simplex"`` and ``"reflection"`` refuse
         ``outputs``. ``seed`` (None, an integer, a sequence of integers or a NumPy
         ``SeedSequence``) fixes the draws; in a simulation over many calibrations, give a different one to each. After a warning, start
         again with another seed: the same one gives the same draws, those that caused the warning. But an F that is not defined at a drawn

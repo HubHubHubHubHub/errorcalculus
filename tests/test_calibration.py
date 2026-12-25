@@ -347,6 +347,10 @@ def test_refusals_that_say_what_to_do():
     for method in ("pair", "triplet", "blocks"):
         with pytest.raises(ec.InputError, match="at least 3 measurements"):
             cal.Calibration(X[:2], shape=np.eye(2)).variance(one(square), method)
+        with pytest.raises(ec.InputError, match=r'\(with 2, use "direct"\)$'):
+            cal.Calibration(X[:2]).variance(one(square), method)
+        with pytest.raises(ec.InputError, match="at least 3 measurements.*X is read as 2 measurements of 50 quantities, one per row"):
+            cal.Calibration(np.zeros((2, 50))).variance(one(square), method)
     with pytest.raises(ec.InputError, match="at least 2 measurements"):
         cal.Calibration(X[:1])
     with pytest.raises(ec.CovarianceError, match="shape is not symmetric"):
@@ -937,7 +941,8 @@ def test_the_guarantees_of_the_controls():
     c = cal.Calibration(data(), shape=np.eye(2))
     v = silent(c.variance, one(curved), "control", seed=1)
     w = silent(c.variance, one(curved), "gradient", gradient=curved_slope, gradient_cost=1, seed=1)
-    assert "finite fourth moment" in v.guarantee and "three times continuously differentiable with bounded third derivatives" in w.guarantee
+    assert "finite fourth moment" in v.guarantee and "if F and its gradient have finite fourth moments" in w.guarantee
+    assert all("normal measurements with the same distribution, " in g for g in (v.guarantee, w.guarantee))
     # "gradient" does not use the shape: its pilot cannot say whether "blocks", which uses it, would be better
     assert "shape is not used" in w.guarantee
     free = silent(cal.Calibration(data()).variance, one(curved), "gradient", gradient=curved_slope, gradient_cost=1, seed=1)
@@ -1425,13 +1430,12 @@ def test_an_array_with_one_row_per_quantity():
             cal.Calibration(X)
             with pytest.raises(ec.CalibrationWarning, match="does not match"):                           # the others remain
                 cal.Calibration(data(8, 2, 79) * [1, 1000], shape=np.eye(2))
-    # silent: as many measurements as quantities, a shape, which fixes d, or many quantities
+    # silent: as many measurements as quantities, or a shape, which fixes d
     rng = np.random.default_rng(80)
     quiet(cal.Calibration, rng.standard_normal((5, 5)))
     quiet(cal.Calibration, rng.standard_normal((4, 6)), shape=np.eye(6))
-    quiet(cal.Calibration, rng.standard_normal((29, 31)))
-    quiet(cal.Calibration, rng.standard_normal((6, 31)))
-    for n, d in ((29, 30), (2, 3)):
+    quiet(cal.Calibration, rng.standard_normal((40, 2)))
+    for n, d in ((29, 30), (2, 3), (2, 50), (3, 40), (30, 1000)):
         with pytest.warns(ec.CalibrationWarning, match=f"^X is read as {n} measurements of {d} quantities"):
             cal.Calibration(rng.standard_normal((n, d)))
     with pytest.warns(ec.CalibrationWarning, match="^X is read as") as w:                                # a list: once
@@ -1592,7 +1596,7 @@ def test_the_words_on_the_shape_and_on_the_standard_deviation():
         cal.Calibration(X * [1, 1e4], shape=np.eye(2))
     assert "far from normal" in str(w[0].message) and "variances, not standard deviations" in str(w[0].message)
     text = " ".join(cal.Calibration.__doc__.split())
-    assert "variances and covariances, not standard deviations" in text and "for an array without ``shape`` with n < d ≤ 30" in text
+    assert "variances and covariances, not standard deviations" in text and "for an array without ``shape`` with n < d" in text
     text = " ".join(cal.VarianceEstimate.__doc__.split())
     assert "too small on average" in text and "0.80 times the standard deviation for n = 3 and 0.89 times for n = 6" in text
     v = cal.Calibration(X).variance(square_and_sum := lambda x: [x[0], x[0]**2 + x[1]])
