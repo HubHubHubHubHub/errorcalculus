@@ -16,6 +16,9 @@ scale and z a vector of independent components of mean 0 and variance 1.
 
 Here k is the number of error sources and p the number of directions (k, or k + 1 when b ≠ 0).
 
+Only `"sigma_points"` and `"monte_carlo"` do without derivatives. For a function that has none, such as a code with `np.floor` or
+`np.maximum`, write `methods=("monte_carlo",)`, or use {doc}`packets`, which also takes several outputs and random codes.
+
 ## Sigma points
 
 x_j^± = x + s·b ± √(ks)·L e_j, j = 1…k, and

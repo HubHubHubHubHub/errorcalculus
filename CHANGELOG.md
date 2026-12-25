@@ -15,7 +15,8 @@ Not assigned to a version yet.
   the number of pairs used. For |x|² at (√½, 0) with a covariance I, the variance is 6: the first order gives 2, the odd part, and the even part
   is 4. `scan` repeats this for smaller errors, with the same draws, and `from_pairs` takes values computed elsewhere, with F(x) for the bias. A
   random simulator is given as a `limits.RandomFunction`: with `estimand="mean"`, its internal noise is not counted in the variance. A
-  non-symmetric distribution is refused, and so is a vectorised simulator that uses the same random numbers for all its points. A function that
+  non-symmetric distribution is refused, and so is a vectorised simulator whose repeated runs at x show that it uses the same random numbers
+  for all its points (they cannot show it if its noise is 0 at x). A function that
   gives two different values at the same point (a random code, a solver with a coarse tolerance) gives a warning, `PacketWarning`, with the size
   of the difference.
 - `errorcalculus.calibration` (provisional API): the variance of a function over one measurement, from a few measurements of its input.

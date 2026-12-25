@@ -472,12 +472,12 @@ def _spread(cov, std, d) -> np.ndarray:
                                   "deviations, std=")
         if not np.all(np.isfinite(C)):
             raise CovarianceError("cov must be finite")
-        # Judged on the correlations: the rounding of a computed cov reaches 1e-5. An asymmetry of 10 % of 1 − |ρ| at most changes by 5 % at
-        # most the variance of the difference of the two reduced errors, 2(1 − ρ).
+        # Judged on the correlations. The rounding of a covariance computed from a fit on years is about 1e-11 for a line. A larger tolerance
+        # is not safe: between three quantities whose sum is nearly certain, 1e-4 can double the variance of this sum.
         u = np.sqrt(np.maximum(np.diag(C), 0))
-        s = np.outer(u, u)
-        if np.any(np.abs(C - C.T) > np.maximum(1e-12 * s, np.minimum(1e-4 * s, 0.1 * (s - np.abs(C + C.T) / 2)))):
-            raise _not_symmetric(C, "cov", "1e-4, and 10 % of 1 − |ρ|")
+        if np.any(np.abs(C - C.T) > 1e-9 * np.outer(u, u)):
+            raise _not_symmetric(C, "cov", "1e-9", "; if it was computed from a fit, centre the variable of the fit, x - mean, and "
+                                 "compute it again")
         L = _factorize(_symmetrise(C))
     if not np.any(L):
         raise InputError("x has no error: every variance is 0")

@@ -9,6 +9,11 @@ The packet method accepts several outputs, a code that is itself random, and val
 It also splits the variance into two parts, and the first-order formula misses one of them. If the first order is enough, a
 {class}`~errorcalculus.Model` is faster. {doc}`bouleau-papers` and {doc}`examples-published` have other examples.
 
+```{note}
+`cov` and `std` are taken as exact. If you estimated them from a few measurements of x, and F is curved at the scale of the errors, the
+variance found here is biased, and its standard error does not say so: see {doc}`calibration`.
+```
+
 ## A first example: the bias of an angle
 
 Light enters a glass of index 1.5. The angle of incidence α is known to ± δ, with a uniform distribution. What is the bias of the angle of

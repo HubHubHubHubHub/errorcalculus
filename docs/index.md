@@ -28,14 +28,14 @@ mean 0, as here. With `order=1`, only the standard deviations are computed.
 | a fit to a series in time | {doc}`from-a-fit`, then {doc}`examples-carbon-dioxide` |
 | readings from a lab session: a line, a decay, a peak, a calibration | {doc}`lab-work` |
 | a formula, and an uncertainty budget to write | {doc}`getting-started`, then {doc}`examples-metrology` |
-| a code in Python that computes | [Your own functions](getting-started.md#your-own-functions), then {doc}`examples-differential-equation` |
+| a code in Python that computes, and small errors | [Your own functions](getting-started.md#your-own-functions), then {doc}`examples-differential-equation` |
 | a solver that runs outside Python, or has its own derivatives | {doc}`external-solver` |
 | a script written for `uncertainties` | {doc}`coming-from-uncertainties` |
 | amplitudes, impedances, complex numbers | {doc}`complex-quantities` |
 | the magnitude of a noisy complex signal, as in MRI | {doc}`examples-mri` |
 | a bias, and a doubt about its sign | [What the bias means](getting-started.md#what-the-bias-means-and-how-to-correct-by-it) |
 | a result, to check by a simulation | {doc}`comparison` |
-| an error too large for the first order | {doc}`packets`, then {doc}`bouleau-papers` |
+| an error too large for the first order, or a code with jumps or kinks | {doc}`packets`, then {doc}`bouleau-papers` |
 | measurements or a code, and a doubt about the tool | {doc}`examples-published` |
 | another package, to compare | [Other libraries](comparison.md#other-libraries) |
 
