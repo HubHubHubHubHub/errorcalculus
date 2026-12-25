@@ -174,8 +174,8 @@ print(g.bias)                          # 0.010000000000000002 = Γ[a, b]
 
 The parameters of a fit are correlated inputs: `m.fitted(*curve_fit(...))` declares them, see {doc}`from-a-fit`.
 Compute the predictions from these parameters, rather than declaring the covariance matrix of the predictions: with more predictions than
-parameters this matrix is singular, and its rounding errors can make `correlated` refuse it. The small asymmetry that rounding leaves in a
-covariance matrix, up to 1e-4 on the correlations and less for two quantities nearly proportional, is averaged out.
+parameters this matrix is singular, and its rounding errors can make `correlated` refuse it. An asymmetry of 1e-9 at most on the
+correlations, as rounding leaves in most computations, is averaged out; a larger one is refused.
 `correlated` and `fitted` return a list. To apply NumPy functions to it, declare the inputs with `as_array=True`, or write
 `np.exp(ec.array(p))`, `np.cumsum(ec.array(p))` for a list `p`: on the list itself, `np.exp` raises a `TypeError`, and
 `np.cumsum` gives a plain NumPy array of objects.
