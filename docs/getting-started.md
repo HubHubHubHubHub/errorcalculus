@@ -291,6 +291,9 @@ C = m.input(1e-6, std=2e-8, bias=0.0, name="C")         # farads
 print(f"{ec.wrap(gain)(R, C):.5f}")   # 0.62268 ± 0.00852 [bias 0.00008]
 ```
 
+Derivatives describe the effect of small errors. If the function has a jump or a kink within reach of the errors, or is far from linear at their
+scale, the result can be wrong without a warning: use {doc}`packets`, which needs no derivative.
+
 A {class}`~errorcalculus.NumericalDerivativeWarning` says that a derivative is in doubt. The result can be right or wrong: do
 not use it before you have followed the advice of the message (the tolerance of a solver, the step), or given the derivatives.
 

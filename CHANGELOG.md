@@ -7,6 +7,29 @@ signatures, and says so below.
 
 ### Added
 
+- `errorcalculus.packets` (provisional API): the packet method, for the variance and the bias of F(x + W) when the error W is not small, or when
+  F has no derivatives. `packet(F, at=x, cov=C)` evaluates F at pairs x + W and x − W, and splits the variance into an odd part, E[O²], and an
+  even part, Var(E), where O and E are half the difference and half the sum of the two values. It gives the bias too, with standard errors for
+  the number of pairs used. For |x|² at (√½, 0) with a covariance I, the variance is 6: the first order gives 2, the odd part, and the even part
+  is 4. `scan` repeats this for smaller errors, with the same draws, and `from_pairs` takes values computed elsewhere, with F(x) for the bias. A
+  random simulator is given as a `limits.RandomFunction`: with `estimand="mean"`, its internal noise is not counted in the variance. A
+  non-symmetric distribution is refused, and so is a vectorised simulator whose repeated runs at x show that it uses the same random numbers
+  for all its points (they cannot show it if its noise is 0 at x). A function that
+  gives two different values at the same point (a random code, a solver with a coarse tolerance) gives a warning, `PacketWarning`, with the size
+  of the difference.
+- `errorcalculus.calibration` (provisional API): the variance of a function over one measurement, from a few measurements of its input.
+  `Calibration(X)` or `Calibration(X, shape=C)`, then `variance(F, method=...)`: `"direct"` (the sample variance), `"pair"`, `"triplet"`,
+  `"blocks"` (measurements drawn again given their mean and their estimated covariance), `"interpolation"`, `"simplex"`, `"reflection"` (F
+  declared to be a polynomial of degree at most 2), `"control"` and `"gradient"` (F nearly quadratic, with a pilot). The result carries its cost,
+  its target and the conditions under which it is unbiased. `options()` lists the methods without evaluating F, and `plan(n, d, ratio=...)`
+  gives their exact risks before any measurement, for a reference function. The value is always returned as it is; `CalibrationWarning` says
+  what makes it doubtful, such as a negative estimate, or a `shape` that the measurements contradict.
+- `errorcalculus.applications.mri` (provisional API): the magnitude of a noisy complex signal, as in the images of magnetic resonance.
+  `rice_mean`, `rice_second_moment` and `rice_variance` give the mean, the mean square and the variance of the distribution of Rice;
+  `signal_from_mean` finds the signal from the mean of its magnitude; a mean below that of the noise alone is an error, or NaN with
+  `below="nan"`. `rice_mean`, `rice_second_moment` and `signal_from_mean` also take quantities and arrays of quantities (an image with an
+  uncertain σ), and propagate their errors with their correlations. `fitted_variance` gives the variance that a noise model centred at the mean
+  of n scans finds on average for a magnitude, and the true one.
 - The help of `Model.input_array` gives the memory taken by an array of n values, 8 n² bytes, and *Getting started* shows two ways to treat a
   large image: one model for each block of pixels, with the sum over the image, or one error that serves for all the pixels.
 
@@ -45,6 +68,17 @@ signatures, and says so below.
 
 - `corrected_value`, the former name of `mean_value` in a summary, as announced in 0.7.0 and 0.8.0: it raises an `AttributeError` that says to
   write `mean_value`, the same number. The summaries pickled by 0.6.0 are still read.
+
+### Documentation
+
+- *The packet method* begins with the bias of an angle of refraction, and *A few measurements* says which method of `calibration` to choose.
+- *Bouleau's papers, computed* takes three published statements (a portfolio insensitive to the volatility, the maximum of a random walk, the
+  square of a parameter) and compares them with `packets`, for an error of a given size.
+- *Published cases, computed again*: five published results computed with `packets` and `calibration`, each with its reference, the printed
+  number and the code: GUM H.2, Pennington 1996, JCGM 101 9.4, Clements et al. 2024, and the Ishigami function. The page says where the two
+  modules bring nothing.
+- *Examples: the magnitude of an MRI signal*: from which signal on the first order is enough, a region corrected for its noise, a noise model
+  fitted to a few scans, and the error of a region whose pixels are correlated, from repeated scans.
 
 ## 0.8.0 — 2026-12-25
 

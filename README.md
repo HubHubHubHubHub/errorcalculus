@@ -24,8 +24,8 @@ external solver, and writes an uncertainty budget. To start:
 > **Status: 0.8.0, alpha.** Three layers: the calculus in finite dimension, with a certified mode; the limits
 > (`errorcalculus.limits`, from a model of the error to Γ and A); the error structures (`errorcalculus.structures`, a
 > distribution with its Γ, and the generator it determines), with an optional formal layer (`errorcalculus.symbolic`). A
-> first application is `errorcalculus.applications.thermo`. The APIs of layers 2 and 3 and of the applications are
-> provisional. Names and signatures may still change in the 0.x series; every change is listed in the
+> first application is `errorcalculus.applications.thermo`. The APIs of layers 2 and 3, of `packets`, of `calibration` and of the
+> applications are provisional. Names and signatures may still change in the 0.x series; every change is listed in the
 > [changelog](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/CHANGELOG.md).
 
 ## Install
@@ -145,6 +145,13 @@ Layer 1, the calculus in finite dimension:
   points, Monte Carlo, second-order Taylor moments), side by side; the simulation also gives a coverage interval,
   `results["monte_carlo"].interval(0.95)`.
 
+Errors that are not small, and few measurements (provisional APIs):
+
+- `errorcalculus.packets`: the variance and the bias of F(x + W) for an error W of a given size, from pairs of evaluations of F, without its
+  derivatives; the part that the first order misses is given separately;
+- `errorcalculus.calibration`: the variance of F over one measurement, from a few measurements of its input; `options` and `plan` compare
+  the methods before F is evaluated.
+
 Layer 2, the limits (`errorcalculus.limits`, provisional API), after N. Bouleau, *The Mathematics of Errors*
 (section 11.1):
 
@@ -168,7 +175,8 @@ Layer 3, the error structures (`errorcalculus.structures`, provisional API), aft
   `structure_from_drift`, with exact Γ and A, and a conversion to the numerical structures.
 
 Applications (`errorcalculus.applications`, provisional API): `thermo.fluctuation_table`, the variances, covariances and
-biases of eight thermodynamic quantities of a body at equilibrium, from its equations of state.
+biases of eight thermodynamic quantities of a body at equilibrium, from its equations of state; `mri`, the mean and the variance of the
+magnitude of a noisy complex signal, and the signal found from this mean.
 
 Every guarantee is tested; the register of the guarantees, each with its test file, is
 [docs/GUARANTEES.md](https://github.com/HubHubHubHubHub/errorcalculus/blob/main/docs/GUARANTEES.md).

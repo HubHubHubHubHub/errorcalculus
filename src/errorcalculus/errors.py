@@ -40,6 +40,8 @@ __all__ = [
     "IntervalWarning",
     "LimitWarning",
     "StructureWarning",
+    "CalibrationWarning",
+    "PacketWarning",
 ]
 
 
@@ -211,6 +213,20 @@ class SymbolicTraceError(ErrorCalculusError, TypeError):
 class StructureWarning(UserWarning):
     """A doubtful structure (:mod:`errorcalculus.structures`): Γ ≡ 0 on a diffuse law (admitted: the null form), a
     hypothesis that is not established at construction, a quadrature that is not checked."""
+
+
+class CalibrationWarning(UserWarning):
+    """An estimate of a variance from a few measurements to be read with care (:mod:`errorcalculus.calibration`): an
+    average over fresh draws that is not stable, a control that is not worth its cost according to its pilot, a function
+    that gives two values at the same point, or the same value at every point, or that is not the polynomial declared, a
+    ``shape`` computed from the same measurements or contradicted by them, measurements that seem to be given one quantity per row, or
+    a negative estimate. The value is returned as it is."""
+
+
+class PacketWarning(UserWarning):
+    """An estimate of :mod:`errorcalculus.packets` to read with care: a variance whose standard error exceeds 30 % of it (too
+    few pairs, or a variance that does not exist), a function that has the same value at every point, or a negative estimate of a part of the variance, for a random simulator
+    whose internal noise is corrected (returned as it is: setting it to 0 would create a bias)."""
 
 
 # The public name of every exception is at the root of the package (``errorcalculus.DomainError``): tracebacks, the

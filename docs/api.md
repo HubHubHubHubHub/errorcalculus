@@ -1,7 +1,7 @@
 # API reference
 
 The names of the first sections are exported at the root of the package (`import errorcalculus as ec`). Those of
-`errorcalculus.linalg`, `limits`, `structures`, `symbolic` and `applications`, and the functions `sigma_points`,
+`errorcalculus.linalg`, `limits`, `packets`, `structures`, `calibration`, `symbolic` and `applications`, and the functions `sigma_points`,
 `monte_carlo` and `taylor2_variance` and the class `SimulatedInterval` of `errorcalculus.compare`, stay in their module.
 
 ## Models and quantities
@@ -387,6 +387,24 @@ The names of `errorcalculus.limits` stay in that module (only its two exceptions
 .. autofunction:: errorcalculus.limits.ou_semigroup
 ```
 
+## The packet method (provisional API)
+
+The names of `errorcalculus.packets` stay in that module (only its warning is also at the root). Examples: {doc}`packets`.
+
+```{eval-rst}
+.. automodule:: errorcalculus.packets
+   :no-members:
+
+.. autofunction:: errorcalculus.packets.packet
+.. autofunction:: errorcalculus.packets.scan
+.. autofunction:: errorcalculus.packets.from_pairs
+
+.. autoclass:: errorcalculus.packets.Packet
+
+.. autoclass:: errorcalculus.packets.Scan
+   :members: odd_rate, even_rate, variance_rate, bias_rate, stderr
+```
+
 ## Error structures (layer 3, provisional API)
 
 `FormEvaluation.energy` refuses the same powers as the quantities (see *Powers* above), also for a power of an
@@ -478,6 +496,33 @@ The names of `errorcalculus.structures` stay in that module (only its exceptions
    :no-value:
 ```
 
+## The variance of a function from a few measurements (provisional API)
+
+```{eval-rst}
+.. automodule:: errorcalculus.calibration
+   :no-members:
+
+.. autoclass:: errorcalculus.calibration.Calibration
+   :members: variance, options
+
+.. autoclass:: errorcalculus.calibration.VarianceEstimate
+   :no-members:
+
+.. autoclass:: errorcalculus.calibration.Options
+   :no-members:
+
+.. autoclass:: errorcalculus.calibration.MethodOption
+   :no-members:
+
+.. autofunction:: errorcalculus.calibration.plan
+
+.. autoclass:: errorcalculus.calibration.Plan
+   :no-members:
+
+.. autoclass:: errorcalculus.calibration.PlanRow
+   :no-members:
+```
+
 ## The formal layer (optional, provisional API)
 
 **Provisional API (0.3); needs SymPy** (`pip install "errorcalculus[symbolic]"`). Importing `errorcalculus` imports
@@ -524,6 +569,25 @@ Examples: {doc}`examples-thermodynamics`.
 .. autoexception:: errorcalculus.applications.thermo.InconsistentEquationsError
 ```
 
+## Applications: the magnitude of an MRI signal
+
+**Provisional API.** `from errorcalculus.applications import mri`; importing `errorcalculus` does not import it.
+Examples: {doc}`examples-mri`.
+
+```{eval-rst}
+.. automodule:: errorcalculus.applications.mri
+   :no-members:
+
+.. autofunction:: errorcalculus.applications.mri.rice_mean
+.. autofunction:: errorcalculus.applications.mri.rice_second_moment
+.. autofunction:: errorcalculus.applications.mri.rice_variance
+.. autofunction:: errorcalculus.applications.mri.signal_from_mean
+.. autofunction:: errorcalculus.applications.mri.fitted_variance
+
+.. autoclass:: errorcalculus.applications.mri.FittedVariance
+   :members: ratio
+```
+
 ## Exceptions and warnings
 
 ```{eval-rst}
@@ -564,4 +628,6 @@ Examples: {doc}`examples-thermodynamics`.
 .. autoclass:: errorcalculus.IntervalWarning
 .. autoclass:: errorcalculus.LimitWarning
 .. autoclass:: errorcalculus.StructureWarning
+.. autoclass:: errorcalculus.CalibrationWarning
+.. autoclass:: errorcalculus.PacketWarning
 ```
