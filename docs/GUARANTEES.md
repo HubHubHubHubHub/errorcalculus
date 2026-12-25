@@ -184,7 +184,9 @@ Test files: `tests/test_calibration.py` (closed forms, identities, simulations) 
 - **An estimate of 0** comes with a warning: it is not a proof that the variance is 0.
 - **The units of the coordinates** do not change the estimates, except for `"gradient"`, whose risk (not its mean) depends on them.
 - **The draws** have their own key: they are independent of those of `numpy.random.default_rng` with the same seed.
-- **`shape`** may be asymmetric up to 1e-9 on the correlations (the rule of `packets`): its symmetric part is used, exactly.
+- **How X is read.** One measurement per row. A list of n sequences with n ≤ d, or an array with n < d ≤ 30 without `shape`, gives a `CalibrationWarning` that begins with
+  "X is read as" and says how to silence it. Not detected: an array with one row per quantity and more than 30 readings, or as many readings as quantities.
+- **`shape`** may be asymmetric up to 1e-9 on the correlations (the rule of `packets`): its symmetric part is used, exactly. Beyond, it is refused.
 - **A wrong `shape`** gives a warning if it is proportional to the covariance of the same measurements, or if the variances or the correlation of
   two coordinates are so far from it less than once in 10 000 for normal measurements. For rounded readings, a simulation of normal readings
   rounded in the same way must confirm it (less than 4 cases in 1000): false alarms stayed below 1 in 200 for 3 to 20 measurements of 2 to 5 quantities, correlations up to 0.9 and
