@@ -8,6 +8,7 @@ import inspect
 import math
 import pathlib
 import pickle
+import re
 import warnings
 
 import numpy as np
@@ -349,6 +350,14 @@ def test_the_refusals_of_an_interval():
     for level, n in ((0.9, 2000), (0.95, 4000)):
         with pytest.raises(ec.InputError, match=f"n_samples of at least {n},"):
             simulate(lambda x: x * x, [x], n_samples=n - 2).interval(level)
+    # the samples are drawn in pairs: the number asked for is even, and is enough
+    for level in (0.91, 0.93, 0.9545, 0.97):
+        with pytest.raises(ec.InputError) as e:
+            simulate(lambda x: x, [x], n_samples=1000).interval(level)
+        n = int(re.search(r"at least (\d+),", str(e.value))[1])
+        simulate(lambda x: x, [x], n_samples=n).interval(level)
+        with pytest.raises(ec.InputError):
+            simulate(lambda x: x, [x], n_samples=n - 1).interval(level)
 
 
 def test_the_values_kept_do_not_show():

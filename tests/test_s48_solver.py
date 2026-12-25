@@ -98,6 +98,23 @@ def test_several_outputs_against_the_formulas():
                                rtol=1e-12)
 
 
+@pytest.mark.parametrize("form", ["hessian", "directional"])
+def test_several_outputs_of_results_that_already_have_a_bias(form):
+    """u = x², v = x y with x = 2 ± 0.1, y = 3 ± 0.2: A[u] = 0.01 from x alone, and A[v] = 0. The outputs 2u and 3u + u v."""
+    m = ec.Model(order=2, bias_breakdown=True)
+    x, y = m.input(2.0, std=0.1, bias=0.0, name="x"), m.input(3.0, std=0.2, bias=0.0, name="y")
+    xs = [x * x, x * y]
+    H = np.array([[[0.0, 0.0], [0.0, 0.0]], [[0.0, 1.0], [1.0, 0.0]]])
+    D = ec.error_directions(xs)
+    second = {"hessian": H} if form == "hessian" else {"directional": (D, np.einsum("oij,ir,jr->or", H, D, D))}
+    q = ec.from_derivatives(xs, [8.0, 36.0], [[2.0, 0.0], [9.0, 4.0]], **second)
+    for a, b in zip(q, (2 * xs[0], 3 * xs[0] + xs[0] * xs[1])):
+        parts, whole = ec.contributions(a, kind="bias"), ec.contributions(b, kind="bias")
+        assert a.bias == pytest.approx(b.bias, rel=1e-12) and set(parts) == set(whole)
+        assert all(parts[k] == pytest.approx(whole[k], rel=1e-12) for k in whole)
+    assert ec.contributions(q[0], kind="bias") == pytest.approx({"x": 0.02}, rel=1e-12)
+
+
 def test_several_outputs_at_first_order_and_one_output_in_a_list():
     m, xs = inputs(order=1)
     q = ec.from_derivatives(xs, values(AT), slopes(AT))

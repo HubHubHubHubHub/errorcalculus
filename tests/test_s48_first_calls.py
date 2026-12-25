@@ -103,8 +103,8 @@ def test_the_signatures_are_those_of_the_functions():
         assert [p.name for p in parameters if p.kind is p.KEYWORD_ONLY] == names.split()
         assert {p.kind for p in parameters} <= {inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY} and f.__doc__
     assert inspect.signature(ec.Model).parameters["order"].default is inspect.Parameter.empty
-    page = pydoc.plaintext.document(ec.Model)
-    assert "input(self, value, *, std=None, variance=None, df=inf, bias=None, name=None)" in page and "Model(*, order:" in page
+    page = re.sub(r"[\s|]", "", pydoc.plaintext.document(ec.Model))       # from Python 3.13, a long signature takes several lines
+    assert "input(self,value,*,std=None,variance=None,df=inf,bias=None,name=None)" in page and "Model(*,order:" in page
     assert ec.Model.input.__qualname__ == "Model.input"
 
 

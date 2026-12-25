@@ -41,7 +41,7 @@ from ._core import Model, Quantity, _is_number
 from ._distributions import first_three
 from ._format import format_quantity
 from ._functions import _paired_form
-from ._intervals import NEGLIGIBLE, widening
+from ._intervals import NEGLIGIBLE, refused, widening
 from ._real import refuse_complex as _no_complex, unmasked as _unmasked
 from .errors import (
     ComparisonError,
@@ -230,6 +230,8 @@ class ComplexMethodResult:
     n_evaluations: int
     notes: tuple = ()
 
+    interval = refused("a complex output", "simulate one real part at a time, as in compare_methods(lambda x: f(x).real, [x])")[0]
+
 
 class Comparison:
     """Results of :func:`compare_methods`, by method name (in the order requested): ``results["monte_carlo"]``. It is read as a dictionary,
@@ -351,7 +353,7 @@ def _interval(Fp: np.ndarray, Fm: np.ndarray, level, shortest: bool) -> Simulate
     p, M = float(level), 2 * Fp.size
     if (1.0 - p) * M < 200.0 * (1.0 - 1e-9):
         raise InputError(f"too few samples for an interval of level {p!r}: it needs n_samples of at least "
-                         f"{math.ceil(200.0 / (1.0 - p) * (1.0 - 1e-9))}, that is 200 values outside it")
+                         f"{2 * math.ceil(100.0 / (1.0 - p) * (1.0 - 1e-9))}, that is 200 values outside it")    # drawn in pairs
     y = np.sort(np.concatenate([Fp, Fm]))
     q = int(p * M + 0.5)
     if shortest:

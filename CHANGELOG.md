@@ -3,14 +3,13 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
-## Unreleased
-
-Not assigned to a version yet.
+## 0.8.0 — 2026-12-25
 
 ### Added
 
 - `max` and `min` of an array of quantities give a `TieWarning` when another value is so close to the one chosen that the errors move
-  the mean of the largest (or smallest) by more than a tenth of its standard deviation. For 1.00, 1.01 and 0.99 ± 0.2, the bias returned is 0
+  the mean of the largest (or smallest) by more than a tenth of its standard deviation. A value further than two standard deviations of the
+  difference is not looked at. For 1.00, 1.01 and 0.99 ± 0.2, the bias returned is 0
   and the mean of the largest is 0.16 above 1.01. The message gives the simulation to run. The numbers returned are unchanged; `max` of
   Python, on a list, still warns of equal values only. A program run with `-W error` can now stop there:
   `warnings.filterwarnings("ignore", "(max|min) of close values")` silences this warning alone, and `"once"` shows it once.
@@ -108,7 +107,8 @@ Not assigned to a version yet.
 ### Fixed
 
 - `Model.correlated(..., names=["c0", "c1"])` without `group=` raised `DuplicateNameError` in a new model: the default name of the
-  group now leaves the names given.
+  group now leaves the names given. It also leaves those of the inputs already declared, such as `c0[0]`.
+- `interval` on the simulation of a complex output raised a bare `AttributeError`. The refusal now says to simulate one real part at a time.
 
 ## 0.7.1 — 2026-12-24
 

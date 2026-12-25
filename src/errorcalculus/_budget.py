@@ -78,8 +78,9 @@ def budget(q) -> Budget:
     If one of these inputs was declared with ``df=``, a column gives the degrees of freedom of each (``inf``: the standard deviation
     is known), and the total has the effective number, :attr:`Quantity.df`. Inputs that share one estimate (``input_array`` with one
     ``std``) show the same ``df``, counted once. For an interval, print ``q.interval()``.
-    The degrees of freedom of ``std=student(s, df)`` are not counted: ``inf`` in this column, with an
-    :class:`~errorcalculus.IntervalWarning` if an interval at 95 % is then too narrow by more than 1 %.
+    The degrees of freedom of ``std=student(s, df)`` are not counted: they are ``inf`` in this column, with an
+    :class:`~errorcalculus.IntervalWarning` if an interval at 95 % is then too narrow by more than 1 %. Without this column, only
+    ``q.interval()`` gives the warning.
 
     In a model built with ``bias_breakdown=True``, the last column is the bias, line by line; the value of the result is not
     corrected for it.

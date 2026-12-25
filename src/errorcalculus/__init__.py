@@ -18,7 +18,7 @@ from .calculus import __all__ as _calculus_all
 from .errors import (BoundaryError, CalibrationWarning, GermError, LimitWarning, PacketWarning, StructureError,
                      StructureWarning, SymbolicTraceError)
 
-__version__ = "0.7.1"
+__version__ = "0.8.0"
 
 __all__ = [*_calculus_all, "GermError", "LimitWarning", "StructureError", "BoundaryError", "SymbolicTraceError",
            "StructureWarning", "PacketWarning", "CalibrationWarning", "linalg", "compare", "limits", "structures", "packets",
