@@ -637,12 +637,14 @@ def _values(r, name) -> np.ndarray:
 class Calibration:
     """n measurements of the input of a function, one per row of ``X`` (n rows, d columns; a sequence of n numbers for a
     single coordinate, and F then receives a number). With one sequence per quantity, give ``np.column_stack([U, I])``, not
-    ``[U, I]``: a list of sequences with n ≤ d gives a :class:`~errorcalculus.CalibrationWarning`; an array gives no warning, and
-    only the words "n measurements of d quantities" in the result tell how it was read.
+    ``[U, I]`` or ``np.array([U, I])``, as to ``np.cov``: they are read as two measurements. A :class:`~errorcalculus.CalibrationWarning`
+    says it for a list with n ≤ d, and for an array without ``shape`` with n < d ≤ 30 (with more quantities, n < d is ordinary).
+    In the other cases, only the words "n measurements of d quantities" in the result tell how X was read. If X is right, silence the warning by
+    ``warnings.filterwarnings("ignore", "X is read as")``.
 
     They are taken as independent normal vectors with the same mean and the same covariance, both unknown. If the
     covariance is known up to a factor (equal and independent noises on every coordinate: ``shape=np.eye(d)``), give it as
-    ``shape``, a symmetric (on the correlations, to 1e-4 and 10 % of 1 − abs(ρ)) positive definite matrix of variances and covariances, not standard deviations
+    ``shape``, a symmetric (to 1e-9 on the correlations) positive definite matrix of variances and covariances, not standard deviations
     (a number in dimension 1): only its factor is then estimated, with d(n − 1) degrees of freedom instead of n − 1. A wrong shape makes the
     estimates of the methods that use it wrong, by any factor: ``np.eye(d)`` with two different units, for instance. A :class:`~errorcalculus.CalibrationWarning` comes when the variances
     or the correlation of two coordinates of X would be so far from C less than once in 10 000 for normal measurements. If the
@@ -650,7 +652,7 @@ class Calibration:
     normal readings of covariance proportional to C, rounded in the same way, gives such a gap less than 4 times in 1000. For
     3 to 20 measurements of 2 to 5 quantities, correlations up to 0.9 and steps up to twice the error, false alarms stayed below 1 in 200.
     One step per quantity is assumed: with one more digit on one reading of each quantity, or a display that changes its range, they
-    reached 10 in 100. The price: with few rounded readings, a wrong correlation is seldom seen. For errors far from normal (exponential, Student), false alarms
+    reached 10 in 100. The price: with few rounded readings, a wrong correlation is seldom seen. With 3 measurements of 19 quantities or more, it never is. For errors far from normal (exponential, Student), false alarms
     can reach several in 100.
     Another warning names a quantity that does not vary in X. No warning proves
     nothing: for d = 2 and n = 6, ``np.eye(2)`` is seen in 37 % of the cases when one error is 10 times the other, and nearly always when it is 100 times.
@@ -686,10 +688,10 @@ class Calibration:
             raise InputError("the measurements must be finite")
         X.setflags(write=False)
         self.X, (self.n, self.d) = X, X.shape
-        if rows and self.n <= self.d:                    # an array is left alone: n ≤ d is ordinary in high dimension
-            _scope.warn(f"X is a list of {self.n} sequences of {self.d} numbers: they are read as {self.n} measurements of {self.d} quantities, one "
-                        "per row. If each sequence holds the measurements of one quantity, as for np.cov, give np.column_stack(X); if not, "
-                        "np.array(X) gives this calibration without a warning", CalibrationWarning)
+        if rows and self.n <= self.d or shape is None and self.n < self.d <= 30:     # n < d is ordinary in high dimension
+            _scope.warn(f"X is read as {self.n} measurements of {self.d} quantities, one per row. If each row holds the measurements of one "
+                        "quantity, as for np.cov, give X.T (np.column_stack(X) for a list). If X is right, silence this warning: "
+                        "`warnings.filterwarnings(\"ignore\", \"X is read as\")`", CalibrationWarning)
         C = None if shape is None else self._matrix(shape)
         self._L = None if shape is None else np.linalg.cholesky(C)
         c, R = _centred(X)
@@ -715,9 +717,8 @@ class Calibration:
                 f". X has one measurement per row: if its {d} columns are the measurements, give X.T" if C.shape == (self.n, self.n) else ""))
         s = np.sqrt(np.abs(np.diag(C)))
         if np.all(np.isfinite(C)) and np.all(np.diag(C) > 0):
-            size = np.outer(s, s)                        # the rule of packets, on the correlations: to the rounding errors, or 1e-4 and 10 % of 1 − |ρ|
-            if np.any(np.abs(C - C.T) > np.maximum(1e-12 * size, np.minimum(1e-4 * size, 0.1 * (size - np.abs(C + C.T) / 2)))):
-                raise _not_symmetric(C, "shape", "1e-4, and 10 % of 1 − |ρ|")
+            if np.any(np.abs(C - C.T) > 1e-9 * np.outer(s, s)):                  # on the correlations: more could change a combination a lot
+                raise _not_symmetric(C, "shape", "1e-9")
             C = _symmetrise(C)
             if np.linalg.eigvalsh(C / np.outer(s, s))[0] > 8 * d * np.finfo(float).eps:
                 return C

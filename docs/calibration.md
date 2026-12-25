@@ -32,12 +32,13 @@ method 'direct', 7 evaluations of F
 unbiased for independent measurements with the same distribution, whatever this distribution (if the variance of F is finite)
 ```
 
-This is the sample variance of the six values of F; the seventh evaluation is a check. The variance is unbiased. Its square root is too
-small on average: here 0.80 times the true one for n = 3 and 0.89 for n = 6.
+This is the sample variance of the six values of F; the seventh evaluation is a check. The variance is unbiased, that is, right on
+average (the `bias` of an input of a `Model` is something else: the mean of its error). Its square root is too small on average: here 0.80
+times the true one for n = 3 and 0.89 for n = 6.
 
 **One measurement per row.** If each quantity has its own list, U and I, give `Calibration(np.column_stack([U, I]))`. `[U, I]`, as for
-`np.cov`, would be read as two measurements; a warning says so for a list with n ≤ d. `np.array([U, I])` gives none: read "n measurements
-of d quantities" in the result. Quantities measured separately go in a {class}`~errorcalculus.Model`.
+`np.cov`, would be read as two measurements. A warning says so for a list with n ≤ d, and for an array without `shape` with n < d ≤ 30;
+otherwise, read "n measurements of d quantities" in the result. Quantities measured separately go in a {class}`~errorcalculus.Model`.
 
 We drew the measurements ourselves, around q = (√½, 0), with independent normal errors of standard deviation σ = 1: the answer is 6.
 Since F is a polynomial of degree 2, a better estimate exists:
@@ -64,7 +65,8 @@ The error is then smaller on average. But a wrong C makes the estimate wrong by 
 A warning comes if it is proportional to their covariance, or if they contradict it clearly: different units, for example. No warning
 proves nothing, above all with a few rounded readings. If the second error is three times the first, `"interpolation"` gives here 0.7
 times the variance on average, and the warning comes less than once in 100 times. Without a reason to know C, give `Calibration(X)`.
-For a single quantity, `shape` says nothing: it only opens `"simplex"` and `"control"`, and changes the draws of `"reflection"`.
+For a single quantity, `shape` says nothing: it only opens `"simplex"` and `"control"`, and changes the draws of `"blocks"` and
+`"reflection"` for a given seed; those of `"reflection"` are then more scattered.
 
 **The standard error.** `"direct"` also gives `stderr`, here 1.01 ± 0.41 for the variance. It is most often too small. For this F, the
 interval estimate ± 2 standard errors held the true variance in 62 % of simulated series for n = 6 and 83 % for n = 50, instead of

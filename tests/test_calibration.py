@@ -73,6 +73,9 @@ class Recorder:
         return float(self.f(np.asarray(x)))
 
 
+pytestmark = pytest.mark.filterwarnings("ignore:X is read as")            # many cases have n < d on purpose
+
+
 def data(n=6, d=2, seed=1):
     return np.random.default_rng(seed).standard_normal((n, d)) + 0.5
 
@@ -1318,26 +1321,31 @@ def test_a_shape_nearly_symmetric():
         a = cal.Calibration(Z * units, shape=np.array([[1.0, 1e-17], [3e-17, 1.0]]) * scale)
         assert a.variance(lambda x: square(x / units), "interpolation", quadratic=True).variance == pytest.approx(
             cal.Calibration(Z, shape=np.eye(2)).variance(square, "interpolation", quadratic=True).variance, rel=1e-12)
-        # an ordinary computation leaves up to 1e-5: the result is that of the symmetric matrix, to the last bit
-        for one_side, other in ((0.5, 0.5 + 1e-9), (0.5, 0.50001), (0.5, 0.5 + 9e-5), (0.999, 0.999 + 9e-5), (1 - 1e-12, 1 - 1.5e-12)):
+        # the rounding errors of a computation: the result is that of the symmetric matrix, to the last bit
+        for one_side, other in ((0.5, 0.5 + 5e-10), (-0.3, -0.3 - 9e-10), (0.999, 0.999 + 5e-10)):
             C = np.array([[1.0, one_side], [other, 1.0]]) * scale
             a, b = (silent(cal.Calibration, Z * units, shape=M) for M in (C, (C + C.T) / 2))
             assert np.array_equal(a.cov, b.cov) and np.array_equal(a.cov, a.cov.T)
             for method, k in (("blocks", {}), ("simplex", {"quadratic": True}), ("interpolation", {"quadratic": True})):
                 f = lambda x: square(x / units)
                 assert a.variance(f, method, seed=1, **k).variance == b.variance(f, method, seed=1, **k).variance
-        for C, words in (([[1.0, 0.5], [0.5 + 1.1e-4, 1.0]], r"shape is not symmetric: .*tolerance 1e-4, and 10 % of 1 − \|ρ\|.*give \(C \+ C.T\) / 2"),
+        for C, words in (([[1.0, 0.5], [0.5 + 1e-8, 1.0]], r"shape is not symmetric: .*tolerance 1e-9.*give \(C \+ C.T\) / 2"),
                          # the average would change the variance of the difference of the two errors by a factor 5
                          ([[1.0, 0.99999], [0.9999, 1.0]], "shape is not symmetric"), ([[1.0, -0.9999], [-0.99999, 1.0]], "shape is not symmetric"),
-                         ([[1.0, 0.0], [2e-4, 1.0]], "one of its triangles is zero"), ([[1.0, 1.0], [1.0, 1.0]], "symmetric and positive definite"),
+                         ([[1.0, 0.0], [2e-9, 1.0]], "one of its triangles is zero"), ([[1.0, 1.0], [1.0, 1.0]], "symmetric and positive definite"),
                          ([[1.0, 1.1], [1.1, 1.0]], "symmetric and positive definite")):
             with pytest.raises(ec.InputError, match=words):
                 cal.Calibration(Z * units, shape=np.array(C) * scale)
+    # three quantities whose sum hardly varies: one entry moved by 9e-5 changes the variance of this sum by a factor 2.5
+    C = np.full((3, 3), -0.49999) + 1.49999 * np.eye(3)
+    C[0, 1] += 9e-5
+    with pytest.raises(ec.CovarianceError, match="shape is not symmetric"):
+        cal.Calibration(data(6, 3, 54), shape=C)
 
 
 def test_a_nearly_symmetric_covariance_of_the_same_measurements():
     X = data(6, 2, 76)
-    C = np.cov(X.T) * [[1, 1 + 1e-7], [1 - 1e-7, 1]]
+    C = np.cov(X.T) * [[1, 1 + 4e-10], [1 - 4e-10, 1]]
     with pytest.warns(ec.CalibrationWarning, match="must not be computed"):
         cal.Calibration(X, shape=C)
 
@@ -1351,7 +1359,7 @@ def test_a_list_of_variances_is_not_a_shape():
 
 
 def test_the_shape_of_one_quantity():
-    # it says nothing: the same estimates whatever its value; it opens the two methods that need a shape
+    # it says nothing: the same estimates whatever its value; it opens the two methods that need a shape, and changes the draws
     x = data(6, 1, 78)[:, 0]
     free, one_, seven = cal.Calibration(x), cal.Calibration(x, shape=1), cal.Calibration(x, shape=7)
     rows = [{r.method for r in c.options(gradient_cost=1).rows if r.available} for c in (free, one_, seven)]
@@ -1363,6 +1371,16 @@ def test_the_shape_of_one_quantity():
     for method, k in (("blocks", {}), ("reflection", {"quadratic": True}), ("simplex", {"quadratic": True}), ("control", {})):
         v = [silent(c.variance, f, method, seed=1, **k).variance for c in (one_, seven)]
         assert v[0] == pytest.approx(v[1], rel=1e-12), method
+    many = [silent(c.variance, f, "blocks", blocks=4000, seed=2) for c in (free, one_)]
+    assert many[0].variance != many[1].variance
+    assert abs(many[0].variance - many[1].variance) < 5 * np.hypot(many[0].spread, many[1].spread) / 4000**0.5
+    assert many[0].spread == pytest.approx(many[1].spread, rel=0.1)                                      # the same distribution
+    pairs = [np.std([c.variance(square_of_one, "reflection", quadratic=True, pairs=3, seed=s).variance for s in range(400)]) for c in (free, one_)]
+    assert pairs[1] > 1.3 * pairs[0]
+
+
+def square_of_one(x):
+    return x**2
 
 
 # --- measurements by columns, and a shape that the measurements contradict ----------------------------------------------
@@ -1377,10 +1395,9 @@ def test_the_measurements_given_one_quantity_after_the_other():
             cal.Calibration(pair)
         assert len(w) == 1 and w[0].filename == __file__
     assert "2 measurements of 2 quantities" in str(w[0].message)
-    # silent: an array, rows in a list, one quantity
+    # silent: one column per quantity, rows in a list, one quantity
     v = quiet(quiet(cal.Calibration, np.column_stack([U, CURRENT])).variance, power)
     assert v.std == pytest.approx(np.std(np.multiply(U, CURRENT), ddof=1))
-    quiet(cal.Calibration, np.array([U, CURRENT]))
     quiet(cal.Calibration, [[u, i] for u, i in zip(U, CURRENT)])
     quiet(cal.Calibration, U)
     for bad in ([U, CURRENT[:3]], (np.array(U), np.array(CURRENT[:3]))):
@@ -1389,6 +1406,37 @@ def test_the_measurements_given_one_quantity_after_the_other():
         assert "3, 5" in str(e.value) and "Model" in str(e.value)
     with pytest.raises(ec.InputError, match="array of numbers"):
         cal.Calibration([[1.0, [2.0, 3.0]], [1.0, 2.0]])
+
+
+def test_an_array_with_one_row_per_quantity():
+    # five readings of two quantities, given as to np.cov
+    for X in (np.array([U, CURRENT]), np.asfortranarray([U, CURRENT])):
+        with pytest.warns(ec.CalibrationWarning, match="^X is read as 2 measurements of 5 quantities, one per row") as w:
+            cal.Calibration(X)
+        assert len(w) == 1 and w[0].filename == __file__ and "give X.T (np.column_stack(X) for a list)" in str(w[0].message)
+    # the filter written in the message
+    line = next(s for s in str(w[0].message).split("`") if s.startswith("warnings.filterwarnings"))
+    for X, k in ((np.array([U, CURRENT]), {}), ([U, CURRENT], {}), ([U, CURRENT], {"shape": np.eye(5)})):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with pytest.raises(ec.CalibrationWarning, match="^X is read as"):
+                cal.Calibration(X, **k)
+            exec(line, {"warnings": warnings})
+            cal.Calibration(X)
+            with pytest.raises(ec.CalibrationWarning, match="does not match"):                           # the others remain
+                cal.Calibration(data(8, 2, 79) * [1, 1000], shape=np.eye(2))
+    # silent: as many measurements as quantities, a shape, which fixes d, or many quantities
+    rng = np.random.default_rng(80)
+    quiet(cal.Calibration, rng.standard_normal((5, 5)))
+    quiet(cal.Calibration, rng.standard_normal((4, 6)), shape=np.eye(6))
+    quiet(cal.Calibration, rng.standard_normal((29, 31)))
+    quiet(cal.Calibration, rng.standard_normal((6, 31)))
+    for n, d in ((29, 30), (2, 3)):
+        with pytest.warns(ec.CalibrationWarning, match=f"^X is read as {n} measurements of {d} quantities"):
+            cal.Calibration(rng.standard_normal((n, d)))
+    with pytest.warns(ec.CalibrationWarning, match="^X is read as") as w:                                # a list: once
+        cal.Calibration([U, CURRENT])
+    assert len(w) == 1
 
 
 def test_a_shape_that_the_measurements_contradict():
@@ -1486,6 +1534,16 @@ def test_three_measurements_nearly_on_a_line():
         cal.Calibration(on_a_circle(0.3, 0.3 + 1e-5, 1.3), shape=np.eye(3))
 
 
+def test_the_correlation_of_three_measurements_of_many_quantities():
+    # written in the help: with 19 quantities, no correlation is contradicted, even by points on one line
+    for d, told in ((18, True), (19, False)):
+        X = on_a_circle(0.3, 0.3, *(0.3 + np.pi * np.arange(1, d - 1) / (d - 1)))
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            cal.Calibration(X, shape=np.eye(d))
+        assert any("does not match" in str(m.message) for m in w) == told
+
+
 def test_rounded_readings_of_covariance_proportional_to_the_shape():
     # by chance, with few rounded readings: a shape known from another source is right to be given
     C = np.array([[1, 0.5], [0.5, 1]])
@@ -1534,7 +1592,7 @@ def test_the_words_on_the_shape_and_on_the_standard_deviation():
         cal.Calibration(X * [1, 1e4], shape=np.eye(2))
     assert "far from normal" in str(w[0].message) and "variances, not standard deviations" in str(w[0].message)
     text = " ".join(cal.Calibration.__doc__.split())
-    assert "variances and covariances, not standard deviations" in text and "an array gives no warning" in text
+    assert "variances and covariances, not standard deviations" in text and "for an array without ``shape`` with n < d ≤ 30" in text
     text = " ".join(cal.VarianceEstimate.__doc__.split())
     assert "too small on average" in text and "0.80 times the standard deviation for n = 3 and 0.89 times for n = 6" in text
     v = cal.Calibration(X).variance(square_and_sum := lambda x: [x[0], x[0]**2 + x[1]])
