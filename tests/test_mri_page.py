@@ -148,6 +148,14 @@ def test_the_error_of_each_pixel_of_an_image(page):
     pixels = mri.signal_from_mean(m.input_array(scans.mean(axis=0), std=scans.std(axis=0, ddof=1) / 20 ** 0.5, bias=0.0), s)
     assert pixels.std.mean() == pytest.approx(pixels.values.std(), rel=0.1) and numbers.std.max() < numbers.values.std() / 50
     assert "`m.input_array(means, std=errors, bias=0.0)`" in text(PAGE) and "numbers would carry the error of σ only" in text(PAGE)
+    v, e = scans.mean(axis=0), scans.std(axis=0, ddof=1) / 20 ** 0.5             # one model for each row, σ declared again: the same errors
+    for i in range(3):
+        one = ec.Model(order=2)
+        row = mri.signal_from_mean(one.input_array(v[i], std=e[i], bias=0.0), one.input(s.value, std=s.std, bias=s.bias, name="sigma"))
+        np.testing.assert_allclose(row.std, pixels.std[i], rtol=1e-12)
+        np.testing.assert_allclose(row.bias, pixels.bias[i], rtol=1e-9)
+    assert 8 * (256 * 256) ** 2 == pytest.approx(34e9, rel=0.02)
+    assert "takes 34 GB for 256 × 256 pixels, and nothing warns of it: use one model for each row, and declare σ in each" in text(PAGE)
 
 
 def test_the_other_ways_to_get_sigma():

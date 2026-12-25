@@ -74,6 +74,8 @@ of the result: here σ is known well enough. The error bar is larger than that o
 changes little when the signal changes. Over 4000 simulated images, the signals found have a mean of 60.0 and a standard deviation of 2.4.
 For the error of each pixel of an image, give quantities, `m.input_array(means, std=errors, bias=0.0)`: the mean of the scans in each pixel, and
 its standard error. In place of quantities, numbers would carry the error of σ only.
+Such an array takes 34 GB for 256 × 256 pixels, and nothing warns of it: use one model for each row, and declare σ in each. The error of
+every pixel is right. For a mean over several rows, see [Arrays and linear algebra](getting-started.md#arrays-and-linear-algebra).
 
 You can also estimate σ from another statistic of a background without signal (one channel). Divide it by:
 
