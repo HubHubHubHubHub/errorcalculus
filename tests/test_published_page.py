@@ -1,6 +1,7 @@
 """The page "Published cases, computed again": its outputs, and the numbers of its prose, each from a computation that does
 not use the library (a closed form, a quadrature, or a simulation written here)."""
 
+import math
 import re
 import warnings
 
@@ -135,6 +136,33 @@ def test_catches_at_sea(page):
     assert v.evaluations == 101 * n + 5 and abs(v.variance - (sample + 100 * formula) / 101) < 4 * spread * 10 / 101
 
 
+def test_the_conditions_of_the_methods():
+    """What the page recommends is said with its condition, the one of the page "A few measurements"."""
+    words, other = text(PAGE), text("calibration.md")
+    assert "All methods but the first take the measurements as **normal**, independent" in other
+    assert '| a few independent readings; F far from linear | the estimator of your field if it has one; otherwise `"blocks"` if the readings ' \
+           'are normal, `"direct"` if not |' in words
+    assert 'a function without such a formula and for independent normal readings' in words
+    assert '`"direct"`, which assumes no distribution' in words
+    assert '`"triplet"`, which assumes independent normal readings as `"blocks"` does' in words
+    # readings that are not normal: x² is 1 at the four readings, and the blocks do not see it
+    from errorcalculus.calibration import Calibration
+    X = [-1.0, -1.0, 1.0, 1.0]
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        wrong = Calibration(X).variance(np.square, "blocks", blocks=100, seed=0, vectorized=True).variance
+    assert np.var(np.square(X), ddof=1) == 0 and not caught
+    assert f"for the four readings −1, −1, 1, 1 and F = x², 100 blocks give {wrong:.2f} without a warning, where the sample variance is 0" in words
+    assert "1.06 without a warning" in words
+    # the packet: a symmetric distribution
+    from errorcalculus import InputError
+    with pytest.raises(InputError, match="must be symmetric"):
+        packets.packet(lambda x: x, at=0.0, std=1.0, noise=Law.exponential())
+    assert "| inputs that are not normal, with a symmetric distribution | `packet(…, noise=…)` |" in words
+    assert "or for errors that are symmetric but not normal" in words
+    assert "A distribution that is not symmetric is refused: simulate it with {func}`~errorcalculus.compare_methods`" in words
+
+
 def test_comparison_loss(page):
     p, words, u, r = page[0]["p"], text(PAGE), 0.005, 0.9
     std, bias = 1e6 * np.sqrt(4 * u**4 * (1 + r**2)), 1e6 * 2 * u**2                      # F(x + W) = |W|², W normal
@@ -164,20 +192,34 @@ def test_slab(page):
     assert r.pairs == 100_000 and r.evaluations == 6 * r.pairs and abs(r.value - centre) < 4 * np.sqrt(centre / 10 / (2 * r.pairs))
     mean = (r.plus + r.minus).mean(axis=0) / 2
     assert abs(mean.mean() - m1) < 4 * mean.std() / np.sqrt(r.pairs) and round(mean.mean(), 4) == round(r.value + r.bias, 4) == 0.0838
-    # the cost. Eq. (10) on independent draws, one run of 10 particles each; and the pairs, drawn here as the library draws them:
-    # two runs per pair, and in each run the same random numbers at x + W, at x − W and at x, whose value is subtracted
-    rng, n, direct, pair = np.random.default_rng(2024), 250_000, [], []
-    for _ in range(4):
-        u = rng.binomial(10, T(rng.uniform(-1, 1, (3, n)))) / 10
-        direct.append((u - m1)**2 - u * (1 - u) / 9)
-        xi, runs = rng.uniform(-1, 1, (3, n)), rng.random((2, 10, n))
-        plus, minus, at_x = ((runs < T(s * xi)).mean(axis=1) for s in (1, -1, 0))
-        pair.append(np.prod(plus - minus, axis=0) / 4 + np.prod((plus + minus) / 2 - at_x - (m1 - centre), axis=0))
-    assert np.mean(direct) == pytest.approx(variance, abs=4 * np.std(direct) / 1000) and np.mean(pair) == pytest.approx(variance, abs=4 * np.std(pair) / 1000)
-    assert r.stderr["variance"] * np.sqrt(r.pairs) == pytest.approx(np.std(pair), rel=0.05)
-    ratio = np.std(pair) / (np.std(direct) / np.sqrt(6))
-    assert ratio == pytest.approx(1.25, abs=0.03)
-    assert "six for each pair, two of them at the centre), its standard error on the variance is 1.25 times that of Eq. (10)" in words
+    # the cost, exactly. Everything depends on ξ through s = a·ξ, whose density is piecewise quadratic: Gauss–Legendre between its
+    # breakpoints, and 0, where the values of the pairs have a kink
+    signs = [np.array(e) for e in np.ndindex(2, 2, 2)]
+    density = lambda s: sum((-1)**e.sum() * np.maximum(s + (1 - 2 * e) @ a, 0)**2 for e in signs) / (16 * np.prod(a))
+    cuts, (t, w) = np.unique([0.0] + [(1 - 2 * e) @ a for e in signs]), np.polynomial.legendre.leggauss(40)
+    nodes = np.concatenate([(lo + hi) / 2 + (hi - lo) / 2 * t for lo, hi in zip(cuts[:-1], cuts[1:])])
+    weights = np.concatenate([(hi - lo) / 2 * w for lo, hi in zip(cuts[:-1], cuts[1:])]) * density(nodes)
+    over = lambda f: weights @ f
+    assert (over(np.ones_like(nodes)), over(centre * np.exp(-nodes)), over(centre**2 * np.exp(-2 * nodes))) == pytest.approx((1, m1, m2), rel=1e-12)
+    # Eq. (10) on independent draws, the mean known: one run of 10 particles, u = b/10, gives (u − E T)² − u(1 − u)/9
+    b, tp, tm = np.arange(11)[:, None], centre * np.exp(-nodes), centre * np.exp(nodes)
+    pmf = np.array([math.comb(10, k) for k in range(11)])[:, None] * tp**b * (1 - tp)**(10 - b)
+    z = (b / 10 - m1)**2 - b / 10 * (1 - b / 10) / 9
+    assert over((pmf * z).sum(axis=0)) == pytest.approx(variance, rel=1e-12)
+    direct = np.sqrt(over((pmf * z**2).sum(axis=0)) - variance**2)
+    # a pair, as the library draws it: two runs, and in each run the same random numbers at x + W, at x − W and at x, whose value is
+    # subtracted. For one particle, d = (1₊ − 1₋)/2 and f = (1₊ + 1₋)/2 − 1₀, with E 1ᵤ1ᵥ = min(u, v); a run averages 10 particles
+    low, c = np.minimum(tp, tm), m1 - centre
+    md, mf = (tp - tm) / 2, (tp + tm) / 2 - centre
+    d2, f2 = (tp + tm - 2 * low) / 4, (tp + tm + 2 * low) / 4 + centre - np.minimum(tp, centre) - np.minimum(tm, centre)
+    df = (tp - tm) / 4 - (np.minimum(tp, centre) - np.minimum(tm, centre)) / 2
+    A, B, C = md**2 + (d2 - md**2) / 10, md * (mf - c) + (df - md * mf) / 10, (mf - c)**2 + (f2 - mf**2) / 10
+    assert over(md**2 + (mf - c)**2) == pytest.approx(variance, rel=1e-12)
+    pair = np.sqrt(over(A**2 + 2 * B**2 + C**2) - variance**2)                                # the product of two independent runs
+    assert r.stderr["variance"] * np.sqrt(r.pairs) == pytest.approx(pair, rel=0.03)
+    ratio = pair / (direct / np.sqrt(6))
+    assert ratio == pytest.approx(1.2408, abs=1e-4)
+    assert f"six for each pair, two of them at the centre), its standard error on the variance is {ratio:.2f} times that of Eq. (10)" in words
 
 
 def test_ishigami(page):
@@ -187,8 +229,12 @@ def test_ishigami(page):
     odd, even, mean = parts(F(pi * grid), F(-pi * grid), w)
     variance = 0.5 + 7**2 / 8 + 0.1**2 * pi**8 / 18 + 0.1 * pi**4 / 5                      # the closed forms, checked by the quadrature
     assert (odd + even, even, mean) == pytest.approx((variance, 7**2 / 8, 3.5), rel=1e-12)
-    assert round(even / variance, 4) == 0.4424 and abs((1 + 0.1 * pi**4 / 5)**2 / 2 / variance - 0.3138) < 1.5e-4
-    assert "S₁ = 0.3138, S₂ = 0.4424 and S₃ = 0" in words
+    first = (1 + 0.1 * pi**4 / 5)**2 / 2 / variance                                         # S₁: the paper prints 0.3138
+    x1 = lambda x: np.sin(x) * (1 + 0.1 * pi**4 / 5)                                         # E(G | x₁) − E G
+    t, h = np.polynomial.legendre.leggauss(48)
+    assert h / 2 @ x1(pi * t)**2 / variance == pytest.approx(first, rel=1e-12)
+    assert round(even / variance, 4) == 0.4424 and round(first, 4) == 0.3139 and abs(first - 0.3138) < 1.5e-4
+    assert "are printed as S₁ = 0.3138, S₂ = 0.4424 and S₃ = 0" in words and "The closed form gives 0.3139 for S₁" in words
     assert f"The first order gives {100 * pi**2 / 3 / variance:.0f} % of the variance" in words and "gives 24 %" in words
     settings = dict(at=np.zeros(3), std=pi / np.sqrt(3), pairs=200_000, seed=0, vectorized=True)
     g = packets.packet(ns["ishigami"], noise=Law.uniform(dim=3), **settings)

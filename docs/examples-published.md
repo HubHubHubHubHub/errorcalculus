@@ -1,16 +1,15 @@
 # Published cases, computed again
 
-Five published results are computed again here with {doc}`packets` and {doc}`calibration`, and compared with the printed
-numbers. In several of them these two modules bring little, and the page says where. The sources are in the
-[references](references.md).
+Five published results are computed again with {doc}`packets` and {doc}`calibration`, and compared with the printed
+numbers. In several of them these two modules bring little, and the page says where.
 
 | You have | Tool | Case |
 |---|---|---|
 | a few readings of the inputs, taken together; F nearly linear | a `Model`, or `Calibration(X).variance(F)` | [Resistance and reactance](#resistance-and-reactance-from-five-readings) |
-| a few readings; F far from linear | the estimator of your field if it has one, otherwise `"blocks"` | [Catches at sea](#catches-at-sea) |
+| a few independent readings; F far from linear | the estimator of your field if it has one; otherwise `"blocks"` if the readings are normal, `"direct"` if not | [Catches at sea](#catches-at-sea) |
 | an estimate and a covariance, at a point where the derivatives vanish | `packets.packet(F, at=…, cov=…)` | [Comparison loss](#a-comparison-loss-estimated-at-zero) |
 | a code that is itself random | `packet` on a `RandomFunction` | [A slab](#a-slab-and-a-random-solver) |
-| inputs that are not normal | `packet(…, noise=…)` | [The Ishigami function](#the-ishigami-function) |
+| inputs that are not normal, with a symmetric distribution | `packet(…, noise=…)` | [The Ishigami function](#the-ishigami-function) |
 
 ## Resistance and reactance from five readings
 
@@ -40,7 +39,8 @@ print(np.sqrt(one.variance / 5).round(4))         # [0.0713 0.2955 0.2362]
 ```
 
 `"direct"`, the default, is approach 2. It gives the variance over one reading; divided by 5, that of the mean. Approach 1 is a
-{class}`~errorcalculus.Model`. `"triplet"` also reflects three readings through their mean:
+{class}`~errorcalculus.Model`. `"triplet"`, which assumes independent normal readings as `"blocks"` does, also reflects three
+readings through their mean:
 
 ```python
 m = ec.Model(order=1)
@@ -73,7 +73,7 @@ v = logs.variance(np.exp, "blocks", blocks=100, seed=0, vectorized=True)      # 
 print(round(v.variance), round(v.spread / 100**0.5))                          # 1483 263
 ```
 
-`"blocks"` averages the sample variance over new sets of 50 logarithms with the same mean and the same variance. For normal
+`"blocks"` averages the sample variance over new sets of 50 logarithms with the same mean and variance. For normal
 logarithms, its limit for many blocks is Eq. (2): both are the mean of the sample variance given these two numbers. With all the
 digits of the table, the limit is 1259.
 
@@ -82,8 +82,10 @@ right. The variance of a fresh block has a standard deviation of 14 000, eleven 
 for ± 100. The block of the data, 63 320, counts for 1/(m + 1) of the average: 49 % too much for 100 blocks, 1 % for 4900.
 
 **What it shows.** Here the right tool is the formula of the paper, exact and free. `"blocks"` is for a function without such a
-formula, and it needs very many blocks when the output is this spread. `"direct"` is unbiased too, and 22 times the true
-variance on this sample.
+formula and for independent normal readings, as the logarithms are here. It needs very many blocks when the output is this spread.
+If the readings are not normal, it can be wrong: for the four readings −1, −1, 1, 1 and F = x², 100 blocks give 1.06 without a
+warning, where the sample variance is 0. Then use `"direct"`, which assumes no distribution. It is unbiased here too, and 22 times
+the true variance on this sample.
 
 ## A comparison loss estimated at zero
 
@@ -109,14 +111,15 @@ print(f"{1e6 * p.std:.1f} ± {1e6 * p.stderr['std']:.1f}, bias {1e6 * p.bias:.1f
 **What it shows.** The whole variance is in the even part, which the first order does not see. But this function is a polynomial
 of degree 2 and the errors are normal: `"taylor2"` gives the exact value, 67.3, without a draw
 ([the same case](examples-metrology.md#the-comparison-loss-of-a-power-meter)). The packet is for a function that is not such a
-polynomial, or for errors that are not normal.
+polynomial, or for errors that are symmetric but not normal. A distribution that is not symmetric is refused: simulate it with
+{func}`~errorcalculus.compare_methods`.
 
 ## A slab and a random solver
 
 Particles cross three layers of thickness Δx. The cross section of each layer is uniform between Σ⁰ − Σ^Δ and Σ⁰ + Σ^Δ, and
 the fraction transmitted is T = exp(−∑ Σ Δx) ([Clements et al. 2024](references.md), Eq. (21) and (23), Table 1, p. 10–11).
 The authors give E[T] = 0.08378 and Var[T] = 5.504·10⁻³ (section 5.2.1, p. 11). Their solver is a Monte Carlo code: it follows a few
-particles, and its own noise adds to the variance. They subtract the mean of this noise (Eq. (10), p. 7).
+particles, and its noise adds to the variance. They subtract the mean of this noise (Eq. (10), p. 7).
 
 Here the code follows 10 particles, and ξ is the error of the three cross sections, in units of Σ^Δ:
 
@@ -151,13 +154,13 @@ mean 0.0838
 ({doc}`packets`) are not in the paper; their exact values are 4.589·10⁻³ and 0.916·10⁻³. The first order gives 2.609·10⁻³, 47 % of the variance.
 
 The packet brings this split and the bias, not a better precision. For the same number of runs of this code (six for each pair,
-two of them at the centre), its standard error on the variance is 1.25 times that of Eq. (10) on independent draws.
+two of them at the centre), its standard error on the variance is 1.24 times that of Eq. (10) on independent draws.
 
 ## The Ishigami function
 
-G = sin x₁ + 7 sin² x₂ + 0.1 x₃⁴ sin x₁, with three inputs uniform on [−π, π], is a usual test of sensitivity analysis. Its
-first-order Sobol' indices are S₁ = 0.3138, S₂ = 0.4424 and S₃ = 0 ([Le Gratiet et al. 2016](references.md), Eq. (63) and (64),
-p. 20). About 0, the term in x₂ is even and the two others are odd. So the even part of the variance is the variance of the term in
+G = sin x₁ + 7 sin² x₂ + 0.1 x₃⁴ sin x₁ has three inputs uniform on [−π, π]. Its
+first-order Sobol' indices are printed as S₁ = 0.3138, S₂ = 0.4424 and S₃ = 0 ([Le Gratiet et al. 2016](references.md), Eq. (63)
+and (64), p. 20). The closed form gives 0.3139 for S₁. About 0, the term in x₂ is even and the two others are odd. So the even part of the variance is the variance of the term in
 x₂, and its share is S₂.
 
 ```python
@@ -177,5 +180,5 @@ variance 69.88 ± 1.92, even part 0.088, first order 3.29
 
 **What it shows.** With the uniform distribution, the share of the even part is S₂ to 0.001, its standard error. The first
 order gives 24 % of the variance. The second line is the default, a normal distribution with the same standard deviations: the
-variance is five times larger. State the distribution of the errors with `noise=`. For a formula as simple as this one, a quadrature
-is more precise than any draw: the case is a check of the method, not a use of it.
+variance is five times larger. State the distribution of the errors with `noise=`. A quadrature is more precise
+than any draw here: the case is a check, not a use.
