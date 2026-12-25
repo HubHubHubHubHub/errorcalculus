@@ -62,8 +62,9 @@ print(round(known.variance(F, "interpolation", quadratic=True).variance, 2))    
 
 The error is then smaller on average. But a wrong C makes the estimate wrong by any factor. C must not be computed from these measurements.
 A warning comes if it is proportional to their covariance, or if they contradict it clearly: different units, for example. No warning
-proves nothing. With this C and a second error three times the first, `"interpolation"` gives here 0.7 times the variance on average, and the
-warning comes less than once in 100 times. Without a reason to know C, give `Calibration(X)`.
+proves nothing, above all with a few rounded readings. If the second error is three times the first, `"interpolation"` gives here 0.7
+times the variance on average, and the warning comes less than once in 100 times. Without a reason to know C, give `Calibration(X)`.
+For a single quantity, `shape` says nothing: it only opens `"simplex"` and `"control"`, and changes the draws of `"reflection"`.
 
 **The standard error.** `"direct"` also gives `stderr`, here 1.01 ± 0.41 for the variance. It is most often too small. For this F, the
 interval estimate ± 2 standard errors held the true variance in 62 % of simulated series for n = 6 and 83 % for n = 50, instead of
@@ -118,6 +119,8 @@ a few extra blocks, the *pilot*.
 | `"reflection"` | N random symmetric pairs around the mean | 2N | F quadratic |
 | `"control"` | a polynomial from values of F, a pilot, and blocks | (d + 1)(d + 2)/2 + (m + 5)·n | `shape`; F nearly quadratic to be useful |
 | `"gradient"` | the same, from the gradient of F | (d + 1)(1 + c) + (m + 5)·n | the gradient, of cost c; F nearly quadratic to be useful |
+
+With n ≤ d, count min(d, n − 1) for d in the cost of `"gradient"`, and of `"interpolation"` without `shape`.
 
 Details: {meth}`~errorcalculus.calibration.Calibration.variance`. With `vectorized=True`, F receives k points, an array (d, k), or
 (k,) if X is a list of numbers, and returns k values on the last axis. Several outputs are treated one by one. One to five more
@@ -191,10 +194,10 @@ The result approaches that of `"interpolation"`, 1.16. `spread` is the standard 
 
 For a very spread output, such as an exponential, thousands of blocks may be needed. A
 {class}`~errorcalculus.CalibrationWarning` can say that the average is not stable: take more blocks and another seed. With few
-measurements it hardly ever comes, and its absence proves nothing: compare two seeds, or look at `spread`/√m.
+measurements it hardly ever comes: compare two seeds, or look at `spread`/√m.
 
-`"blocks"` needs F far from the measurements too. If F is not defined there, as a logarithm below 0, use `"direct"`: trying other seeds
-until one succeeds creates a bias.
+`"blocks"` needs F far from the measurements too. If F is not defined there, as a logarithm below 0, use `"direct"`: trying seeds until
+one succeeds creates a bias.
 
 ## A function that is nearly quadratic
 

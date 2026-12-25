@@ -346,7 +346,9 @@ def test_refusals_that_say_what_to_do():
             cal.Calibration(X[:2], shape=np.eye(2)).variance(one(square), method)
     with pytest.raises(ec.InputError, match="at least 2 measurements"):
         cal.Calibration(X[:1])
-    for bad in ([[1.0, 1.0], [1.0, 1.0]], [[1.0, 0.3], [0.2, 1.0]], np.diag([1.0, -1.0]), np.diag([1.0, 0.0])):
+    with pytest.raises(ec.CovarianceError, match="shape is not symmetric"):
+        cal.Calibration(X, shape=[[1.0, 0.3], [0.2, 1.0]])
+    for bad in ([[1.0, 1.0], [1.0, 1.0]], np.diag([1.0, -1.0]), np.diag([1.0, 0.0])):
         with pytest.raises(ec.InputError, match="symmetric and positive definite"):
             cal.Calibration(X, shape=bad)
     v = np.array([1.0, 1 / 3])
@@ -1308,7 +1310,7 @@ def test_a_noise_small_compared_with_a_large_value(method, k):
         quiet(c.variance, lambda x: 1e9 + x[0], method, seed=seed, **k)
 
 
-def test_a_shape_symmetric_to_the_rounding_errors():
+def test_a_shape_nearly_symmetric():
     Z, size = data(6, 2, 54), np.array([1e-9, 1e6])
     for units in (np.ones(2), size, size[::-1]):
         scale = np.outer(units, units)
@@ -1316,9 +1318,51 @@ def test_a_shape_symmetric_to_the_rounding_errors():
         a = cal.Calibration(Z * units, shape=np.array([[1.0, 1e-17], [3e-17, 1.0]]) * scale)
         assert a.variance(lambda x: square(x / units), "interpolation", quadratic=True).variance == pytest.approx(
             cal.Calibration(Z, shape=np.eye(2)).variance(square, "interpolation", quadratic=True).variance, rel=1e-12)
-        for C in ([[1.0, 0.5], [0.5 + 1e-9, 1.0]], [[1.0, 1e-9], [2e-9, 1.0]], [[1.0, 1.0], [1.0, 1.0]], [[1.0, 1.1], [1.1, 1.0]]):
-            with pytest.raises(ec.InputError, match="symmetric and positive definite"):
+        # an ordinary computation leaves up to 1e-5: the result is that of the symmetric matrix, to the last bit
+        for one_side, other in ((0.5, 0.5 + 1e-9), (0.5, 0.50001), (0.5, 0.5 + 9e-5), (0.999, 0.999 + 9e-5), (1 - 1e-12, 1 - 1.5e-12)):
+            C = np.array([[1.0, one_side], [other, 1.0]]) * scale
+            a, b = (silent(cal.Calibration, Z * units, shape=M) for M in (C, (C + C.T) / 2))
+            assert np.array_equal(a.cov, b.cov) and np.array_equal(a.cov, a.cov.T)
+            for method, k in (("blocks", {}), ("simplex", {"quadratic": True}), ("interpolation", {"quadratic": True})):
+                f = lambda x: square(x / units)
+                assert a.variance(f, method, seed=1, **k).variance == b.variance(f, method, seed=1, **k).variance
+        for C, words in (([[1.0, 0.5], [0.5 + 1.1e-4, 1.0]], r"shape is not symmetric: .*tolerance 1e-4, and 10 % of 1 − \|ρ\|.*give \(C \+ C.T\) / 2"),
+                         # the average would change the variance of the difference of the two errors by a factor 5
+                         ([[1.0, 0.99999], [0.9999, 1.0]], "shape is not symmetric"), ([[1.0, -0.9999], [-0.99999, 1.0]], "shape is not symmetric"),
+                         ([[1.0, 0.0], [2e-4, 1.0]], "one of its triangles is zero"), ([[1.0, 1.0], [1.0, 1.0]], "symmetric and positive definite"),
+                         ([[1.0, 1.1], [1.1, 1.0]], "symmetric and positive definite")):
+            with pytest.raises(ec.InputError, match=words):
                 cal.Calibration(Z * units, shape=np.array(C) * scale)
+
+
+def test_a_nearly_symmetric_covariance_of_the_same_measurements():
+    X = data(6, 2, 76)
+    C = np.cov(X.T) * [[1, 1 + 1e-7], [1 - 1e-7, 1]]
+    with pytest.warns(ec.CalibrationWarning, match="must not be computed"):
+        cal.Calibration(X, shape=C)
+
+
+def test_a_list_of_variances_is_not_a_shape():
+    with pytest.raises(ec.InputError, match=r"give np.diag\(v\), v the variances, not the standard deviations"):
+        cal.Calibration(data(6, 2, 77), shape=[1, 9])
+    with pytest.raises(ec.InputError) as e:
+        cal.Calibration(data(6, 2, 77), shape=[1, 9, 4])
+    assert "np.diag" not in str(e.value)
+
+
+def test_the_shape_of_one_quantity():
+    # it says nothing: the same estimates whatever its value; it opens the two methods that need a shape
+    x = data(6, 1, 78)[:, 0]
+    free, one_, seven = cal.Calibration(x), cal.Calibration(x, shape=1), cal.Calibration(x, shape=7)
+    rows = [{r.method for r in c.options(gradient_cost=1).rows if r.available} for c in (free, one_, seven)]
+    assert rows[1] == rows[2] == rows[0] | {"simplex", "control"}
+    f = lambda x: x**2 + 0.1 * x**3
+    for method, k in (("direct", {}), ("triplet", {}), ("interpolation", {"quadratic": True}), ("gradient", {"gradient": lambda x: 2 * x, "gradient_cost": 1})):
+        v = [silent(c.variance, f, method, seed=1, **k).variance for c in (free, one_, seven)]
+        assert v[1] == pytest.approx(v[0], rel=1e-12) and v[2] == pytest.approx(v[0], rel=1e-12), method
+    for method, k in (("blocks", {}), ("reflection", {"quadratic": True}), ("simplex", {"quadratic": True}), ("control", {})):
+        v = [silent(c.variance, f, method, seed=1, **k).variance for c in (one_, seven)]
+        assert v[0] == pytest.approx(v[1], rel=1e-12), method
 
 
 # --- measurements by columns, and a shape that the measurements contradict ----------------------------------------------
@@ -1424,16 +1468,55 @@ def test_rounded_readings_and_the_shape():
     np.testing.assert_array_equal(np.random.get_state()[1], state)
 
 
+def on_a_circle(*angles):
+    """Three measurements whose residuals are vectors of length 1 in the plane, at these angles."""
+    H = np.array([[1, -1, 0] / np.sqrt(2), [1, 1, -2] / np.sqrt(6)])
+    return H.T @ np.array([np.cos(angles), np.sin(angles)])
+
+
+def test_three_measurements_nearly_on_a_line():
+    # n = 3: the probability of an angle as small as this one is its sine, however small, and an alarm needs 1e-4/(d(d − 1))
+    for angle in (1e-3, 1e-4, 3e-5, 1e-5, 1e-6):
+        R = on_a_circle(0.3, 0.3 + angle)
+        assert cal._improbable(np.eye(2), R.T @ R, 3)[0, 1] == pytest.approx(np.sin(angle), rel=2e-3)
+    for d, angle in ((3, 2.5e-5), (5, 1e-5), (8, 3e-6)):
+        X = on_a_circle(0.3, 0.3 + angle, *(0.3 + np.pi * np.arange(1, d - 1) / (d - 1)))
+        quiet(cal.Calibration, X, shape=np.eye(d))
+    with pytest.warns(ec.CalibrationWarning, match="once in 10 000"):
+        cal.Calibration(on_a_circle(0.3, 0.3 + 1e-5, 1.3), shape=np.eye(3))
+
+
+def test_rounded_readings_of_covariance_proportional_to_the_shape():
+    # by chance, with few rounded readings: a shape known from another source is right to be given
+    C = np.array([[1, 0.5], [0.5, 1]])
+    quiet(cal.Calibration, np.array([[0.0, 0], [1, 1], [0, 1]]), shape=C)
+    rng = np.random.default_rng(79)
+    for step in (1, 2):
+        told = 0
+        for _ in range(300):
+            X = step * np.round((rng.uniform(0, 50, 2) + rng.standard_normal((3, 2)) @ np.linalg.cholesky(C).T) / step)
+            with warnings.catch_warnings(record=True) as w:
+                warnings.simplefilter("always")
+                cal.Calibration(X, shape=C)
+            told += any("proportional" in str(m.message) for m in w)
+        assert told < 5, step
+    # a covariance computed from X: always seen without rounding, and with enough rounded readings
+    for X in (data(3, 2, 80), data(4, 3, 80), np.round(data(12, 2, 81) * 10), np.round(data(20, 3, 82) * 2)):
+        with pytest.warns(ec.CalibrationWarning, match="proportional") as w:
+            cal.Calibration(X, shape=np.cov(X.T))
+        assert "If it was, give Calibration(X), without shape; a C known from another source can be kept" in str(w[0].message)
+
+
 def test_the_step_of_the_readings():
     for x, step in (([0, 2, 5], 1), ([0.1, 0.3, 0.8, 0.3], 0.1), ([101325.4, 101325.0, 101326.0], 0.2), ([-6.0, 0, 15], 3)):
         assert cal._step_of_the_readings(np.array(x, float)) == pytest.approx(step, rel=1e-6)
     x = np.random.default_rng(69).standard_normal((50, 6))                # not rounded: no step, or a very small one
     assert max(cal._step_of_the_readings(row) for row in x) < 0.05 and np.mean([cal._step_of_the_readings(row) < 1e-3 for row in x]) > 0.9
-    # points on one line have the probability 0, whatever the rounding errors of the step
+    # points on one line have the same probability, whatever the rounding errors of the step
     x = np.array([-1.0, 0, 0, 1, 2, 5])
     for step in (0.1, 0.3, 0.7, 1.1, 1 / 3):
         R = cal._centred(np.column_stack([step * x, 2 - 3 * step * x]))[1]
-        assert cal._improbable(np.diag([1.0, 9.0]), R.T @ R, 6)[0, 1] == 0
+        assert cal._improbable(np.diag([1.0, 9.0]), R.T @ R, 6)[0, 1] == 1e-13**2
         # and the unit of the readings does not change the decision, though the readings simulated are often all equal in one column
         for n in (5, 6, 7):
             X = step * np.column_stack([np.resize([0.0, 2, 2], n), np.r_[0.0, np.full(n - 1, 200.0)]])
@@ -1604,6 +1687,8 @@ def test_the_limit_of_the_pilot_counts_the_blocks():
                 warnings.simplefilter("always")
                 v = cal.Calibration(X).variance(one(curved), "gradient", gradient=curved_slope, gradient_cost=1, blocks=m, seed=seed)
             told = [str(s.message) for s in w if "on the pilot" in str(s.message)]
+            assert all(f"{100 * v.residual_ratio:.0f} % of the variance" in s if v.residual_ratio <= 10 else "more than 10 times the variance" in s
+                       for s in told)
             assert len(told) == (v.residual_ratio > limit) and all(f"less than {100 * limit:.0f} %" in s for s in told)
             found += len(told)
         assert 0 < found < 30
@@ -1689,6 +1774,15 @@ def test_a_method_is_available_when_its_call_is_within_the_budget(n, d):
     if d == 1:
         row = {r.method: r for r in cal.Calibration(np.arange(16.0)).options(budget=101, gradient_cost=0.75).rows}["gradient"]
         assert row.available and row.evaluations == 100.5
+
+
+def test_a_polynomial_that_is_worth_nothing():
+    # K and Pa: the polynomial is far from F, and a percentage would have many digits
+    X = np.array([300.0, 1e5]) + data(6, 2, 83) * [1, 1e4]
+    F, G = lambda x: x[0] + np.sin(x[1] / 1e3), lambda x: np.array([1.0, np.cos(x[1] / 1e3) / 1e3])
+    with pytest.warns(ec.CalibrationWarning, match="on the pilot, the polynomial leaves more than 10 times the variance of the draws; ") as w:
+        v = cal.Calibration(X).variance(F, "gradient", gradient=G, gradient_cost=1, seed=1)
+    assert v.residual_ratio > 10 and not any(len(word) > 12 and word.isdigit() for m in w for word in str(m.message).split())
 
 
 def test_an_empty_output_is_refused():

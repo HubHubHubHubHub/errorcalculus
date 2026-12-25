@@ -51,7 +51,7 @@ import numpy as np
 
 from . import _scope
 from ._array import QuantityArray
-from ._core import Quantity
+from ._core import Quantity, _not_symmetric, _symmetrise
 from ._real import real_array, refuse_complex
 from .errors import CalibrationWarning, InputError, NonFiniteError
 from .limits import RandomFunction, _freeze_fields, _FrozenMap, _reduce_frozen, _seed_sequence
@@ -415,7 +415,7 @@ def _misfit(C, S, k):
         x = np.maximum(1 - T, 0) / 2
         sizes = 2 * np.exp(h * np.log(x * (1 - x)) + math.lgamma(2 * h) - 2 * math.lgamma(h)) / (h * (1 - 2 * x))
         W = 4 * w * (a * b - S**2) / (a + b - 2 * r * S)**2
-        both = np.clip(np.where(W < 1e-9, 0, W), 0, 1) ** (h - 0.5)              # points on one line, to the rounding errors
+        both = np.clip(W, 1e-13, 1) ** (h - 0.5)         # the same probability for all points on one line, whatever their rounding errors
     return tuple(np.where(np.isnan(p) | (np.eye(len(C)) > 0), 1.0, np.minimum(p, 1.0)) for p in (sizes, both))
 
 
@@ -424,6 +424,14 @@ def _improbable(C, S, n):
     v = np.diagonal(S, axis1=-2, axis2=-1)
     still = np.minimum(v[..., None], v[..., None, :]) == 0
     return np.where(still, 1.0, np.minimum(*_misfit(C, S, n - 1)))
+
+
+def _proportional(C, S):
+    """Whether S is proportional to C, to 1e-6 on the sizes and on the correlations."""
+    s, t = np.sqrt(np.diag(C)), np.sqrt(np.diagonal(S, axis1=-2, axis2=-1))
+    with np.errstate(all="ignore"):                      # a coordinate that does not vary: never
+        gap = np.abs(S / (t[..., None] * t[..., None, :]) - C / np.outer(s, s))
+    return (np.ptp(t / s, axis=-1) < 1e-6 * np.max(t / s, axis=-1)) & np.all(gap <= 1e-6, (-2, -1))
 
 
 def _step_of_the_readings(x):
@@ -442,10 +450,11 @@ def _step_of_the_readings(x):
     return 0.0
 
 
-def _confirmed(X, C, p):
-    """Whether readings rounded like those of X would give a probability as low as ``p``, the lowest of :func:`_improbable`, in less than
-    a share ``_CONFIRMED`` of the cases if C were right; and whether they are rounded. With few readings, or a step as large as the
-    errors, points on a line and equal readings are ordinary, and the distributions of :func:`_misfit` do not hold.
+def _confirmed(X, C, seen_in):
+    """Whether readings rounded like those of X would show what was seen in X in less than a share ``_CONFIRMED`` of the cases if C were
+    right; and whether they are rounded. ``seen_in`` receives the sums of the products of the residuals of many series, and tells for
+    each one whether it shows it. With few readings, or a step as large as the errors, points on a line, equal readings and simple
+    correlations such as 1/2 are ordinary, and the distributions of :func:`_misfit` do not hold.
 
     The series have the size and the mean of X, normal errors of covariance s²C, and each quantity is rounded to its step. s² comes
     from the variances alone: the rounding would make it much too large through the inverse of a C with strong correlations. The draws are
@@ -465,8 +474,7 @@ def _confirmed(X, C, p):
         Z = c + rng.standard_normal((min(group, many - k), n, d)) @ L
         Z[..., on] = step[on] * np.round(Z[..., on] / step[on])
         R = _centred(Z - Z[:, :1])[1]                    # exactly 0 for a column of equal readings
-        low = np.min(_improbable(C, np.swapaxes(R, 1, 2) @ R, n), (1, 2))
-        seen += np.count_nonzero(low <= p * (1 + 1e-6))
+        seen += np.count_nonzero(seen_in(np.swapaxes(R, 1, 2) @ R))
         if seen >= _CONFIRMED * many:
             return False, True
     return True, True
@@ -634,19 +642,21 @@ class Calibration:
 
     They are taken as independent normal vectors with the same mean and the same covariance, both unknown. If the
     covariance is known up to a factor (equal and independent noises on every coordinate: ``shape=np.eye(d)``), give it as
-    ``shape``, a symmetric positive definite matrix of variances and covariances, not standard deviations (a number in
-    dimension 1): only its factor is then estimated, with d(n − 1) degrees of freedom instead of n − 1. A wrong shape makes the
+    ``shape``, a symmetric (on the correlations, to 1e-4 and 10 % of 1 − abs(ρ)) positive definite matrix of variances and covariances, not standard deviations
+    (a number in dimension 1): only its factor is then estimated, with d(n − 1) degrees of freedom instead of n − 1. A wrong shape makes the
     estimates of the methods that use it wrong, by any factor: ``np.eye(d)`` with two different units, for instance. A :class:`~errorcalculus.CalibrationWarning` comes when the variances
     or the correlation of two coordinates of X would be so far from C less than once in 10 000 for normal measurements. If the
     readings are rounded (all the gaps between those of a quantity are multiples of one step), the warning comes only if a simulation of
     normal readings of covariance proportional to C, rounded in the same way, gives such a gap less than 4 times in 1000. For
-    3 to 20 measurements of 2 to 5 quantities, correlations up to 0.9 and steps up to twice the error, false alarms stayed below 1 in 200. The
-    price: with few rounded readings, a wrong correlation is seldom seen. For errors far from normal (exponential, Student), false alarms
+    3 to 20 measurements of 2 to 5 quantities, correlations up to 0.9 and steps up to twice the error, false alarms stayed below 1 in 200.
+    One step per quantity is assumed: with one more digit on one reading of each quantity, or a display that changes its range, they
+    reached 10 in 100. The price: with few rounded readings, a wrong correlation is seldom seen. For errors far from normal (exponential, Student), false alarms
     can reach several in 100.
     Another warning names a quantity that does not vary in X. No warning proves
     nothing: for d = 2 and n = 6, ``np.eye(2)`` is seen in 37 % of the cases when one error is 10 times the other, and nearly always when it is 100 times.
     C must not be computed from these measurements: neither their covariance (a warning says
-    it) nor the diagonal matrix of their variances (nothing says it). Without another source for C, give ``Calibration(X)``.
+    it, but not with a few rounded readings, whose covariance is often that of a right C by chance) nor the diagonal matrix of their
+    variances (nothing says it). Without another source for C, give ``Calibration(X)``.
 
     ``mean`` is the mean of the measurements and ``cov`` the estimated covariance of *one measurement*. To propagate the
     mean of the n measurements, use :meth:`errorcalculus.Model.correlated`, with ``cov=c.cov / n`` and ``df=n - 1``
@@ -680,11 +690,12 @@ class Calibration:
             _scope.warn(f"X is a list of {self.n} sequences of {self.d} numbers: they are read as {self.n} measurements of {self.d} quantities, one "
                         "per row. If each sequence holds the measurements of one quantity, as for np.cov, give np.column_stack(X); if not, "
                         "np.array(X) gives this calibration without a warning", CalibrationWarning)
-        self._L = None if shape is None else self._factor(shape)
+        C = None if shape is None else self._matrix(shape)
+        self._L = None if shape is None else np.linalg.cholesky(C)
         c, R = _centred(X)
         R = np.where(np.ptp(X, axis=0) > 0, R, 0.0)
         if self._L is not None:
-            self._check_shape(np.reshape(shape, (self.d, self.d)), R.T @ R)
+            self._check_shape(C, R.T @ R)
         self.mean = c[0]
         self._equal = not np.any(R)
         self._rank = min(self.n - 1, int(np.linalg.matrix_rank(_reduced(X)[1])))        # n − 1: the residuals have the sum 0
@@ -693,31 +704,37 @@ class Calibration:
         self.mean.setflags(write=False)
         self.cov.setflags(write=False)
 
-    def _factor(self, shape):
+    def _matrix(self, shape):
+        """The shape, checked, and made symmetric to the last bit."""
         d = self.d
         C = real_array(shape, "shape")
         C = C.reshape(1, 1) if C.ndim == 0 else C
         if C.shape != (d, d):
             raise InputError(f"shape must be a matrix {d} × {d}, got the shape {C.shape}" + (
+                "; for independent errors, give np.diag(v), v the variances, not the standard deviations" if C.shape == (d,) else
                 f". X has one measurement per row: if its {d} columns are the measurements, give X.T" if C.shape == (self.n, self.n) else ""))
         s = np.sqrt(np.abs(np.diag(C)))
-        if (np.all(np.isfinite(C)) and np.all(np.diag(C) > 0) and np.all(np.abs(C - C.T) <= 1e-12 * np.outer(s, s))
-                and np.linalg.eigvalsh(C / np.outer(s, s))[0] > 8 * d * np.finfo(float).eps):
-            return np.linalg.cholesky(C)
+        if np.all(np.isfinite(C)) and np.all(np.diag(C) > 0):
+            size = np.outer(s, s)                        # the rule of packets, on the correlations: to the rounding errors, or 1e-4 and 10 % of 1 − |ρ|
+            if np.any(np.abs(C - C.T) > np.maximum(1e-12 * size, np.minimum(1e-4 * size, 0.1 * (size - np.abs(C + C.T) / 2)))):
+                raise _not_symmetric(C, "shape", "1e-4, and 10 % of 1 − |ρ|")
+            C = _symmetrise(C)
+            if np.linalg.eigvalsh(C / np.outer(s, s))[0] > 8 * d * np.finfo(float).eps:
+                return C
         raise InputError("shape must be symmetric and positive definite: a coordinate without noise, or a combination of "
                          "coordinates without noise, has to be removed from the input first" + (
                              f". The covariance computed from {self.n} measurements of {d} quantities is singular: if C comes from them, give "
                              "Calibration(X), without shape" if self.n <= d else ""))
 
     def _check_shape(self, C, S):
-        """Warns if C is, to 1e-6, proportional to the covariance of the measurements (a diagonal C is left out: with rounded
-        measurements, S can be proportional to it by chance), or if they contradict it. S: the sum of the products of the residuals."""
+        """Warns if C is proportional to the covariance of the measurements (a diagonal C is left out: measurements in a cross have
+        such a covariance), or if they contradict it; for rounded readings, if this is rare. S: the sum of the products of the residuals."""
         s, t = np.sqrt(np.diag(C)), np.sqrt(np.diag(S))
-        if np.any(C != np.diag(np.diag(C))) and np.all(t > 0) and np.ptp(s / t) < 1e-6 * np.max(s / t) and np.allclose(
-                C / np.outer(s, s), S / np.outer(t, t), rtol=0, atol=1e-6):
+        if np.any(C != np.diag(np.diag(C))) and _proportional(C, S) and _confirmed(self.X, C, lambda S: _proportional(C, S))[0]:
             _scope.warn("shape= is proportional to the covariance of the measurements in X. C must not be computed from these measurements: "
                         "it is then taken as known, and the estimates that use it are too large on average (12.3 instead of 8 for |x|², 6 "
-                        "measurements in dimension 4). Give Calibration(X), without shape", CalibrationWarning)
+                        "measurements in dimension 4). If it was, give Calibration(X), without shape; a C known from another source can be kept",
+                        CalibrationWarning)
         elif self.d > 1:
             if still := [f"x[{i}]" for i in np.flatnonzero(t == 0)]:
                 _scope.warn(f"{', '.join(still)} do{'es' * (len(still) == 1)} not vary in X: the variance in X is 0, though shape= gives an error. "
@@ -725,8 +742,9 @@ class Calibration:
                             "without error must not be in X", CalibrationWarning)
             p = _improbable(C, S, self.n)
             varies = np.flatnonzero(t > 0)
+            Cv, least = C[np.ix_(varies, varies)], np.min(p) * (1 + 1e-6)              # equal cases count, whatever the rounding errors
             if self.d * (self.d - 1) * np.min(p) < _CONTRADICTED and (                 # two bounds for each of d(d − 1)/2 pairs
-                    told := _confirmed(self.X[:, varies], C[np.ix_(varies, varies)], np.min(p)))[0]:
+                    told := _confirmed(self.X[:, varies], Cv, lambda S: np.min(_improbable(Cv, S, self.n), (1, 2)) <= least))[0]:
                 i, j = np.unravel_index(np.argmin(p), p.shape)
                 i, j = (i, j) if S[i, i] / C[i, i] <= S[j, j] / C[j, j] else (j, i)
                 q = S[i, j] / (t[i] * t[j])
@@ -972,7 +990,8 @@ class Calibration:
         if method in _CONTROLS:
             limit = (m + 1) * self.n / self._cost(method, cost_g, blocks=m, pilot=k)
             if np.any(ratio > limit):
-                _scope.warn(f"on the pilot, the polynomial leaves {100 * np.nanmax(ratio):.0f} % of the variance of the draws; "
+                worst = np.nanmax(ratio)
+                _scope.warn(f"on the pilot, the polynomial leaves {'more than 10 times' if worst > 10 else f'{100 * worst:.0f} % of'} the variance of the draws; "
                             f"for this cost it should leave less than {100 * limit:.0f} %: \"blocks\" with the same number of "
                             f"evaluations, and another seed, may be more precise. A pilot of {k} blocks is a rough judge; a larger pilot= is a "
                             "better one. " + (f"The gradient was taken up to {g.far:.2g} standard deviations from the mean: if this is far above "
