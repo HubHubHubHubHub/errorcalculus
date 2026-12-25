@@ -22,6 +22,7 @@ mean 0, as here. With `order=1`, only the standard deviations are computed.
 | You have | Read |
 |---|---|
 | a series of measurements | [Repeated measurements](getting-started.md#repeated-measurements) |
+| a few measurements, and a function that is not linear at the scale of their errors | {doc}`calibration` |
 | the parameters of a fit | {doc}`from-a-fit` |
 | a fit to data that already carry errors, on x too | [Data that already carry an error](from-a-fit.md#data-that-already-carry-an-error) |
 | a fit to a series in time | {doc}`from-a-fit`, then {doc}`examples-carbon-dioxide` |
@@ -61,7 +62,7 @@ The two others say where Γ and A come from:
 
 ```{note}
 This is an alpha release. Names and signatures may still change in the 0.x series; every change is listed in the
-{doc}`changelog`. The interfaces of `limits`, `packets`, `structures`, `symbolic` and `applications` are provisional.
+{doc}`changelog`. The interfaces of `limits`, `packets`, `structures`, `calibration`, `symbolic` and `applications` are provisional.
 ```
 
 ```{toctree}
@@ -72,6 +73,7 @@ getting-started
 lab-work
 coming-from-uncertainties
 from-a-fit
+calibration
 external-solver
 complex-quantities
 ```

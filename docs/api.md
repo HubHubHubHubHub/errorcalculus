@@ -1,7 +1,7 @@
 # API reference
 
 The names of the first sections are exported at the root of the package (`import errorcalculus as ec`). Those of
-`errorcalculus.linalg`, `limits`, `packets`, `structures`, `symbolic` and `applications`, and the functions `sigma_points`,
+`errorcalculus.linalg`, `limits`, `packets`, `structures`, `calibration`, `symbolic` and `applications`, and the functions `sigma_points`,
 `monte_carlo` and `taylor2_variance` and the class `SimulatedInterval` of `errorcalculus.compare`, stay in their module.
 
 ## Models and quantities
@@ -496,6 +496,33 @@ The names of `errorcalculus.structures` stay in that module (only its exceptions
    :no-value:
 ```
 
+## The variance of a function from a few measurements (provisional API)
+
+```{eval-rst}
+.. automodule:: errorcalculus.calibration
+   :no-members:
+
+.. autoclass:: errorcalculus.calibration.Calibration
+   :members: variance, options
+
+.. autoclass:: errorcalculus.calibration.VarianceEstimate
+   :no-members:
+
+.. autoclass:: errorcalculus.calibration.Options
+   :no-members:
+
+.. autoclass:: errorcalculus.calibration.MethodOption
+   :no-members:
+
+.. autofunction:: errorcalculus.calibration.plan
+
+.. autoclass:: errorcalculus.calibration.Plan
+   :no-members:
+
+.. autoclass:: errorcalculus.calibration.PlanRow
+   :no-members:
+```
+
 ## The formal layer (optional, provisional API)
 
 **Provisional API (0.3); needs SymPy** (`pip install "errorcalculus[symbolic]"`). Importing `errorcalculus` imports
@@ -601,5 +628,6 @@ Examples: {doc}`examples-mri`.
 .. autoclass:: errorcalculus.IntervalWarning
 .. autoclass:: errorcalculus.LimitWarning
 .. autoclass:: errorcalculus.StructureWarning
+.. autoclass:: errorcalculus.CalibrationWarning
 .. autoclass:: errorcalculus.PacketWarning
 ```
