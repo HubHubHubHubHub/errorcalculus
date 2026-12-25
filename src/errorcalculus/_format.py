@@ -10,7 +10,8 @@ they become 1000, and two are kept). ``S`` gives the short form 2.70(15) of the 
 
 At the second order the bias follows in brackets, at the same decimal place. One that would be written 0.00 without
 being zero is written with one significant digit of its own, so that only a zero bias is shown as 0; next to a common
-exponent it has an exponent too.
+exponent it has an exponent too. A bias of half a unit of that place is written so, as 0.005 beside 2.70 ± 0.15: the text 0.0005 of
+the bias 0.00049, once read, is then written again 0.0005, not 0.001.
 
 The two ends of a simulated interval are written as the value of a quantity is: at one decimal place, with one power of ten for
 the two, so that an end may be rounded to 0.00. Half the length has the part of the standard deviation.
@@ -96,7 +97,7 @@ def _rounding(v, err, n, u, kind):
     unit = decimal.Decimal((0, (1,), last))
 
     def rounded(x):
-        return _EXACT.quantize(decimal.Decimal.from_float(x), unit)
+        return _EXACT.quantize(decimal.Decimal(x), unit)
 
     e = rounded(ref).adjusted() if ref else 0
     if kind == "e" or (not kind and (last > 0 or e < -4)):
@@ -117,7 +118,7 @@ def _text(v, s, b, n, u, kind, short) -> str:
         text = f"({text}){exponent}"
     if b is None:
         return text
-    r = rounded(b)
+    r = rounded(decimal.Decimal(repr(float(b)))) and rounded(b)      # half a unit, 0.005, whatever its float, is rounded to zero (to even)
     small = f"{b:.0e}" if exponent else f"{b:.1g}"
     return f"{text} [bias {f'{r:f}{exponent}' if r else small if b else '0'}]"
 

@@ -23,6 +23,9 @@ signatures, and says so below.
   `[[1e-12, 0.5], [0.05, 1e12]]` the two correlations are 0.5 and 0.05: this matrix is now refused with `CovarianceError`. A symmetric
   matrix, rounded or not, is accepted as before. If the asymmetry comes from the rounding errors of a computation, give
   `(C + C.T) / 2`.
+- A bias equal to half a unit of the last decimal written keeps its digit: `[bias 0.005]` beside `2.70 ± 0.15`, instead of `[bias 0.01]`, as a
+  smaller one did already. A text that is read, then written again with the same format code, is now the same: `[bias 0.0005]`, written for a bias
+  of 0.00049 with `.3f`, became `[bias 0.001]`.
 
 ### Removed
 

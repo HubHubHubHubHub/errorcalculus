@@ -163,6 +163,40 @@ def test_written_again_the_same():
             assert format(q, f".{n}fS") == text
 
 
+def test_a_small_bias_written_again_the_same():
+    """A bias of 0.00049 is written 0.0005 beside three decimals; read, it is half a unit of the third one, and stays 0.0005."""
+    m = ec.Model(order=2)
+    for b, text in ((0.00049, "0.000 ± 0.391 [bias 0.0005]"), (0.0005, "0.000 ± 0.391 [bias 0.0005]"), (-0.0005, "0.000 ± 0.391 [bias -0.0005]"),
+                    (0.00050001, "0.000 ± 0.391 [bias 0.001]"), (0.0015, "0.000 ± 0.391 [bias 0.002]"), (0.0, "0.000 ± 0.391 [bias 0]")):
+        q = m.input(0, std=0.391, bias=b)
+        assert format(q, ".3f") == format(m.input(text), ".3f") == text
+    assert f"{m.input(1.0, std=0.15, bias=0.005)}" == "1.00 ± 0.15 [bias 0.005]"
+    assert f"{m.input(12345.0, std=678.0, bias=5.0):.2u}" == "(1.234 ± 0.068)e+04 [bias 5e+00]"
+
+
+def test_every_text_written_again_the_same():
+    """Written, read, written with the same code: one text. The biases are small beside the standard deviation, or of a few digits,
+    to fall on the half units."""
+    rng = random.Random(813)
+    specs = ["", "S", "u", ".1u", ".2uS", ".3u", ".3f", ".1f", ".0fS", ".2e", ".3eS", ".2ue", ".1uf"]
+    read = 0
+    for i in range(6000):
+        v, s = rng.choice([-1, 1]) * 10**rng.uniform(-6, 6), 10**rng.uniform(-6, 4)
+        b = rng.choice([-1, 1]) * s * 10**rng.uniform(-4, 1)
+        if i % 2:
+            v, s, b = (float(f"{x:.{rng.randint(0, 2)}e}") for x in (v, s, b))
+        m, spec = ec.Model(order=2), rng.choice(specs)
+        text = format(m.input(v, std=s, bias=b), spec)
+        try:
+            q = m.input(text)
+        except ec.InputError:                               # a standard deviation rounded to zero
+            assert re.search(r"[^1-9]*0\.?\)|± [0.]*(\)| )", text), text
+            continue
+        read += 1
+        assert format(q, spec) == text
+    assert read > 4500
+
+
 # --- refused ---------------------------------------------------------------------------------------------------------------
 GENERAL = ("write one value and one standard deviation, in the same unit, as '1.23(4)', '1.23 ± 0.04' or '1.23(4)e-5', or give numbers, "
            "input(value, std=...)")
