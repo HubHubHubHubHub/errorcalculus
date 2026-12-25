@@ -159,6 +159,43 @@ covariance or a distribution that is badly known.
 | G98 | `packets.from_pairs` with `value=` F(x) gives the numbers of `packet` bit for bit, for a function. F receives copies and its outputs are copied; one point at a time by default; a complex, missing, non-finite or badly shaped output is refused, with the point for a value that is not finite; no draw is left out; a scan gives, bit for bit, the packets of each scale | `packet`; direct tests | exact | `tests/test_packets.py` |
 | G99 | `packets`: the symmetry of `cov` is judged on the correlations, \|ρᵢⱼ − ρⱼᵢ\| ≤ 1e-12, or at most 1e-4 and 10 % of 1 − \|ρ\|, which leaves room for the rounding of a computed matrix and changes by 5 % at most the variance of the difference of two reduced errors; the matrix is then symmetrised. The answer does not depend on the units, nor do its eigenvalues and its rank | the same matrices of correlations with units from 1e-7 to 1e7; the covariance of a line and of a parabola fitted on years | 1e-4, and 10 % of 1 − \|ρ\| | `tests/test_packets.py` |
 
+## The variance of a function from a few measurements (`errorcalculus.calibration`, provisional API)
+
+Test files: `tests/test_calibration.py` (closed forms, identities, simulations) and `tests/test_calibration_page.py` (what the page says).
+
+- **The target** is the variance of F over one measurement, not over the mean of the measurements; the result says so.
+- **Unbiased, under stated conditions.** `"direct"`: independent measurements with the same distribution, of any kind. The other
+  methods: independent *normal* measurements, of covariance known up to a factor if `shape` is given, of any covariance
+  otherwise. `"interpolation"`, `"simplex"` and `"reflection"`: also F a polynomial of degree at most 2, which must be declared
+  (`quadratic=True`). One or two values of F (all the known ones with `outputs=`) are compared with a polynomial: a warning refutes the
+  declaration, no warning proves nothing. `"gradient"`: F three times continuously differentiable with bounded third derivatives. The program checks none of these conditions.
+- **The method is chosen without the values of F.** `options` and `plan` take no function. The measurements that `"pair"` and
+  `"triplet"` move are drawn at random, independently of X: the order of the rows creates no bias. The pilot of `"control"` and
+  `"gradient"` uses other draws, and never the values at the measurements.
+- **The variance is unbiased, not its square root**: `std` is too small on average, and the result says so.
+- **The value is never altered.** A negative estimate, an unstable average, a useless control or a noisy F give a `CalibrationWarning`, and the
+  value that was computed.
+- **Every evaluation is counted**, those of the pilot included; a gradient counts for 1 + `gradient_cost`.
+- **F without noise.** A `RandomFunction` is refused. Any other F, if it is not declared quadratic, is evaluated again at one of its points, at five from 100
+  evaluations on, and a warning gives the gap if a value changes by more than 1 % of the standard deviation of F: its noise is then
+  counted in the variance. A smaller noise is not seen; one point misses a large normal one about 1 time in 100, and a code that gives one of two
+  values 1 time in 2. The check also finds
+  most `outputs=` that do not follow the rows of X: it looks at the last row, or at five.
+- **An estimate of 0** comes with a warning: it is not a proof that the variance is 0.
+- **The units of the coordinates** do not change the estimates, except for `"gradient"`, whose risk (not its mean) depends on them.
+- **The draws** have their own key: they are independent of those of `numpy.random.default_rng` with the same seed.
+- **`shape`** may be asymmetric up to 1e-4 on the correlations, and 10 % of 1 − |ρ| (the rule of `packets`): its symmetric part is used, exactly.
+- **A wrong `shape`** gives a warning if it is proportional to the covariance of the same measurements, or if the variances or the correlation of
+  two coordinates are so far from it less than once in 10 000 for normal measurements. For rounded readings, a simulation of normal readings
+  rounded in the same way must confirm it (less than 4 cases in 1000): false alarms stayed below 1 in 200 for 3 to 20 measurements of 2 to 5 quantities, correlations up to 0.9 and
+  steps up to twice the error, one step per quantity (up to 10 in 100 if one reading of each quantity has one more digit). With few rounded readings, a wrong correlation, or a
+  `shape` computed from the same measurements, is seldom seen.
+  A quantity that does not vary in X has its own warning. No warning proves nothing.
+- **Where F is evaluated.** `"direct"`: at the measurements only. `"interpolation"`: at most √2 standard deviations from the mean. The others: wherever
+  the normal distribution of the measurements puts a point; `"gradient"` takes the gradient farther.
+- **Not detected**: measurements that are correlated with each other, or not normal; an error common to all of them; a `shape` that is moderately
+  wrong, or made of the variances of the same measurements; an error of F that is the same at each call.
+
 ## What is not guaranteed
 
 - **Dependency on a source of error (G17).** It is followed through the operations of layer 1 on quantities and on
