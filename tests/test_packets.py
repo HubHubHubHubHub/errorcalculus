@@ -1225,3 +1225,16 @@ def test_the_quantities_of_an_array_of_objects_are_named():
     for at in (np.array([m.input(1.0, std=0.1), 2.0], dtype=object), np.array(m.input(1.0, std=0.1), dtype=object)):
         with pytest.raises(ec.InputError, match=r"at must hold numbers, not quantities: write \.value"):
             packet(np.sum, at=at, std=0.1)
+
+
+@pytest.mark.parametrize("k", [1, 2])
+def test_the_advice_for_a_distribution_that_is_not_symmetric(k):
+    """The code of the message, followed to the letter: the errors e of exponential distribution, E e² = 1, E e³ = 2, E e⁴ = 9."""
+    law = Law.exponential(dim=k)
+    with pytest.raises(ec.InputError) as e:
+        packet(np.sum, at=[1.0] * k, std=0.1, distribution=law)
+    code = re.search(r"distribution=(lambda rng, shape: .*?rng=rng\))", str(e.value))[1]
+    m = ec.Model(order=1)
+    r = ec.compare_methods(lambda *x: sum(a * a for a in x), [m.input(1.0, std=0.1) for _ in range(k)], methods=("monte_carlo",),
+                           distribution=eval(code, {"law": law}), n_samples=200_000, seed=0).results["monte_carlo"]
+    assert r.variance == pytest.approx(k * (4 * 0.1**2 + 8 * 0.1**3 + 8 * 0.1**4), rel=0.03) and r.bias == pytest.approx(k * 0.01, abs=0.002)

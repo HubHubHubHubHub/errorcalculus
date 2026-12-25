@@ -516,7 +516,8 @@ def _reduced_law(distribution, k) -> Law:
     if not distribution.symmetric:
         raise InputError("the distribution must be symmetric (z and −z of the same distribution): otherwise F(x − W) is not a value of the "
                          "simulation, and the odd and even parts do not add up to the variance. If it is, declare symmetric=True in Law.from_sampler. For another distribution, "
-                         "compare_methods, with distribution=, simulates the variance and the bias")
+                         "compare_methods simulates the variance and the bias from quantities of a Model: with law this distribution, give it "
+                         "distribution=lambda rng, shape: law.sample(shape[1], rng=rng)")
     if not distribution.reduced:
         raise InputError("the distribution must be reduced (mean 0, variance 1, no correlation): its size belongs to cov= or std=. If it is, declare reduced=True in Law.from_sampler")
     return distribution
