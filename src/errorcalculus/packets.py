@@ -473,8 +473,8 @@ def _spread(cov, std, d) -> np.ndarray:
         if not np.all(np.isfinite(C)):
             raise CovarianceError("cov must be finite")
         u = np.sqrt(np.maximum(np.diag(C), 0))
-        if np.any(np.abs(C - C.T) > 1e-12 * np.outer(u, u)):                # on the correlations: the units play no part
-            raise _not_symmetric(C, "cov", "1e-12")
+        if np.any(np.abs(C - C.T) > 1e-4 * np.outer(u, u)):  # on the correlations; the rounding of a computed cov reaches 1e-5
+            raise _not_symmetric(C, "cov", "1e-4")
         L = _factorize(_symmetrise(C))
     if not np.any(L):
         raise InputError("x has no error: every variance is 0")

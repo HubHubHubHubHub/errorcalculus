@@ -417,16 +417,34 @@ def test_the_symmetry_of_the_covariance_is_judged_in_each_unit():
             return np.array([[1, 0, 0], [0, 1, a], [0, b, 1]]) * np.outer(u, u)
 
         kw = dict(at=np.zeros(3), pairs=100, seed=0, vectorized=True)
-        for a, b in ((1.0, 0.0), (0.5, 0.5 + 1e-11), (0.0, 1e-11)):
+        for a, b in ((1.0, 0.0), (0.5, 0.5 + 1e-3), (0.0, 1e-3), (0.5, 0.05)):
             with pytest.raises(ec.CovarianceError, match="not symmetric"):
                 packet(lambda x: x[0], cov=with_correlations(a, b), **kw)
         with pytest.raises(ec.CovarianceError, match="semidefinite"):
             packet(lambda x: x[0], cov=with_correlations(1.1, 1.1), **kw)
-        p = packet(lambda x: (x[1] - x[2]) / unit, cov=with_correlations(0.5, 0.5 + 1e-13), gradient=[0, 1 / unit, -1 / unit], **kw)
-        assert p.first_order == pytest.approx(1, rel=1e-9) and p.noise.shape == (3, 100)
+        p = packet(lambda x: (x[1] - x[2]) / unit, cov=with_correlations(0.5, 0.5 + 1e-5), gradient=[0, 1 / unit, -1 / unit], **kw)
+        assert p.first_order == pytest.approx(1 - 1e-5, rel=1e-9) and p.noise.shape == (3, 100)
         assert packet(lambda x: x[0], cov=with_correlations(1.0, 1.0), **kw).noise.shape == (2, 100)               # the rank
     with pytest.raises(ec.CovarianceError, match="zero variance"):
         packet(lambda x: x[0], at=[0.0, 0.0], cov=[[1, 0.1], [0.1, 0]])
+
+
+@pytest.mark.parametrize("degree", [1, 2])
+def test_the_rounding_of_a_computed_covariance_is_accepted(degree):
+    """The covariance B V Bᵀ of values of a line, or of a parabola, fitted on years: the rounding makes it asymmetric, by 1e-11 or 1e-6."""
+    A = np.vander(np.arange(2000.0, 2021.0), degree + 1)
+    V = np.linalg.inv(A.T @ A)
+    B = A[::20 // degree]                                           # as many values as parameters: the matrix is regular
+    C, kw = B @ V @ B.T, dict(at=np.zeros(degree + 1), pairs=200, seed=0, vectorized=True)
+    u = np.sqrt(np.diag(C))
+    assert np.max(np.abs(C - C.T) / np.outer(u, u)) < 1e-4
+    p, q = (packet(lambda x: x[0] - x[-1], cov=c, **kw) for c in (C, (C + C.T) / 2))
+    assert p.variance == q.variance
+    t = np.arange(-10.0, 11.0)                                      # the same fit on centred years, without this rounding
+    D = np.vander(t, degree + 1)
+    E = D[::20 // degree] @ np.linalg.inv(D.T @ D) @ D[::20 // degree].T
+    exact = E[0, 0] + E[-1, -1] - 2 * E[0, -1]
+    assert abs(p.variance - exact) < 5 * p.stderr["variance"]
 
 
 def test_a_variance_is_accepted_for_a_number():
