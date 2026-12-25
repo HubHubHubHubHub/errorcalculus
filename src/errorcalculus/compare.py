@@ -41,7 +41,7 @@ from ._core import Model, Quantity, _is_number
 from ._distributions import first_three
 from ._format import format_quantity
 from ._functions import _paired_form
-from ._intervals import NEGLIGIBLE, widening
+from ._intervals import NEGLIGIBLE, refused, widening
 from ._real import refuse_complex as _no_complex, unmasked as _unmasked
 from .errors import (
     ComparisonError,
@@ -229,6 +229,8 @@ class ComplexMethodResult:
     gradient: np.ndarray | None
     n_evaluations: int
     notes: tuple = ()
+
+    interval = refused("a complex output", "simulate one real part at a time, as in compare_methods(lambda x: f(x).real, [x])")[1]
 
 
 class Comparison:

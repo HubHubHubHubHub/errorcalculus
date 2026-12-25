@@ -5,6 +5,7 @@ lines of the README, the API reference."""
 import contextlib
 import io
 import re
+import tracemalloc
 import warnings
 from pathlib import Path
 
@@ -281,6 +282,32 @@ def test_the_summary_says_the_computation_and_not_mean():
     z = ec.complex_quantity(q, m.input(1.0, std=0.1, bias=0.0)).summary()
     assert str(z).endswith(" [bias (0.25+0j), value + bias = (4.25+1j)]")
     assert (q.summary().mean_value, z.mean_value) == (4.25, 4.25 + 1j)
+
+
+# --- the last refusals and limits ----------------------------------------------------------------------------------------
+def test_a_simulated_complex_output_has_no_interval_and_the_advice_works():
+    x = ec.Model(order=1).input(1.0, std=0.1)
+    kw = dict(methods=("monte_carlo",), n_samples=4000, seed=5)
+    z = ec.compare_methods(lambda x: np.exp(1j * x), [x], complex_output=True, **kw)["monte_carlo"]
+    said = message(lambda: z.interval(0.95))
+    assert "not for a complex output" in said and "lambda x: f(x).real" in said
+    part = ec.compare_methods(lambda x: np.exp(1j * x).real, [x], **kw)["monte_carlo"].interval(0.95)
+    assert part.low < np.cos(1.0) < part.high
+
+
+def test_the_memory_of_an_array_is_the_one_written():
+    page_ = text("getting-started.md")
+    assert "8 n² bytes" in page_ and "8 MB for 1000 values, 800 MB for 10 000" in page_
+    n = 600
+    tracemalloc.start()
+    try:
+        a = ec.Model(order=1).input_array(np.linspace(1, 3, n), std=0.1)
+        kept = tracemalloc.get_traced_memory()[0]
+    finally:
+        tracemalloc.stop()
+    assert 8 * n**2 <= kept < 12 * n**2
+    blocks = [np.exp(ec.Model(order=1).input_array(v, std=0.1)).std for v in np.split(np.linspace(1, 3, n), 6)]
+    assert np.array_equal(np.exp(a).std, np.concatenate(blocks))
 
 
 # --- the README and the API reference -----------------------------------------------------------------------------------

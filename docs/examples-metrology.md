@@ -405,8 +405,8 @@ linear over the errors. Here is how often `interval(0.95)` holds the true value,
 |---|---|
 | the mean of 3 normal readings | 95 % |
 | the sum of two means, of 4 and 6 readings of the same scatter | 95 % |
-| the mean of 3 readings, plus a rectangular error twice as large | 97 % |
-| the mean of 2 readings, plus a known normal error half as large | 89 % |
+| the mean of 3 readings, plus a rectangular error with twice the standard deviation of this mean | 97 % |
+| the mean of 2 readings, plus a known normal error with half the standard deviation of this mean | 89 % |
 | the mean of 3 readings, plus the same | 92 % |
 | the sum of the means of 2 and of 20 readings of the same scatter | 88 % |
 | exp(x), x being the mean of 5 readings; the mean has the standard deviation 0.3 | 94 % |
@@ -441,7 +441,8 @@ its own way to declare a standard deviation u = s/√n that comes from n reading
 | Limits ±a | `std=ec.rectangular(a)`, or `std=a / math.sqrt(3)` | `std=ec.rectangular(a)` |
 
 **Never read one interval on the declaration of the other.** A simulation takes for known a standard deviation given with `df`, and
-`y.interval` does not count the degrees of freedom of `ec.student`: an `IntervalWarning` says what to declare when the interval is too narrow by more than 1 %. For five
+`y.interval` does not count the degrees of freedom of `ec.student`: an `IntervalWarning` says what to declare when the interval is too narrow by more than 1 %. For a
+simulation, this is judged beyond the noise of the samples: with few of them, a small loss can pass without a warning. For five
 readings, the first mistake gives an interval at 95 % that holds the true value in 88 % of cases, the second one at 99 % that holds it in 98 %. The
 readings above, declared for a simulation, give the interval of `x.interval(0.95)`:
 

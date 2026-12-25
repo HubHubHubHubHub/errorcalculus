@@ -200,6 +200,10 @@ c = ec.array([v[0], 2.0, v[1] * v[2]])
 print(c.std)                           # [0.1 0. 0.36055513]
 ```
 
+An array of n independent values, and each result computed from it, keeps the effect of every value on every element. That takes
+8 n² bytes: 8 MB for 1000 values, 800 MB for 10 000. For a large image whose pixels are treated one by one, take one model
+for each block of pixels: the numbers are the same.
+
 Arrays also have `sum`, `mean`, `cumsum`, `max` and `min`, along an axis or over all the elements (for `max` and `min`
 of close values, see {doc}`concepts`). For example, the energy used since the start, from the mean power of each hour.
 Each reading has its own error, and all share the error of one calibration factor:
