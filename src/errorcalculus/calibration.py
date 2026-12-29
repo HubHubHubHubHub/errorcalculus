@@ -1249,7 +1249,8 @@ class Calibration:
         rng, f = _draws(seed), _Function(F, "F", False, vectorized)
         outputs = spread = None
         f.reason = lambda p: ("this point combines one reading of each quantity. The estimate needs F at such combinations, even if they were never "
-                              "observed together, and none can be left out: to change the seed until this one does not come would create a bias"
+                              "observed together, and none can be left out"
+                              + (": to change the seed until this one does not come would create a bias" if method != "direct" else "")
                               if all(np.any(a == x) for a, x in zip(p, self.X)) else _Function.reason(f, p))
         if method == "direct":
             y = f(_grid(self.X))

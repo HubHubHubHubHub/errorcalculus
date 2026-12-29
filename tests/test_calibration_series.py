@@ -412,6 +412,7 @@ def test_a_combination_where_f_is_not_defined_is_not_sent_to_direct(method):
         except ec.NonFiniteError as e:
             said.append(str(e))
     assert said and all("combines one reading of each quantity" in s and 'use "direct"' not in s for s in said)
+    assert all(("change the seed" in s) == (method != "direct") for s in said)          # "direct" has no draw
 
 
 def test_an_array_with_one_row_per_quantity_has_its_way_out():
@@ -509,3 +510,24 @@ def test_very_small_and_very_large_readings(scale):
         a = c.variance(one(product), method, quadratic=True, seed=1).variance
         b = d.variance(lambda x: x[0] / scale * x[1], method, quadratic=True, seed=1).variance
         assert b == pytest.approx(a, rel=1e-9), method
+
+
+@pytest.mark.filterwarnings("ignore:x.0. does not vary")
+def test_interpolation_uses_the_lengths_of_the_series_that_vary():
+    v = [1.0, 4.0, 2.5, 3.0]
+    with_a_constant = cal.Calibration.from_series([[2.0] * 9, v, [0.3, 0.9, 0.1]]).variance(lambda x: x[0] / 2 * (x[1]**2 + x[1] * x[2]), "interpolation", quadratic=True)
+    without = cal.Calibration.from_series([v, [0.3, 0.9, 0.1]]).variance(lambda x: x[0]**2 + x[0] * x[1], "interpolation", quadratic=True)
+    assert with_a_constant.variance == pytest.approx(without.variance, rel=1e-12)
+
+
+def test_the_spread_is_that_of_the_blocks_that_were_drawn():
+    c, seen = cal.Calibration.from_series([U, I]), []
+
+    def F(x):
+        seen.append(float(curved(x)))
+        return seen[-1]
+    for method, first in (("blocks", 1), ("rows", 0)):
+        seen.clear()
+        v = c.variance(F, method, blocks=4, seed=2)
+        W = np.var(np.reshape(seen[:3 * (4 + first)], (-1, 3)), axis=1, ddof=1)
+        assert v.variance == pytest.approx(W.mean()) and v.spread == pytest.approx(np.std(W[first:], ddof=1))
