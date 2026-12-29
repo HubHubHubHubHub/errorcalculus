@@ -304,11 +304,11 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
     many for small arguments). Some errors give none: the page *An external solver* of the documentation lists them,
     with the details of what follows.
 
-    The derivatives given are trusted: they are never compared with ``func``, and a wrong gradient gives a wrong Γ, and
-    a wrong bias, without a message. Compare them once with :func:`check_derivatives`
+    The derivatives given are trusted, never compared with ``func``: a wrong gradient gives a wrong Γ and bias
+    without a message. Compare them once with :func:`check_derivatives`
     (``converged=True``).
-    ``gradient(*floats)`` returns (n,) or (m, n), a number for one argument and one output (``hessian`` too), ``hessian(*floats)`` (n, n) or (m, n, n); at order 1 the Hessian is
-    neither requested nor computed.
+    ``gradient(*floats)`` returns (n,) or (m, n), ``hessian(*floats)`` (n, n) or (m, n, n), or a number if n = m = 1. Order 1
+    ignores the Hessian.
 
     The step is ``ε^(1/3)·max(|x_i|, 1)`` for the gradient and ``ε^(1/4)·max(|x_i|, 1)`` for the Hessian, by differences
     of the gradient; ``step`` (a number or an array of n steps) replaces both, and is used as given. One number serves
