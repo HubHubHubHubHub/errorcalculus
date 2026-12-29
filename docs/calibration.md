@@ -38,7 +38,8 @@ times the true one for n = 3 and 0.89 for n = 6.
 
 **One measurement per row.** If each quantity has its own list, U and I, give `Calibration(np.column_stack([U, I]))`. `[U, I]`, as for
 `np.cov`, would be read as two measurements. A warning says so for a list with n ≤ d, and for an array without `shape` with n < d;
-otherwise, read "n measurements of d quantities" in the result. Quantities measured separately go in a {class}`~errorcalculus.Model`.
+otherwise, read "n measurements of d quantities" in the result. Quantities read separately, each a number of times of its own, go in
+[`Calibration.from_series`](#quantities-read-separately).
 
 We drew the measurements ourselves, around q = (√½, 0), with independent normal errors of standard deviation σ = 1: the answer is 6.
 Since F is a polynomial of degree 2, a better estimate exists:
@@ -229,6 +230,69 @@ advises `"blocks"`, with another seed. It is a rough judge, better with `pilot=1
 from the mean, 2.2 for n = 6 and 7 for n = 50; with K and Pa, it can be hundreds. It is for errors small compared with the scale over
 which the curvature of F changes: on sin(1.3 x₁) + cos(x₂), in the example, its mean square error was about 2.5 times larger than that of
 `"direct"`, and the warning came four times out of five.
+
+## Quantities read separately
+
+A voltage was read 3 times, a current 20 times, not at the same instants. No reading of one belongs with a reading of the other. Give one
+list per quantity to {meth}`~errorcalculus.calibration.Calibration.from_series`:
+
+```python
+U = [0.35, 0.82, 0.33]
+I = [-1.30, 0.91, 0.45, -0.54, 0.58, 0.36, 0.29, 0.03, 0.55, -0.74,
+     -0.16, -0.48, 0.60, 0.04, -0.29, -0.78, -0.26, 0.01, -0.28, 1.29]
+
+def power(x):
+    return x[0] * x[1]
+
+s = Calibration.from_series([U, I])
+print(s.variance(power))
+```
+
+```text
+variance of F over one measurement, one reading of each of the 2 quantities (not of F at their means): 0.117883
+standard deviation (the square root, too small on average): 0.343341
+method 'direct', 61 evaluations of F
+unbiased for independent readings, whatever the distribution of each quantity (if the variance of F is finite). If they are normal and F is affine in each quantity (a product), no unbiased estimate has a smaller risk
+```
+
+`"direct"` evaluates F at all the combinations of the readings, here 3 × 20, and once more as a check. It compares the combinations that share no
+reading. There is no draw: the same readings give the same number.
+
+**The target is one measurement**: how much the power changes if U and I are each read again *once*. For the error of the power at the *means* of
+the two series, declare them in a `Model`:
+
+```python
+m = ec.Model(order=1)
+u, i = m.readings(U), m.readings(I)
+print(round((u * i).std, 2), round(s.variance(power).std, 2))        # 0.07 0.34
+```
+
+**The series must be independent.** If U and I were read together, at the same instants, their errors may be correlated: give
+`Calibration(np.column_stack([U, I]))`. Nothing detects the mistake.
+
+| `method=` | What it does | Evaluations of F | Needs, besides independent readings |
+|---|---|---|---|
+| `"direct"` | all the combinations | n₁·n₂·…·n_K | nothing, not even normal readings |
+| `"rows"` | measurements made up at random, in `blocks` sets of min n | `blocks`·min n | nothing, not even normal readings |
+| `"blocks"` | one such set, and m others with the series drawn again | (m + 1)·min n | normal readings |
+| `"interpolation"` | the mean over all the draws, exactly | (K + 1)(K + 2)/2 | normal readings, F quadratic |
+
+The number of combinations grows fast. Above 10 000 evaluations, `"direct"` is refused before it starts: accept them with `budget=`, or take `"rows"`
+with many blocks, which approaches the same value. The other methods of this page, `shape=`, `outputs=` and `plan` are not available for separate series.
+
+**What it gains.** We drew these readings with means 0 and errors 1: the true variance is 1. Over 200 000 such pairs of series:
+
+| | Mean, true value 1 | rms error |
+|---|---|---|
+| `"direct"` | 1.00 | 91 % |
+| 3 rows made up at random, `"rows"` | 1.00 | 176 % |
+| the first order, at the means | 0.38 | 81 % |
+| the fitted normal distribution | 1.38 | 134 % |
+
+The first order misses 62 % of the variance on average, and yet its rms error is the smallest here: an unbiased estimate is right on average, it is not always the closest.
+
+**When it gains nothing.** With means 1 and 2, errors 0.01 and six readings each, the product is nearly affine at the scale of the errors. `"direct"` and
+the first order then have the same mean and the same rms error, 52 %, to all the digits shown. Stay with `Model`.
 
 ## When this brings nothing
 

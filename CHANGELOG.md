@@ -3,6 +3,19 @@
 All notable changes are listed here. The 0.x series has no stable API: a minor version may change names and
 signatures, and says so below.
 
+## Unreleased
+
+### Added
+
+- `Calibration.from_series([U, I])`: the variance of a function over one measurement when each quantity was read separately, a number of times of
+  its own. `"direct"` evaluates F at all the combinations of the readings, with no draw and no assumption on their distributions; above 10 000
+  evaluations it is refused before it starts, and `budget=` accepts more. `"rows"` averages over measurements made up at random, for larger grids;
+  `"blocks"` and `"interpolation"` are for normal readings. The result says that the target is one reading of each quantity, not F at the means.
+
+### Changed
+
+- `Calibration(X)` with rows of different lengths is still refused; the message now gives `Calibration.from_series(X)`.
+
 ## 0.9.0 — 2026-12-25
 
 ### Added

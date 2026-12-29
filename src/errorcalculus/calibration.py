@@ -21,6 +21,9 @@ exactly from a few values of F (``"interpolation"``): no unbiased estimate has a
 ``"reflection"`` are cheaper in high dimension. :func:`plan` gives the risks before any measurement. ``"control"`` and
 ``"gradient"`` use such a polynomial as a control for a function that is not quadratic.
 
+Quantities read separately, each a number of times of its own, have no common measurement: :meth:`Calibration.from_series`
+takes one series of readings per quantity. The target is still the variance of F over one measurement, one reading of each quantity.
+
 *Sources.* A sample drawn given its mean and its covariance matrix: R. C. H. Cheng, *J. Statist. Comput. Simul.* 21
 (1985) 39–49, doi:10.1080/00949658508810795; D. T. Pham, *Mon. Weather Rev.* 129 (2001) 1194–1207; Ø. Langsrud,
 *Statistics and Computing* 15 (2005) 53–60, doi:10.1007/s11222-005-4789-5, eq. (1)–(4) and (12)–(17) (random rotations,
@@ -38,7 +41,8 @@ S. G. Ghurye and I. Olkin, *Ann. Math. Statist.* 40 (1969) 1261–1271, doi:10.1
 the estimated parameters is known: J. E. Angus (1993); a quadratic control for a variance under a prescribed distribution:
 P. Chen, U. Villa and O. Ghattas, *J. Comput. Phys.* 385 (2019) 163–186, doi:10.1016/j.jcp.2019.01.047. The check of ``shape``:
 D. J. Finney, *Biometrika* 30 (1938) 190–192, doi:10.1093/biomet/30.1-2.190; J. W. Mauchly, *Ann. Math. Statist.* 11 (1940) 204–209,
-doi:10.1214/aoms/1177731915.
+doi:10.1214/aoms/1177731915. For separate series, ``"direct"`` is a U-statistic of several samples, in the sense of W. Hoeffding,
+*Ann. Math. Statist.* 19 (1948) 293–325, doi:10.1214/aoms/1177730196.
 """
 
 from __future__ import annotations
@@ -99,6 +103,25 @@ _CONDITIONS = {                                          # the same conditions i
     "gradient": "normal measurements, F nearly quadratic; look at .residual_ratio",
 }
 _METHODS = tuple(_GUARANTEE)
+_BUDGET = 10_000                                         # the evaluations that "direct" may make for separate series, without budget=
+_SERIES_TARGET = "variance of F over one measurement, one reading of each of the {} quantities (not of F at their means)"
+_READINGS = "unbiased for independent readings, whatever the distribution of each quantity (if the variance of F is finite)"
+_NORMAL_READINGS = "for independent normal readings, with the same distribution in each series"
+_ONLY_READINGS = '. Outside this normal model, only "direct" and "rows" keep their guarantee'
+_SERIES_GUARANTEE = {
+    "direct": f"{_READINGS}. If they are normal and F is affine in each quantity (a product), no unbiased estimate has a smaller risk",
+    "rows": f"{_READINGS}; its risk is never below that of \"direct\"",
+    "blocks": f"unbiased {_NORMAL_READINGS}; its risk is never above that of \"rows\" with one block (if F has a finite fourth "
+              f"moment){_ONLY_READINGS}",
+    "interpolation": f"unbiased, and of smallest risk among the unbiased estimates, {_NORMAL_READINGS}{_DEGREE}{_ONLY_READINGS}",
+}
+_SERIES_METHODS = tuple(_SERIES_GUARANTEE)
+_SERIES_CONDITIONS = {
+    "direct": "independent readings, any distribution",
+    "rows": "independent readings, any distribution; for a grid too large for \"direct\"",
+    "blocks": "normal readings",
+    "interpolation": "normal readings, F known to be quadratic (quadratic=True)",
+}
 _DEGREE_CHECK = {"interpolation": 1, "simplex": 2, "reflection": 2}      # the evaluations that check the degree of F
 _QUADRATIC = tuple(_DEGREE_CHECK)                        # they evaluate F at chosen points, not at the measurements
 _CONTROLS = ("control", "gradient")
@@ -488,6 +511,49 @@ def _unstable(W, n):
 
 
 # ======================================================================================================================
+# Quantities read separately: a list of series, the readings on the last axis, with the same leading axes
+# ======================================================================================================================
+def _grid(series):
+    """All the combinations of one reading of each quantity, one per row; the last quantity varies fastest."""
+    return np.stack([g.ravel() for g in np.meshgrid(*series, indexing="ij")], -1)
+
+
+def _complete(y, sizes):
+    """The mean of (y − y′)²/2 over the pairs of combinations that differ by the reading of *every* quantity, y the values on the
+    grid (last axis). The sum of y′ over the partners of a combination is made one quantity after the other."""
+    y = y - y[..., :1]                                   # exactly 0 for a constant; then the mean, against the cancellations
+    y = (y - y.mean(-1, keepdims=True)).reshape(*y.shape[:-1], *sizes)
+    axes, others = tuple(range(-len(sizes), 0)), y
+    for k in axes:
+        others = others.sum(k, keepdims=True) - others
+    return np.maximum(np.mean(y**2, axes) - np.mean(y * others, axes) / math.prod(m - 1 for m in sizes), 0.0)
+
+
+def _rows(series, rng):
+    """As many measurements as the shortest series: readings chosen at random in each one, none twice, in a random order. Their values play no part."""
+    n = min(x.shape[-1] for x in series)
+    return np.stack([x[..., rng.permutation(x.shape[-1])[:n]] for x in series], -1)
+
+
+def _redrawn(x, rng):
+    """New readings of one quantity, drawn given the mean and the variance of x, both unchanged by the draw."""
+    first = x[..., :1]
+    c = (x - first).mean(-1, keepdims=True)
+    g = rng.standard_normal(x.shape)
+    g -= g.mean(-1, keepdims=True)
+    return first + c + g * (np.linalg.norm(x - first - c, axis=-1, keepdims=True) / np.linalg.norm(g, axis=-1, keepdims=True))
+
+
+def _mean_over_series(beta, D, sizes):
+    """The mean of the variance over all the draws of :func:`_redrawn`, for a polynomial of slope β and second derivatives D at the means, in units
+    of the standard deviation of each quantity."""
+    n = np.asarray(sizes, float)
+    w = 1 - 1 / n[:, None] - 1 / n
+    w[np.diag_indices(len(n))] = (1 - 2 / n) * (n - 1) / (n + 1)
+    return np.sum(beta**2, -1) + np.sum(w * D**2, (-2, -1)) / 2
+
+
+# ======================================================================================================================
 # The interface
 # ======================================================================================================================
 @dataclass(frozen=True)
@@ -509,7 +575,9 @@ class VarianceEstimate:
     ``stderr`` holds, for ``"direct"``, the standard errors of ``"variance"`` and ``"std"`` by the delete-one jackknife (NaN
     for two measurements; 0, with a warning, if the outputs are all at the same distance of their mean). With a few measurements they are themselves rough, and most often too small: compare the methods with
     :func:`plan` instead. It is None for the other methods: the dispersion of their draws does not contain the error that comes
-    from the measurements themselves, and no estimate of it is proved here.
+    from the measurements themselves, and no estimate of it is proved here. It is None too for quantities read separately
+    (:meth:`Calibration.from_series`), as ``gain``; for them ``outputs`` holds, for ``"direct"``, the values of F at all the combinations, one axis per
+    quantity, and ``spread`` exists for ``"rows"`` too.
 
     ``spread`` is, for ``"blocks"``, the sample standard deviation of the variances of the m fresh blocks (None for one
     block, and for the other methods).
@@ -584,6 +652,9 @@ class Options:
 def _draws(seed) -> np.random.Generator:
     """The generator of the module for a seed. Its key makes its draws independent of those that the same seed gives to
     ``default_rng``, with which the measurements may have been simulated, or to another module."""
+    if isinstance(seed, (np.random.Generator, np.random.RandomState)):
+        raise InputError("seed must be an integer, a sequence of integers or a numpy SeedSequence, not a generator: "
+                         "the same seed gives the same estimate")
     s = _seed_sequence(seed)
     return np.random.default_rng(np.random.SeedSequence(s.entropy, spawn_key=(*s.spawn_key, _KEY), pool_size=s.pool_size))
 
@@ -665,6 +736,8 @@ class Calibration:
     mean of the n measurements, use :meth:`errorcalculus.Model.correlated`, with ``cov=c.cov / n`` and ``df=n - 1``
     (:meth:`errorcalculus.Model.readings` in dimension 1).
 
+    If each quantity was read separately, a number of times of its own, use :meth:`from_series`.
+
     :meth:`variance` estimates the variance of F over one measurement; :meth:`options` lists the methods and their cost
     without evaluating F."""
 
@@ -673,12 +746,13 @@ class Calibration:
             rows = [len(r) for r in X if np.ndim(r) == 1] if isinstance(X, (list, tuple)) else []
             if len(set(rows)) > 1:
                 raise InputError(f"the rows of X have different lengths ({', '.join(map(str, sorted(set(rows))))}): a row holds the d quantities "
-                                 "of one measurement. Quantities measured separately, each a number of times of its own, have no common "
-                                 "measurement: declare them in a Model (Model.readings)")
+                                 "of one measurement. If each row holds the readings of one quantity, read separately, give Calibration.from_series(X) for "
+                                 "the variance of F over one measurement; for the error of F at the means, declare each one with Model.readings")
             X = real_array(X, "X").copy()
         except (TypeError, ValueError) as exc:
             raise exc if isinstance(exc, InputError) else InputError(
                 "X must be an array of numbers, one measurement per row") from exc
+        self._series = None
         self._number = X.ndim == 1                       # F receives a number
         X = X[:, None] if self._number else X
         if X.ndim != 2 or X.shape[1] == 0:
@@ -706,6 +780,73 @@ class Calibration:
                     _scale(R, self._L)[0]**2 * (self._L @ self._L.T))
         self.mean.setflags(write=False)
         self.cov.setflags(write=False)
+
+    @classmethod
+    def from_series(cls, series) -> Calibration:
+        """Quantities read separately: ``Calibration.from_series([U, I])``, one sequence of readings per quantity, of any lengths (2 at least).
+
+        The target is the variance of F over **one measurement**, one reading of each quantity: how much F(x) changes if every quantity is read again
+        *once*. It is not the error of F at the means of the series, which is much smaller: for that one, declare each series with
+        :meth:`errorcalculus.Model.readings` and propagate.
+
+        The readings are taken as independent, in each series and from a series to another. If the quantities were read *together* (U and I at
+        the same instants), their errors may be correlated, and nothing detects it here, even if the lengths are equal:
+        give ``Calibration(np.column_stack([U, I]))``.
+
+        F receives an array of K numbers, one per quantity, in the order of the list. ``n`` is the tuple of the lengths, ``X`` that of the series,
+        ``mean`` holds the means and ``cov`` the diagonal matrix of the variances of one reading. The methods of :meth:`variance` are then:
+
+        - ``"direct"``: F at **all the combinations** of the readings, n₁·n₂·…·n_K evaluations, and the mean of (y − y′)²/2 over the pairs of combinations that
+          differ by the reading of every quantity. No draw, and no assumption on the distributions. F is evaluated at combinations that were
+          never observed together. Above ``budget`` evaluations (10 000 by default, the check included), it is refused before any evaluation.
+        - ``"rows"`` (``blocks``·min n evaluations, 1 block by default): measurements made up at random, each reading used once at most
+          in a block; the mean of the sample variances of ``blocks`` such blocks, which approaches ``"direct"``. No assumption on the distributions.
+        - ``"blocks"`` (normal readings; (m + 1)·min n evaluations, m = ``blocks``, 1 by default): one block of ``"rows"``, and m others
+          whose series are drawn again given their mean and their variance. At least one series must have 3 readings.
+        - ``"interpolation"`` (normal readings, ``quadratic=True``; (K + 1)(K + 2)/2 evaluations, less if a series does not vary): the mean of ``"direct"`` over all
+          these draws, computed exactly for a polynomial of degree at most 2.
+
+        One to five more evaluations check F. For an F nearly affine at the scale of the errors, all this brings nothing: the first order
+        (:class:`~errorcalculus.Model`) gives the same variance. ``shape``, ``outputs`` and the other methods are not available for separate series, and :func:`plan` does not treat them."""
+        if getattr(series, "ndim", 1) == 2:
+            raise InputError("from_series takes one sequence of readings per quantity, and this is a table. If each row is one measurement of all the "
+                             "quantities, read together, give Calibration(X); if its columns are quantities read separately, "
+                             "Calibration.from_series(list(np.asarray(X).T))")
+        try:
+            series = [] if isinstance(series, (str, bytes)) else list(series)
+        except TypeError as exc:
+            raise InputError("from_series takes a sequence of series: a sequence of readings for each quantity") from exc
+        if series and all(np.ndim(x) == 0 for x in series):
+            raise InputError("from_series takes a sequence of readings for each quantity, as [U, I], not numbers; for the readings x of "
+                             "a single quantity, give Calibration(x)")
+        if len(series) < 2:
+            raise InputError("from_series needs at least 2 quantities; for the readings x of a single one, give Calibration(x)")
+        self = cls.__new__(cls)
+        self._series = tuple(cls._readings(k, x) for k, x in enumerate(series))
+        self.X, self.n, self.d = self._series, tuple(map(len, self._series)), len(series)
+        self._number, self._L = False, None
+        self.mean = np.array([x[0] + np.mean(x - x[0]) for x in self.X])
+        self._std = np.array([np.std(x - x[0], ddof=1) for x in self.X])
+        self.cov = np.diag(self._std**2)
+        self._rank = int(np.count_nonzero(self._std))
+        for a in (*self.X, self.mean, self.cov):
+            a.setflags(write=False)
+        return self
+
+    @staticmethod
+    def _readings(k, x) -> np.ndarray:
+        try:
+            x = real_array(x, f"the series of x[{k}]").copy()
+        except (TypeError, ValueError) as exc:
+            raise exc if isinstance(exc, InputError) else InputError(f"the series of x[{k}] must hold numbers") from exc
+        if x.ndim != 1:
+            raise InputError(f"the series of x[{k}] must be a sequence of numbers, the readings of one quantity, got the shape {x.shape}")
+        if len(x) < 2:
+            raise InputError(f"the series of x[{k}] has {len(x)} reading{'s' * (len(x) != 1)}: at least 2 are needed. If its error is known from another "
+                             "source, declare each quantity in a Model, this one with Model.input(value, std=...), and propagate")
+        if not np.all(np.isfinite(x)):
+            raise InputError(f"the readings of x[{k}] must be finite")
+        return x
 
     def _matrix(self, shape):
         """The shape, checked, and made symmetric to the last bit."""
@@ -759,6 +900,8 @@ class Calibration:
                             "another source, or Calibration(X) without shape", CalibrationWarning)
 
     def __repr__(self) -> str:
+        if self._series:
+            return (f"Calibration({self.d} quantities read separately, {', '.join(map(str, self.n[:-1]))} and {self.n[-1]} readings)")
         return (f"Calibration({self.n} measurements, dimension {self.d}, "
                 f"{'covariance unknown' if self._L is None else 'covariance known up to a factor'})")
 
@@ -778,6 +921,10 @@ class Calibration:
 
         This table does not recommend a method: it cannot know whether F is quadratic or nearly so."""
         budget = None if budget is None else _count(budget, "budget")
+        if self._series:
+            if gradient_cost is not None:
+                raise InputError("gradient_cost= is not used for quantities read separately (Calibration.from_series)")
+            return Options(tuple(self._option(method, budget) for method in _SERIES_METHODS))
         cost_g = 0 if gradient_cost is None else _gradient_cost(gradient_cost)
         rows = []
         for method in _METHODS:
@@ -820,9 +967,10 @@ class Calibration:
         return slopes, g
 
     def variance(self, F, method="direct", *, quadratic=False, blocks=None, pairs=None, pilot=None, gradient=None,
-                 gradient_cost=None, outputs=None, vectorized=False, seed=None) -> VarianceEstimate:
+                 gradient_cost=None, outputs=None, vectorized=False, seed=None, budget=None) -> VarianceEstimate:
         """An estimate of the variance of F over one measurement (not of F at the mean of the n measurements: see
-        :class:`Calibration`).
+        :class:`Calibration`). For quantities read separately, the methods are those of :meth:`from_series`, and ``budget`` is the largest number of
+        evaluations that ``"direct"`` may make (10 000 by default); it is not used otherwise.
 
         ``method``, to be chosen without looking at the values of F (:meth:`options` lists the costs):
 
@@ -920,8 +1068,18 @@ class Calibration:
             raise InputError("F must be a callable: F(x) -> number, or array of a fixed shape (None for \"direct\" with outputs= only)")
         if F is not None:
             _check_arguments(F)
+        if self._series:
+            for name, value in (("pairs", pairs), ("pilot", pilot), ("gradient", gradient), ("gradient_cost", gradient_cost), ("outputs", outputs),
+                                ("blocks", None if method in ("rows", "blocks") else blocks), ("budget", None if method == "direct" else budget)):
+                if value is not None and method in _SERIES_METHODS:
+                    raise InputError(f"{name}= is not used by method {method!r} for quantities read separately (Calibration.from_series)")
+            return self._variance_of_series(F, method, quadratic, blocks, budget, vectorized, seed)
         if method not in _METHODS:
-            raise InputError(f"method must be one of {', '.join(map(repr, _METHODS))}, got {method!r}")
+            raise InputError(f"method must be one of {', '.join(map(repr, _METHODS))}, got {method!r}" + (
+                '. "rows" is for quantities read separately: Calibration.from_series' if method == "rows" else ""))
+        if budget is not None:
+            raise InputError("budget= is used by variance for quantities read separately only (Calibration.from_series); here, options(budget=...) gives the "
+                             "settings that a budget allows")
         missing = _missing(method, self.n, self.d, self._L is not None)
         if missing:
             raise InputError(f"method {method!r}: {missing}")
@@ -944,9 +1102,6 @@ class Calibration:
             cost_g = _gradient_cost(gradient_cost)
         if method in _CONTROLS and self._equal:
             raise InputError(f'method {method!r}: the measurements are all equal, there is nothing to control; use "direct"')
-        if isinstance(seed, (np.random.Generator, np.random.RandomState)):
-            raise InputError("seed must be an integer, a sequence of integers or a numpy SeedSequence, not a generator: "
-                             "the same seed gives the same estimate")
         rng = _draws(seed)
         f = _Function(F, "F", self._number, vectorized, self.X)
         X, L, y, gain, spread, gamma, ratio, evaluations = self.X, self._L, None, None, None, None, None, 0
@@ -987,11 +1142,7 @@ class Calibration:
             self._check_degree(f, method, np.sqrt(np.maximum(value, 0)), y)
         elif F is not None:
             f.check(_again(method, self._cost(method, cost_g, blocks=m, pilot=k)), np.sqrt(_s2(y)))
-        if np.any(same := (f.low == f.high) | (value == 0)):
-            some = f" for {np.count_nonzero(same)} of the {same.size} outputs" if np.ndim(same) else ""
-            _scope.warn(f"F has the same value at the points where it was evaluated{some}, or nearly: either it does not depend on x, or it "
-                        "changes too rarely to be seen with so few points. An estimate of 0 is not a proof that the variance is "
-                        "0", CalibrationWarning)
+        self._no_variation(f, value)
         if method in _CONTROLS:
             limit = (m + 1) * self.n / self._cost(method, cost_g, blocks=m, pilot=k)
             if np.any(ratio > limit):
@@ -1017,6 +1168,92 @@ class Calibration:
                                     {k: _number(v) for k, v in stderr.items()}), method, _whole(f.count + evaluations), _number(gain), self._guarantee(method),
                                 None if y is None else np.moveaxis(y, -1, 0), _number(spread), _number(gamma),
                                 _number(ratio), _TARGET.format(self.n, f"{self.d} quantit{'y' if self.d == 1 else 'ies'}"))
+
+    def _series_cost(self, method, blocks=1) -> int:
+        """The number of evaluations of F, without those that check it, for quantities read separately."""
+        r, n = self._rank, min(self.n)
+        return {"direct": math.prod(self.n), "rows": blocks * n, "blocks": (blocks + 1) * n, "interpolation": (r + 1) * (r + 2) // 2}[method]
+
+    def _option(self, method, budget) -> MethodOption:
+        """The line of a method in :meth:`options`, for quantities read separately; without a budget, that of ``"direct"`` is the default of :meth:`variance`."""
+        if method == "blocks" and max(self.n) < 3:
+            return MethodOption(method, None, False, {}, 'at least one series of 3 readings is needed: use "direct", which has here the smallest risk')
+        settings = {}
+        if method in ("rows", "blocks"):
+            room = 0 if budget is None else int(_room(method, budget) // min(self.n))
+            settings = {"blocks": max(1, room - (method == "blocks"))}
+        total = _total(method, self._series_cost(method, **settings))
+        if total > (np.inf if budget is None and method != "direct" else budget or _BUDGET):
+            return MethodOption(method, None, False, {}, f"needs {total} evaluations, more than the budget" if budget else
+                                f"needs {total} evaluations, more than the {_BUDGET} allowed by default: give budget={total}")
+        return MethodOption(method, total, True, settings, _SERIES_CONDITIONS[method])
+
+    def _variance_of_series(self, F, method, quadratic, blocks, budget, vectorized, seed) -> VarianceEstimate:
+        """:meth:`variance` for quantities read separately."""
+        if method not in _SERIES_METHODS:
+            raise InputError(f"for quantities read separately (Calibration.from_series), method must be one of "
+                             f"{', '.join(map(repr, _SERIES_METHODS))}, got {method!r}")
+        if method == "interpolation" and not (isinstance(quadratic, (bool, np.bool_)) and quadratic):
+            raise InputError('method "interpolation" is for a polynomial of degree at most 2. This cannot be established from values of F: if the '
+                             'formula of F shows it, declare it with quadratic=True; otherwise use "direct" or "blocks"')
+        m, budget = 1 if blocks is None else _count(blocks, "blocks"), _BUDGET if budget is None else _count(budget, "budget")
+        if method == "blocks" and max(self.n) < 3:
+            raise InputError('method "blocks": at least one series of 3 readings is needed. With 2 readings in each one, a draw only exchanges them: use "direct", '
+                             "which has then the smallest risk among the unbiased estimates for normal readings")
+        cost = self._series_cost(method, m)
+        if method == "direct" and (total := _total(method, cost)) > budget:
+            ways = f"budget={total} accepts them"
+            if (most := int(_room("rows", budget) // min(self.n))) >= 1:
+                ways += f'; "rows", blocks={most} stays within the budget, without any assumption on the distributions either'
+            raise InputError(f'method "direct" evaluates F at all the combinations of the readings, {" × ".join(map(str, self.n))}: {total} evaluations with the '
+                             f"check, more than the budget of {budget}. {ways}")
+        rng, f = _draws(seed), _Function(F, "F", False, vectorized)
+        outputs = spread = None
+        if method == "direct":
+            f.reason = lambda p: ("this point combines one reading of each quantity. The estimate needs F at such combinations, even if they were never "
+                                  "observed together, and none can be left out")
+            y = f(_grid(self.X))
+            value, std = _complete(y, self.n), np.std(y, axis=-1)
+            outputs = np.moveaxis(y, -1, 0).reshape(*self.n, *y.shape[:-1])
+        elif method == "interpolation":
+            varies = np.flatnonzero(self._std)
+            c, M = self.mean[None], np.diag(self._std)[:, varies]
+            beta, D = _polynomial(f, c, M)
+            value = _mean_over_series(beta, D, np.array(self.n)[varies])
+            far = np.array([x[np.argmax(np.abs(x - a))] for x, a in zip(self.X, self.mean)])[None]
+            z = (far - c)[:, varies] / self._std[varies]
+            v = f.last[1]
+            self._compare(far, v[..., :1] + _surrogate(beta, D, z), f(far), np.sqrt(value), (1 + np.sum(np.abs(z)))**2 * np.max(np.abs(v), -1, keepdims=True),
+                          '"direct" or "blocks"')
+        else:
+            y = [f(_rows(self.X if k == 0 or method == "rows" else [_redrawn(x, rng) for x in self.X], rng)) for k in range(m + (method == "blocks"))]
+            W = np.stack([_s2(v) for v in y], -1)
+            value, std = W.mean(-1), np.std(np.concatenate(y, -1), axis=-1)
+            if m > 1:
+                spread = np.std(W[..., method == "blocks":], axis=-1, ddof=1)
+        if method != "interpolation":
+            f.check(_again(method, cost), std)
+        self._no_variation(f, value)
+        return VarianceEstimate(_number(value), _number(np.sqrt(value)), None, method, f.count, None, _SERIES_GUARANTEE[method], outputs, _number(spread),
+                                target=_SERIES_TARGET.format(self.d))
+
+    @staticmethod
+    def _no_variation(f, value):
+        if np.any(same := (f.low == f.high) | (value == 0)):
+            some = f" for {np.count_nonzero(same)} of the {same.size} outputs" if np.ndim(same) else ""
+            _scope.warn(f"F has the same value at the points where it was evaluated{some}, or nearly: either it does not depend on x, or it "
+                        "changes too rarely to be seen with so few points. An estimate of 0 is not a proof that the variance is "
+                        "0", CalibrationWarning)
+
+    @staticmethod
+    def _compare(X, expected, y, std, size, advice, given=False):
+        """Warns if F, of values y at the points X, is not the polynomial of degree 2 that gives ``expected`` there; ``size``: that of the values, for their rounding errors."""
+        if found := _largest_gap(expected, y, std, _ROUNDING * size):
+            w, gap = found
+            _scope.warn(f"F is not the polynomial of degree 2 that quadratic=True declares: at the point {X[w[-1]]}, the polynomial gives "
+                        f"{expected[w]:.8g} and F {y[w]:.8g}, a gap of {gap}. The estimate may then be wrong by any factor: use {advice}. "
+                        "If the formula of F is of degree 2, it has a noise of its own (a random code, the tolerance of a solver)"
+                        + (", or outputs= does not hold the values of F at the rows of X, in their order and with all their digits" if given else ""), CalibrationWarning)
 
     def _check_degree(self, f, method, std, y):
         """Compares F with the polynomial of degree 2 that its values define, and warns if the gap is more than 1 % of ``std``: for
@@ -1044,12 +1281,7 @@ class Calibration:
                 centre, y = np.split(f(np.stack([c, X[0]])), 2, -1)
                 high, low = v[..., i:i + 1], v[..., len(P) // 2 + i:len(P) // 2 + i + 1]
             expected = (6 * centre + 3 * high - low) / 8
-        if found := _largest_gap(expected, y, std, _ROUNDING * size * np.max(np.abs(v), -1, keepdims=True)):
-            w, gap = found
-            _scope.warn(f"F is not the polynomial of degree 2 that quadratic=True declares: at the point {X[w[-1]]}, the polynomial gives "
-                        f"{expected[w]:.8g} and F {y[w]:.8g}, a gap of {gap}. The estimate may then be wrong by any factor: use \"triplet\" or "
-                        "\"blocks\". If the formula of F is of degree 2, it has a noise of its own (a random code, the tolerance of a solver)"
-                        + (", or outputs= does not hold the values of F at the rows of X, in their order and with all their digits" if f.given else ""), CalibrationWarning)
+        self._compare(X, expected, y, std, size * np.max(np.abs(v), -1, keepdims=True), '"triplet" or "blocks"', f.given)
 
     def _given(self, outputs):
         y = _values(outputs, "outputs")
