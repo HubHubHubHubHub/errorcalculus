@@ -879,7 +879,8 @@ class Calibration:
             else:
                 v = f"np.isin(range({self.d}), {still.tolist()}) * d**2 / 12"
             write = f"m.input({float(series[0][0])!r}, std=d / np.sqrt(12))" if self.d == 1 else f"m.correlated(c.mean, cov=c.cov + np.diag({v}))"
-            names = "x" if self._number else ", ".join(f"x[{k}]" for k in still[:4]) + (f" and {len(still) - 4} others" if len(still) > 4 else "")
+            write = f"[{write}]" if self.d == 1 and not self._number else write            # F reads x[0]
+            names = "x" if self._number else ", ".join(f"x[{k}]" for k in still[:4]) + (f" and {len(still) - 4} other{'s' * (len(still) > 5)}" if len(still) > 4 else "")
             its = "its" if one else "their"
             count = (f"{its} scatter may be rounding errors only" if np.any(width[still]) else f"{its} error{' is' if one else 's are'} counted as 0")
             _scope.warn(f"{names} do{'es' * one} not vary {where[not one]}{f', or by less than {_STILL:.0e} of {its} value' if np.any(width[still]) else ''}: {count}. "
@@ -934,10 +935,13 @@ class Calibration:
                         "measurements in dimension 4). If it was, give Calibration(X), without shape; a C known from another source can be kept",
                         CalibrationWarning)
         elif self.d > 1:
-            if still := [f"x[{i}]" for i in np.flatnonzero(t == 0)]:
-                _scope.warn(f"{', '.join(still)} do{'es' * (len(still) == 1)} not vary in X: the variance in X is 0, though shape= gives an error. "
-                            "The display of the instrument may be too coarse to show it. The shape is not checked there. A quantity "
-                            "without error must not be in X", CalibrationWarning)
+            if len(still := np.flatnonzero(t == 0)):
+                its = "its" if len(still) == 1 else "their"
+                little = np.any(np.ptp(self.X[:, still], axis=0))
+                _scope.warn(f"{', '.join(f'x[{i}]' for i in still)} do{'es' * (len(still) == 1)} not vary in X"
+                            f"{f', or by less than {_STILL:.0e} of {its} value' if little else ': the variance in X is 0'}, though shape= gives an error. "
+                            f"{'What varies may be rounding errors only, or the' if little else 'The'} display of the instrument may be too coarse to show it. "
+                            "The shape is not checked there. A quantity without error must not be in X", CalibrationWarning)
             p = _improbable(C, S, self.n)
             varies = np.flatnonzero(t > 0)
             Cv, least = C[np.ix_(varies, varies)], np.min(p) * (1 + 1e-6)              # equal cases count, whatever the rounding errors

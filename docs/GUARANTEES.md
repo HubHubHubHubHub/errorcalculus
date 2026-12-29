@@ -192,7 +192,8 @@ Test files: `tests/test_calibration.py` (closed forms, identities, simulations),
   (y − y′)²/2 over the pairs of combinations that differ by the reading of every quantity, equal to the enumeration to 1e-12, with no draw; above `budget` evaluations it
   is refused before F is called. `"direct"` and `"rows"` are unbiased for independent readings of any distribution, `"blocks"` and `"interpolation"` for normal ones. Readings
   made together, whose errors are correlated, are not detected. A table given as a list of rows is recognised by the scatter of its rows, not always: around 0,
-  or for 2 or 3 readings, often only if it has at least as many rows as columns.
+  for quantities nearly equal, or for 2 or 3 readings, often only if it has at least as many rows as columns. With ten quantities or more, one of them much larger than the others, and
+  errors of 20 %, the warning is often wrong in both directions.
 - **`shape`** may be asymmetric up to 1e-9 on the correlations (the rule of `Model.correlated`): its symmetric part is used, exactly. Beyond, it is refused.
 - **A wrong `shape`** gives a warning if it is proportional to the covariance of the same measurements, or if the variances or the correlation of
   two coordinates are so far from it less than once in 10 000 for normal measurements. For rounded readings, a simulation of normal readings
@@ -200,7 +201,7 @@ Test files: `tests/test_calibration.py` (closed forms, identities, simulations),
   steps up to twice the error, one step per quantity (up to 10 in 100 if one reading of each quantity has one more digit). With few rounded readings, a wrong correlation, or a
   `shape` computed from the same measurements, is seldom seen.
   With 3 measurements of 19 quantities or more, a wrong correlation is never seen, even if it is 1 in X.
-  A quantity that does not vary in X has its own warning. No warning proves nothing.
+  A quantity that does not vary in X, or by less than 1e-12 of its value, has its own warning, and the shape is not checked there. No warning proves nothing.
 - **Where F is evaluated.** `"direct"`: at the measurements only. `"interpolation"`: at most √2 standard deviations from the mean, and at one or two of the measurements, for the check. The others: wherever
   the normal distribution of the measurements puts a point; `"gradient"` takes the gradient farther.
 - **Not detected**: measurements that are correlated with each other, or not normal; an error common to all of them; a `shape` that is moderately

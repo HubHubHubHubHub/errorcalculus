@@ -608,6 +608,38 @@ def test_with_a_shape_a_difference_constant_to_the_rounding_errors_is_named():
     assert not any("does not match" in str(m.message) for m in w)
 
 
+def test_with_a_shape_a_large_number_that_varies_little_is_not_said_constant():
+    clock = [9192631770.0012, 9192631769.9991, 9192631770.0003, 9192631769.9987, 9192631770.0008, 9192631770.0001]
+    X = np.column_stack([clock, [20.11, 19.93, 20.04, 19.88, 20.07, 20.15]])
+    with pytest.warns(ec.CalibrationWarning, match=r"x\[0\] does not vary in X, or by less than 1e-12 of its value, though shape= gives an error") as w:
+        c = cal.Calibration(X, shape=np.diag([1e-3**2, 0.1**2]))
+    text = str(w[0].message)
+    assert len(w) == 1 and "variance in X is 0" not in text and "The shape is not checked there" in text and "may be rounding errors only" in text
+    assert c.cov[0, 0]**0.5 == pytest.approx(1e-3, rel=0.2)                               # its variation is counted all the same
+    with pytest.warns(ec.CalibrationWarning, match=r"x\[0\] does not vary in X: the variance in X is 0, though"):
+        cal.Calibration(np.column_stack([[3.0] * 6, X[:, 1]]), shape=np.eye(2))
+
+
+@pytest.mark.parametrize("shape", [None, 1])
+def test_a_constant_in_a_table_of_one_column_has_a_line_for_its_function(shape):
+    def F(x):
+        return x[0]**2
+    with pytest.warns(ec.CalibrationWarning, match=r"^x\[0\] does not vary") as w:
+        c = cal.Calibration(np.full((4, 1), 3.0), shape=shape)
+    call = printed(text := str(w[-1].message), "[m.input(") + "]"
+    assert f"propagate x = {call}, m being a Model." in text
+    x = eval(call, {"m": ec.Model(order=1), "d": 0.1, "np": np})
+    assert F(x).std == pytest.approx(6 * 0.1 / 12**0.5)
+    with pytest.warns(ec.CalibrationWarning, match="0"):
+        assert c.variance(F).variance == 0                                                # the same F
+
+
+def test_the_names_of_five_constants_and_of_six():
+    for k, end in ((5, "and 1 other do"), (6, "and 2 others do")):
+        with pytest.warns(ec.CalibrationWarning, match=end):
+            cal.Calibration.from_series([[1.0] * 3] * k + [[0.1, 0.4, 0.2]])
+
+
 class Labelled:
     """What a table with labels gives: the values are an attribute, not a method."""
     def __init__(self, data): self.data, self.values = data, np.empty(len(data))

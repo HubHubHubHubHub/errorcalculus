@@ -15,8 +15,9 @@ signatures, and says so below.
 ### Changed
 
 - `Calibration(X)` with rows of different lengths is still refused; the message now gives `Calibration.from_series(X)`.
-- `Calibration(X)` without `shape` warns when a quantity does not vary in X: its error is then counted as 0, though the display may be too coarse
-  to show it.
+- `Calibration(X)` warns when a quantity does not vary in X, without `shape` or for a single quantity too: its error is then counted as 0, though
+  the display may be too coarse to show it. A variation of less than 1e-12 of the value, which may come from rounding errors, gives the warning too; `shape` is then
+  not checked for this quantity. The estimates do not change.
 - `Model.input_array` warns, with a `UserWarning`, when an array of independent errors takes more than 1 GiB, from 11 586 values on.
 - `ec.wrap(f, gradient=g)` accepts a gradient and a second derivative that are numbers when f has one argument; so does `check_derivatives`.
 - Messages that say what to write: `limits.emergence` with a function of two arguments, `Germ.from_sampler` and `Law.from_sampler` without `dim=`,
