@@ -307,7 +307,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
     The derivatives given are trusted: they are never compared with ``func``, and a wrong gradient gives a wrong Γ, and
     a wrong bias, without a message. Compare them once with :func:`check_derivatives`
     (``converged=True``).
-    ``gradient(*floats)`` returns (n,) or (m, n), ``hessian(*floats)`` (n, n) or (m, n, n); at order 1 the Hessian is
+    ``gradient(*floats)`` returns (n,) or (m, n), a number for one argument and one output, ``hessian(*floats)`` (n, n) or (m, n, n); at order 1 the Hessian is
     neither requested nor computed.
 
     The step is ``ε^(1/3)·max(|x_i|, 1)`` for the gradient and ``ε^(1/4)·max(|x_i|, 1)`` for the Hessian, by differences
@@ -503,8 +503,8 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         if type(r) is not list or any(type(v) is not float for v in r):        # the usual case needs no search
             r = _no_complex(r, "gradient")
         g = np.asarray(r, dtype=float).copy("K")  # a copy, as for the values
-        if g.shape == (len(x),) and mo_in == 1:
-            g = g[None, :]
+        if mo_in == 1 and (g.shape == (len(x),) or g.shape == () and len(x) == 1):         # a number: the derivative with respect to the only one
+            g = g.reshape(1, len(x))
         if g.shape != (mo_in, len(x)):
             raise InputError(f"gradient must return an array of shape {(len(x),) if mo_in == 1 else (mo_in, len(x))}")
         return g

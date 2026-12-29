@@ -9,12 +9,23 @@ signatures, and says so below.
 
 - `Calibration.from_series([U, I])`: the variance of a function over one measurement when each quantity was read separately, a number of times of
   its own. `"direct"` evaluates F at all the combinations of the readings, with no draw and no assumption on their distributions; above 10 000
-  evaluations it is refused before it starts, and `budget=` accepts more. `"rows"` averages over measurements made up at random, for larger grids;
+  evaluations, the check included, it is refused before it starts, and `budget=` accepts more. `"rows"` averages over measurements made up at random, for larger grids;
   `"blocks"` and `"interpolation"` are for normal readings. The result says that the target is one reading of each quantity, not F at the means.
 
 ### Changed
 
 - `Calibration(X)` with rows of different lengths is still refused; the message now gives `Calibration.from_series(X)`.
+- `Calibration(X)` without `shape` warns when a quantity does not vary in X: its error is then counted as 0, though the display may be too coarse
+  to show it.
+- `Model.input_array` warns, with a `UserWarning`, when an array of independent errors takes more than 1 GiB, from 11 586 values on.
+- `ec.wrap(f, gradient=g)` accepts a gradient that is a number when f has one argument.
+- Messages that say what to write: `limits.emergence` with a function of two arguments, `Germ.from_sampler` and `Law.from_sampler` without `dim=`,
+  and the `density` and `log_density` of a structure with the point given by position.
+
+### Documentation
+
+- The API reference lists the names that are kept, with the rule for changing one: at least one minor version with a `DeprecationWarning`.
+- *Lab work* and the README give `df=` to `fitted` when the noise is estimated from the residuals.
 
 ## 0.9.0 — 2026-12-25
 

@@ -161,7 +161,8 @@ covariance or a distribution that is badly known.
 
 ## The variance of a function from a few measurements (`errorcalculus.calibration`, provisional API)
 
-Test files: `tests/test_calibration.py` (closed forms, identities, simulations) and `tests/test_calibration_page.py` (what the page says).
+Test files: `tests/test_calibration.py` (closed forms, identities, simulations), `tests/test_calibration_series.py` (quantities read separately) and
+`tests/test_calibration_page.py` (what the page says).
 
 - **The target** is the variance of F over one measurement, not over the mean of the measurements; the result says so.
 - **Unbiased, under stated conditions.** `"direct"`: independent measurements with the same distribution, of any kind. The other
@@ -187,6 +188,10 @@ Test files: `tests/test_calibration.py` (closed forms, identities, simulations) 
 - **The draws** have their own key: they are independent of those of `numpy.random.default_rng` with the same seed.
 - **How X is read.** One measurement per row. A list of n sequences with n ≤ d, or an array with n < d without `shape`, gives a `CalibrationWarning` that begins with
   "X is read as" and says how to silence it. Not detected: an array with one row per quantity and as many readings as quantities, or fewer.
+- **Quantities read separately** (`Calibration.from_series`). The target is one reading of each quantity, and the result says so. `"direct"` is the mean of
+  (y − y′)²/2 over the pairs of combinations that differ by the reading of every quantity, equal to the enumeration to 1e-12, with no draw; above `budget` evaluations it
+  is refused before F is called. `"direct"` and `"rows"` are unbiased for independent readings of any distribution, `"blocks"` and `"interpolation"` for normal ones. Readings
+  made together, whose errors are correlated, are not detected.
 - **`shape`** may be asymmetric up to 1e-9 on the correlations (the rule of `Model.correlated`): its symmetric part is used, exactly. Beyond, it is refused.
 - **A wrong `shape`** gives a warning if it is proportional to the covariance of the same measurements, or if the variances or the correlation of
   two coordinates are so far from it less than once in 10 000 for normal measurements. For rounded readings, a simulation of normal readings

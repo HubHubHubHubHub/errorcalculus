@@ -60,7 +60,7 @@ import numpy as np
 from . import _scope
 from ._array import QuantityArray
 from ._core import Quantity, _asymmetric, _asymmetry, _symmetrise
-from ._real import has_complex as _has_complex, refuse_complex as _no_complex
+from ._real import _check_arguments, has_complex as _has_complex, refuse_complex as _no_complex
 from .compare import _fsum, _Inputs, _paired_variance
 from .errors import GermError, InputError, LimitWarning, NonFiniteError
 
@@ -742,7 +742,8 @@ def _check_noise(noise, k) -> None:
     if not isinstance(noise, Law):
         raise InputError("noise must be a Law")
     if noise.dim != k:
-        raise GermError(f"the noise has dimension {noise.dim}, and the germ needs {k} (one per error source)")
+        raise GermError(f"the noise has dimension {noise.dim}, and the germ needs {k} (one per error source)" + (
+            f". The dimension of a sampler is declared: Law.from_sampler(..., dim={k})" if not noise.has_quadrature else ""))
     if not noise.centred:
         raise GermError("the noise of an additive germ must be centred (the bias belongs to b, not to the noise)")
     if not noise.reduced:
@@ -758,8 +759,8 @@ def _check_one_scale(scale) -> float:
     return s
 
 
-def _point(at, dim) -> np.ndarray:
-    """The point x as a float vector of length dim."""
+def _point(at, dim, sampler=False) -> np.ndarray:
+    """The point x as a float vector of length dim, that of a germ; ``sampler``: this germ was built by Germ.from_sampler."""
     if isinstance(at, bool) or isinstance(at, (Quantity, QuantityArray)):
         raise InputError("the point must be a number (dimension 1) or a vector of numbers")
     _no_complex(at, "the point")
@@ -771,7 +772,8 @@ def _point(at, dim) -> np.ndarray:
         x = x.reshape(1)
     if x.shape != (dim,):
         raise InputError(f"the point must be {'a number' if dim == 1 else f'a vector of {dim} numbers'}, got shape "
-                         f"{x.shape}")
+                         f"{x.shape}" + (f". For a point of {x.size} numbers, give the dimension to the germ: Germ.from_sampler(..., dim={x.size})"
+                                         if sampler and x.ndim == 1 and x.size > 1 else ""))
     if not np.all(np.isfinite(x)):
         raise InputError("the point must be finite")
     return x
@@ -1862,6 +1864,8 @@ def _emergence(func, germ, *, at, scales, method, nodes, n_samples, seed, varian
         raise InputError("func must be a callable, or a RandomFunction")
     if not isinstance(germ, Germ):
         raise InputError("germ must be a Germ (see additive, mehler, Germ.from_inputs, Germ.from_sampler)")
+    if rf is None and germ._inputs is None:              # with inputs, F receives one argument per input
+        _check_arguments(func)
     if method not in _METHODS:
         raise InputError(f"method must be one of {', '.join(_METHODS)}")
     if variance_reduction not in _REDUCTIONS:
@@ -1881,7 +1885,7 @@ def _emergence(func, germ, *, at, scales, method, nodes, n_samples, seed, varian
     else:
         if at is None:
             raise InputError("at is required (the point x)")
-        x = _point(at, germ.dim)
+        x = _point(at, germ.dim, germ._sampler is not None)
     s = _check_scales(_default_scales(germ.expansion) if scales is None else scales, least=3, geometric=True)
     if nodes is not None and (isinstance(nodes, bool) or not isinstance(nodes, numbers.Integral) or nodes < 2):
         raise InputError("nodes must be an integer of at least 2 (per coordinate): one node puts every point at the "
@@ -2550,7 +2554,7 @@ def _check_germ_impl(germ, *, at=None, scales=None, n_samples=200_000, nodes=Non
     else:
         if at is None:
             raise InputError("at is required (the point x)")
-        x = _point(at, germ.dim)
+        x = _point(at, germ.dim, germ._sampler is not None)
     s = _check_scales(_default_scales(germ.expansion) if scales is None else scales, least=3, geometric=True)
     if nodes is not None and (isinstance(nodes, bool) or not isinstance(nodes, numbers.Integral) or nodes < 2):
         raise InputError("nodes must be an integer of at least 2 (per coordinate)")

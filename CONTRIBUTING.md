@@ -63,7 +63,8 @@ which compares the three lists.
 
 ## Versions
 
-The 0.x series has no stable API. Versions follow `MAJOR.MINOR.PATCH`; each release is tagged `vX.Y.Z` and listed in
+The 0.x series has no stable API, but the names of the root of the package are not removed without a transition: the rule and the list are in
+[docs/api.md](docs/api.md), and `tests/test_s50_messages.py` keeps the list equal to the names exported. Versions follow `MAJOR.MINOR.PATCH`; each release is tagged `vX.Y.Z` and listed in
 the changelog. When a tag is pushed, the `release` workflow runs the whole `ci` workflow on the tagged commit, builds
 the distributions from the tag and tests the wheel, and publishes to PyPI by trusted publishing (no token) only if all
 of that succeeds. A tag is still pushed only once `ci` has passed on `main`: a published tag does not move.

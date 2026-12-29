@@ -6,6 +6,7 @@ import itertools
 import math
 import pickle
 import re
+import warnings
 
 import numpy as np
 import pytest
@@ -13,6 +14,7 @@ import pytest
 import errorcalculus as ec
 from errorcalculus import calibration as cal
 
+pytestmark = pytest.mark.filterwarnings("ignore:the list is read as")          # many cases have few readings on purpose
 MANY = 100_000
 U, I = [1.2, 0.7, 1.9], [0.3, -0.4, 0.8, 0.1, 0.5]
 
@@ -360,3 +362,150 @@ def test_a_noise_of_f_and_a_constant_f_give_warnings():
         c.variance(lambda x: product(x) + rng.normal())
     with pytest.warns(ec.CalibrationWarning, match="same value"):
         assert c.variance(lambda x: 0.1).variance == 0
+
+
+# --- after a review by a user ---------------------------------------------------------------------------------------------
+def printed(text, start):
+    """The call that a message gives, as it is printed."""
+    i = text.index(start)
+    depth, j = 0, text.index("(", i)
+    for j in range(j, len(text)):
+        depth += {"(": 1, ")": -1}.get(text[j], 0)
+        if depth == 0:
+            return text[i:j + 1]
+
+
+def test_a_table_given_as_a_list_of_rows_warns_and_the_way_out_works():
+    u, i = np.array([1.2, 0.7, 1.9, 1.1]), np.array([0.3, -0.4, 0.8, 0.1])
+    right = cal.Calibration.from_series([u, i])
+    for x in (list(zip(u, i)), np.column_stack([u, i]).tolist(), list(np.column_stack([u, i]))):
+        with pytest.warns(ec.CalibrationWarning, match="the list is read as 4 quantities, each read 2 times") as w:
+            cal.Calibration.from_series(x)
+        call = printed(str(w[0].message), "Calibration.from_series(list(")
+        assert eval(call, {"Calibration": cal.Calibration, "np": np, "x": x}).variance(one(curved)).variance == right.variance(one(curved)).variance
+        assert w[0].filename == __file__
+    with pytest.warns(ec.CalibrationWarning, match="3 quantities, each read 3 times"):
+        cal.Calibration.from_series(np.eye(3).tolist())
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        cal.Calibration.from_series([u, i])
+        cal.Calibration.from_series([U, I])
+        warnings.filterwarnings("ignore", "the list is read as")               # as the message says
+        cal.Calibration.from_series([[1.0, 2.0], [3.0, 4.5]])
+
+
+def test_a_series_that_does_not_vary_is_named():
+    with pytest.warns(ec.CalibrationWarning, match=r"x\[1\] does not vary.*its error is counted as 0") as w:
+        cal.Calibration.from_series([U, [2.0] * 5])
+    assert "m.input(2.0, std=d / np.sqrt(12))" in str(w[0].message)
+    m, d = ec.Model(order=1), 0.1
+    assert eval("m.input(2.0, std=d / np.sqrt(12))", {"m": m, "d": d, "np": np}).std == pytest.approx(0.1 / 12**0.5)
+
+
+@pytest.mark.parametrize("method", ["direct", "rows", "blocks"])
+def test_a_combination_where_f_is_not_defined_is_not_sent_to_direct(method):
+    c = cal.Calibration.from_series([[5.2, 3.1, 4.0, 6.5], [2.9, 3.3, 2.5]])
+    said = []
+    for seed in range(40):
+        try:
+            c.variance(lambda x: np.log(x[0] - x[1]) if tuple(x) == (3.1, 3.3) else 0.1 * x[0], method, seed=seed)
+        except ec.NonFiniteError as e:
+            said.append(str(e))
+    assert said and all("combines one reading of each quantity" in s and 'use "direct"' not in s for s in said)
+
+
+def test_an_array_with_one_row_per_quantity_has_its_way_out():
+    X = np.array([[1.2, 0.7, 1.9], [0.3, -0.4, 0.8]])
+    with pytest.raises(ec.InputError) as e:
+        cal.Calibration.from_series(X)
+    assert "Calibration.from_series(list(X))" in str(e.value) and cal.Calibration.from_series(list(X)).n == (3, 3)
+
+
+def test_a_grid_that_the_memory_cannot_hold_is_not_advised():
+    c = cal.Calibration.from_series([np.arange(20.0)] * 6)
+    with pytest.raises(ec.InputError) as e:
+        c.variance(lambda x: x.sum())
+    text = str(e.value)
+    assert "64000005" in text and "budget=" not in text.replace("without budget=", "") and '"rows", blocks=' in text
+    assert "budget=" not in c.options().rows[0].note
+
+
+def test_the_other_ways_to_give_the_series():
+    with pytest.raises(ec.InputError, match=r"list\(d\.values\(\)\)"):
+        cal.Calibration.from_series({"U": U, "I": I})
+    assert cal.Calibration.from_series(list({"U": U, "I": I}.values())).n == (3, 5)
+    with pytest.raises(TypeError, match=r"write Calibration\.from_series\(\[U, I\]\)"):
+        cal.Calibration.from_series(U, I)
+    with pytest.raises(ec.InputError, match=r"x\[np\.isfinite\(x\)\]"):
+        cal.Calibration.from_series([U, [1.0, 2.0, np.nan]])
+
+
+def test_two_readings_each_are_never_sent_to_blocks():
+    c = cal.Calibration.from_series([[1.0, 2.0], [0.5, 0.1]])
+    with pytest.raises(ec.InputError) as e:
+        c.variance(one(curved), "interpolation")
+    assert "blocks" not in str(e.value) and 'use "direct"' in str(e.value)
+
+
+def test_calibration_of_equal_lists_gives_from_series_too():
+    with pytest.warns(ec.CalibrationWarning, match="X is read as") as w:
+        cal.Calibration([U, I[:3]])
+    assert "Calibration.from_series(list(X))" in str(w[0].message)
+
+
+def test_the_first_order_for_one_measurement_is_written_and_agrees():
+    # the page and the help send to Model for an F nearly affine: the code they give is for one measurement, not for the means
+    said = " ".join(cal.Calibration.from_series.__doc__.split())
+    assert "m.correlated(c.mean, cov=c.cov)" in said
+    rng = np.random.default_rng(5)
+    c = cal.Calibration.from_series([rng.normal(1, 0.01, 6), rng.normal(2, 0.01, 6)])
+    m = ec.Model(order=1)
+    x = eval("m.correlated(c.mean, cov=c.cov)", {"m": m, "c": c})
+    assert (x[0] * x[1]).std == pytest.approx(c.variance(one(product)).std, rel=1e-3)
+
+
+def test_a_quantity_that_does_not_vary_is_named_without_shape_too():
+    X = np.column_stack([U, [2.0] * 3])
+    with pytest.warns(ec.CalibrationWarning, match=r"x\[1\] does not vary in X: its error is counted as 0") as w:
+        v = cal.Calibration(X).variance(one(product))
+    assert "m.input(2.0, std=d / np.sqrt(12))" in str(w[0].message) and v.variance == pytest.approx(4 * np.var(U, ddof=1))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        cal.Calibration(np.column_stack([U, I[:3]]))
+        cal.Calibration([1.0, 2.0, 4.0])
+        warnings.filterwarnings("ignore", r"x\[.*not vary")                   # as the message says, for a quantity without error
+        cal.Calibration(X)
+    assert r'warnings.filterwarnings("ignore", r"x\[.*not vary")' in str(w[0].message)
+
+
+# --- after a review of the numbers -----------------------------------------------------------------------------------------
+def test_the_settings_of_the_table_are_accepted_above_the_default_budget():
+    c = cal.Calibration.from_series([np.arange(100.0), np.arange(101.0)])
+    r = c.options(budget=20_000).rows[0]
+    assert r.available and r.evaluations == 10_105 and r.settings == {"budget": 10_105}
+    assert c.variance(lambda x: x[0] * x[1], r.method, vectorized=True, **r.settings).evaluations == r.evaluations
+    assert cal.Calibration.from_series([U, I]).options(budget=20_000).rows[0].settings == {}
+
+
+def test_a_calibration_pickled_by_0_9_0_is_read():
+    c = cal.Calibration(np.column_stack([U, I[:3]]))
+    old = cal.Calibration.__new__(cal.Calibration)
+    old.__dict__.update({k: v for k, v in c.__dict__.items() if k != "_series"})           # the attributes of 0.9.0
+    assert repr(old) == repr(c) and str(old.options()) == str(c.options())
+    assert old.variance(one(curved)).variance == c.variance(one(curved)).variance
+
+
+def test_an_estimate_of_zero_for_a_function_that_varies_is_said_as_it_is():
+    c = cal.Calibration.from_series([[-1.0, 1.0], [-1.0, 1.0]])
+    with pytest.warns(ec.CalibrationWarning, match="the estimate is 0 although F varies") as w:
+        assert c.variance(one(product)).variance == 0
+    assert "same value" not in str(w[-1].message)
+
+
+@pytest.mark.parametrize("scale", [1e-170, 1e-90, 1e150])
+def test_very_small_and_very_large_readings(scale):
+    c, d = cal.Calibration.from_series([U, I]), cal.Calibration.from_series([scale * np.array(U), I])
+    for method in ("direct", "rows", "blocks", "interpolation"):
+        a = c.variance(one(product), method, quadratic=True, seed=1).variance
+        b = d.variance(lambda x: x[0] / scale * x[1], method, quadratic=True, seed=1).variance
+        assert b == pytest.approx(a, rel=1e-9), method

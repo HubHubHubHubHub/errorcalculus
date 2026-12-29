@@ -66,7 +66,7 @@ from ._diagnostics import (
     _side,
     hamza_report,
 )
-from ._core import Model, Quantity, _check_name, _is_number
+from ._core import Model, Quantity, _by_name, _check_name, _is_number
 from ._real import complex_message as _complex_message, has_complex as _has_complex, refuse_complex as _no_complex
 from .compare import _fsum
 from .errors import (
@@ -965,6 +965,12 @@ def _rebuild(cls, state):
     return self
 
 
+def _at_advice(name):
+    """What to write when the point of ``name`` is not given by name (internal)."""
+    return lambda *args: (f"the point is given by name: write {name}(at={args[0]!r})" if len(args) == 1 and _is_number(args[0]) else
+                          f"the point is given by name: write {name}(at=y), y the point")
+
+
 class ErrorStructure:
     """A symmetric error structure of diffusion type in dimension 1: a law with a density p on ]l, h[, Γ[u] = c u′²,
     the drift a = (p c)′/(2p), the closure of the C¹ functions up to the boundary (reflecting; ``boundary="none"`` on
@@ -1104,6 +1110,7 @@ class ErrorStructure:
 
     # --- coefficients -----------------------------------------------------------------------------------------------
     @_scope.entry
+    @_by_name(_at_advice("density"), 0, "at")
     def density(self, *, at) -> float:
         """p(x) (at a finite end of the support, its value or its limit, possibly 0 or infinite)."""
         with _scope.reading():
@@ -1116,6 +1123,7 @@ class ErrorStructure:
         return _finite(v, "p", x) if self._interior(x) else v
 
     @_scope.entry
+    @_by_name(_at_advice("log_density"), 0, "at")
     def log_density(self, *, at) -> float:
         """log p(x) (at a finite end, possibly infinite)."""
         with _scope.reading():
@@ -2731,6 +2739,7 @@ class ProductStructure(ErrorStructure):
         return new
 
     @_scope.entry
+    @_by_name(_at_advice("density"), 0, "at")
     def density(self, *, at) -> float:
         """The product of the densities of the factors."""
         with _scope.reading():
@@ -2744,6 +2753,7 @@ class ProductStructure(ErrorStructure):
         return out
 
     @_scope.entry
+    @_by_name(_at_advice("log_density"), 0, "at")
     def log_density(self, *, at) -> float:
         """The sum of the log-densities of the factors."""
         with _scope.reading():
@@ -3897,6 +3907,7 @@ class ImageStructure(ErrorStructure):
 
     # --- coefficients -----------------------------------------------------------------------------------------------
     @_scope.entry
+    @_by_name(_at_advice("density"), 0, "at")
     def density(self, *, at) -> float:
         """p_X(y) = Σ_b r_b, ``r_b = p(x_b) / abs(det J(x_b))``."""
         with _scope.reading():
@@ -3906,6 +3917,7 @@ class ImageStructure(ErrorStructure):
         return _finite(math.exp(self._pre(self._ypt(at))[2]), "p", at)
 
     @_scope.entry
+    @_by_name(_at_advice("log_density"), 0, "at")
     def log_density(self, *, at) -> float:
         with _scope.reading():
             return self._log_density_impl(at=at)
@@ -4824,6 +4836,7 @@ class _BoxDensityStructure(ErrorStructure):
         return self._wt * a
 
     @_scope.entry
+    @_by_name(_at_advice("density"), 0, "at")
     def density(self, *, at) -> float:
         with _scope.reading():
             return self._density_impl(at=at)
@@ -4833,6 +4846,7 @@ class _BoxDensityStructure(ErrorStructure):
             return float(np.exp(_scope.call(self, "log_density", at=at)))
 
     @_scope.entry
+    @_by_name(_at_advice("log_density"), 0, "at")
     def log_density(self, *, at) -> float:
         """log p(x) = log q(x) − log Z, read directly (without the density, which may underflow)."""
         with _scope.reading():

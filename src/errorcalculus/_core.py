@@ -298,6 +298,9 @@ def _is_arraylike(o) -> bool:
 _F = TypeVar("_F", bound=Callable)
 
 
+_LARGE = 2**30                    # the bytes from which Model.input_array warns of the size of an array
+
+
 def _by_name(advice, most: int = 1, needs: str | None = None) -> Callable[[_F], _F]:
     """Decorator of a method that takes ``most`` arguments by position: beyond, or without the argument ``needs``, the TypeError is the
     text ``advice(*args)``, which says what to write. ``help`` and ``inspect.signature`` show the method itself."""
@@ -683,7 +686,8 @@ class Model:
         give too many degrees of freedom to the results.
 
         An array of n values, and each array computed from it, takes 8 n² bytes, 800 MB for n = 10 000;
-        twice as much with ``bias_breakdown=True``, three times if a bias is not 0. Nothing warns of it. For a large image, declare
+        twice as much with ``bias_breakdown=True``, three times if a bias is not 0. A ``UserWarning`` says so above 1 GiB, that is
+        from 11 586 values on. For a large image, declare
         one model for each block of pixels, or one error that serves for all the pixels: see *Arrays and linear algebra* in the page
         *Getting started*.
         """
@@ -724,6 +728,11 @@ class Model:
             if not np.all(np.isfinite(bs)):
                 raise InputError("bias must be finite")
             declared = True
+        size = 8 * vals.size**2 * (1 if not self._bb else 3 if np.any(bs) else 2)
+        if size > _LARGE:
+            _scope.warn(f"an array of {vals.size} independent errors takes {size / 2**30:.3g} GiB, and so does each array computed from it. For a large "
+                        "image, declare one model for each block of pixels, or one error that serves for all the pixels: see 'Arrays and linear "
+                        "algebra' in the page Getting started", UserWarning)
         base = self._new_name("x") if name is None else _check_name(name)
         idxs = list(np.ndindex(vals.shape))
         names = [f"{base}[{','.join(str(i) for i in ix)}]" if ix else f"{base}[()]" for ix in idxs]

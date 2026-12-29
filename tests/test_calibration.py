@@ -1480,7 +1480,9 @@ def test_a_quantity_that_does_not_vary():
             cal.Calibration(X, shape=np.eye(2))
         assert len(w) == 1 and "variance in X is 0" in str(w[0].message) and "too coarse" in str(w[0].message)
         assert "does not match" not in str(w[0].message)
-        quiet(cal.Calibration, X)
+        with pytest.warns(ec.CalibrationWarning, match=names) as w:              # without shape too: an error counted as 0 is said
+            cal.Calibration(X)
+        assert len(w) == 1 and "counted as 0" in str(w[0].message)
     # and the others are still judged
     X = np.column_stack([np.full(8, 0.1), data(8, 2, 66) * [1, 1e4]])
     with pytest.warns(ec.CalibrationWarning) as w:

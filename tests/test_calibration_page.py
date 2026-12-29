@@ -20,7 +20,7 @@ def test_the_page_prints_what_it_says():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         ns, checked = run(PAGE, stated=["the two parts of the variance under N(mean, s2)"])
-    assert checked == 11
+    assert checked == 14
 
 
 def test_the_table_of_the_path():
@@ -154,3 +154,22 @@ def test_the_standard_error_and_the_correlated_measurements():
         for i in range(1, n):
             x[:, i] = 0.9 * x[:, i - 1] + np.sqrt(0.19) * x[:, i]
         assert f"{share} % " in page and 100 * square(q + x).var(-1, ddof=1).mean() / 6 == pytest.approx(share, abs=2)
+
+
+def test_the_table_of_the_separate_series():
+    # x y, errors 1: U is a function of the means and of the variances (F affine in each quantity), 3 and 20 readings
+    def errors(mu, sigma, sizes, rng, many=200_000):
+        m = [a + sigma / np.sqrt(n) * rng.standard_normal(many) for a, n in zip(mu, sizes)]
+        v = [sigma**2 * rng.chisquare(n - 1, many) / (n - 1) for n in sizes]
+        first = m[1]**2 * v[0] + m[0]**2 * v[1]
+        theta = sigma**2 * (mu[0]**2 + mu[1]**2) + sigma**4
+        curved = v[0] * v[1]
+        return [(e.mean() / theta, np.sqrt(np.mean((e / theta - 1)**2))) for e in (first + (1 - sum(1 / n for n in sizes)) * curved, first, first + curved)]
+    direct, first, fitted = errors((0, 0), 1.0, (3, 20), np.random.default_rng(1))
+    assert direct == pytest.approx((1.00, 0.914), abs=0.012) and first == pytest.approx((0.383, 0.806), abs=0.012)
+    assert fitted == pytest.approx((1.38, 1.34), abs=0.025)
+    direct, first, _ = errors((1, 2), 0.01, (6, 6), np.random.default_rng(2))
+    assert direct == pytest.approx((1.0, 0.52), abs=0.006) and first == pytest.approx(direct, abs=5e-4)
+    assert np.sqrt(3) == pytest.approx(1.73, abs=0.005)          # one set of rows: κ₄/n + 2/(n − 1) = 6/3 + 1, n = 3
+    for words in ("| 1.00 | 91 % |", "| 1.00 | 173 % |", "| 0.38 | 81 % |", "| 1.38 | 134 % |", "misses 62 % of the variance"):
+        assert words in text(PAGE)

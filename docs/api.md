@@ -4,6 +4,28 @@ The names of the first sections are exported at the root of the package (`import
 `errorcalculus.linalg`, `limits`, `packets`, `structures`, `calibration`, `symbolic` and `applications`, and the functions `sigma_points`,
 `monte_carlo` and `taylor2_variance` and the class `SimulatedInterval` of `errorcalculus.compare`, stay in their module.
 
+## Names that are kept
+
+A program written today must not break without a word. **The rule.** If a name of this list, or the name of one of its arguments, is changed or
+removed, the former one works for at least one minor version more (0.10 for a change made in 0.9), with a `DeprecationWarning` that says what to write. The
+[changelog](changelog) announces it, and says when it will go. A result that was wrong is corrected at once, and the changelog says so.
+
+**The names.** `Model`, `Quantity`, `QuantityArray`, `ErrorSummary`, `CoverageInterval`, `Budget`, `BudgetLine`, `BiasOperator`, `Comparison`,
+`MethodResult`, `ComplexMethodResult`, `ComplexQuantity`, `ComplexQuantityArray`, `ComplexErrorSummary`, `rectangular`,
+`triangular`, `u_shaped`, `student`, `gamma`, `gamma_via_bias`, `covariance_matrix`, `correlation_matrix`, `contributions`,
+`budget`, `sensitivities`, `array`, `complex_quantity`, `hermitian_gamma`, `pseudo_gamma`, `hermitian_covariance`,
+`pseudo_covariance`, `abs2`, `angle`, `exp`, `expm1`, `log`, `log1p`, `log2`, `log10`, `sqrt`, `sin`, `cos`, `tan`, `asin`,
+`acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `hypot`, `erf`, `erfc`, `wrap`, `check_derivatives`,
+`DerivativeCheck`, `from_derivatives`, `error_directions`, `compare_methods`, `ErrorCalculusError`, `ModelError`,
+`ModelMismatchError`, `DuplicateNameError`, `NotAnInputError`, `OrderError`, `FirstOrderError`, `InputError`, `CovarianceError`,
+`MissingBiasError`, `DomainError`, `NonDifferentiableError`, `NonFiniteError`, `UncertifiedError`, `UnsupportedOperationError`,
+`NotTrackedError`, `NumericalDerivativeError`, `SuppliedDerivativeError`, `TransportError`, `ComparisonError`,
+`UnsupportedDistributionError`, `NumericalDerivativeWarning`, `SuppliedDerivativeWarning`, `TieWarning`,
+`DegenerateFirstOrderWarning`, `IntervalWarning`, `linalg`, `compare`.
+
+**Not covered.** The modules `limits`, `structures`, `symbolic`, `packets`, `calibration` and `applications`, whose interface may still change in any minor
+version; the text printed by a result, and that of the messages.
+
 ## Models and quantities
 
 ```{eval-rst}

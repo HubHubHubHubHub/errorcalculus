@@ -36,14 +36,15 @@ import errorcalculus as ec
 current = np.arange(1, 9) * 0.010                                         # A
 voltage = np.array([0.993, 1.998, 3.017, 4.007, 4.984, 6.000, 6.994, 8.001])                    # V
 m = ec.Model(order=1)
-slope, zero = m.fitted(*np.polyfit(current, voltage, 1, cov=True), names=["slope", "zero"])
+slope, zero = m.fitted(*np.polyfit(current, voltage, 1, cov=True), df=6, names=["slope", "zero"])
 voltmeter = m.input(1.0, std=0.005 / np.sqrt(3), name="voltmeter")
 ammeter = m.input(1.0, std=0.01 / np.sqrt(3), name="ammeter")
 print(f"{slope:.2u}")                             # 99.95 ± 0.16
 print(f"{slope * voltmeter / ammeter:.2u}")       # 99.95 ± 0.67
 ```
 
-R = 99.95 ± 0.67 Ω; ± 0.16 forgets the meters. (`.2u` keeps two digits of the standard deviation; `.3f` can print `1.400 ± 0.000`.)
+R = 99.95 ± 0.67 Ω; ± 0.16 forgets the meters. `df=6` says that the noise was estimated from the residuals of the fit, 8 points minus 2
+parameters: without it, `interval` would be too narrow, with `df = inf` as the only sign. (`.2u` keeps two digits of the standard deviation; `.3f` can print `1.400 ± 0.000`.)
 
 **The numbers that you read, once each; compute the others from them.** On an optical bench, declare the three positions, not the
 distances p and q, which share that of the lens: with 2 mm on each, p = 0.30 m and q = 0.60 m, the focal length has a standard
@@ -149,7 +150,7 @@ print(round(np.sum(((U - discharge(t, *popt)) / 0.05) ** 2), 1))          # 9.3
 to be compared with points − parameters, 8: the curve and the 0.05 V agree with the readings. χ² sees neither an offset nor correlated errors:
 with a voltmeter that reads 0.05 V too high every time, it is 8.9 on average, and ± 2 standard deviations hold the true
 half-life in 56 % of the cases. If the zero is not sure, add a constant to the curve. If the noise is not known, leave out both
-`sigma` and `absolute_sigma`.
+`sigma` and `absolute_sigma`, and give `df=8` to `fitted`.
 
 ## A peak: its position and its height
 

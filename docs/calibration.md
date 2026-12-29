@@ -267,8 +267,13 @@ u, i = m.readings(U), m.readings(I)
 print(round((u * i).std, 2), round(s.variance(power).std, 2))        # 0.07 0.34
 ```
 
+`readings` declares the *mean* of a series; that is why the first number is smaller.
+
 **The series must be independent.** If U and I were read together, at the same instants, their errors may be correlated: give
-`Calibration(np.column_stack([U, I]))`. Nothing detects the mistake.
+`Calibration(np.column_stack([U, I]))`. Nothing detects the mistake. Give one list per *quantity*: a table given as a list of rows would be read in the wrong
+direction, and a warning comes only if it has at least as many rows as columns.
+
+**A series whose readings are all equal** counts as exact, and a warning names it: the display may be too coarse to show its error.
 
 | `method=` | What it does | Evaluations of F | Needs, besides independent readings |
 |---|---|---|---|
@@ -277,22 +282,31 @@ print(round((u * i).std, 2), round(s.variance(power).std, 2))        # 0.07 0.34
 | `"blocks"` | one such set, and m others with the series drawn again | (m + 1)·min n | normal readings |
 | `"interpolation"` | the mean over all the draws, exactly | (K + 1)(K + 2)/2 | normal readings, F quadratic |
 
-The number of combinations grows fast. Above 10 000 evaluations, `"direct"` is refused before it starts: accept them with `budget=`, or take `"rows"`
-with many blocks, which approaches the same value. The other methods of this page, `shape=`, `outputs=` and `plan` are not available for separate series.
+The number of combinations grows fast. Above 10 000 evaluations, the check included, `"direct"` is refused before it starts: accept them with `budget=`, or take `"rows"`
+with many blocks, which approaches the same value. F must be defined at all the combinations: `"direct"` tells if it is not, `"rows"` only if it
+meets the point, and trying seeds until it does not creates a bias. No method gives a standard error here. The other methods of this page, `shape=`, `outputs=` and `plan` are not available for separate series.
 
-**What it gains.** We drew these readings with means 0 and errors 1: the true variance is 1. Over 200 000 such pairs of series:
+**What it gains.** We drew these readings with means 0 and errors 1: the true variance is 1. Over all such pairs of series (exact values, or 200 000 simulations):
 
 | | Mean, true value 1 | rms error |
 |---|---|---|
 | `"direct"` | 1.00 | 91 % |
-| 3 rows made up at random, `"rows"` | 1.00 | 176 % |
-| the first order, at the means | 0.38 | 81 % |
+| 3 rows made up at random, `"rows"` | 1.00 | 173 % |
+| the first order, for one measurement | 0.38 | 81 % |
 | the fitted normal distribution | 1.38 | 134 % |
 
 The first order misses 62 % of the variance on average, and yet its rms error is the smallest here: an unbiased estimate is right on average, it is not always the closest.
 
 **When it gains nothing.** With means 1 and 2, errors 0.01 and six readings each, the product is nearly affine at the scale of the errors. `"direct"` and
-the first order then have the same mean and the same rms error, 52 %, to all the digits shown. Stay with `Model`.
+the first order then have the same mean and the same rms error, 52 %, to all the digits shown. Stay with the first order. For one measurement, declare the means with the
+variances of *one reading*, not with `readings`:
+
+```python
+x = m.correlated(s.mean, cov=s.cov)
+print(round(power(x).std, 2))                                         # 0.31
+```
+
+Here, where F is not nearly affine, it gives 0.31 instead of 0.34.
 
 ## When this brings nothing
 
