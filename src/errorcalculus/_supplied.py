@@ -397,8 +397,8 @@ def _judge_along(run, x, D, S, columns, scale, y0, parts: int, rtol: float, conv
 def _derivative(r, what: str, m: int, shape: tuple) -> np.ndarray:
     """A supplied derivative as a complex array (outputs, *shape), finite."""
     c = _complex_values(r, what)
-    if m == 1 and c.shape == shape:
-        c = c[None]
+    if m == 1 and (c.shape == shape or c.shape == () and r is not None and math.prod(shape) == 1):       # a number, for one argument
+        c = c.reshape(1, *shape)
     if c.shape != (m, *shape):
         raise InputError(f"{what} must return an array of shape {shape} or {(m, *shape)}, got {c.shape}")
     if not np.all(np.isfinite(c)):

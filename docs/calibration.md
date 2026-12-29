@@ -271,7 +271,8 @@ print(round((u * i).std, 2), round(s.variance(power).std, 2))        # 0.07 0.34
 
 **The series must be independent.** If U and I were read together, at the same instants, their errors may be correlated: give
 `Calibration(np.column_stack([U, I]))`. Nothing detects the mistake. Give one list per *quantity*: a table given as a list of rows would be read in the wrong
-direction, and a warning comes only if it has at least as many rows as columns.
+direction. A warning comes if the numbers of a series are far more scattered than from one series to the next; around 0, it cannot tell, and comes only for at least
+as many rows as columns.
 
 **A series whose readings are all equal** counts as exact, and a warning names it: the display may be too coarse to show its error.
 

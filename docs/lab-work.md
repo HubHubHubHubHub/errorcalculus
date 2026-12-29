@@ -113,15 +113,18 @@ absorbance = np.array([0.008, 0.148, 0.293, 0.428, 0.576, 0.709, 0.865])
 sample = np.array([0.524, 0.525, 0.527])
 line, line_cov = np.polyfit(conc, absorbance, 1, cov=True)
 s = np.sqrt(np.sum((absorbance - np.polyval(line, conc)) ** 2) / (len(conc) - 2))
+cov = np.zeros((3, 3))
+cov[:2, :2], cov[2, 2] = line_cov, s**2 / len(sample)
 m = ec.Model(order=1)
-slope, intercept = m.fitted(line, line_cov, names=["slope", "intercept"])
-c0 = (m.input(sample.mean(), std=s / np.sqrt(len(sample)), name="sample") - intercept) / slope
+slope, intercept, reading = m.fitted([*line, sample.mean()], cov, df=5, names=["slope", "intercept", "sample"])
+c0 = (reading - intercept) / slope
 c1 = c0 * m.input(1.0, std=0.01, name="stock")
 print(f"{c0:.2u}")                                # 7.309 ± 0.050
 print(f"{c1:.2u}")                                # 7.309 ± 0.089
 ```
 
-**Result:** the concentration is 7.309 ± 0.089 mg/L (one standard deviation). Declare the slope and the intercept together, by `fitted`:
+**Result:** the concentration is 7.309 ± 0.089 mg/L (one standard deviation). The three errors come from the same s, with 7 − 2 = 5 degrees of
+freedom: one `fitted` counts them once. Declare the slope and the intercept together, by `fitted`:
 as two independent inputs, they would give c0 ± 0.081. Read the sample within the range of the standards.
 
 ## A capacitor: a fit, then a half-life

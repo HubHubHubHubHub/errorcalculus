@@ -307,7 +307,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
     The derivatives given are trusted: they are never compared with ``func``, and a wrong gradient gives a wrong Γ, and
     a wrong bias, without a message. Compare them once with :func:`check_derivatives`
     (``converged=True``).
-    ``gradient(*floats)`` returns (n,) or (m, n), a number for one argument and one output, ``hessian(*floats)`` (n, n) or (m, n, n); at order 1 the Hessian is
+    ``gradient(*floats)`` returns (n,) or (m, n), a number for one argument and one output (``hessian`` too), ``hessian(*floats)`` (n, n) or (m, n, n); at order 1 the Hessian is
     neither requested nor computed.
 
     The step is ``ε^(1/3)·max(|x_i|, 1)`` for the gradient and ``ε^(1/4)·max(|x_i|, 1)`` for the Hessian, by differences
@@ -503,7 +503,7 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
         if type(r) is not list or any(type(v) is not float for v in r):        # the usual case needs no search
             r = _no_complex(r, "gradient")
         g = np.asarray(r, dtype=float).copy("K")  # a copy, as for the values
-        if mo_in == 1 and (g.shape == (len(x),) or g.shape == () and len(x) == 1):         # a number: the derivative with respect to the only one
+        if mo_in == 1 and (g.shape == (len(x),) or g.shape == () and len(x) == 1 and r is not None):         # a number: the derivative with respect to the only one
             g = g.reshape(1, len(x))
         if g.shape != (mo_in, len(x)):
             raise InputError(f"gradient must return an array of shape {(len(x),) if mo_in == 1 else (mo_in, len(x))}")
@@ -657,8 +657,8 @@ def wrap(func, *, gradient=None, hessian=None, n_outputs=None, step=None, check=
                 r = call(hessian, x)
                 H = (two_parts(r, "hessian", (n, n)) if complex_output
                      else np.asarray(_no_complex(r, "hessian"), dtype=float).copy("K"))
-                if H.shape == (n, n) and mo == 1:
-                    H = H[None]
+                if mo == 1 and (H.shape == (n, n) or H.shape == () and n == 1 and r is not None):
+                    H = H.reshape(1, n, n)
                 if H.shape != (mo, n, n):
                     raise InputError(f"hessian must return an array of shape {(n, n) if mo_in == 1 else (mo_in, n, n)}")
                 if _relative_gap(H, np.swapaxes(H, 1, 2)) > hessian_rtol:

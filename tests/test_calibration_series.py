@@ -397,9 +397,13 @@ def test_a_table_given_as_a_list_of_rows_warns_and_the_way_out_works():
 def test_a_series_that_does_not_vary_is_named():
     with pytest.warns(ec.CalibrationWarning, match=r"x\[1\] does not vary.*its error is counted as 0") as w:
         cal.Calibration.from_series([U, [2.0] * 5])
-    assert "m.input(2.0, std=d / np.sqrt(12))" in str(w[0].message)
-    m, d = ec.Model(order=1), 0.1
-    assert eval("m.input(2.0, std=d / np.sqrt(12))", {"m": m, "d": d, "np": np}).std == pytest.approx(0.1 / 12**0.5)
+    call = printed(str(w[0].message), "m.correlated(")
+    assert call == "m.correlated(c.mean, cov=c.cov + np.diag([0, d**2 / 12]))"
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        c = cal.Calibration.from_series([[1.2, 0.7, 1.9], [2.0] * 5])
+    x = eval(call, {"m": ec.Model(order=1), "c": c, "d": 0.1, "np": np})
+    assert (x[0] * x[1]).std == pytest.approx(np.hypot(2 * np.std([1.2, 0.7, 1.9], ddof=1), 3.8 / 3 * 0.1 / 12**0.5))       # of one measurement
 
 
 @pytest.mark.parametrize("method", ["direct", "rows", "blocks"])
@@ -419,7 +423,7 @@ def test_an_array_with_one_row_per_quantity_has_its_way_out():
     X = np.array([[1.2, 0.7, 1.9], [0.3, -0.4, 0.8]])
     with pytest.raises(ec.InputError) as e:
         cal.Calibration.from_series(X)
-    assert "Calibration.from_series(list(X))" in str(e.value) and cal.Calibration.from_series(list(X)).n == (3, 3)
+    assert "Calibration.from_series(list(np.asarray(X)))" in str(e.value) and cal.Calibration.from_series(list(np.asarray(X))).n == (3, 3)
 
 
 def test_a_grid_that_the_memory_cannot_hold_is_not_advised():
@@ -451,7 +455,7 @@ def test_two_readings_each_are_never_sent_to_blocks():
 def test_calibration_of_equal_lists_gives_from_series_too():
     with pytest.warns(ec.CalibrationWarning, match="X is read as") as w:
         cal.Calibration([U, I[:3]])
-    assert "Calibration.from_series(list(X))" in str(w[0].message)
+    assert "Calibration.from_series(list(np.asarray(X)))" in str(w[0].message)
 
 
 def test_the_first_order_for_one_measurement_is_written_and_agrees():
@@ -469,14 +473,14 @@ def test_a_quantity_that_does_not_vary_is_named_without_shape_too():
     X = np.column_stack([U, [2.0] * 3])
     with pytest.warns(ec.CalibrationWarning, match=r"x\[1\] does not vary in X: its error is counted as 0") as w:
         v = cal.Calibration(X).variance(one(product))
-    assert "m.input(2.0, std=d / np.sqrt(12))" in str(w[0].message) and v.variance == pytest.approx(4 * np.var(U, ddof=1))
+    assert "m.correlated(c.mean, cov=c.cov + np.diag([0, d**2 / 12]))" in str(w[0].message) and v.variance == pytest.approx(4 * np.var(U, ddof=1))
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         cal.Calibration(np.column_stack([U, I[:3]]))
         cal.Calibration([1.0, 2.0, 4.0])
-        warnings.filterwarnings("ignore", r"x\[.*not vary")                   # as the message says, for a quantity without error
+        warnings.filterwarnings("ignore", r"x.*not vary")                   # as the message says, for a quantity without error
         cal.Calibration(X)
-    assert r'warnings.filterwarnings("ignore", r"x\[.*not vary")' in str(w[0].message)
+    assert r'warnings.filterwarnings("ignore", r"x.*not vary")' in str(w[0].message)
 
 
 # --- after a review of the numbers -----------------------------------------------------------------------------------------
@@ -531,3 +535,79 @@ def test_the_spread_is_that_of_the_blocks_that_were_drawn():
         v = c.variance(F, method, blocks=4, seed=2)
         W = np.var(np.reshape(seen[:3 * (4 + first)], (-1, 3)), axis=1, ddof=1)
         assert v.variance == pytest.approx(W.mean()) and v.spread == pytest.approx(np.std(W[first:], ddof=1))
+
+
+# --- after a third review ----------------------------------------------------------------------------------------------------
+def read_in_the_wrong_direction(x):
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        cal.Calibration.from_series(x)
+    return any("the list is read as" in str(m.message) for m in w)
+
+
+@pytest.mark.parametrize("columns", [
+    [[5.01, 5.02, 4.99], [0.101, 0.102, 0.103], [293.1, 293.4, 293.2], [1013.2, 1013.1, 1013.4], [9.81, 9.80, 9.82]],       # 3 rows, 5 columns
+    [[12.1, 12.3], [80.2, 80.4], [35.0, 35.1], [5.02, 5.05]],                                                             # lengths, mm
+    [[1.2e-3, 1.3e-3, 1.1e-3], [2.0e5, 2.1e5, 1.9e5]],
+    [[20.1, 20.3, 20.2, 20.2, 20.4], [101.2, 101.3, 101.2, 101.3, 101.4], [0.45, 0.46, 0.44, 0.45, 0.45]],
+])
+def test_the_direction_of_a_table_is_read_in_the_scatter(columns):
+    assert not read_in_the_wrong_direction(columns)
+    assert read_in_the_wrong_direction(list(zip(*columns)))
+
+
+def test_two_series_of_the_same_quantity_are_not_taken_for_a_table():
+    rng = np.random.default_rng(8)
+    for n in (3, 5, 20, 200):
+        assert sum(read_in_the_wrong_direction(rng.normal(10, 0.1, (2, n)).tolist()) for _ in range(300)) <= 12
+
+
+def test_a_quantity_that_varies_by_its_rounding_errors_only_is_named():
+    t = np.array([0.3, 0.6, 0.9, 1.4]) - np.array([0.1, 0.4, 0.7, 1.2])                      # 0.2, to 1e-16
+    assert np.ptp(t) > 0
+    with pytest.warns(ec.CalibrationWarning, match=r"x\[0\] does not vary in its series \(by less than 1e-12 of its value\)"):
+        cal.Calibration.from_series([t, I])
+    with pytest.warns(ec.CalibrationWarning, match=r"x\[0\] does not vary in X \(by less"):
+        cal.Calibration(np.column_stack([t, I[:4]]))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        cal.Calibration.from_series([[1e6, 1e6 + 1e-5, 1e6], I])
+
+
+@pytest.mark.parametrize("shape", [None, 1])
+def test_a_single_quantity_that_does_not_vary(shape):
+    with pytest.warns(ec.CalibrationWarning, match="^x does not vary") as w:
+        cal.Calibration([2.0, 2.0, 2.0], shape=shape)
+    call = printed(str(w[0].message), "m.input(")
+    assert eval(call, {"m": ec.Model(order=1), "d": 0.1, "np": np}).std == pytest.approx(0.1 / 12**0.5)
+
+
+def test_several_series_that_do_not_vary_have_their_line():
+    with pytest.warns(ec.CalibrationWarning, match=r"x\[0\], x\[2\] do not vary") as w:
+        c = cal.Calibration.from_series([[1.0] * 4, I, [3.0] * 5])
+    x = eval(printed(str(w[0].message), "m.correlated("), {"m": ec.Model(order=1), "c": c, "d": 0.1, "np": np})
+    assert x[0].std == x[2].std == pytest.approx(0.1 / 12**0.5) and x[1].std == pytest.approx(np.std(I, ddof=1))
+
+
+class Labelled:
+    """What a table with labels gives: the values are an attribute, not a method."""
+    def __init__(self, data): self.data, self.values = data, np.empty(len(data))
+    def keys(self): return range(len(self.data))
+    def __iter__(self): return iter(self.data)
+
+
+def test_labelled_lists_are_read_as_a_list():
+    assert cal.Calibration.from_series(Labelled([U, I])).n == (3, 5)
+
+
+def test_interpolation_does_not_speak_of_the_seed():
+    c = cal.Calibration.from_series([[1.0, 2.0, 3.0, 9.0], [0.5, 2.5, 1.0]])
+    for limit in (8.9, 3.0):
+        with pytest.raises(ec.NonFiniteError) as e:
+            c.variance(lambda x: x[0] * x[1] if x[0] < limit else np.nan, "interpolation", quadratic=True)
+        assert "seed" not in str(e.value)
+
+
+def test_an_estimate_of_zero_by_underflow():
+    with pytest.warns(ec.CalibrationWarning, match="too small to be represented"):
+        assert cal.Calibration([1.0, 2.0, 4.0]).variance(lambda x: 1e-170 * x).variance == 0

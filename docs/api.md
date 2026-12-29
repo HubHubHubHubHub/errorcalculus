@@ -6,8 +6,8 @@ The names of the first sections are exported at the root of the package (`import
 
 ## Names that are kept
 
-A program written today must not break without a word. **The rule.** If a name of this list, or the name of one of its arguments, is changed or
-removed, the former one works for at least one minor version more (0.10 for a change made in 0.9), with a `DeprecationWarning` that says what to write. The
+A program written today must not break without a word. **The rule.** If a name of this list, a public method or property of its classes, a public function of its two modules,
+or the name of one of their arguments, is changed or removed, the former one works for at least one minor version more (0.10 for a change made in 0.9), with a `DeprecationWarning` that says what to write. The
 [changelog](changelog) announces it, and says when it will go. A result that was wrong is corrected at once, and the changelog says so.
 
 **The names.** `Model`, `Quantity`, `QuantityArray`, `ErrorSummary`, `CoverageInterval`, `Budget`, `BudgetLine`, `BiasOperator`, `Comparison`,
@@ -24,7 +24,8 @@ removed, the former one works for at least one minor version more (0.10 for a ch
 `DegenerateFirstOrderWarning`, `IntervalWarning`, `linalg`, `compare`.
 
 **Not covered.** The modules `limits`, `structures`, `symbolic`, `packets`, `calibration` and `applications`, whose interface may still change in any minor
-version; the text printed by a result, and that of the messages.
+version, and their exceptions and warnings, exported at the root: `GermError`, `LimitWarning`, `StructureError`, `BoundaryError`, `StructureWarning`,
+`SymbolicTraceError`, `PacketWarning`, `CalibrationWarning`; the text printed by a result, and that of the messages.
 
 ## Models and quantities
 

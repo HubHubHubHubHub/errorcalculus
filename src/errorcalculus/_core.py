@@ -687,7 +687,8 @@ class Model:
 
         An array of n values, and each array computed from it, takes 8 n² bytes, 800 MB for n = 10 000;
         twice as much with ``bias_breakdown=True``, three times if a bias is not 0. A ``UserWarning`` says so above 1 GiB, that is
-        from 11 586 values on. For a large image, declare
+        from 11 586 values on (8 193 with
+        ``bias_breakdown=True``, 6 690 if a bias is not 0 too). For a large image, declare
         one model for each block of pixels, or one error that serves for all the pixels: see *Arrays and linear algebra* in the page
         *Getting started*.
         """

@@ -69,7 +69,7 @@ print(round((a + 2 * b).s, 9))        # 0.089442719
 ```
 
 With `errorcalculus`, {meth}`Model.fitted <errorcalculus.Model.fitted>` takes the same two objects (for SciPy,
-`m.fitted(*curve_fit(...))`), or the result of a fit by lmfit:
+`m.fitted(*curve_fit(...))`, with `df=points - parameters` if the noise is estimated from the residuals), or the result of a fit by lmfit:
 
 ```python
 m = ec.Model(order=1)

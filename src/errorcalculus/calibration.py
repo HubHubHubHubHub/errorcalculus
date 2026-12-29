@@ -48,6 +48,7 @@ doi:10.1214/aoms/1177731915. For separate series, ``"direct"`` is a U-statistic 
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 import numbers
 from dataclasses import dataclass
 
@@ -105,6 +106,7 @@ _CONDITIONS = {                                          # the same conditions i
 _METHODS = tuple(_GUARANTEE)
 _BUDGET = 10_000                                         # the evaluations that "direct" may make for separate series, without budget=
 _ADVISED = 10**6                                         # the largest budget that a message advises: beyond, the grid may not fit in the memory
+_STILL = 1e-12                                           # a relative range below which a quantity does not vary: the rounding errors of a difference
 _SERIES_TARGET = "variance of F over one measurement, one reading of each of the {} quantities (not of F at their means)"
 _READINGS = "unbiased for independent readings, whatever the distribution of each quantity (if the variance of F is finite)"
 _NORMAL_READINGS = "for independent normal readings, with the same distribution in each series"
@@ -767,7 +769,7 @@ class Calibration:
         self.X, (self.n, self.d) = X, X.shape
         if rows and self.n <= self.d or shape is None and self.n < self.d:
             _scope.warn(f"X is read as {self.n} measurements of {self.d} quantities, one per row. If each row holds the measurements of one "
-                        "quantity, as for np.cov, give X.T (np.column_stack(X) for a list), or Calibration.from_series(list(X)) if each one was read separately. If X is right, silence this warning: "
+                        "quantity, as for np.cov, give X.T (np.column_stack(X) for a list), or Calibration.from_series(list(np.asarray(X))) if each one was read separately. If X is right, silence this warning: "
                         "`warnings.filterwarnings(\"ignore\", \"X is read as\")`", CalibrationWarning)
         C = None if shape is None else self._matrix(shape)
         self._L = None if shape is None else np.linalg.cholesky(C)
@@ -775,8 +777,8 @@ class Calibration:
         R = np.where(np.ptp(X, axis=0) > 0, R, 0.0)
         if self._L is not None:
             self._check_shape(C, R.T @ R)
-        else:
-            self._warn_still(np.flatnonzero(np.ptp(X, axis=0) == 0), X[0], "in X")
+        if self._L is None or self.d == 1:               # with a shape, the check above names the quantities that do not vary
+            self._warn_still(X.T, ("in X", "in X"))
         self.mean = c[0]
         self._equal = not np.any(R)
         self._rank = min(self.n - 1, int(np.linalg.matrix_rank(_reduced(X)[1])))        # n − 1: the residuals have the sum 0
@@ -818,13 +820,14 @@ class Calibration:
         brings nothing: the first order gives the same variance of one measurement, with ``x = m.correlated(c.mean, cov=c.cov)`` in a
         :class:`~errorcalculus.Model` m, and ``F(x).std**2``.
 
-        A :class:`~errorcalculus.CalibrationWarning` comes if the list has as many series as readings in each one, or more: a table given as a list of
-        rows would be read in the wrong direction. Another one names a series whose readings are all equal. ``shape``, ``outputs`` and the other methods are not available for separate series, and :func:`plan` does not treat them."""
+        A :class:`~errorcalculus.CalibrationWarning` comes if the series, of equal lengths, look like the rows of a table, which would be read in the
+        wrong direction: the readings of a series are then more scattered, relative to their size, than from one series to the next. If the two scatters are alike,
+        it comes if the list has as many series as readings in each one, or more. Another one names a series whose readings are all equal, to 1e-12. ``shape``, ``outputs`` and the other methods are not available for separate series, and :func:`plan` does not treat them."""
         if getattr(series, "ndim", 1) == 2:
             raise InputError("from_series takes one sequence of readings per quantity, and this is a table. If each row is one measurement of all the "
                              "quantities, read together, give Calibration(X); if its columns are quantities read separately, "
-                             "Calibration.from_series(list(np.asarray(X).T)); if its rows are, Calibration.from_series(list(X))")
-        if hasattr(series, "keys") and hasattr(series, "values"):
+                             "Calibration.from_series(list(np.asarray(X).T)); if its rows are, Calibration.from_series(list(np.asarray(X)))")
+        if isinstance(series, Mapping):
             raise InputError("from_series takes a list of series, not a dict: for a dict d, give list(d.values()). F then receives the quantities as "
                              "x[0], x[1], ..., in this order")
         try:
@@ -845,25 +848,38 @@ class Calibration:
         self._std = np.array([w * np.std((x - x[0]) / w, ddof=1) for x, w in zip(self.X, width)])
         self.cov = np.diag(self._std**2)
         self._rank = int(np.count_nonzero(self._std))
-        if len(set(self.n)) == 1 and self.n[0] <= self.d:
+        if len(set(self.n)) == 1 and self._like_rows(np.array(self.X)):
             _scope.warn(f"the list is read as {self.d} quantities, each read {self.n[0]} times. If each of its elements is one measurement of all the "
                         "quantities, as the rows of a table, give Calibration(np.array(x)) for quantities read together, or "
                         "Calibration.from_series(list(np.array(x).T)) for quantities read separately, x being this list. If it is right, silence this warning: "
                         "`warnings.filterwarnings(\"ignore\", \"the list is read as\")`", CalibrationWarning)
-        self._warn_still(np.flatnonzero(self._std == 0), [x[0] for x in self.X], "in its series" if self._rank == self.d - 1 else "in their series")
+        self._warn_still(self.X, ("in its series", "in their series"))
         for a in (*self.X, self.mean, self.cov):
             a.setflags(write=False)
         return self
 
     @staticmethod
-    def _warn_still(still, values, where):
-        """Warns for the quantities ``still``, of these ``values``, that do not vary in the measurements."""
+    def _like_rows(X) -> bool:
+        """Whether a list of series of equal lengths looks like the rows of a table, one measurement of all the quantities in each. The readings of one quantity
+        are close to each other, those of several quantities are not: the relative scatter inside the elements of the list is compared with that from one
+        to the next. If the two are alike (readings around 0, or one quantity read by two instruments), only the numbers of rows and columns are left."""
+        inside, across = (np.median(np.std(a / np.where(top > 0, top, 1.0), axis=1, ddof=1))
+                          for a, top in ((a, np.max(np.abs(a), axis=1, keepdims=True)) for a in (X, X.T)))
+        return bool(inside > 5 * across or X.shape[1] <= X.shape[0] and across <= 5 * inside)
+
+    def _warn_still(self, series, where):
+        """Warns for the quantities that do not vary in the measurements, or by rounding errors only: a difference of two readings, for example."""
+        width, size = (np.array([f(x) for x in series]) for f in (np.ptp, lambda x: np.max(np.abs(x))))
+        still = np.flatnonzero(width <= _STILL * size)
         if len(still):
             one = len(still) == 1
-            _scope.warn(f"{', '.join(f'x[{k}]' for k in still)} do{'es' * one} not vary {where}: {'its error is' if one else 'their errors are'} "
-                        "counted as 0. The display of the instrument may be too coarse to show it. Its step d gives an error too: declare then every quantity in a "
-                        f"Model, this one with m.input({float(values[still[0]])!r}, std=d / np.sqrt(12)), and propagate. If it has no error, silence this "
-                        "warning: `warnings.filterwarnings(\"ignore\", r\"x\\[.*not vary\")`", CalibrationWarning)
+            v = ", ".join("d**2 / 12" if k in still else "0" for k in range(self.d))
+            write = (f"m.input({float(series[0][0])!r}, std=d / np.sqrt(12))" if self.d == 1 else f"m.correlated(c.mean, cov=c.cov + np.diag([{v}]))")
+            _scope.warn(f"{'x' if self._number else ', '.join(f'x[{k}]' for k in still)} do{'es' * one} not vary {where[not one]}"
+                        f"{f' (by less than {_STILL:.0e} of its value)' if np.any(width) and np.any(width[still]) else ''}: {'its error is' if one else 'their errors are'} "
+                        "counted as 0. The display of the instrument may be too coarse to show it. Its step d gives an error too: to count it, at the first order and for one "
+                        f"measurement, propagate x = {write}, m being a Model{'' if self.d == 1 else ' and c this Calibration'}. If there is no error, silence this "
+                        "warning: `warnings.filterwarnings(\"ignore\", r\"x.*not vary\")`", CalibrationWarning)
 
     @staticmethod
     def _readings(k, x) -> np.ndarray:
@@ -1248,10 +1264,12 @@ class Calibration:
                              f"check, more than the budget of {budget}. {ways}")
         rng, f = _draws(seed), _Function(F, "F", False, vectorized)
         outputs = spread = None
+        other = ("this method evaluates F at points chosen from the means and the standard deviations of the series. If F is defined at all the combinations of the "
+                 "readings, use \"direct\"")
         f.reason = lambda p: ("this point combines one reading of each quantity. The estimate needs F at such combinations, even if they were never "
                               "observed together, and none can be left out"
-                              + (": to change the seed until this one does not come would create a bias" if method != "direct" else "")
-                              if all(np.any(a == x) for a, x in zip(p, self.X)) else _Function.reason(f, p))
+                              + (": to change the seed until this one does not come would create a bias" if method in ("rows", "blocks") else "")
+                              if all(np.any(a == x) for a, x in zip(p, self.X)) else other if method == "interpolation" else _Function.reason(f, p))
         if method == "direct":
             y = f(_grid(self.X))
             value, std = _complete(y, self.n), np.std(y, axis=-1)
@@ -1282,8 +1300,8 @@ class Calibration:
     def _no_variation(f, value):
         near = f.high - f.low <= 8 * np.finfo(float).eps * np.maximum(np.abs(f.low), np.abs(f.high))        # the rounding errors of F
         if np.any(null := ~near & (value == 0)):
-            _scope.warn(f"the estimate is 0 although F varies{_some(null)}: the values that it compares are equal by chance. This is not a proof that the "
-                        "variance is 0", CalibrationWarning)
+            _scope.warn(f"the estimate is 0 although F varies{_some(null)}: the values that it compares are equal by chance, or the squares of their "
+                        "differences are too small to be represented. This is not a proof that the variance is 0", CalibrationWarning)
         if np.any(same := (f.low == f.high) | near & (value == 0)):
             some = f" for {np.count_nonzero(same)} of the {same.size} outputs" if np.ndim(same) else ""
             _scope.warn(f"F has the same value at the points where it was evaluated{some}, or nearly: either it does not depend on x, or it "

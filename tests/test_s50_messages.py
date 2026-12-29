@@ -52,6 +52,8 @@ def test_the_point_of_a_density_is_given_by_name(name):
     assert math.isfinite(eval(f"s.{name}(at=0.3)"))
     with pytest.raises(TypeError, match=rf"{name}\(at=y\)"):
         getattr(s, name)()
+    with pytest.raises(TypeError, match=rf"{name}\(at=0\.3\)"):
+        getattr(s, name)(np.array(0.3))
 
 
 # --- wrap -----------------------------------------------------------------------------------------------------------------------
@@ -70,6 +72,22 @@ def test_a_number_is_not_the_gradient_of_a_function_of_two_numbers():
     m = ec.Model(order=1)
     with pytest.raises(ec.InputError, match=r"shape \(2,\)"):
         ec.wrap(lambda a, b: a * b, gradient=lambda a, b: a)(m.input(1.0, std=0.1), m.input(2.0, std=0.1))
+
+
+def test_a_gradient_that_returns_nothing_keeps_its_message():
+    x = ec.Model(order=1).input(1.5, std=0.1)
+    with pytest.raises(ec.InputError, match="gradient must return an array of shape"):
+        ec.wrap(lambda t: t**3, gradient=lambda t: None)(x)
+
+
+def test_the_second_derivative_and_check_derivatives_take_a_number_too():
+    x = ec.Model(order=2).input(1.5, std=0.1, bias=0.0)
+    y = ec.wrap(lambda t: t**3, gradient=lambda t: 3 * t**2, hessian=lambda t: 6 * t)(x)
+    assert (y.std, y.bias) == pytest.approx(((x**3).std, (x**3).bias), rel=1e-12)
+    assert ec.check_derivatives(lambda t: t**3, lambda t: 3 * t**2, lambda t: 6 * t, at=[1.5]).verdict == \
+        ec.check_derivatives(lambda t: t**3, lambda t: [3 * t**2], lambda t: [[6 * t]], at=[1.5]).verdict
+    with pytest.raises(ec.InputError, match="hessian must return an array of shape"):
+        ec.wrap(lambda t: t**3, gradient=lambda t: 3 * t**2, hessian=lambda t: None)(x)
 
 
 # --- input_array ----------------------------------------------------------------------------------------------------------------
@@ -92,6 +110,11 @@ def test_every_example_that_takes_cov_true_gives_df():
         for line in path.read_text(encoding="utf-8").splitlines():
             if "fitted(*np.polyfit(" in line and "cov=True" in line:
                 assert "df=" in line, (path.name, line)
+    # the calibration line: the same s gives the errors of the line and of the sample, 7 - 2 degrees of freedom counted once
+    code = next(b for b in re.findall(r"```python\n(.*?)```", (ROOT / "docs/lab-work.md").read_text(encoding="utf-8"), re.S) if "sample.mean()" in b)
+    ns = {"print": lambda *_: None}
+    exec(code, ns)
+    assert ns["c0"].interval(0.95).df == pytest.approx(5) and ns["c0"].std == pytest.approx(0.050, abs=5e-4)
 
 
 # --- the names that are kept ------------------------------------------------------------------------------------------------------
@@ -99,7 +122,9 @@ def test_the_names_that_are_kept_are_those_of_the_root():
     text = (ROOT / "docs" / "api.md").read_text(encoding="utf-8")
     section = text.split("## Names that are kept\n")[1].split("\n## ")[0]
     listed = re.findall(r"`(\w+)`", section.split("**The names.**")[1].split("**Not covered.**")[0])
+    excluded = section.split("**Not covered.**")[1]
     layers = {"limits", "structures", "packets", "calibration", "__version__", "GermError", "LimitWarning", "StructureError", "BoundaryError",
               "SymbolicTraceError", "StructureWarning", "PacketWarning", "CalibrationWarning"}
     assert len(listed) == len(set(listed)) and set(listed) == set(ec.__all__) - layers
+    assert layers - {"__version__"} <= set(re.findall(r"`(\w+)`", excluded))
     assert "DeprecationWarning" in section and "one minor version" in " ".join(section.split())

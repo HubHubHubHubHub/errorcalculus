@@ -967,7 +967,7 @@ def _rebuild(cls, state):
 
 def _at_advice(name):
     """What to write when the point of ``name`` is not given by name (internal)."""
-    return lambda *args: (f"the point is given by name: write {name}(at={args[0]!r})" if len(args) == 1 and _is_number(args[0]) else
+    return lambda *args: (f"the point is given by name: write {name}(at={float(args[0])!r})" if len(args) == 1 and _is_number(args[0]) else
                           f"the point is given by name: write {name}(at=y), y the point")
 
 
