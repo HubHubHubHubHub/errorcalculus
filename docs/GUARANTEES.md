@@ -191,8 +191,8 @@ Test files: `tests/test_calibration.py` (closed forms, identities, simulations),
 - **Quantities read separately** (`Calibration.from_series`). The target is one reading of each quantity, and the result says so. `"direct"` is the mean of
   (y − y′)²/2 over the pairs of combinations that differ by the reading of every quantity, equal to the enumeration to 1e-12, with no draw; above `budget` evaluations it
   is refused before F is called. `"direct"` and `"rows"` are unbiased for independent readings of any distribution, `"blocks"` and `"interpolation"` for normal ones. Readings
-  made together, whose errors are correlated, are not detected. A table given as a list of rows is recognised by the scatter of its rows, not always: around 0, only
-  if it has at least as many rows as columns.
+  made together, whose errors are correlated, are not detected. A table given as a list of rows is recognised by the scatter of its rows, not always: around 0,
+  or for 2 or 3 readings, often only if it has at least as many rows as columns.
 - **`shape`** may be asymmetric up to 1e-9 on the correlations (the rule of `Model.correlated`): its symmetric part is used, exactly. Beyond, it is refused.
 - **A wrong `shape`** gives a warning if it is proportional to the covariance of the same measurements, or if the variances or the correlation of
   two coordinates are so far from it less than once in 10 000 for normal measurements. For rounded readings, a simulation of normal readings

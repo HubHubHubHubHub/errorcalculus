@@ -776,8 +776,9 @@ class Calibration:
         c, R = _centred(X)
         R = np.where(np.ptp(X, axis=0) > 0, R, 0.0)
         if self._L is not None:
-            self._check_shape(C, R.T @ R)
-        if self._L is None or self.d == 1:               # with a shape, the check above names the quantities that do not vary
+            varies = np.where(np.ptp(X, axis=0) > _STILL * np.max(np.abs(X), axis=0), R, 0.0)
+            self._check_shape(C, varies.T @ varies)
+        if self._L is None or self.d == 1:               # with a shape, the check above names them
             self._warn_still(X.T, ("in X", "in X"))
         self.mean = c[0]
         self._equal = not np.any(R)
@@ -862,10 +863,10 @@ class Calibration:
     def _like_rows(X) -> bool:
         """Whether a list of series of equal lengths looks like the rows of a table, one measurement of all the quantities in each. The readings of one quantity
         are close to each other, those of several quantities are not: the relative scatter inside the elements of the list is compared with that from one
-        to the next. If the two are alike (readings around 0, or one quantity read by two instruments), only the numbers of rows and columns are left."""
-        inside, across = (np.median(np.std(a / np.where(top > 0, top, 1.0), axis=1, ddof=1))
+        to the next, in root mean square. If the two are alike (readings around 0, or 2 or 3 of them), only the numbers of rows and columns are left."""
+        inside, across = (np.sqrt(np.mean(np.var(a / np.where(top > 0, top, 1.0), axis=1, ddof=1)))
                           for a, top in ((a, np.max(np.abs(a), axis=1, keepdims=True)) for a in (X, X.T)))
-        return bool(inside > 5 * across or X.shape[1] <= X.shape[0] and across <= 5 * inside)
+        return bool(inside > 2 * across or X.shape[1] <= X.shape[0] and across <= 2 * inside)
 
     def _warn_still(self, series, where):
         """Warns for the quantities that do not vary in the measurements, or by rounding errors only: a difference of two readings, for example."""
@@ -873,11 +874,17 @@ class Calibration:
         still = np.flatnonzero(width <= _STILL * size)
         if len(still):
             one = len(still) == 1
-            v = ", ".join("d**2 / 12" if k in still else "0" for k in range(self.d))
-            write = (f"m.input({float(series[0][0])!r}, std=d / np.sqrt(12))" if self.d == 1 else f"m.correlated(c.mean, cov=c.cov + np.diag([{v}]))")
-            _scope.warn(f"{'x' if self._number else ', '.join(f'x[{k}]' for k in still)} do{'es' * one} not vary {where[not one]}"
-                        f"{f' (by less than {_STILL:.0e} of its value)' if np.any(width) and np.any(width[still]) else ''}: {'its error is' if one else 'their errors are'} "
-                        "counted as 0. The display of the instrument may be too coarse to show it. Its step d gives an error too: to count it, at the first order and for one "
+            if few := self.d <= 8:
+                v = f"[{', '.join(('d' if one else f'd{k}') + '**2 / 12' if k in still else '0' for k in range(self.d))}]"
+            else:
+                v = f"np.isin(range({self.d}), {still.tolist()}) * d**2 / 12"
+            write = f"m.input({float(series[0][0])!r}, std=d / np.sqrt(12))" if self.d == 1 else f"m.correlated(c.mean, cov=c.cov + np.diag({v}))"
+            names = "x" if self._number else ", ".join(f"x[{k}]" for k in still[:4]) + (f" and {len(still) - 4} others" if len(still) > 4 else "")
+            its = "its" if one else "their"
+            count = (f"{its} scatter may be rounding errors only" if np.any(width[still]) else f"{its} error{' is' if one else 's are'} counted as 0")
+            _scope.warn(f"{names} do{'es' * one} not vary {where[not one]}{f', or by less than {_STILL:.0e} of {its} value' if np.any(width[still]) else ''}: {count}. "
+                        f"The display of the instrument may be too coarse to show {'it' if one else 'them'}. Its step d{'' if one else f' (d{still[0]} for x[{still[0]}])' if few else f' (or an array of {self.d} steps)'} "
+                        "gives an error too: to count it, at the first order and for one "
                         f"measurement, propagate x = {write}, m being a Model{'' if self.d == 1 else ' and c this Calibration'}. If there is no error, silence this "
                         "warning: `warnings.filterwarnings(\"ignore\", r\"x.*not vary\")`", CalibrationWarning)
 

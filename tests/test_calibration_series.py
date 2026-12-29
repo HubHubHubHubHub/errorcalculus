@@ -556,18 +556,25 @@ def test_the_direction_of_a_table_is_read_in_the_scatter(columns):
     assert read_in_the_wrong_direction(list(zip(*columns)))
 
 
-def test_two_series_of_the_same_quantity_are_not_taken_for_a_table():
+@pytest.mark.parametrize("means, error, step", [((10, 10), 0.1, 0), ((20, 20), 0.05, 0.1), ((10, 10.2, 10.5), 0.1, 0),
+                                                 ((1013, 1014, 1015, 1016, 1017, 1018), 0.5, 0), (np.arange(10, 10.8, 0.1), 0.1, 0)])
+def test_quantities_of_neighbouring_sizes_and_the_direction_of_the_table(means, error, step):
     rng = np.random.default_rng(8)
-    for n in (3, 5, 20, 200):
-        assert sum(read_in_the_wrong_direction(rng.normal(10, 0.1, (2, n)).tolist()) for _ in range(300)) <= 12
+    for n, few in ((5, 15), (20, 0), (200, 0)):                                       # false alarms, and tables not seen, in 200
+        wrong = np.zeros(2, int)
+        for _ in range(200):
+            x = rng.normal(means, error, (n, len(means)))
+            x = np.round(x / step) * step if step else x
+            wrong += read_in_the_wrong_direction(x.T.tolist()), not read_in_the_wrong_direction(x.tolist())
+        assert np.all(wrong <= few), (n, wrong)
 
 
 def test_a_quantity_that_varies_by_its_rounding_errors_only_is_named():
     t = np.array([0.3, 0.6, 0.9, 1.4]) - np.array([0.1, 0.4, 0.7, 1.2])                      # 0.2, to 1e-16
     assert np.ptp(t) > 0
-    with pytest.warns(ec.CalibrationWarning, match=r"x\[0\] does not vary in its series \(by less than 1e-12 of its value\)"):
+    with pytest.warns(ec.CalibrationWarning, match=r"x\[0\] does not vary in its series, or by less than 1e-12 of its value: its scatter may be rounding errors only"):
         cal.Calibration.from_series([t, I])
-    with pytest.warns(ec.CalibrationWarning, match=r"x\[0\] does not vary in X \(by less"):
+    with pytest.warns(ec.CalibrationWarning, match=r"x\[0\] does not vary in X, or by less"):
         cal.Calibration(np.column_stack([t, I[:4]]))
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -585,8 +592,20 @@ def test_a_single_quantity_that_does_not_vary(shape):
 def test_several_series_that_do_not_vary_have_their_line():
     with pytest.warns(ec.CalibrationWarning, match=r"x\[0\], x\[2\] do not vary") as w:
         c = cal.Calibration.from_series([[1.0] * 4, I, [3.0] * 5])
+    x = eval(printed(str(w[0].message), "m.correlated("), {"m": ec.Model(order=1), "c": c, "d0": 0.1, "d2": 1.0, "np": np})
+    assert x[0].std == pytest.approx(0.1 / 12**0.5) and x[2].std == pytest.approx(1 / 12**0.5) and x[1].std == pytest.approx(np.std(I, ddof=1))
+    with pytest.warns(ec.CalibrationWarning, match=r"x\[7\] does not vary") as w:             # many quantities: no long list
+        c = cal.Calibration(np.column_stack([np.random.default_rng(1).standard_normal((400, 299)), np.full(400, 3.0)])[:, np.r_[:7, 299, 7:299]])
+    assert len(str(w[0].message)) < 800
     x = eval(printed(str(w[0].message), "m.correlated("), {"m": ec.Model(order=1), "c": c, "d": 0.1, "np": np})
-    assert x[0].std == x[2].std == pytest.approx(0.1 / 12**0.5) and x[1].std == pytest.approx(np.std(I, ddof=1))
+    assert x[7].std == pytest.approx(0.1 / 12**0.5) and x[8].std == pytest.approx(c.cov[8, 8]**0.5)
+
+
+def test_with_a_shape_a_difference_constant_to_the_rounding_errors_is_named():
+    t = np.array([0.3, 0.6, 0.9, 1.4]) - np.array([0.1, 0.4, 0.7, 1.2])
+    with pytest.warns(ec.CalibrationWarning, match=r"x\[0\] does not vary") as w:
+        cal.Calibration(np.column_stack([t, I[:4]]), shape=np.eye(2))
+    assert not any("does not match" in str(m.message) for m in w)
 
 
 class Labelled:
