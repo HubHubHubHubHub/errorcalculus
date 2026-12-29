@@ -634,6 +634,20 @@ def test_a_constant_in_a_table_of_one_column_has_a_line_for_its_function(shape):
         assert c.variance(F).variance == 0                                                # the same F
 
 
+@pytest.mark.parametrize("table", [False, True])
+@pytest.mark.parametrize("shape", [None, 1])
+def test_the_line_for_one_quantity_that_varies_little_counts_its_scatter(table, shape):
+    t = 1767000000 + np.array([0.1003, 0.1001, 0.1007, 0.1004, 0.1002])                   # seconds: the scatter is an error, not a rounding
+    with pytest.warns(ec.CalibrationWarning, match="by less than 1e-12 of its value") as w:
+        c = cal.Calibration(t[:, None] if table else t, shape=shape)
+    text = next(s for s in (str(m.message) for m in w) if "propagate x = " in s)
+    call = text.split("propagate x = ")[1].split(", m being a Model")[0]
+    assert f"{call}, m being a Model and c this Calibration." in text
+    x = eval(call, {"m": ec.Model(order=1), "c": c, "d": 1e-4, "np": np})
+    x = x[0] if table else x
+    assert x.value == np.mean(t) and x.std == pytest.approx(np.hypot(np.std(t, ddof=1), 1e-4 / 12**0.5), rel=1e-6)
+
+
 def test_the_names_of_five_constants_and_of_six():
     for k, end in ((5, "and 1 other do"), (6, "and 2 others do")):
         with pytest.warns(ec.CalibrationWarning, match=end):

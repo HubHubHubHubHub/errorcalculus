@@ -878,7 +878,9 @@ class Calibration:
                 v = f"[{', '.join(('d' if one else f'd{k}') + '**2 / 12' if k in still else '0' for k in range(self.d))}]"
             else:
                 v = f"np.isin(range({self.d}), {still.tolist()}) * d**2 / 12"
-            write = f"m.input({float(series[0][0])!r}, std=d / np.sqrt(12))" if self.d == 1 else f"m.correlated(c.mean, cov=c.cov + np.diag({v}))"
+            alone = self.d == 1 and not width[0]                              # nothing measured to count beside the step
+            write = (f"m.input({float(series[0][0])!r}, std=d / np.sqrt(12))" if alone else "m.input(c.mean[0], std=np.sqrt(c.cov[0, 0] + d**2 / 12))" if self.d == 1
+                     else f"m.correlated(c.mean, cov=c.cov + np.diag({v}))")
             write = f"[{write}]" if self.d == 1 and not self._number else write            # F reads x[0]
             names = "x" if self._number else ", ".join(f"x[{k}]" for k in still[:4]) + (f" and {len(still) - 4} other{'s' * (len(still) > 5)}" if len(still) > 4 else "")
             its = "its" if one else "their"
@@ -886,7 +888,7 @@ class Calibration:
             _scope.warn(f"{names} do{'es' * one} not vary {where[not one]}{f', or by less than {_STILL:.0e} of {its} value' if np.any(width[still]) else ''}: {count}. "
                         f"The display of the instrument may be too coarse to show {'it' if one else 'them'}. Its step d{'' if one else f' (d{still[0]} for x[{still[0]}])' if few else f' (or an array of {self.d} steps)'} "
                         "gives an error too: to count it, at the first order and for one "
-                        f"measurement, propagate x = {write}, m being a Model{'' if self.d == 1 else ' and c this Calibration'}. If there is no error, silence this "
+                        f"measurement, propagate x = {write}, m being a Model{'' if alone else ' and c this Calibration'}. If there is no error, silence this "
                         "warning: `warnings.filterwarnings(\"ignore\", r\"x.*not vary\")`", CalibrationWarning)
 
     @staticmethod
